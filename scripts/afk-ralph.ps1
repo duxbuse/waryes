@@ -20,9 +20,32 @@ $repoRoot = Split-Path $PSScriptRoot -Parent
 $resolvedPrdPath = Resolve-Path -LiteralPath (Join-Path $repoRoot $PrdPath) -ErrorAction Stop
 $prdDirectory = Split-Path $resolvedPrdPath -Parent
 $resolvedProgressPath = Join-Path $prdDirectory $ProgressPath
-$relativeProgressPath = [System.IO.Path]::GetRelativePath($repoRoot, $resolvedProgressPath)
+$relativeProgressPath = Get-RelativePath -BasePath $repoRoot -TargetPath $resolvedProgressPath
 if (-not (Test-Path -LiteralPath $resolvedProgressPath)) {
   New-Item -ItemType File -Path $resolvedProgressPath -Force | Out-Null
+}
+
+function Get-RelativePath {
+  param(
+    [string]$BasePath,
+    [string]$TargetPath
+  )
+
+  $baseFullPath = [System.IO.Path]::GetFullPath($BasePath)
+  if (-not $baseFullPath.EndsWith([System.IO.Path]::DirectorySeparatorChar)) {
+    $baseFullPath += [System.IO.Path]::DirectorySeparatorChar
+  }
+
+  $baseUri = [System.Uri]::new($baseFullPath)
+  $targetUri = [System.Uri]::new([System.IO.Path]::GetFullPath($TargetPath))
+  $relativeUri = $baseUri.MakeRelativeUri($targetUri)
+  $relativePath = [System.Uri]::UnescapeDataString($relativeUri.ToString()).Replace('/', [System.IO.Path]::DirectorySeparatorChar)
+
+  if ([string]::IsNullOrWhiteSpace($relativePath)) {
+    return '.'
+  }
+
+  return $relativePath
 }
 
 function Write-TotalRuntime {
