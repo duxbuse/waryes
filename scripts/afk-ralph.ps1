@@ -1,4 +1,7 @@
 param(
+  [Parameter(Mandatory = $true)]
+  [string]$PrdPath,
+  [string]$ProgressPath = 'progress.txt',
   [int]$Iterations = 1,
   [string[]]$VerifyCommands = @(
     'bun run typecheck',
@@ -12,9 +15,13 @@ param(
 if ($Iterations -lt 1) {
   throw 'Iterations must be at least 1.'
 }
-
 $runStartedAt = Get-Date
 $repoRoot = Split-Path $PSScriptRoot -Parent
+$resolvedPrdPath = Resolve-Path -LiteralPath (Join-Path $repoRoot $PrdPath) -ErrorAction Stop
+$resolvedProgressPath = Join-Path $repoRoot $ProgressPath
+if (-not (Test-Path -LiteralPath $resolvedProgressPath)) {
+  New-Item -ItemType File -Path $resolvedProgressPath -Force | Out-Null
+}
 
 function Write-TotalRuntime {
   param([datetime]$StartedAt)
@@ -94,6 +101,8 @@ function Write-RalphReport {
 - Timestamp: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
 - Total runtime: $("{0:hh\:mm\:ss}" -f $elapsed)
 - Repository: $repoRoot
+- PRD: $PrdPath
+- Progress: $ProgressPath
 
 ## Details
 
@@ -105,7 +114,7 @@ $Body
 }
 
 $prompt = @"
-@PRD.md @progress.txt
+@$PrdPath @$ProgressPath
 1. Find the highest-priority task and implement it.
 2. Run your tests and type checks.
 3. Update the PRD with what was done.
@@ -120,7 +129,7 @@ If the PRD is complete and all verification commands pass, output <promise>COMPL
 $reviewPrompt = @"
 You are the final AFK Ralph completion auditor.
 
-Read @PRD.md, @progress.txt, and the local issue files referenced by the PRD.
+Read @$PrdPath, @$ProgressPath, and the local issue files referenced by the PRD.
 Inspect the current repo state and validation evidence.
 
 Your job is to decide whether the PRD is genuinely complete.
