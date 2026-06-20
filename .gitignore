@@ -35,8 +35,8 @@ docker-compose.override.yml
 Thumbs.db
 
 
-# Auto Claude data directory
-.auto-claude/
+# Ralph artifacts
+.scratch/
 
 # Auto Claude generated files
 .auto-claude-security.json

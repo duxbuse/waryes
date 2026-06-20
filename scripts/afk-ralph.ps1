@@ -4,7 +4,9 @@ param(
     'bun run typecheck',
     'bun run test'
   ),
-  [bool]$LlmReview = $true
+  [bool]$LlmReview = $true,
+  [bool]$CommitOnValidated = $true,
+  [string]$CommitMessage = 'chore: apply AFK Ralph changes'
 )
 
 if ($Iterations -lt 1) {
@@ -21,6 +23,58 @@ function Write-TotalRuntime {
   Write-Output ("Total runtime: {0:hh\:mm\:ss}" -f $elapsed)
 }
 
+function Assert-CleanWorktreeForCommit {
+  param([string]$Root)
+
+  if (-not $CommitOnValidated) {
+    return
+  }
+
+  Push-Location $Root
+  try {
+    $status = git status --porcelain
+    if ($LASTEXITCODE -ne 0) {
+      throw 'Unable to inspect git status before Ralph run.'
+    }
+    if ($status) {
+      throw "CommitOnValidated requires a clean worktree before starting Ralph. Commit, stash, or disable with -CommitOnValidated `$false."
+    }
+  } finally {
+    Pop-Location
+  }
+}
+
+function Commit-ValidatedChanges {
+  param(
+    [string]$Root,
+    [string]$Message
+  )
+
+  if (-not $CommitOnValidated) {
+    return
+  }
+
+  Push-Location $Root
+  try {
+    $status = git status --porcelain
+    if (-not $status) {
+      Write-Output 'No changes to commit after validation.'
+      return
+    }
+
+    git add -A
+    if ($LASTEXITCODE -ne 0) {
+      throw 'git add failed after validation.'
+    }
+
+    git commit -m $Message
+    if ($LASTEXITCODE -ne 0) {
+      throw 'git commit failed after validation.'
+    }
+  } finally {
+    Pop-Location
+  }
+}
 function Write-RalphReport {
   param(
     [string]$Title,
@@ -48,7 +102,6 @@ $Body
 
   Set-Content -LiteralPath $reportPath -Value $content
   Write-Output "Ralph report: $reportPath"
-  return $reportPath
 }
 
 $prompt = @"
@@ -57,7 +110,7 @@ $prompt = @"
 2. Run your tests and type checks.
 3. Update the PRD with what was done.
 4. Append your progress to progress.txt.
-5. Commit your changes.
+5. Do not run git add, git commit, git push, or any other git write command. The wrapper script owns commits after validation.
 ONLY WORK ON A SINGLE TASK.
 Do not mark any issue or PRD complete unless its acceptance criteria are actually verified.
 If tests cannot run because of sandboxing, permissions, or tool startup errors, do not mark complete; output <promise>BLOCKED</promise> with the exact command and error.
@@ -85,6 +138,8 @@ $previousOpenAiApiKey = $env:OPENAI_API_KEY
 
 Remove-Item Env:CODEX_ACCESS_TOKEN -ErrorAction SilentlyContinue
 Remove-Item Env:OPENAI_API_KEY -ErrorAction SilentlyContinue
+
+Assert-CleanWorktreeForCommit -Root $repoRoot
 
 for ($i = 1; $i -le $Iterations; $i++) {
   $resultFile = Join-Path ([System.IO.Path]::GetTempPath()) "afk-ralph-$PID-$i.txt"
@@ -193,6 +248,7 @@ $reviewResult
       }
     }
 
+    Commit-ValidatedChanges -Root $repoRoot -Message $CommitMessage
     Write-Output "PRD complete after $i iterations."
     Write-TotalRuntime -StartedAt $runStartedAt
     exit 0
