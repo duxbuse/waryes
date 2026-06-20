@@ -18,7 +18,9 @@ if ($Iterations -lt 1) {
 $runStartedAt = Get-Date
 $repoRoot = Split-Path $PSScriptRoot -Parent
 $resolvedPrdPath = Resolve-Path -LiteralPath (Join-Path $repoRoot $PrdPath) -ErrorAction Stop
-$resolvedProgressPath = Join-Path $repoRoot $ProgressPath
+$prdDirectory = Split-Path $resolvedPrdPath -Parent
+$resolvedProgressPath = Join-Path $prdDirectory $ProgressPath
+$relativeProgressPath = [System.IO.Path]::GetRelativePath($repoRoot, $resolvedProgressPath)
 if (-not (Test-Path -LiteralPath $resolvedProgressPath)) {
   New-Item -ItemType File -Path $resolvedProgressPath -Force | Out-Null
 }
@@ -102,7 +104,7 @@ function Write-RalphReport {
 - Total runtime: $("{0:hh\:mm\:ss}" -f $elapsed)
 - Repository: $repoRoot
 - PRD: $PrdPath
-- Progress: $ProgressPath
+- Progress: $relativeProgressPath
 
 ## Details
 
@@ -114,11 +116,11 @@ $Body
 }
 
 $prompt = @"
-@$PrdPath @$ProgressPath
+@$PrdPath @$relativeProgressPath
 1. Find the highest-priority task and implement it.
 2. Run your tests and type checks.
 3. Update the PRD with what was done.
-4. Append your progress to progress.txt.
+4. Append your progress to $relativeProgressPath.
 5. Do not run git add, git commit, git push, or any other git write command. The wrapper script owns commits after validation.
 ONLY WORK ON A SINGLE TASK.
 Do not mark any issue or PRD complete unless its acceptance criteria are actually verified.
@@ -129,7 +131,7 @@ If the PRD is complete and all verification commands pass, output <promise>COMPL
 $reviewPrompt = @"
 You are the final AFK Ralph completion auditor.
 
-Read @$PrdPath, @$ProgressPath, and the local issue files referenced by the PRD.
+Read @$PrdPath, @$relativeProgressPath, and the local issue files referenced by the PRD.
 Inspect the current repo state and validation evidence.
 
 Your job is to decide whether the PRD is genuinely complete.
