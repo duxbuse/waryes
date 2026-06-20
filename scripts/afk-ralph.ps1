@@ -93,7 +93,7 @@ for ($i = 1; $i -le $Iterations; $i++) {
     if ($LlmReview) {
       $reviewResultFile = Join-Path ([System.IO.Path]::GetTempPath()) "afk-ralph-review-$PID-$i.txt"
       Write-Output 'Running LLM completion audit'
-      & codex exec --sandbox workspace-write --model gpt-5.4-mini --cd $repoRoot --output-last-message $reviewResultFile $reviewPrompt
+      & codex exec --sandbox workspace-write --model gpt-5.5 --cd $repoRoot --output-last-message $reviewResultFile $reviewPrompt
 
       $reviewExitCode = $LASTEXITCODE
       if ($reviewExitCode -ne 0) {
