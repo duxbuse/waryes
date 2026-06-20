@@ -19,6 +19,7 @@ import '@fontsource/crimson-pro/700.css';
 import '@fontsource/share-tech-mono/400.css';
 import './styles/theme.css';
 import { Game } from './core/Game';
+import { GameUIManager } from './core/GameUIManager';
 import { ScreenType } from './core/ScreenManager';
 import { initBackground, showBackground, hideBackground } from './ui/BackgroundCanvas';
 import { createLoginScreen } from './screens/LoginScreen';
@@ -34,28 +35,20 @@ import { logout } from './api/AuthApi';
 
 // DOM Elements
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
-const loadingScreen = document.getElementById('loading-screen') as HTMLDivElement;
-const loadingProgress = document.getElementById('loading-progress') as HTMLDivElement;
-const loadingText = document.getElementById('loading-text') as HTMLDivElement;
-
-// Loading progress helper
-function updateLoading(progress: number, text: string): void {
-  loadingProgress.style.width = `${progress}%`;
-  loadingText.textContent = text;
-}
+const loadingUi = new GameUIManager();
 
 // Main initialization
 async function main(): Promise<void> {
   try {
-    updateLoading(10, 'Creating game instance...');
+    loadingUi.updateLoadingScreen(10, 'Creating game instance...');
 
     // Create and initialize the game
     const game = new Game(canvas);
 
-    updateLoading(30, 'Loading assets...');
+    loadingUi.updateLoadingScreen(30, 'Loading assets...');
     await game.loadAssets();
 
-    updateLoading(50, 'Setting up screens...');
+    loadingUi.updateLoadingScreen(50, 'Setting up screens...');
 
     // Create auth screens
     const loginScreen = createLoginScreen({
@@ -132,13 +125,9 @@ async function main(): Promise<void> {
             config.existingMap
           );
 
-          // Hide global loading screen if it was shown
-          // Use setTimeout to ensure DOM updates and allow any pending frames
+          // Hide the loading screen after the battle scene has had time to settle.
           setTimeout(() => {
-            const globalLoadingScreen = document.getElementById('loading-screen');
-            if (globalLoadingScreen) {
-              globalLoadingScreen.classList.add('hidden');
-            }
+            loadingUi.hideLoadingScreen();
           }, 500);
         }
       },
@@ -229,20 +218,20 @@ async function main(): Promise<void> {
     });
     game.screenManager.registerScreen(battleScreen);
 
-    updateLoading(70, 'Initializing systems...');
+    loadingUi.updateLoadingScreen(70, 'Initializing systems...');
     await game.initialize();
 
-    updateLoading(90, 'Starting game loop...');
+    loadingUi.updateLoadingScreen(90, 'Starting game loop...');
     game.start();
 
     // Always start at main menu - guests can play without logging in
     game.screenManager.switchTo(ScreenType.MainMenu);
 
-    updateLoading(100, 'Ready!');
+    loadingUi.updateLoadingScreen(100, 'Ready!');
 
     // Hide loading screen after a brief delay
     setTimeout(() => {
-      loadingScreen.classList.add('hidden');
+      loadingUi.hideLoadingScreen();
     }, 500);
 
     // Expose game instance for debugging (dev only)
@@ -261,8 +250,7 @@ async function main(): Promise<void> {
 
   } catch (error) {
     console.error('Failed to initialize game:', error);
-    loadingText.textContent = `Error: ${error instanceof Error ? error.message : 'Unknown error'}`;
-    loadingText.style.color = 'var(--red-glow, #ff4444)';
+    loadingUi.showLoadingError(error instanceof Error ? error.message : 'Unknown error');
   }
 }
 

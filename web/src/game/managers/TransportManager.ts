@@ -5,17 +5,22 @@
  * All transport logic (passenger tracking, mount/dismount) lives in SimTransportManager.
  */
 
-import type { Game } from '../../core/Game';
 import type { Unit } from '../units/Unit';
 import * as THREE from 'three';
 import { SimTransportManager } from '@shared/simulation/SimTransportManager';
 
+export interface TransportManagerDependencies {
+  unitManager: {
+    findUnitBySim(simUnit: { id: string }): Unit | null;
+  };
+}
+
 export class TransportManager {
-  private readonly game: Game;
+  private readonly dependencies: TransportManagerDependencies;
   public readonly sim: SimTransportManager;
 
-  constructor(game: Game) {
-    this.game = game;
+  constructor(dependencies: TransportManagerDependencies) {
+    this.dependencies = dependencies;
     this.sim = new SimTransportManager();
   }
 
@@ -31,11 +36,11 @@ export class TransportManager {
 
   /** Get passengers of a transport */
   getPassengers(transport: Unit): Unit[] {
-    // Map SimUnits back to Units via the game's unit manager
+    // Map SimUnits back to Units through the injected lookup capability.
     const simPassengers = this.sim.getPassengers(transport.sim);
     const result: Unit[] = [];
     for (const simUnit of simPassengers) {
-      const unit = this.game.unitManager.findUnitBySim(simUnit);
+      const unit = this.dependencies.unitManager.findUnitBySim(simUnit);
       if (unit) result.push(unit);
     }
     return result;
@@ -108,7 +113,7 @@ export class TransportManager {
   getTransport(passenger: Unit): Unit | null {
     const simTransport = this.sim.getTransport(passenger.sim);
     if (!simTransport) return null;
-    return this.game.unitManager.findUnitBySim(simTransport) ?? null;
+    return this.dependencies.unitManager.findUnitBySim(simTransport) ?? null;
   }
 
   /** Handle transport destruction - unload passengers */
@@ -138,8 +143,8 @@ export class TransportManager {
     // Sync mesh positions for mounted passengers
     for (const evt of this.sim.getPendingEvents()) {
       if (evt.type === 'mounted' && evt.passenger) {
-        const unit = this.game.unitManager.findUnitBySim(evt.passenger);
-        const transport = this.game.unitManager.findUnitBySim(evt.transport);
+        const unit = this.dependencies.unitManager.findUnitBySim(evt.passenger);
+        const transport = this.dependencies.unitManager.findUnitBySim(evt.transport);
         if (unit && transport) {
           unit.mesh.position.copy(transport.position);
         }

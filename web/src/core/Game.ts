@@ -41,6 +41,8 @@ import { LOSPreviewRenderer } from '../game/map/LOSPreviewRenderer';
 import { FogOfWarRenderer } from '../game/rendering/FogOfWarRenderer';
 import { TacticalIconRenderer } from '../game/rendering/TacticalIconRenderer';
 import { LAYERS } from '../game/utils/LayerConstants';
+import { BattleRuntime } from './BattleRuntime';
+import { GameUIManager } from './GameUIManager';
 import type { GameMap, DeckData, MapSize, BiomeType, TerrainCell, EntryPoint } from '../data/types';
 import type { PlayerSlot } from '../screens/SkirmishSetupScreen';
 import { STARTER_DECKS } from '../data/starterDecks';
@@ -97,6 +99,7 @@ export class Game {
   public readonly audioListener: THREE.AudioListener;
   public readonly spatialAudioManager: SpatialAudioManager;
   public readonly screenManager: ScreenManager;
+  private readonly uiManager: GameUIManager;
   public mapRenderer: MapRenderer | null = null;
   public minimapRenderer: MinimapRenderer | null = null;
   public pathRenderer: PathRenderer | null = null;
@@ -106,6 +109,8 @@ export class Game {
   public fogOfWarRenderer: FogOfWarRenderer | null = null;
   public tacticalIconRenderer: TacticalIconRenderer | null = null;
   public benchmarkManager: BenchmarkManager;
+  private readonly battleRuntime: BattleRuntime;
+  private readonly battleRuntimeGraph: ReturnType<BattleRuntime['createManagers']>;
   private traversabilityRenderer: TraversabilityDebugRenderer | null = null;
 
   // Game state
@@ -113,12 +118,6 @@ export class Game {
   private _isRunning = false;
   private _lastTime = 0;
   private _isPaused = false;
-
-  // Pause menu elements
-  private pauseMenu: HTMLElement | null = null;
-
-  // Debug panel
-  private debugPanel: HTMLElement | null = null;
   private debugPanelVisible = false;
 
   // Last skirmish config (for rematch)
@@ -136,8 +135,6 @@ export class Game {
   private _fpsFrameCount = 0;
   private _fpsLastTime = 0;
   private _currentFps = 0;
-  private _fpsOverlay: HTMLElement | null = null;
-  private _showFpsOverlay = true;
   private _lastFrameTime = 0; // For measuring true frame-to-frame time
 
   // Current map
@@ -220,36 +217,38 @@ export class Game {
     this.groundPlane.name = 'ground';
     this.scene.add(this.groundPlane);
 
-    // Initialize managers
+    // Initialize runtime-owned managers
     this.cameraController = new CameraController(this.camera, canvas);
-    this.inputManager = new InputManager(this);
-    this.selectionManager = new SelectionManager(this);
-    this.unitManager = new UnitManager(this);
-    this.deploymentManager = new DeploymentManager(this);
-    this.economyManager = new EconomyManager(this);
-    this.combatManager = new CombatManager(this);
-    this.aiManager = new AIManager(this);
-    this.reinforcementManager = new ReinforcementManager(this);
-    this.fogOfWarManager = new FogOfWarManager(this);
-    this.multiplayerManager = new MultiplayerManager(this);
-    this.multiplayerBattleSync = new MultiplayerBattleSync(this);
-    this.buildingManager = new BuildingManager(this);
-    this.transportManager = new TransportManager(this);
-    this.smokeManager = new SmokeManager(this);
-    this.pathfindingManager = new PathfindingManager(this);
-    this.navMeshManager = new NavMeshManager(this);
-    // Initialize recast-navigation WASM early (non-blocking)
-    this.navMeshManager.initWasm().catch(err => {
-      console.warn('[Game] NavMesh WASM init failed, falling back to grid A*:', err);
+    this.battleRuntime = new BattleRuntime({
+      game: this,
+      phase: this._phase,
     });
-    this.damageNumberManager = new DamageNumberManager(this);
-    this.visualEffectsManager = new VisualEffectsManager(this);
-    this.audioManager = new AudioManager();
-    this.soundLibrary = new SoundLibrary();
-    this.spatialAudioManager = new SpatialAudioManager(this.audioListener, this.soundLibrary, this.camera);
-    // Initialize audio manager with spatial audio capabilities
-    this.audioManager.initializeSpatialAudio(this.soundLibrary, this.spatialAudioManager);
-    this.screenManager = new ScreenManager();
+    this.battleRuntimeGraph = this.battleRuntime.createManagers();
+    this.inputManager = this.battleRuntimeGraph.inputManager;
+    this.selectionManager = this.battleRuntimeGraph.selectionManager;
+    this.unitManager = this.battleRuntimeGraph.unitManager;
+    this.deploymentManager = this.battleRuntimeGraph.deploymentManager;
+    this.economyManager = this.battleRuntimeGraph.economyManager;
+    this.combatManager = this.battleRuntimeGraph.combatManager;
+    this.aiManager = this.battleRuntimeGraph.aiManager;
+    this.reinforcementManager = this.battleRuntimeGraph.reinforcementManager;
+    this.fogOfWarManager = this.battleRuntimeGraph.fogOfWarManager;
+    this.multiplayerManager = this.battleRuntimeGraph.multiplayerManager;
+    this.multiplayerBattleSync = this.battleRuntimeGraph.multiplayerBattleSync;
+    this.buildingManager = this.battleRuntimeGraph.buildingManager;
+    this.transportManager = this.battleRuntimeGraph.transportManager;
+    this.smokeManager = this.battleRuntimeGraph.smokeManager;
+    this.pathfindingManager = this.battleRuntimeGraph.pathfindingManager;
+    this.navMeshManager = this.battleRuntimeGraph.navMeshManager;
+    this.damageNumberManager = this.battleRuntimeGraph.damageNumberManager;
+    this.visualEffectsManager = this.battleRuntimeGraph.visualEffectsManager;
+    this.audioManager = this.battleRuntimeGraph.audioManager;
+    this.soundLibrary = this.battleRuntimeGraph.soundLibrary;
+    this.spatialAudioManager = this.battleRuntimeGraph.spatialAudioManager;
+    this.screenManager = this.battleRuntimeGraph.screenManager;
+    this.uiManager = new GameUIManager();
+    this.benchmarkManager = this.battleRuntimeGraph.benchmarkManager;
+    this.uiManager.createFpsOverlay();
     // MapRenderer will be created when starting a battle (needs biome parameter)
     this.minimapRenderer = new MinimapRenderer(this);
     this.pathRenderer = new PathRenderer(this.scene, this);
@@ -260,7 +259,6 @@ export class Game {
     this.tacticalIconRenderer = new TacticalIconRenderer(this, this.scene);
     this.tacticalIconRenderer.initialize();
     this.losPreviewRenderer = new LOSPreviewRenderer(this);
-    this.benchmarkManager = new BenchmarkManager(this);
 
     // Setup lighting
     this.setupLighting();
@@ -319,26 +317,6 @@ export class Game {
     this.scene.add(hemiLight);
 
     // Create FPS overlay
-    this.createFpsOverlay();
-  }
-
-  private createFpsOverlay(): void {
-    this._fpsOverlay = document.createElement('div');
-    this._fpsOverlay.id = 'fps-overlay';
-    this._fpsOverlay.style.cssText = `
-      position: fixed;
-      top: 5px;
-      right: 220px;
-      background: rgba(0, 0, 0, 0.7);
-      color: #0f0;
-      font-family: monospace;
-      font-size: 12px;
-      padding: 6px 10px;
-      border-radius: 4px;
-      z-index: 10000;
-      pointer-events: none;
-    `;
-    document.body.appendChild(this._fpsOverlay);
   }
 
   private updateFps(currentTime: number): void {
@@ -350,31 +328,17 @@ export class Game {
       this._fpsFrameCount = 0;
       this._fpsLastTime = currentTime;
 
-      if (this._fpsOverlay && this._showFpsOverlay) {
-        const triangles = this.renderer.info.render.triangles;
-        const calls = this.renderer.info.render.calls;
+      const vectorPoolStats = Game.showPoolStats ? VectorPool.getStats() : undefined;
+      const projectilePoolStats = Game.showPoolStats ? this.combatManager.getProjectilePoolStats() : undefined;
 
-        let html = `
-          FPS: ${this._currentFps}<br>
-          Draw calls: ${calls}<br>
-          Triangles: ${triangles.toLocaleString()}
-        `;
-
-        // Add pool statistics if debug flag is enabled
-        if (Game.showPoolStats) {
-          const vectorPoolStats = VectorPool.getStats();
-          const projectilePoolStats = this.combatManager.getProjectilePoolStats();
-
-          html += `<br>
-          <br>
-          <strong>Pool Stats:</strong><br>
-          VectorPool: ${vectorPoolStats.active}/${vectorPoolStats.total}<br>
-          ProjectilePool: ${projectilePoolStats.active}/${projectilePoolStats.total}
-          `;
-        }
-
-        this._fpsOverlay.innerHTML = html;
-      }
+      this.uiManager.updateFps({
+        currentFps: this._currentFps,
+        drawCalls: this.renderer.info.render.calls,
+        triangleCount: this.renderer.info.render.triangles,
+        showPoolStats: Game.showPoolStats,
+        vectorPoolStats,
+        projectilePoolStats,
+      });
     }
   }
 
@@ -460,18 +424,14 @@ export class Game {
     const cachedCount = this.soundLibrary.getCachedSoundCount();
     console.log(`[Game] Audio preloading complete: ${cachedCount}/${AUDIO_MANIFEST.length} sounds loaded`);
 
-    // Initialize all managers
-    this.inputManager.initialize();
-    this.selectionManager.initialize();
-    this.unitManager.initialize();
-    this.combatManager.initialize();
-    this.visualEffectsManager.initialize();
-
-    // Setup victory callback
-    this.economyManager.setVictoryCallback(this.onVictory.bind(this));
+    // Initialize runtime-owned managers
+    this.battleRuntime.initializeManagers(this.battleRuntimeGraph, this.onVictory.bind(this));
 
     // Wire up pause menu buttons
     this.setupPauseMenu();
+
+    // Wire up debug panel controls
+    this.setupDebugPanel();
 
     // Wire up victory screen buttons
     this.setupVictoryScreen();
@@ -556,28 +516,7 @@ export class Game {
    * Fixed timestep update for game logic
    */
   private fixedUpdate(dt: number): void {
-    if (this._isPaused) return;
-
-    // CRITICAL PERFORMANCE: Reset pathfinding budget at start of each frame
-    // This prevents pathfinding from consuming entire frame budget
-    this.pathfindingManager.resetFrameBudget();
-    this.navMeshManager.resetFrameBudget();
-
-    if (this._phase === GamePhase.Battle) {
-      const t0 = performance.now();
-      this.unitManager.fixedUpdate(dt);
-      const t1 = performance.now();
-      this.combatManager.processCombat(dt);
-      const t2 = performance.now();
-
-      const fixedTotal = t2 - t0;
-      // Log if slow OR randomly sample to see typical values
-      if (fixedTotal > 5 || Math.random() < 0.05) {
-        console.warn(`[PERF] FixedUpdate: ${fixedTotal.toFixed(1)}ms`);
-        console.log(`  UnitManager.fixedUpdate: ${(t1 - t0).toFixed(1)}ms`);
-        console.log(`  CombatManager.processCombat: ${(t2 - t1).toFixed(1)}ms`);
-      }
-    }
+    this.battleRuntime.fixedUpdateManagers(this.battleRuntimeGraph, dt);
   }
 
   /**
@@ -592,34 +531,14 @@ export class Game {
     // Reset quaternion pool at start of each frame
     QuaternionPool.reset();
 
-    // Declare all timing variables at function scope
-    let t0, t1, t2, t3, t4, t5, t6;
-
-    // Only update game systems in appropriate phases (and not paused)
     if (!this._isPaused && (this._phase === GamePhase.Setup || this._phase === GamePhase.Battle)) {
-      t0 = performance.now();
       this.cameraController.update(dt);
-      t1 = performance.now();
-
-      this.inputManager.update(dt);
-      t2 = performance.now();
-
-      this.selectionManager.update(dt);
-      t3 = performance.now();
-
-      this.unitManager.update(dt);
-      t4 = performance.now();
-
       this.mapRenderer?.update(dt); // Animate capture zone borders, etc.
-      t5 = performance.now();
-
       this.buildingManager.update(); // Update building occupancy indicators (billboard effect)
-
       this.pathRenderer?.update(dt); // Update path lines as units move
       this.instancedUnitRenderer?.update(); // Update instanced unit rendering
       this.batchedUIRenderer?.update(); // Update batched UI rendering (health/morale bars)
       this.tacticalIconRenderer?.update(); // Update tactical icon rendering
-      t6 = performance.now();
 
       // Update LOS preview if active
       if (this.inputManager.isLOSPreviewActive) {
@@ -635,56 +554,17 @@ export class Game {
       }
     }
 
-    // Update fog of war renderer during setup phase (visual overlay only, no vision recalc)
+    this.battleRuntime.updateManagers(this.battleRuntimeGraph, dt);
+
     if (!this._isPaused && this._phase === GamePhase.Setup) {
       this.fogOfWarRenderer?.update(dt);
     }
 
-    let t7, t8, t9, t10, t11, t12, t13, t14, t15, t16;
     if (!this._isPaused && this._phase === GamePhase.Battle) {
-      t7 = performance.now();
-      this.economyManager.update(dt);
-      t8 = performance.now();
-
-      this.combatManager.update(dt);
-      t9 = performance.now();
-
-      this.aiManager.update(dt);
-      t10 = performance.now();
-
-      this.reinforcementManager.update(dt);
-      t11 = performance.now();
-
-      this.fogOfWarManager.update(dt);
-      t12 = performance.now();
-
-      // Update fog of war renderer (visual overlay)
       this.fogOfWarRenderer?.update(dt);
-
-      this.multiplayerBattleSync.update(dt);
-      t13 = performance.now();
-
-      this.transportManager.update(dt);
-      t14 = performance.now();
-
-      this.smokeManager.update(dt);
-      t15 = performance.now();
-
-      this.damageNumberManager.update(dt);
-      t16 = performance.now();
-
-      this.visualEffectsManager.update(dt);
-
-      // Update spatial audio manager for cleanup of finished sounds
-      this.spatialAudioManager.update();
     }
 
-    const beforeScreen = performance.now();
-    // Screen manager always updates
     this.screenManager.update(dt);
-    const afterScreen = performance.now();
-
-    // Update benchmark
     this.benchmarkManager.update(dt);
 
     const frameEnd = performance.now();
@@ -694,27 +574,7 @@ export class Game {
     const isRelevantPhase = this._phase === GamePhase.Battle || this._phase === GamePhase.Setup;
     if (frameTime > 16.67 && isRelevantPhase && Math.random() < 0.3) {
       console.warn(`[PERF] Slow frame: ${frameTime.toFixed(1)}ms (FPS: ${(1000/frameTime).toFixed(1)})`);
-      if (t0 !== undefined && t1 !== undefined) {
-        console.log(`  Camera: ${(t1 - t0).toFixed(1)}ms`);
-        console.log(`  Input: ${(t2! - t1).toFixed(1)}ms`);
-        console.log(`  Selection: ${(t3! - t2!).toFixed(1)}ms`);
-        console.log(`  UnitManager: ${(t4! - t3!).toFixed(1)}ms`);
-        console.log(`  MapRenderer: ${(t5! - t4!).toFixed(1)}ms`);
-        console.log(`  PathRenderer: ${(t6! - t5!).toFixed(1)}ms`);
-      }
-      if (t7) {
-        console.log(`  Economy: ${(t8! - t7).toFixed(1)}ms`);
-        console.log(`  Combat: ${(t9! - t8!).toFixed(1)}ms`);
-        console.log(`  AI: ${(t10! - t9!).toFixed(1)}ms`);
-        console.log(`  Reinforcement: ${(t11! - t10!).toFixed(1)}ms`);
-        console.log(`  FogOfWar: ${(t12! - t11!).toFixed(1)}ms`);
-        console.log(`  Multiplayer: ${(t13! - t12!).toFixed(1)}ms`);
-        console.log(`  Transport: ${(t14! - t13!).toFixed(1)}ms`);
-        console.log(`  Smoke: ${(t15! - t14!).toFixed(1)}ms`);
-        console.log(`  DamageNumbers: ${(t16! - t15!).toFixed(1)}ms`);
-        console.log(`  VisualEffects: ${(beforeScreen - t16!).toFixed(1)}ms`);
-      }
-      console.log(`  ScreenManager: ${(afterScreen - beforeScreen).toFixed(1)}ms`);
+      console.log('  BattleRuntime now owns manager lifecycle timings');
     }
   }
 
@@ -760,14 +620,12 @@ export class Game {
     }
 
     this._isPaused = !this._isPaused;
+    this.battleRuntime.setPaused(this._isPaused);
 
-    if (this.pauseMenu) {
-      this.pauseMenu.classList.toggle('visible', this._isPaused);
-
-      // Populate player info when showing pause menu
-      if (this._isPaused) {
-        this.populatePauseMenuPlayers();
-      }
+    if (this._isPaused) {
+      this.uiManager.showPauseMenu(this.buildPauseMenuState());
+    } else {
+      this.uiManager.hidePauseMenu();
     }
 
     console.log(`Game ${this._isPaused ? 'paused' : 'resumed'}`);
@@ -778,210 +636,7 @@ export class Game {
    */
   toggleDebugPanel(): void {
     this.debugPanelVisible = !this.debugPanelVisible;
-
-    if (!this.debugPanel) {
-      this.createDebugPanel();
-    }
-
-    if (this.debugPanel) {
-      this.debugPanel.style.display = this.debugPanelVisible ? 'block' : 'none';
-    }
-  }
-
-  private createDebugPanel(): void {
-    this.debugPanel = document.createElement('div');
-    this.debugPanel.id = 'debug-panel';
-    this.debugPanel.style.cssText = `
-      position: fixed;
-      top: 5px;
-      right: 5px;
-      background: rgba(0, 0, 0, 0.85);
-      color: #e0e0e0;
-      font-family: monospace;
-      font-size: 12px;
-      padding: 10px;
-      border-radius: 6px;
-      z-index: 10001;
-      min-width: 200px;
-      border: 1px solid #444;
-    `;
-
-    const title = document.createElement('div');
-    title.style.cssText = 'font-weight: bold; margin-bottom: 8px; color: var(--blue-primary, #00aaff); font-family: var(--font-mono, monospace); font-size: 13px;';
-    title.textContent = 'DEBUG (F3)';
-    this.debugPanel.appendChild(title);
-
-    // FOW toggle
-    const fowLabel = document.createElement('label');
-    fowLabel.style.cssText = 'display: flex; align-items: center; gap: 6px; margin-bottom: 6px; cursor: pointer;';
-    const fowCheckbox = document.createElement('input');
-    fowCheckbox.type = 'checkbox';
-    fowCheckbox.checked = this.fogOfWarManager.isEnabled();
-    fowCheckbox.addEventListener('change', () => {
-      this.fogOfWarManager.setEnabled(fowCheckbox.checked);
-      if (this.fogOfWarRenderer) {
-        // Toggle renderer visibility
-        if (!fowCheckbox.checked) {
-          this.fogOfWarRenderer.dispose();
-          this.fogOfWarRenderer = null;
-        } else if (this.currentMap) {
-          this.fogOfWarRenderer = new FogOfWarRenderer(this, this.scene);
-          this.fogOfWarRenderer.initialize();
-          this.fogOfWarManager.forceImmediateUpdate();
-        }
-      } else if (fowCheckbox.checked && this.currentMap) {
-        this.fogOfWarRenderer = new FogOfWarRenderer(this, this.scene);
-        this.fogOfWarRenderer.initialize();
-        this.fogOfWarManager.forceImmediateUpdate();
-      }
-    });
-    fowLabel.appendChild(fowCheckbox);
-    fowLabel.appendChild(document.createTextNode('Fog of War'));
-    this.debugPanel.appendChild(fowLabel);
-
-    // Pool stats toggle
-    const poolLabel = document.createElement('label');
-    poolLabel.style.cssText = 'display: flex; align-items: center; gap: 6px; margin-bottom: 6px; cursor: pointer;';
-    const poolCheckbox = document.createElement('input');
-    poolCheckbox.type = 'checkbox';
-    poolCheckbox.checked = Game.showPoolStats;
-    poolCheckbox.addEventListener('change', () => {
-      Game.showPoolStats = poolCheckbox.checked;
-    });
-    poolLabel.appendChild(poolCheckbox);
-    poolLabel.appendChild(document.createTextNode('Pool Stats'));
-    this.debugPanel.appendChild(poolLabel);
-
-    // Verbose logging toggle
-    const verboseLabel = document.createElement('label');
-    verboseLabel.style.cssText = 'display: flex; align-items: center; gap: 6px; margin-bottom: 6px; cursor: pointer;';
-    const verboseCheckbox = document.createElement('input');
-    verboseCheckbox.type = 'checkbox';
-    verboseCheckbox.checked = Game.verbose;
-    verboseCheckbox.addEventListener('change', () => {
-      Game.verbose = verboseCheckbox.checked;
-    });
-    verboseLabel.appendChild(verboseCheckbox);
-    verboseLabel.appendChild(document.createTextNode('Verbose Logging'));
-    this.debugPanel.appendChild(verboseLabel);
-
-    // Traversability overlay toggle
-    const travLabel = document.createElement('label');
-    travLabel.style.cssText = 'display: flex; align-items: center; gap: 6px; cursor: pointer;';
-    const travCheckbox = document.createElement('input');
-    travCheckbox.type = 'checkbox';
-    travCheckbox.checked = Game.showTraversability;
-    travCheckbox.addEventListener('change', () => {
-      Game.showTraversability = travCheckbox.checked;
-      if (travCheckbox.checked) {
-        if (!this.traversabilityRenderer) {
-          this.traversabilityRenderer = new TraversabilityDebugRenderer(this, this.scene);
-        }
-        this.traversabilityRenderer.build();
-      } else {
-        this.traversabilityRenderer?.dispose();
-      }
-    });
-    travLabel.appendChild(travCheckbox);
-    travLabel.appendChild(document.createTextNode('Navigation'));
-    this.debugPanel.appendChild(travLabel);
-
-    // FPS / draw calls overlay toggle
-    const fpsLabel = document.createElement('label');
-    fpsLabel.style.cssText = 'display: flex; align-items: center; gap: 6px; margin-top: 6px; cursor: pointer;';
-    const fpsCheckbox = document.createElement('input');
-    fpsCheckbox.type = 'checkbox';
-    fpsCheckbox.checked = this._showFpsOverlay;
-    fpsCheckbox.addEventListener('change', () => {
-      this._showFpsOverlay = fpsCheckbox.checked;
-      if (this._fpsOverlay) {
-        this._fpsOverlay.style.display = this._showFpsOverlay ? 'block' : 'none';
-      }
-    });
-    fpsLabel.appendChild(fpsCheckbox);
-    fpsLabel.appendChild(document.createTextNode('FPS / Draw Calls'));
-    this.debugPanel.appendChild(fpsLabel);
-
-    document.body.appendChild(this.debugPanel);
-  }
-
-  /**
-   * Populate the pause menu with current player information
-   */
-  private populatePauseMenuPlayers(): void {
-    const team1Container = document.getElementById('pause-team1-players');
-    const team2Container = document.getElementById('pause-team2-players');
-
-    if (!team1Container || !team2Container) return;
-
-    // Clear existing content
-    team1Container.innerHTML = '';
-    team2Container.innerHTML = '';
-
-    // Helper to get deck name
-    const getDeckName = (slot: PlayerSlot): string => {
-      if (slot.deckId) {
-        // Check starter decks
-        const starterDeck = STARTER_DECKS.find(d => d.id === slot.deckId);
-        if (starterDeck) return starterDeck.name;
-        // Check saved decks
-        try {
-          const savedDecks = JSON.parse(localStorage.getItem('waryes_decks') || '[]');
-          const savedDeck = savedDecks.find((d: DeckData) => d.id === slot.deckId);
-          if (savedDeck) return savedDeck.name;
-        } catch { /* corrupted localStorage data */ }
-      }
-      return 'Random Deck';
-    };
-
-    // Render player card
-    const renderPlayerCard = (slot: PlayerSlot, index: number, isYou: boolean): string => {
-      const name = isYou ? 'Player' : `CPU ${index + 1}`;
-      const difficulty = slot.type === 'CPU' ? ` (${slot.difficulty})` : '';
-      const deckName = isYou && this.lastDeck ? this.lastDeck.name : getDeckName(slot);
-
-      return `
-        <div class="pause-player-card ${isYou ? 'is-you' : ''}">
-          <div class="pause-player-name">
-            ${name}${difficulty}
-            ${isYou ? '<span class="you-badge">YOU</span>' : ''}
-          </div>
-          <div class="pause-player-deck">
-            Deck: <span class="deck-name">${deckName}</span>
-          </div>
-        </div>
-      `;
-    };
-
-    // Team 1 (player's team)
-    // Add the human player first
-    team1Container.innerHTML += renderPlayerCard({ type: 'YOU', difficulty: 'Medium' }, 0, true);
-
-    // Add CPU allies
-    let allyIndex = 0;
-    for (const slot of this.lastTeam1) {
-      if (slot.type === 'CPU') {
-        team1Container.innerHTML += renderPlayerCard(slot, allyIndex++, false);
-      }
-    }
-
-    // Team 2 (enemy team)
-    let enemyIndex = 0;
-    for (const slot of this.lastTeam2) {
-      if (slot.type === 'CPU') {
-        team2Container.innerHTML += renderPlayerCard(slot, enemyIndex++, false);
-      }
-    }
-
-    // If no enemies shown, add a placeholder
-    if (team2Container.innerHTML === '') {
-      team2Container.innerHTML = `
-        <div class="pause-player-card">
-          <div class="pause-player-name">CPU 1</div>
-          <div class="pause-player-deck">Deck: <span class="deck-name">AI Opponent</span></div>
-        </div>
-      `;
-    }
+    this.uiManager.setDebugPanelVisible(this.debugPanelVisible);
   }
 
   // Phase management
@@ -997,54 +652,26 @@ export class Game {
   setPhase(phase: GamePhase): void {
     const oldPhase = this._phase;
     this._phase = phase;
+    this.battleRuntime.setPhase(phase);
 
-    // Update UI elements
-    this.updatePhaseUI(phase);
+    // Update UI chrome through the dedicated adapter, while keeping
+    // battle-unit-bar visibility in the game layer.
+    this.uiManager.updatePhaseUI(phase);
+    this.syncPhaseManagedPanels(phase);
 
     console.log(`Phase changed: ${oldPhase} -> ${phase}`);
   }
 
-  private updatePhaseUI(phase: GamePhase): void {
-    const phaseText = document.getElementById('phase-text');
-    const startButton = document.getElementById('start-battle-btn');
-    const topBar = document.getElementById('top-bar');
-    const scoreDisplay = document.getElementById('score-display');
-    const phaseIndicator = document.getElementById('phase-indicator');
-    const minimap = document.getElementById('minimap');
-
-    // Hide/show UI based on phase
-    const inBattle = phase === GamePhase.Setup || phase === GamePhase.Battle;
-
-    // Hide standalone top-bar during setup/battle - credits are in the battle-unit-bar
-    if (topBar) topBar.style.display = 'none';
-    // Score display during both setup and battle
-    if (scoreDisplay) scoreDisplay.style.display = inBattle ? 'block' : 'none';
-    // Phase indicator only shown during Setup, hidden during Battle
-    if (phaseIndicator) phaseIndicator.style.display = phase === GamePhase.Setup ? 'block' : 'none';
-    if (minimap) minimap.style.display = inBattle ? 'block' : 'none';
-
-    if (phaseText) {
-      if (phase === GamePhase.Setup) {
-        phaseText.textContent = 'DEPLOYMENT';
-        phaseText.className = 'phase-setup';
-      } else if (phase === GamePhase.Battle) {
-        phaseText.textContent = 'BATTLE';
-        phaseText.className = 'phase-battle';
-      }
-    }
-
-    if (startButton) {
-      startButton.classList.toggle('visible', phase === GamePhase.Setup);
-    }
-
-    // Show unit bar during both Setup and Battle phases
+  private syncPhaseManagedPanels(phase: GamePhase): void {
+    // Show unit bar during both Setup and Battle phases.
     if (phase === GamePhase.Setup || phase === GamePhase.Battle) {
       this.deploymentManager.showBattleUnitBar();
-      // Hide the right-side deployment panel - we only use the top bar now
+      // Hide the right-side deployment panel - we only use the top bar now.
       this.deploymentManager.hide();
-    } else {
-      this.deploymentManager.hideBattleUnitBar();
+      return;
     }
+
+    this.deploymentManager.hideBattleUnitBar();
   }
 
   /**
@@ -1754,94 +1381,24 @@ export class Game {
     // Get kill stats
     const killStats = this.unitManager.getKillStats('player');
 
-    // Show victory screen
-    const victoryScreen = document.getElementById('victory-screen');
-    const victoryText = document.getElementById('victory-text');
-    const victorySubtitle = document.getElementById('victory-subtitle');
-
-    if (victoryScreen && victoryText) {
-      if (winner === 'player') {
-        victoryText.textContent = 'VICTORY!';
-        victoryText.className = 'victory-text victory-blue';
-        if (victorySubtitle) victorySubtitle.textContent = '"The Emperor Protects"';
-      } else {
-        victoryText.textContent = 'DEFEAT';
-        victoryText.className = 'victory-text victory-red';
-        if (victorySubtitle) victorySubtitle.textContent = '"We shall return..."';
-      }
-
-      // Update stats
-      const scoreBlue = document.getElementById('victory-score-blue');
-      const scoreRed = document.getElementById('victory-score-red');
-      const timeEl = document.getElementById('victory-time');
-      const unitsDeployedEl = document.getElementById('victory-units-deployed');
-      const unitsLostEl = document.getElementById('victory-units-lost');
-      const unitsDestroyedEl = document.getElementById('victory-units-destroyed');
-      const creditsEarnedEl = document.getElementById('victory-credits-earned');
-      const creditsSpentEl = document.getElementById('victory-credits-spent');
-
-      if (scoreBlue) scoreBlue.textContent = blueScore.toString();
-      if (scoreRed) scoreRed.textContent = redScore.toString();
-      if (timeEl) timeEl.textContent = timeString;
-      if (unitsDeployedEl) unitsDeployedEl.textContent = this.unitsDeployed.toString();
-      if (unitsLostEl) unitsLostEl.textContent = this.unitsLost.toString();
-      if (unitsDestroyedEl) unitsDestroyedEl.textContent = this.unitsDestroyed.toString();
-      if (creditsEarnedEl) creditsEarnedEl.textContent = this.creditsEarned.toString();
-      if (creditsSpentEl) creditsSpentEl.textContent = this.creditsSpent.toString();
-
-      // Update hero of match
-      const heroName = document.getElementById('hero-unit-name');
-      const heroKills = document.getElementById('hero-kills');
-      if (heroName && heroKills) {
-        if (killStats.heroOfMatch) {
-          heroName.textContent = killStats.heroOfMatch.name;
-          heroKills.textContent = `${killStats.heroOfMatch.kills} kills`;
-        } else {
-          heroName.textContent = '---';
-          heroKills.textContent = '0 kills';
-        }
-      }
-
-      // Update most cost effective
-      const efficientName = document.getElementById('efficient-unit-name');
-      const efficientRatio = document.getElementById('efficient-ratio');
-      if (efficientName && efficientRatio) {
-        if (killStats.mostCostEffective) {
-          efficientName.textContent = killStats.mostCostEffective.name;
-          efficientRatio.textContent = `${killStats.mostCostEffective.ratio.toFixed(1)} kills/100cr`;
-        } else {
-          efficientName.textContent = '---';
-          efficientRatio.textContent = '0 kills/100cr';
-        }
-      }
-
-      // Update top killers list
-      const topKillersList = document.getElementById('top-killers-list');
-      if (topKillersList) {
-        if (killStats.topKillers.length > 0) {
-          topKillersList.innerHTML = '';
-          for (const [index, unit] of killStats.topKillers.entries()) {
-            const row = document.createElement('div');
-            row.className = 'killer-row';
-            const rank = document.createElement('span');
-            rank.className = 'killer-rank';
-            rank.textContent = `${index + 1}.`;
-            const name = document.createElement('span');
-            name.className = 'killer-name';
-            name.textContent = unit.name;
-            const kills = document.createElement('span');
-            kills.className = 'killer-kills';
-            kills.textContent = `${unit.kills} kills`;
-            row.append(rank, name, kills);
-            topKillersList.appendChild(row);
-          }
-        } else {
-          topKillersList.innerHTML = '<div class="killer-row"><span class="killer-name" style="color: #666;">No kills recorded</span></div>';
-        }
-      }
-
-      victoryScreen.classList.add('visible');
-    }
+    this.uiManager.showVictoryScreen({
+      winner,
+      blueScore,
+      redScore,
+      timeString,
+      unitsDeployed: this.unitsDeployed,
+      unitsLost: this.unitsLost,
+      unitsDestroyed: this.unitsDestroyed,
+      creditsEarned: this.creditsEarned,
+      creditsSpent: this.creditsSpent,
+      heroOfMatch: killStats.heroOfMatch
+        ? { name: killStats.heroOfMatch.name, kills: killStats.heroOfMatch.kills }
+        : null,
+      mostCostEffective: killStats.mostCostEffective
+        ? { name: killStats.mostCostEffective.name, ratio: killStats.mostCostEffective.ratio }
+        : null,
+      topKillers: killStats.topKillers.map(unit => ({ name: unit.name, kills: unit.kills })),
+    });
 
     this.onVictoryCallback?.(winner);
   }
@@ -1985,6 +1542,8 @@ export class Game {
    */
   returnToMainMenu(): void {
     // Clean up current game state
+    this._isPaused = false;
+    this.battleRuntime.setPaused(false);
     this.unitManager.destroyAllUnits();
     this.aiManager.clear();
 
@@ -2011,11 +1570,9 @@ export class Game {
     this.currentMap = null;
     this.groundPlane.visible = true;
 
-    // Hide victory screen
-    const victoryScreen = document.getElementById('victory-screen');
-    if (victoryScreen) {
-      victoryScreen.classList.remove('visible');
-    }
+    // Hide victory screen through the UI adapter
+    this.uiManager.hideVictoryScreen();
+    this.uiManager.hidePauseMenu();
 
     this.setPhase(GamePhase.MainMenu);
     this.screenManager.switchTo(ScreenType.MainMenu);
@@ -2072,92 +1629,157 @@ export class Game {
    * Setup pause menu event handlers
    */
   private setupPauseMenu(): void {
-    this.pauseMenu = document.getElementById('pause-menu');
-
-    const resumeBtn = document.getElementById('pause-resume-btn');
-    const settingsBtn = document.getElementById('pause-settings-btn');
-    const surrenderBtn = document.getElementById('pause-surrender-btn');
-    const quitBtn = document.getElementById('pause-quit-btn');
-
-    if (resumeBtn) {
-      resumeBtn.addEventListener('click', () => {
+    this.uiManager.bindPauseMenu({
+      onResume: () => {
         this.togglePause();
-      });
-    }
-
-    if (settingsBtn) {
-      settingsBtn.addEventListener('click', () => {
-        // Hide pause menu, show settings screen
+      },
+      onSettings: () => {
         this.togglePause();
         this.screenManager.switchTo(ScreenType.Settings);
-      });
-    }
-
-    if (surrenderBtn) {
-      surrenderBtn.addEventListener('click', async () => {
+      },
+      onSurrender: async () => {
         const confirmed = await showConfirmDialog('Are you sure you want to surrender?');
         if (confirmed) {
-          this.togglePause(); // Unpause first
-          this.onVictory('enemy'); // Trigger defeat
+          this.togglePause();
+          this.onVictory('enemy');
         }
-      });
-    }
-
-    if (quitBtn) {
-      quitBtn.addEventListener('click', async () => {
+      },
+      onQuit: async () => {
         const confirmed = await showConfirmDialog('Are you sure you want to quit to main menu?');
         if (confirmed) {
-          this._isPaused = false; // Reset pause state
+          this._isPaused = false;
+          this.battleRuntime.setPaused(false);
           this.returnToMainMenu();
         }
-      });
+      },
+    });
+  }
+
+  /**
+   * Setup runtime debug controls
+   */
+  private setupDebugPanel(): void {
+    this.uiManager.createDebugPanel({
+      fogOfWarEnabled: this.fogOfWarManager.isEnabled(),
+      showPoolStats: Game.showPoolStats,
+      verboseLogging: Game.verbose,
+      showTraversability: Game.showTraversability,
+      showFpsOverlay: true,
+      onFogOfWarToggle: (enabled) => {
+        this.fogOfWarManager.setEnabled(enabled);
+        if (this.fogOfWarRenderer) {
+          if (!enabled) {
+            this.fogOfWarRenderer.dispose();
+            this.fogOfWarRenderer = null;
+          } else if (this.currentMap) {
+            this.fogOfWarRenderer = new FogOfWarRenderer(this, this.scene);
+            this.fogOfWarRenderer.initialize();
+            this.fogOfWarManager.forceImmediateUpdate();
+          }
+        } else if (enabled && this.currentMap) {
+          this.fogOfWarRenderer = new FogOfWarRenderer(this, this.scene);
+          this.fogOfWarRenderer.initialize();
+          this.fogOfWarManager.forceImmediateUpdate();
+        }
+      },
+      onPoolStatsToggle: (enabled) => {
+        Game.showPoolStats = enabled;
+      },
+      onVerboseToggle: (enabled) => {
+        Game.verbose = enabled;
+      },
+      onTraversabilityToggle: (enabled) => {
+        Game.showTraversability = enabled;
+        if (enabled) {
+          if (!this.traversabilityRenderer) {
+            this.traversabilityRenderer = new TraversabilityDebugRenderer(this, this.scene);
+          }
+          this.traversabilityRenderer.build();
+        } else {
+          this.traversabilityRenderer?.dispose();
+        }
+      },
+      onFpsOverlayToggle: (enabled) => {
+        this.uiManager.setFpsOverlayVisible(enabled);
+      },
+    });
+    this.uiManager.setDebugPanelVisible(this.debugPanelVisible);
+  }
+
+  private buildPauseMenuState(): { team1Players: { name: string; deckName: string; badge?: string }[]; team2Players: { name: string; deckName: string; badge?: string }[] } {
+    const getDeckName = (slot: PlayerSlot): string => {
+      if (slot.deckId) {
+        const starterDeck = STARTER_DECKS.find(d => d.id === slot.deckId);
+        if (starterDeck) return starterDeck.name;
+
+        try {
+          const savedDecks = JSON.parse(localStorage.getItem('waryes_decks') || '[]');
+          const savedDeck = savedDecks.find((d: DeckData) => d.id === slot.deckId);
+          if (savedDeck) return savedDeck.name;
+        } catch {
+          // Corrupted localStorage data, fall through to fallback deck name.
+        }
+      }
+
+      return 'Random Deck';
+    };
+
+    const team1Players: { name: string; deckName: string; badge?: string }[] = [
+      { name: 'Player', deckName: this.lastDeck?.name ?? 'Random Deck', badge: 'YOU' },
+    ];
+
+    let allyIndex = 0;
+    for (const slot of this.lastTeam1) {
+      if (slot.type === 'CPU') {
+        team1Players.push({
+          name: `CPU ${allyIndex + 1} (${slot.difficulty})`,
+          deckName: getDeckName(slot),
+        });
+        allyIndex++;
+      }
     }
 
+    const team2Players: { name: string; deckName: string; badge?: string }[] = [];
+    let enemyIndex = 0;
+    for (const slot of this.lastTeam2) {
+      if (slot.type === 'CPU') {
+        team2Players.push({
+          name: `CPU ${enemyIndex + 1} (${slot.difficulty})`,
+          deckName: getDeckName(slot),
+        });
+        enemyIndex++;
+      }
+    }
+
+    return { team1Players, team2Players };
   }
 
   /**
    * Setup victory screen event handlers
    */
   private setupVictoryScreen(): void {
-    const playAgainBtn = document.getElementById('victory-play-again-btn');
-    const mainMenuBtn = document.getElementById('victory-main-menu-btn');
+    this.uiManager.bindVictoryScreen({
+      onPlayAgain: async () => {
+        this.uiManager.hideVictoryScreen();
 
-    if (playAgainBtn) {
-      playAgainBtn.addEventListener('click', async () => {
-        // Hide victory screen
-        const victoryScreen = document.getElementById('victory-screen');
-        if (victoryScreen) {
-          victoryScreen.classList.remove('visible');
-        }
-
-        // Restart with same settings
         if (this.lastDeck) {
           await this.startSkirmish(this.lastDeck, this.lastMapSize, this.lastMapSeed, this.lastTeam1, this.lastTeam2);
         }
-      });
-    }
-
-    if (mainMenuBtn) {
-      mainMenuBtn.addEventListener('click', () => {
+      },
+      onMainMenu: () => {
         this.returnToMainMenu();
-      });
-    }
+      },
+    });
   }
 
   /**
    * Setup start battle button
    */
   private setupStartBattleButton(): void {
-    const startBtn = document.getElementById('start-battle-btn');
-    if (startBtn) {
-      console.log('[Game] Start battle button found, attaching listener');
-      startBtn.addEventListener('click', () => {
-        console.log('[Game] Start battle button clicked');
-        this.startBattle();
-      });
-    } else {
-      console.warn('[Game] Start battle button NOT found');
-    }
+    this.uiManager.bindStartBattleButton(() => {
+      console.log('[Game] Start battle button clicked');
+      this.startBattle();
+    });
   }
 
   /**

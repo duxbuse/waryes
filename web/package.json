@@ -6,7 +6,7 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "test": "vitest run",
+    "test": "node --loader ./scripts/esbuild-loader.mjs ./scripts/run-vitest.mjs",
     "test:quick": "vitest run tests/unit --reporter=verbose",
     "test:stability": "vitest run tests/stability --reporter=verbose",
     "test:perf": "vitest run tests/performance --reporter=verbose",

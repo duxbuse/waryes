@@ -94,6 +94,9 @@ const createMockGame = () => {
     },
     audioManager: {
       playSound: vi.fn(),
+      playVoiceLine: vi.fn(),
+      playImpactSound: vi.fn(),
+      playWeaponSound: vi.fn(),
     },
     pathRenderer: {
       updatePath: vi.fn(),
