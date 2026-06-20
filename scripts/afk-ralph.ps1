@@ -12,12 +12,43 @@ if ($Iterations -lt 1) {
 }
 
 $runStartedAt = Get-Date
+$repoRoot = Split-Path $PSScriptRoot -Parent
 
 function Write-TotalRuntime {
   param([datetime]$StartedAt)
 
   $elapsed = (Get-Date) - $StartedAt
   Write-Output ("Total runtime: {0:hh\:mm\:ss}" -f $elapsed)
+}
+
+function Write-RalphReport {
+  param(
+    [string]$Title,
+    [string]$Body
+  )
+
+  $reportDir = Join-Path $repoRoot '.scratch\afk-ralph-reports'
+  New-Item -ItemType Directory -Force -Path $reportDir | Out-Null
+
+  $timestamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+  $reportPath = Join-Path $reportDir "afk-ralph-$timestamp.md"
+  $elapsed = (Get-Date) - $runStartedAt
+
+  $content = @"
+# $Title
+
+- Timestamp: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
+- Total runtime: $("{0:hh\:mm\:ss}" -f $elapsed)
+- Repository: $repoRoot
+
+## Details
+
+$Body
+"@
+
+  Set-Content -LiteralPath $reportPath -Value $content
+  Write-Output "Ralph report: $reportPath"
+  return $reportPath
 }
 
 $prompt = @"
@@ -49,7 +80,6 @@ Rules:
 - Do not implement feature work in this audit. Only inspect evidence and correct progress markers.
 "@
 
-$repoRoot = Split-Path $PSScriptRoot -Parent
 $previousCodexAccessToken = $env:CODEX_ACCESS_TOKEN
 $previousOpenAiApiKey = $env:OPENAI_API_KEY
 
@@ -64,6 +94,12 @@ for ($i = 1; $i -le $Iterations; $i++) {
   $exitCode = $LASTEXITCODE
 
   if ($exitCode -ne 0) {
+    $body = @"
+The implementation agent exited with code $exitCode during iteration $i.
+
+No final response was available from Ralph.
+"@
+    Write-RalphReport -Title 'AFK Ralph command failure' -Body $body
     Write-TotalRuntime -StartedAt $runStartedAt
     exit $exitCode
   }
@@ -81,6 +117,24 @@ for ($i = 1; $i -le $Iterations; $i++) {
         Write-Output "Verifying completion: $verifyCommand"
         Invoke-Expression $verifyCommand
         if ($LASTEXITCODE -ne 0) {
+          $body = @"
+Ralph claimed completion, but verification failed.
+
+## Failed Command
+
+```powershell
+$verifyCommand
+```
+
+## Exit Code
+
+$LASTEXITCODE
+
+## Ralph Final Response
+
+$result
+"@
+          Write-RalphReport -Title 'AFK Ralph verification failure' -Body $body
           Write-TotalRuntime -StartedAt $runStartedAt
           Write-Error "Ralph claimed completion, but verification failed: $verifyCommand"
           exit $LASTEXITCODE
@@ -93,10 +147,22 @@ for ($i = 1; $i -le $Iterations; $i++) {
     if ($LlmReview) {
       $reviewResultFile = Join-Path ([System.IO.Path]::GetTempPath()) "afk-ralph-review-$PID-$i.txt"
       Write-Output 'Running LLM completion audit'
-      & codex exec --sandbox workspace-write --model gpt-5.5 --cd $repoRoot --output-last-message $reviewResultFile $reviewPrompt
+      & codex exec --sandbox workspace-write --model gpt-5.4-mini --cd $repoRoot --output-last-message $reviewResultFile $reviewPrompt
 
       $reviewExitCode = $LASTEXITCODE
       if ($reviewExitCode -ne 0) {
+        $body = @"
+The LLM completion audit failed to run.
+
+## Exit Code
+
+$reviewExitCode
+
+## Ralph Final Response
+
+$result
+"@
+        Write-RalphReport -Title 'AFK Ralph audit command failure' -Body $body
         Write-TotalRuntime -StartedAt $runStartedAt
         Write-Error "LLM completion audit failed to run."
         exit $reviewExitCode
@@ -109,6 +175,18 @@ for ($i = 1; $i -le $Iterations; $i++) {
       }
 
       if ($reviewResult -notmatch '<promise>VALIDATED</promise>') {
+        $body = @"
+The LLM completion audit did not validate the PRD. It may have reverted unsupported progress markers.
+
+## Ralph Final Response
+
+$result
+
+## Audit Final Response
+
+$reviewResult
+"@
+        Write-RalphReport -Title 'AFK Ralph audit rejected completion' -Body $body
         Write-TotalRuntime -StartedAt $runStartedAt
         Write-Error "LLM completion audit did not validate the PRD. Progress markers may have been reverted."
         exit 3
@@ -121,12 +199,26 @@ for ($i = 1; $i -le $Iterations; $i++) {
   }
 
   if ($result -match '<promise>BLOCKED</promise>') {
+    $body = @"
+Ralph reported a blocker during iteration $i.
+
+## Ralph Final Response
+
+$result
+"@
+    Write-RalphReport -Title 'AFK Ralph blocker' -Body $body
     Write-TotalRuntime -StartedAt $runStartedAt
     Write-Error "Ralph reported a blocker instead of completion."
     exit 2
   }
 }
 
+$body = @"
+Ralph stopped after $Iterations iteration(s) without proving completion.
+
+The last iteration did not output <promise>COMPLETE</promise> or <promise>BLOCKED</promise>.
+"@
+Write-RalphReport -Title 'AFK Ralph stopped without proof' -Body $body
 Write-TotalRuntime -StartedAt $runStartedAt
 Write-Error "Ralph stopped after $Iterations iteration(s) without proving completion."
 exit 2
