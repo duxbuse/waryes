@@ -1,12 +1,26 @@
 param(
-  [int]$Iterations = 1
+  [int]$Iterations = 1,
+  [string[]]$VerifyCommands = @(
+    'bun run typecheck',
+    'bun run test'
+  ),
+  [bool]$LlmReview = $true
 )
 
 if ($Iterations -lt 1) {
   throw 'Iterations must be at least 1.'
 }
 
-$prompt = @'
+$runStartedAt = Get-Date
+
+function Write-TotalRuntime {
+  param([datetime]$StartedAt)
+
+  $elapsed = (Get-Date) - $StartedAt
+  Write-Output ("Total runtime: {0:hh\:mm\:ss}" -f $elapsed)
+}
+
+$prompt = @"
 @PRD.md @progress.txt
 1. Find the highest-priority task and implement it.
 2. Run your tests and type checks.
@@ -14,8 +28,26 @@ $prompt = @'
 4. Append your progress to progress.txt.
 5. Commit your changes.
 ONLY WORK ON A SINGLE TASK.
-If the PRD is complete, output <promise>COMPLETE</promise>.
-'@
+Do not mark any issue or PRD complete unless its acceptance criteria are actually verified.
+If tests cannot run because of sandboxing, permissions, or tool startup errors, do not mark complete; output <promise>BLOCKED</promise> with the exact command and error.
+If the PRD is complete and all verification commands pass, output <promise>COMPLETE</promise>.
+"@
+
+$reviewPrompt = @"
+You are the final AFK Ralph completion auditor.
+
+Read @PRD.md, @progress.txt, and the local issue files referenced by the PRD.
+Inspect the current repo state and validation evidence.
+
+Your job is to decide whether the PRD is genuinely complete.
+
+Rules:
+- Do not trust status markers, progress notes, or claims by earlier agents unless the acceptance criteria are backed by current evidence.
+- If completion is valid, leave files unchanged and output exactly <promise>VALIDATED</promise>.
+- If completion is not valid, revert unsupported completion/progress markers in the PRD and issue files to the appropriate incomplete status, add a concise note with the blocker/evidence gap, and output exactly <promise>INVALID</promise>.
+- Sandbox, permission, command startup, or test execution failures are blockers, not validation evidence.
+- Do not implement feature work in this audit. Only inspect evidence and correct progress markers.
+"@
 
 $repoRoot = Split-Path $PSScriptRoot -Parent
 $previousCodexAccessToken = $env:CODEX_ACCESS_TOKEN
@@ -32,6 +64,7 @@ for ($i = 1; $i -le $Iterations; $i++) {
   $exitCode = $LASTEXITCODE
 
   if ($exitCode -ne 0) {
+    Write-TotalRuntime -StartedAt $runStartedAt
     exit $exitCode
   }
 
@@ -42,8 +75,58 @@ for ($i = 1; $i -le $Iterations; $i++) {
   }
 
   if ($result -match '<promise>COMPLETE</promise>') {
+    Push-Location (Join-Path $repoRoot 'web')
+    try {
+      foreach ($verifyCommand in $VerifyCommands) {
+        Write-Output "Verifying completion: $verifyCommand"
+        Invoke-Expression $verifyCommand
+        if ($LASTEXITCODE -ne 0) {
+          Write-TotalRuntime -StartedAt $runStartedAt
+          Write-Error "Ralph claimed completion, but verification failed: $verifyCommand"
+          exit $LASTEXITCODE
+        }
+      }
+    } finally {
+      Pop-Location
+    }
+
+    if ($LlmReview) {
+      $reviewResultFile = Join-Path ([System.IO.Path]::GetTempPath()) "afk-ralph-review-$PID-$i.txt"
+      Write-Output 'Running LLM completion audit'
+      & codex exec --sandbox workspace-write --model gpt-5.4-mini --cd $repoRoot --output-last-message $reviewResultFile $reviewPrompt
+
+      $reviewExitCode = $LASTEXITCODE
+      if ($reviewExitCode -ne 0) {
+        Write-TotalRuntime -StartedAt $runStartedAt
+        Write-Error "LLM completion audit failed to run."
+        exit $reviewExitCode
+      }
+
+      $reviewResult = ''
+      if (Test-Path $reviewResultFile) {
+        $reviewResult = (Get-Content $reviewResultFile -Raw).TrimEnd()
+        Remove-Item $reviewResultFile -ErrorAction SilentlyContinue
+      }
+
+      if ($reviewResult -notmatch '<promise>VALIDATED</promise>') {
+        Write-TotalRuntime -StartedAt $runStartedAt
+        Write-Error "LLM completion audit did not validate the PRD. Progress markers may have been reverted."
+        exit 3
+      }
+    }
+
     Write-Output "PRD complete after $i iterations."
+    Write-TotalRuntime -StartedAt $runStartedAt
     exit 0
   }
+
+  if ($result -match '<promise>BLOCKED</promise>') {
+    Write-TotalRuntime -StartedAt $runStartedAt
+    Write-Error "Ralph reported a blocker instead of completion."
+    exit 2
+  }
 }
-exit 0
+
+Write-TotalRuntime -StartedAt $runStartedAt
+Write-Error "Ralph stopped after $Iterations iteration(s) without proving completion."
+exit 2

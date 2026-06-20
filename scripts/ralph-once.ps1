@@ -5,6 +5,8 @@ $prompt = @'
 3. Commit your changes.
 4. Update progress.txt with what you did.
 ONLY DO ONE TASK AT A TIME.
+Do not mark an issue or PRD complete unless every listed acceptance criterion is verified.
+If tests cannot run because of sandboxing, permissions, or tool startup errors, do not mark complete; report the exact command and error as blocked.
 '@
 
 codex exec --sandbox workspace-write --model gpt-5.4-mini $prompt
