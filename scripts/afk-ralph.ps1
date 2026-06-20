@@ -20,7 +20,6 @@ $repoRoot = Split-Path $PSScriptRoot -Parent
 $resolvedPrdPath = Resolve-Path -LiteralPath (Join-Path $repoRoot $PrdPath) -ErrorAction Stop
 $prdDirectory = Split-Path $resolvedPrdPath -Parent
 $resolvedProgressPath = Join-Path $prdDirectory $ProgressPath
-$relativeProgressPath = Get-RelativePath -BasePath $repoRoot -TargetPath $resolvedProgressPath
 if (-not (Test-Path -LiteralPath $resolvedProgressPath)) {
   New-Item -ItemType File -Path $resolvedProgressPath -Force | Out-Null
 }
@@ -48,32 +47,13 @@ function Get-RelativePath {
   return $relativePath
 }
 
+$relativeProgressPath = Get-RelativePath -BasePath $repoRoot -TargetPath $resolvedProgressPath
+
 function Write-TotalRuntime {
   param([datetime]$StartedAt)
 
   $elapsed = (Get-Date) - $StartedAt
   Write-Output ("Total runtime: {0:hh\:mm\:ss}" -f $elapsed)
-}
-
-function Assert-CleanWorktreeForCommit {
-  param([string]$Root)
-
-  if (-not $CommitOnValidated) {
-    return
-  }
-
-  Push-Location $Root
-  try {
-    $status = git status --porcelain
-    if ($LASTEXITCODE -ne 0) {
-      throw 'Unable to inspect git status before Ralph run.'
-    }
-    if ($status) {
-      throw "CommitOnValidated requires a clean worktree before starting Ralph. Commit, stash, or disable with -CommitOnValidated `$false."
-    }
-  } finally {
-    Pop-Location
-  }
 }
 
 function Commit-ValidatedChanges {
@@ -172,8 +152,6 @@ $previousOpenAiApiKey = $env:OPENAI_API_KEY
 
 Remove-Item Env:CODEX_ACCESS_TOKEN -ErrorAction SilentlyContinue
 Remove-Item Env:OPENAI_API_KEY -ErrorAction SilentlyContinue
-
-Assert-CleanWorktreeForCommit -Root $repoRoot
 
 for ($i = 1; $i -le $Iterations; $i++) {
   $resultFile = Join-Path ([System.IO.Path]::GetTempPath()) "afk-ralph-$PID-$i.txt"

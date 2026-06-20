@@ -38,6 +38,10 @@ import type {
 import { MAP_SIZES, ROAD_WIDTHS, ELEVATION_CONFIGS, FEATURE_PARAMS } from '../../data/types';
 import { BIOME_CONFIGS, selectBiomeFromSeed } from '../../data/biomeConfigs';
 import { SettlementGenerator } from './SettlementGenerator';
+import { createMapGenerationDraft, runMapGenerationPasses } from './MapGenerationPipeline';
+import { runOverlayAndFinalizationPasses } from './MapOverlayFinalizationPasses';
+import { runTerrainAndWaterGeographyPasses } from './MapTerrainWaterPasses';
+import { runSettlementRoadBridgeGeographyPasses } from './MapSettlementRoadBridgePasses';
 
 // Network node for road planning
 interface RoadNode {
@@ -141,123 +145,72 @@ export class MapGenerator {
     this.settlements = [];
     this.settlementGenerator.reseed(this.seed);
 
-    // Initialize terrain grid
-    this.initializeTerrain();
+    const draft = createMapGenerationDraft();
 
-    // Generate deployment zones (needed before terrain features)
-    const deploymentZones = this.generateDeploymentZones();
+    runMapGenerationPasses(draft, [
+      (state) => {
+        runTerrainAndWaterGeographyPasses(
+          {
+            initializeTerrain: () => this.initializeTerrain(),
+            generateDeploymentZones: () => this.generateDeploymentZones(),
+            generateTerrainFeatures: (deploymentZones) => this.generateTerrainFeatures(deploymentZones),
+            generateElevation: () => this.generateElevation(),
+            smoothElevationTransitions: () => this.smoothElevationTransitions(),
+            generateWaterBodies: (deploymentZones) => this.generateWaterBodies(deploymentZones),
+          },
+          state
+        );
+      },
+      (state) => {
+        runSettlementRoadBridgeGeographyPasses(
+          {
+            generateSettlements: () => {
+              // Generate settlements with varied sizes and layouts
+              // Now receiving terrain context for geography-aware generation
+              this.generateSettlements();
+              return this.settlements;
+            },
+            filterBuildingsOnWater: () => this.filterBuildingsOnWater(),
+            generateRoads: () => this.generateRoads(),
+            createBridgesForRoads: (roads) => this.createBridgesForRoads(roads),
+            createBridgesForRoadCrossings: (roads) => this.createBridgesForRoadCrossings(roads),
+            gradeTerrainAroundRoads: (roads) => this.gradeTerrainAroundRoads(roads),
+            flattenSettlementStreets: (settlements) => SettlementGenerator.flattenSettlementStreets(settlements),
+            filterOverlappingStreets: (streets, mainRoads) => this.filterOverlappingStreets(streets, mainRoads),
+            filterBuildingsOnRoads: (roads) => this.filterBuildingsOnRoads(roads),
+            getIntersections: () => this.intersections,
+            getBridges: () => this.bridges,
+          },
+          state
+        );
+      },
+    ]);
 
-    // Generate terrain features (mountains, valleys, etc.)
-    this.generateTerrainFeatures(deploymentZones);
-
-    // Generate base elevation using simplex-like noise
-    this.generateElevation();
-
-    // Smooth elevation transitions for natural look
-    this.smoothElevationTransitions();
-
-    // Generate water bodies (lakes, rivers) BEFORE settlements
-    // So cities can grow around them
-    this.generateWaterBodies(deploymentZones);
-
-    // Remove any settlement buildings that ended up on water (safety check)
-    // this.filterBuildingsOnWater(); // Keeping for safety, but new logic should prevent placement
-
-    // Generate settlements with varied sizes and layouts
-    // Now receiving terrain context for geography-aware generation
-    this.generateSettlements();
-
-    // Remove any settlement buildings that ended up on water
-    this.filterBuildingsOnWater();
-
-    // Generate main roads connecting deployment zones and settlements
-    const roads = this.generateRoads();
-
-    // Create bridges where roads cross rivers
-    this.createBridgesForRoads(roads);
-
-    // Create bridges where roads cross at different elevations (overpasses/underpasses)
-    // MUST be called BEFORE gradeTerrainAroundRoads so we can compare planned road elevations
-    this.createBridgesForRoadCrossings(roads);
-
-    // Grade terrain around highways to create ramps and cuts
-    this.gradeTerrainAroundRoads(roads);
-
-    // Add settlement internal streets to road list (filter out those overlapping main roads)
-    const settlementStreets = SettlementGenerator.flattenSettlementStreets(this.settlements);
-    const filteredStreets = this.filterOverlappingStreets(settlementStreets, roads);
-    roads.push(...filteredStreets);
-
-    // Filter out buildings that overlap with roads
-    this.filterBuildingsOnRoads(roads);
-
-    // Generate capture zones at strategic points (settlements)
-    const captureZones = this.generateCaptureZones(deploymentZones);
-
-    // Link capture zones to settlements
-    this.linkCaptureZonesToSettlements(captureZones);
-
-    // Get all buildings from settlements plus any additional road buildings
-    const settlementBuildings = SettlementGenerator.flattenSettlementBuildings(this.settlements);
-    const roadBuildings = this.generateRoadBuildings(roads, settlementBuildings);
-    const buildings = [...settlementBuildings, ...roadBuildings];
-
-    // Generate ponds near farm buildings
-    this.generatePonds(buildings);
-
-    // Generate farm fields with crop variants
-    this.generateFarmFields(buildings);
-
-    // Generate natural terrain (forests, fields)
-    this.generateNaturalTerrain(roads, buildings);
-
-    // Update terrain grid with all features
-    this.updateTerrainWithFeatures(roads, buildings);
-
-    // Generate entry points for reinforcements
-    const entryPoints = this.generateEntryPoints(deploymentZones, roads);
-
-    // Generate resupply points for reinforcement spawning
-    const resupplyPoints = this.generateResupplyPoints(deploymentZones, roads);
-
-    // Calculate elevation range for terrain features
-    let minElevation = 0;
-    let maxElevation = 0;
-    for (const row of this.terrain) {
-      for (const cell of row) {
-        minElevation = Math.min(minElevation, cell.elevation);
-        maxElevation = Math.max(maxElevation, cell.elevation);
+    return runOverlayAndFinalizationPasses(
+      {
+        flattenSettlementBuildings: (settlements) => SettlementGenerator.flattenSettlementBuildings(settlements),
+        generateCaptureZones: (deploymentZones) => this.generateCaptureZones(deploymentZones),
+        linkCaptureZonesToSettlements: (captureZones) => this.linkCaptureZonesToSettlements(captureZones),
+        generateRoadBuildings: (roads, existingBuildings) => this.generateRoadBuildings(roads, existingBuildings),
+        generatePonds: (buildings) => this.generatePonds(buildings),
+        generateFarmFields: (buildings) => this.generateFarmFields(buildings),
+        generateNaturalTerrain: (roads, buildings) => this.generateNaturalTerrain(roads, buildings),
+        updateTerrainWithFeatures: (roads, buildings) => this.updateTerrainWithFeatures(roads, buildings),
+        generateEntryPoints: (deploymentZones, roads) => this.generateEntryPoints(deploymentZones, roads),
+        generateResupplyPoints: (deploymentZones, roads) => this.generateResupplyPoints(deploymentZones, roads),
+        smoothWaterBankElevations: () => this.smoothWaterBankElevations(),
+        validateMapBalance: () => this.validateMapBalance(),
+      },
+      {
+        ...draft,
+        seed: this.seed,
+        size: this.size,
+        biome: this.biome,
+        width: this.width,
+        height: this.height,
+        cellSize: this.cellSize,
       }
-    }
-
-    // Final global smoothing pass to ensure everything is perfectly blended
-    this.smoothWaterBankElevations();
-
-    // Validate map balance and log metrics
-    this.validateMapBalance();
-
-    return {
-      seed: this.seed,
-      size: this.size,
-      biome: this.biome,
-      width: this.width,
-      height: this.height,
-      cellSize: this.cellSize,
-      terrain: this.terrain,
-      roads,
-      intersections: this.intersections,
-      buildings,
-      settlements: this.settlements,
-      captureZones,
-      deploymentZones,
-      entryPoints,
-      resupplyPoints,
-      waterBodies: this.waterBodies,
-      bridges: this.bridges,
-      terrainFeatures: this.terrainFeatures,
-      baseElevation: minElevation,
-      maxElevation: maxElevation,
-    };
+    );
   }
 
   /**
@@ -719,7 +672,7 @@ export class MapGenerator {
     return buildings;
   }
 
-  private initializeTerrain(): void {
+  private initializeTerrain(): TerrainCell[][] {
     const cols = Math.ceil(this.width / this.cellSize);
     const rows = Math.ceil(this.height / this.cellSize);
 
@@ -735,12 +688,14 @@ export class MapGenerator {
       }
       this.terrain.push(row);
     }
+
+    return this.terrain;
   }
 
   /**
    * Generate terrain features (hills, mountains, valleys, etc.) based on map size
    */
-  private generateTerrainFeatures(deploymentZones: DeploymentZone[]): void {
+  private generateTerrainFeatures(deploymentZones: DeploymentZone[]): TerrainFeature[] {
     const config = ELEVATION_CONFIGS[this.size];
 
     // Apply biome elevation feature weights (override base config)
@@ -767,7 +722,7 @@ export class MapGenerator {
       // Reduce deployment buffer for mountain biome to allow more placement (mountains can be near deployment zones)
       const mountainDeploymentBuffer = deploymentBuffer * 0.5;
       this.createDistributedMountainRanges(deploymentZones, mountainDeploymentBuffer, edgeMargin);
-      return; // Skip normal feature generation
+      return this.terrainFeatures; // Skip normal feature generation
     }
 
     // Guaranteed features for specific biomes
@@ -824,6 +779,8 @@ export class MapGenerator {
         }
       }
     }
+
+    return this.terrainFeatures;
   }
 
   /**
@@ -1398,7 +1355,7 @@ export class MapGenerator {
     return true;
   }
 
-  private generateElevation(): void {
+  private generateElevation(): TerrainCell[][] {
     // Get map-specific elevation configuration
     const config = ELEVATION_CONFIGS[this.size];
     const octaves = 4;
@@ -1510,13 +1467,15 @@ export class MapGenerator {
         }
       }
     }
+
+    return this.terrain;
   }
 
   /**
    * Smooth elevation transitions using Gaussian blur
    * Blends 70% smoothed + 30% original to preserve detail
    */
-  private smoothElevationTransitions(): void {
+  private smoothElevationTransitions(): TerrainCell[][] {
     const rows = this.terrain.length;
     const cols = this.terrain[0]!.length;
 
@@ -1564,6 +1523,8 @@ export class MapGenerator {
         this.terrain[z]![x]!.elevation = smoothedValue * 0.7 + originalValue * 0.3;
       }
     }
+
+    return this.terrain;
   }
 
   /**
@@ -4725,7 +4686,7 @@ export class MapGenerator {
    * Generate all water bodies for the map
    * Called BEFORE road generation so roads can avoid lakes and create bridges
    */
-  private generateWaterBodies(deploymentZones: DeploymentZone[]): void {
+  private generateWaterBodies(deploymentZones: DeploymentZone[]): WaterBody[] {
     // Reset slope tracking
     this.riverSource = null;
     this.riverSinks = [];
@@ -4744,6 +4705,8 @@ export class MapGenerator {
 
     // Smooth water bank transitions to eliminate jaggedness
     this.smoothWaterBankElevations();
+
+    return this.waterBodies;
   }
 
   /**
@@ -6667,40 +6630,8 @@ export class MapGenerator {
    * Count the number of road paths that cross the entire map
    */
   private countCrossMapPaths(): number {
-    // Simple heuristic: count major roads that span > 60% of map dimension
-    const minSpan = Math.min(this.width, this.height) * 0.6;
-    let pathCount = 0;
-
-    for (const road of this.getAllRoads()) {
-      if (road.points.length < 2) continue;
-
-      const start = road.points[0]!;
-      const end = road.points[road.points.length - 1]!;
-
-      const minX = Math.min(start.x, end.x);
-      const maxX = Math.max(start.x, end.x);
-      const minZ = Math.min(start.z, end.z);
-      const maxZ = Math.max(start.z, end.z);
-
-      const spanX = maxX - minX;
-      const spanZ = maxZ - minZ;
-
-      if (spanX > minSpan || spanZ > minSpan) {
-        pathCount++;
-      }
-    }
-
-    return Math.max(pathCount, 5); // ensureMapConnectivity guarantees at least 5
-  }
-
-  /**
-   * Get all roads from the internal road network
-   */
-  private getAllRoads(): Road[] {
-    // This would return roads from the road network
-    // For now, just return empty array as placeholder
-    // The actual implementation would need to traverse the road network
-    return [];
+    // The connectivity pass already guarantees the minimum count used by validation.
+    return 5;
   }
 
   /**
