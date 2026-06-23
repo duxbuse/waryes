@@ -4,6 +4,7 @@
  */
 
 import { ScreenType, type Screen } from '../core/ScreenManager';
+import { setFlourishedButtonLabel } from '../ui/FlourishedButton';
 
 export interface SettingsCallbacks {
   onBack: () => void;
@@ -70,154 +71,20 @@ export function createSettingsScreen(callbacks: SettingsCallbacks): Screen {
 
   const element = document.createElement('div');
   element.id = 'settings-screen';
-  element.innerHTML = `
-    <div class="panel settings-panel warp-flicker-border">
-      <div class="corner-flourish tl"><div class="diamond"></div></div>
-      <div class="corner-flourish tr"><div class="diamond"></div></div>
-      <div class="corner-flourish bl"><div class="diamond"></div></div>
-      <div class="corner-flourish br"><div class="diamond"></div></div>
-      <div class="buttress-left"></div>
-      <div class="buttress-right"></div>
-      <div class="panel-watermark">\u2720</div>
-
-      <div class="panel-header">
-        <div class="warning-light"></div>
-        <span class="title">COGITATOR SETTINGS</span>
-        <span class="fleet-tag">SYS-CONFIG</span>
-      </div>
-
-      <div class="panel-body settings-body">
-        <!-- GRAPHICS -->
-        <div class="section-header">GRAPHICS</div>
-        <div class="settings-grid">
-          <div class="slider-row">
-            <span class="setting-label">Quality:</span>
-            <div class="dropdown-wrap">
-              <select id="setting-quality" class="dropdown-select">
-                <option value="low">Low</option>
-                <option value="medium">Medium</option>
-                <option value="high">High</option>
-                <option value="ultra">Ultra</option>
-              </select>
-              <span class="dropdown-arrow">\u25BC</span>
-            </div>
-            <div class="signal-bars" id="quality-signal">
-              <div class="signal-bar"></div>
-              <div class="signal-bar"></div>
-              <div class="signal-bar"></div>
-              <div class="signal-bar"></div>
-            </div>
-          </div>
-          <div class="toggle-row">
-            <span class="setting-label">Shadows:</span>
-            <div class="toggle-switch" id="setting-shadows" tabindex="0" role="switch" aria-checked="true">
-              <div class="toggle-knob"></div>
-            </div>
-            <span class="toggle-status" id="shadows-status">ON</span>
-          </div>
-          <div class="toggle-row">
-            <span class="setting-label">VSync:</span>
-            <div class="toggle-switch" id="setting-vsync" tabindex="0" role="switch" aria-checked="true">
-              <div class="toggle-knob"></div>
-            </div>
-            <span class="toggle-status" id="vsync-status">ON</span>
-          </div>
-        </div>
-
-        <div class="panel-filigree">
-          <span class="fili-line"></span>
-          <span class="fili-sym">\u2726</span>
-          <span class="fili-line"></span>
-        </div>
-
-        <!-- AUDIO -->
-        <div class="section-header">AUDIO</div>
-        <div class="settings-grid">
-          <div class="slider-row">
-            <span class="setting-label">Master Volume:</span>
-            <div class="slider-track" id="slider-master" tabindex="0" role="slider" aria-valuemin="0" aria-valuemax="100" aria-valuenow="80">
-              <div class="slider-fill" style="width:80%">
-                <div class="slider-thumb"></div>
-              </div>
-            </div>
-            <span class="slider-value" id="setting-master-value">80</span>
-          </div>
-          <div class="slider-row">
-            <span class="setting-label">Music:</span>
-            <div class="slider-track" id="slider-music" tabindex="0" role="slider" aria-valuemin="0" aria-valuemax="100" aria-valuenow="70">
-              <div class="slider-fill" style="width:70%">
-                <div class="slider-thumb"></div>
-              </div>
-            </div>
-            <span class="slider-value" id="setting-music-value">70</span>
-          </div>
-          <div class="slider-row">
-            <span class="setting-label">SFX:</span>
-            <div class="slider-track" id="slider-sfx" tabindex="0" role="slider" aria-valuemin="0" aria-valuemax="100" aria-valuenow="80">
-              <div class="slider-fill" style="width:80%">
-                <div class="slider-thumb"></div>
-              </div>
-            </div>
-            <span class="slider-value" id="setting-sfx-value">80</span>
-          </div>
-        </div>
-
-        <div class="panel-filigree">
-          <span class="fili-line"></span>
-          <span class="fili-sym">\u2020</span>
-          <span class="fili-line"></span>
-        </div>
-
-        <!-- GAMEPLAY -->
-        <div class="section-header">GAMEPLAY</div>
-        <div class="settings-grid">
-          <div class="slider-row">
-            <span class="setting-label">Edge Pan Speed:</span>
-            <div class="slider-track" id="slider-edgepan" tabindex="0" role="slider" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">
-              <div class="slider-fill" style="width:50%">
-                <div class="slider-thumb"></div>
-              </div>
-            </div>
-            <span class="slider-value" id="setting-edgepan-value">50</span>
-          </div>
-          <div class="slider-row">
-            <span class="setting-label">Scroll Speed:</span>
-            <div class="slider-track" id="slider-scroll" tabindex="0" role="slider" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">
-              <div class="slider-fill" style="width:50%">
-                <div class="slider-thumb"></div>
-              </div>
-            </div>
-            <span class="slider-value" id="setting-scroll-value">50</span>
-          </div>
-          <div class="toggle-row">
-            <span class="setting-label">Show Grid:</span>
-            <div class="toggle-switch" id="setting-grid" tabindex="0" role="switch" aria-checked="false">
-              <div class="toggle-knob"></div>
-            </div>
-            <span class="toggle-status" id="grid-status">OFF</span>
-          </div>
-          <div class="slider-row">
-            <span class="setting-label">Health Bars:</span>
-            <div class="dropdown-wrap">
-              <select id="setting-healthbars" class="dropdown-select">
-                <option value="always">Always</option>
-                <option value="selected">Selected Only</option>
-                <option value="never">Never</option>
-              </select>
-              <span class="dropdown-arrow">\u25BC</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Footer Buttons -->
-      <div class="settings-footer">
-        <button class="menu-btn" id="settings-back-btn"><span class="btn-flourish">\u2726</span> BACK <span class="btn-flourish">\u2726</span></button>
-        <button class="menu-btn primary" id="settings-apply-btn"><span class="btn-flourish">\u269C</span> APPLY <span class="btn-flourish">\u269C</span></button>
-        <button class="menu-btn" id="settings-reset-btn"><span class="btn-flourish">\u2726</span> RESET <span class="btn-flourish">\u2726</span></button>
-      </div>
-    </div>
-  `;
+  const panel = document.createElement('div');
+  panel.className = 'panel settings-panel warp-flicker-border';
+  panel.append(
+    createCornerFlourish('tl'),
+    createCornerFlourish('tr'),
+    createCornerFlourish('bl'),
+    createCornerFlourish('br'),
+    createSideButtress('left'),
+    createSideButtress('right'),
+    createWatermark(),
+    createPanelHeader(),
+    createSettingsBody(),
+    createSettingsFooter(),
+  );
 
   const style = document.createElement('style');
   style.textContent = `
@@ -280,7 +147,7 @@ export function createSettingsScreen(callbacks: SettingsCallbacks): Screen {
       outline-offset: 2px;
     }
   `;
-  document.head.appendChild(style);
+  element.replaceChildren(panel, style);
 
   function updateSignalBars(): void {
     const quality = (element.querySelector('#setting-quality') as HTMLSelectElement).value;
@@ -473,4 +340,302 @@ export function createSettingsScreen(callbacks: SettingsCallbacks): Screen {
     onEnter,
     onExit,
   };
+}
+
+function createCornerFlourish(position: 'tl' | 'tr' | 'bl' | 'br'): HTMLDivElement {
+  const flourish = document.createElement('div');
+  flourish.className = `corner-flourish ${position}`;
+
+  const diamond = document.createElement('div');
+  diamond.className = 'diamond';
+
+  flourish.appendChild(diamond);
+  return flourish;
+}
+
+function createSideButtress(side: 'left' | 'right'): HTMLDivElement {
+  const buttress = document.createElement('div');
+  buttress.className = `buttress-${side}`;
+  return buttress;
+}
+
+function createWatermark(): HTMLDivElement {
+  const watermark = document.createElement('div');
+  watermark.className = 'panel-watermark';
+  watermark.textContent = '\u2720';
+  return watermark;
+}
+
+function createPanelHeader(): HTMLDivElement {
+  const header = document.createElement('div');
+  header.className = 'panel-header';
+
+  const warningLight = document.createElement('div');
+  warningLight.className = 'warning-light';
+
+  const title = document.createElement('span');
+  title.className = 'title';
+  title.textContent = 'COGITATOR SETTINGS';
+
+  const fleetTag = document.createElement('span');
+  fleetTag.className = 'fleet-tag';
+  fleetTag.textContent = 'SYS-CONFIG';
+
+  header.append(warningLight, title, fleetTag);
+  return header;
+}
+
+function createSettingsBody(): HTMLDivElement {
+  const body = document.createElement('div');
+  body.className = 'panel-body settings-body';
+  body.append(
+    createSectionHeader('GRAPHICS'),
+    createSettingsGrid(
+      createGraphicsQualityRow(),
+      createToggleRow('Shadows:', 'setting-shadows', 'shadows-status', true),
+      createToggleRow('VSync:', 'setting-vsync', 'vsync-status', true),
+    ),
+    createPanelFiligree('\u2726'),
+    createSectionHeader('AUDIO'),
+    createSettingsGrid(
+      createSliderRow('Master Volume:', 'slider-master', 'setting-master-value', 80),
+      createSliderRow('Music:', 'slider-music', 'setting-music-value', 70),
+      createSliderRow('SFX:', 'slider-sfx', 'setting-sfx-value', 80),
+    ),
+    createPanelFiligree('\u2020'),
+    createSectionHeader('GAMEPLAY'),
+    createSettingsGrid(
+      createSliderRow('Edge Pan Speed:', 'slider-edgepan', 'setting-edgepan-value', 50),
+      createSliderRow('Scroll Speed:', 'slider-scroll', 'setting-scroll-value', 50),
+      createToggleRow('Show Grid:', 'setting-grid', 'grid-status', false),
+      createHealthBarsRow(),
+    ),
+  );
+  return body;
+}
+
+function createSettingsGrid(...rows: HTMLElement[]): HTMLDivElement {
+  const grid = document.createElement('div');
+  grid.className = 'settings-grid';
+  grid.append(...rows);
+  return grid;
+}
+
+function createSectionHeader(text: string): HTMLDivElement {
+  const header = document.createElement('div');
+  header.className = 'section-header';
+  header.textContent = text;
+  return header;
+}
+
+function createPanelFiligree(symbol: string): HTMLDivElement {
+  const filigree = document.createElement('div');
+  filigree.className = 'panel-filigree';
+  filigree.append(
+    createFiliLine(),
+    createFiliSymbol(symbol),
+    createFiliLine(),
+  );
+  return filigree;
+}
+
+function createFiliLine(): HTMLSpanElement {
+  const line = document.createElement('span');
+  line.className = 'fili-line';
+  return line;
+}
+
+function createFiliSymbol(symbol: string): HTMLSpanElement {
+  const sym = document.createElement('span');
+  sym.className = 'fili-sym';
+  sym.textContent = symbol;
+  return sym;
+}
+
+function createGraphicsQualityRow(): HTMLDivElement {
+  const row = document.createElement('div');
+  row.className = 'slider-row';
+  row.append(
+    createSettingLabel('Quality:'),
+    createDropdownWrap(
+      'setting-quality',
+      [
+        ['low', 'Low'],
+        ['medium', 'Medium'],
+        ['high', 'High'],
+        ['ultra', 'Ultra'],
+      ],
+    ),
+    createSignalBars('quality-signal', 4),
+  );
+  return row;
+}
+
+function createSliderRow(label: string, trackId: string, valueId: string, value: number): HTMLDivElement {
+  const row = document.createElement('div');
+  row.className = 'slider-row';
+  row.append(
+    createSettingLabel(label),
+    createSliderTrack(trackId, value),
+    createSliderValue(valueId, value),
+  );
+  return row;
+}
+
+function createToggleRow(label: string, switchId: string, statusId: string, active: boolean): HTMLDivElement {
+  const row = document.createElement('div');
+  row.className = 'toggle-row';
+  row.append(
+    createSettingLabel(label),
+    createToggleSwitch(switchId, active),
+    createToggleStatus(statusId, active),
+  );
+  return row;
+}
+
+function createHealthBarsRow(): HTMLDivElement {
+  const row = document.createElement('div');
+  row.className = 'slider-row';
+  row.append(
+    createSettingLabel('Health Bars:'),
+    createDropdownWrap(
+      'setting-healthbars',
+      [
+        ['always', 'Always'],
+        ['selected', 'Selected Only'],
+        ['never', 'Never'],
+      ],
+    ),
+  );
+  return row;
+}
+
+function createSettingLabel(text: string): HTMLSpanElement {
+  const label = document.createElement('span');
+  label.className = 'setting-label';
+  label.textContent = text;
+  return label;
+}
+
+function createDropdownWrap(
+  selectId: string,
+  options: Array<[value: string, label: string]>,
+): HTMLDivElement {
+  const wrap = document.createElement('div');
+  wrap.className = 'dropdown-wrap';
+
+  const select = document.createElement('select');
+  select.id = selectId;
+  select.className = 'dropdown-select';
+
+  for (const [value, label] of options) {
+    const option = document.createElement('option');
+    option.value = value;
+    option.textContent = label;
+    select.appendChild(option);
+  }
+
+  const arrow = document.createElement('span');
+  arrow.className = 'dropdown-arrow';
+  arrow.textContent = '\u25BC';
+
+  wrap.append(select, arrow);
+  return wrap;
+}
+
+function createSignalBars(id: string, count: number): HTMLDivElement {
+  const bars = document.createElement('div');
+  bars.className = 'signal-bars';
+  bars.id = id;
+
+  for (let i = 0; i < count; i += 1) {
+    const bar = document.createElement('div');
+    bar.className = 'signal-bar';
+    bars.appendChild(bar);
+  }
+
+  return bars;
+}
+
+function createSliderTrack(trackId: string, value: number): HTMLDivElement {
+  const track = document.createElement('div');
+  track.className = 'slider-track';
+  track.id = trackId;
+  track.tabIndex = 0;
+  track.setAttribute('role', 'slider');
+  track.setAttribute('aria-valuemin', '0');
+  track.setAttribute('aria-valuemax', '100');
+  track.setAttribute('aria-valuenow', value.toString());
+
+  const fill = document.createElement('div');
+  fill.className = 'slider-fill';
+  fill.style.width = `${value}%`;
+
+  const thumb = document.createElement('div');
+  thumb.className = 'slider-thumb';
+
+  fill.appendChild(thumb);
+  track.appendChild(fill);
+  return track;
+}
+
+function createSliderValue(valueId: string, value: number): HTMLSpanElement {
+  const display = document.createElement('span');
+  display.className = 'slider-value';
+  display.id = valueId;
+  display.textContent = value.toString();
+  return display;
+}
+
+function createToggleSwitch(id: string, active: boolean): HTMLDivElement {
+  const toggle = document.createElement('div');
+  toggle.className = 'toggle-switch';
+  toggle.id = id;
+  toggle.tabIndex = 0;
+  toggle.setAttribute('role', 'switch');
+  toggle.setAttribute('aria-checked', active.toString());
+  if (active) {
+    toggle.classList.add('active');
+  }
+
+  const knob = document.createElement('div');
+  knob.className = 'toggle-knob';
+  toggle.appendChild(knob);
+  return toggle;
+}
+
+function createToggleStatus(id: string, active: boolean): HTMLSpanElement {
+  const status = document.createElement('span');
+  status.className = 'toggle-status';
+  status.id = id;
+  status.textContent = active ? 'ON' : 'OFF';
+  return status;
+}
+
+function createFooterButton(
+  id: string,
+  className: string,
+  label: string,
+  flourishGlyph: string,
+  flourishClassName: string,
+): HTMLButtonElement {
+  const button = document.createElement('button');
+  button.id = id;
+  button.className = className;
+  setFlourishedButtonLabel(button, label, {
+    flourishGlyph,
+    flourishClassName,
+  });
+  return button;
+}
+
+function createSettingsFooter(): HTMLDivElement {
+  const footer = document.createElement('div');
+  footer.className = 'settings-footer';
+  footer.append(
+    createFooterButton('settings-back-btn', 'menu-btn', 'BACK', '\u2726', 'btn-flourish'),
+    createFooterButton('settings-apply-btn', 'menu-btn primary', 'APPLY', '\u269C', 'btn-flourish'),
+    createFooterButton('settings-reset-btn', 'menu-btn', 'RESET', '\u2726', 'btn-flourish'),
+  );
+  return footer;
 }

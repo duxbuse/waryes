@@ -155,8 +155,8 @@ function loadJsonFiles<T>(dir: string): T[] {
   return results;
 }
 
-// Data directories
-const dataDir = path.resolve(__dirname, '../../src/data');
+// Shared canonical data directories
+const dataDir = path.resolve(__dirname, '../../../shared/src/data');
 const unitsDir = path.join(dataDir, 'units');
 const weaponsDir = path.join(dataDir, 'weapons');
 

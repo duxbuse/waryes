@@ -47,8 +47,8 @@ import { Game } from '../../core/Game';
 import type { Unit } from '../units/Unit';
 import type { CaptureZone } from '../../data/types';
 import { VectorPool } from '../utils/VectorPool';
-import { gameRNG } from '../utils/DeterministicRNG';
 import { getUnitById, getWeaponById } from '../../data/factions';
+import { analyzeGroupComposition, type GroupComposition } from '@shared/simulation/AIGroupAnalysis';
 
 export type AIDifficulty = 'easy' | 'medium' | 'hard';
 
@@ -98,25 +98,6 @@ interface ThreatAssessment {
   totalFriendlyStrength: number;
   isWinning: boolean;
   shouldBeAggressive: boolean;
-}
-
-interface GroupComposition {
-  totalUnits: number;
-  categoryCounts: Record<string, number>; // Category -> count
-  totalStrength: number; // Sum of all unit health values
-  averageHealth: number; // Average health percentage (0-1)
-  hasLogistics: boolean; // Can capture zones
-  hasInfantry: boolean; // Good for close combat and urban
-  hasArmor: boolean; // TNK - heavy firepower and armor
-  hasRecon: boolean; // REC - spotting and flanking
-  hasAA: boolean; // Anti-air coverage
-  hasArtillery: boolean; // Long-range fire support
-  hasAir: boolean; // HEL or AIR units
-  maxWeaponRange: number; // Longest weapon range in group
-  canCapture: boolean; // Has LOG units to capture zones
-  isBalanced: boolean; // Has variety of unit types
-  antiArmorCapability: number; // Sum of penetration values
-  antiInfantryCapability: number; // Units good against soft targets
 }
 
 interface AITeamReinforcementState {
@@ -240,90 +221,7 @@ export class AIManager {
    * Used for tactical decision-making and force assessment
    */
   analyzeGroupComposition(units: Unit[]): GroupComposition {
-    const composition: GroupComposition = {
-      totalUnits: 0,
-      categoryCounts: {},
-      totalStrength: 0,
-      averageHealth: 0,
-      hasLogistics: false,
-      hasInfantry: false,
-      hasArmor: false,
-      hasRecon: false,
-      hasAA: false,
-      hasArtillery: false,
-      hasAir: false,
-      maxWeaponRange: 0,
-      canCapture: false,
-      isBalanced: false,
-      antiArmorCapability: 0,
-      antiInfantryCapability: 0,
-    };
-
-    // Early exit for empty groups
-    if (units.length === 0) {
-      return composition;
-    }
-
-    let totalHealthPercent = 0;
-    let uniqueCategories = 0;
-
-    // Analyze each unit in the group
-    for (const unit of units) {
-      if (!unit || unit.health <= 0) continue;
-
-      composition.totalUnits++;
-      totalHealthPercent += unit.health / unit.maxHealth;
-      composition.totalStrength += unit.health;
-
-      const category = unit.category;
-
-      // Count by category
-      composition.categoryCounts[category] = (composition.categoryCounts[category] ?? 0) + 1;
-
-      // Set capability flags
-      if (category === 'LOG') {
-        composition.hasLogistics = true;
-        composition.canCapture = true;
-      }
-      if (category === 'INF') composition.hasInfantry = true;
-      if (category === 'TNK') composition.hasArmor = true;
-      if (category === 'REC') composition.hasRecon = true;
-      if (category === 'AA') composition.hasAA = true;
-      if (category === 'ART') composition.hasArtillery = true;
-      if (category === 'HEL' || category === 'AIR') composition.hasAir = true;
-
-      // Analyze weapons for capabilities
-      for (const weaponSlot of unit.getWeapons()) {
-        const weaponData = getWeaponById(weaponSlot.weaponId);
-        if (!weaponData) continue;
-
-        // Track maximum weapon range
-        if (weaponData.range > composition.maxWeaponRange) {
-          composition.maxWeaponRange = weaponData.range;
-        }
-
-        // Anti-armor capability (high penetration weapons)
-        if (weaponData.penetration >= 5) {
-          composition.antiArmorCapability += weaponData.penetration * weaponSlot.count;
-        }
-
-        // Anti-infantry capability (high damage, low penetration)
-        if (weaponData.damage >= 20 && weaponData.penetration < 5) {
-          composition.antiInfantryCapability += weaponData.damage * weaponSlot.count;
-        }
-      }
-    }
-
-    // Calculate averages
-    if (composition.totalUnits > 0) {
-      composition.averageHealth = totalHealthPercent / composition.totalUnits;
-    }
-
-    // Determine if group is balanced (has at least 3 different unit types)
-    uniqueCategories = Object.keys(composition.categoryCounts).length;
-    composition.isBalanced = uniqueCategories >= 3;
-
-    return composition;
+    return analyzeGroupComposition(units, getWeaponById);
   }
 
   /**
@@ -546,7 +444,7 @@ export class AIManager {
     // Randomize within the decision interval so not all units decide at once
     const decisionInterval = this.decisionIntervals[this.difficulty];
     const currentTime = performance.now() / 1000;
-    const randomOffset = Math.random() * decisionInterval;
+    const randomOffset = this.game.getSimContext().rng.next() * decisionInterval;
 
     return {
       behavior: 'idle',
@@ -1574,7 +1472,8 @@ export class AIManager {
     // Easy AI: 30% chance to pick a suboptimal target (makes mistakes)
     // This makes the AI less accurate and easier to beat for beginners
     if (this.difficulty === 'easy' && bestTarget && enemyUnits.length > 1) {
-      const shouldMakeMistake = gameRNG.next() < 0.30; // 30% chance
+      const rng = this.game.getSimContext().rng;
+      const shouldMakeMistake = rng.next() < 0.30; // 30% chance
 
       if (shouldMakeMistake) {
         // Pick a random enemy instead of the best target
@@ -1590,7 +1489,7 @@ export class AIManager {
         }
 
         if (validEnemies.length > 0) {
-          const randomIndex = Math.floor(gameRNG.next() * validEnemies.length);
+          const randomIndex = Math.floor(rng.next() * validEnemies.length);
           bestTarget = validEnemies[randomIndex] ?? bestTarget;
         }
       }
@@ -2670,8 +2569,8 @@ export class AIManager {
       score += 10;
     }
 
-    // Small random jitter for variety (deterministic via gameRNG)
-    score += gameRNG.next() * 10;
+    // Small random jitter for variety (deterministic via the game RNG capability)
+    score += this.game.getSimContext().rng.next() * 10;
 
     return score;
   }
@@ -2713,14 +2612,15 @@ export class AIManager {
     if (bestZones.length === 0) return undefined;
 
     // Pick randomly from best zones so units spread across objectives
-    const chosen = bestZones[Math.floor(Math.random() * bestZones.length)];
+    const rng = this.game.getSimContext().rng;
+    const chosen = bestZones[Math.floor(rng.next() * bestZones.length)];
     if (!chosen) return undefined;
 
     // Add offset so units don't converge on exact zone center
     const DEST_SPREAD = 15;
     return {
-      x: chosen.x + (Math.random() - 0.5) * DEST_SPREAD * 2,
-      z: chosen.z + (Math.random() - 0.5) * DEST_SPREAD * 2,
+      x: chosen.x + (rng.next() - 0.5) * DEST_SPREAD * 2,
+      z: chosen.z + (rng.next() - 0.5) * DEST_SPREAD * 2,
     };
   }
 

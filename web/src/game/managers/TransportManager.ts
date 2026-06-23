@@ -13,6 +13,7 @@ export interface TransportManagerDependencies {
   unitManager: {
     findUnitBySim(simUnit: { id: string }): Unit | null;
   };
+  rng: () => number;
 }
 
 export class TransportManager {
@@ -21,7 +22,7 @@ export class TransportManager {
 
   constructor(dependencies: TransportManagerDependencies) {
     this.dependencies = dependencies;
-    this.sim = new SimTransportManager();
+    this.sim = new SimTransportManager(() => this.dependencies.rng());
   }
 
   /** Check if a unit can transport other units */

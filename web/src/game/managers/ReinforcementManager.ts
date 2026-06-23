@@ -545,9 +545,10 @@ export class ReinforcementManager {
 
     // Spawn unit at entry point with lateral spread and forward bias to avoid clumping
     const SPAWN_SPREAD_RADIUS = 8;
-    const offsetX = (Math.random() - 0.5) * SPAWN_SPREAD_RADIUS * 2;
+    const rng = this.game.getSimContext().rng;
+    const offsetX = (rng.next() - 0.5) * SPAWN_SPREAD_RADIUS * 2;
     const forwardBias = ep.team === 'player' ? 1 : -1;
-    const offsetZ = Math.random() * SPAWN_SPREAD_RADIUS * forwardBias;
+    const offsetZ = rng.next() * SPAWN_SPREAD_RADIUS * forwardBias;
     const spawnX = ep.x + offsetX;
     const spawnZ = ep.z + offsetZ;
     const spawnPos = new THREE.Vector3(spawnX, this.game.getElevationAt(spawnX, spawnZ), spawnZ);
@@ -684,9 +685,10 @@ export class ReinforcementManager {
 
     // Spread spawn position to avoid clumping at entry point
     const SPAWN_SPREAD_RADIUS = 8;
-    const offsetX = (Math.random() - 0.5) * SPAWN_SPREAD_RADIUS * 2;
+    const rng = this.game.getSimContext().rng;
+    const offsetX = (rng.next() - 0.5) * SPAWN_SPREAD_RADIUS * 2;
     // Enemy spawns at positive Z edge, bias forward (toward negative Z)
-    const offsetZ = Math.random() * SPAWN_SPREAD_RADIUS * -1;
+    const offsetZ = rng.next() * SPAWN_SPREAD_RADIUS * -1;
     const spawnX = ep.x + offsetX;
     const spawnZ = ep.z + offsetZ;
     const spawnPos = new THREE.Vector3(spawnX, this.game.getElevationAt(spawnX, spawnZ), spawnZ);

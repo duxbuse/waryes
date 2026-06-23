@@ -1,31 +1,15 @@
 /**
  * GameLobbyScreen - Multiplayer lobby where players prepare for battle
- *
- * Features:
- * - Show all players with team assignments
- * - Team selection (Team 1 / Team 2 / Spectator)
- * - Deck selection
- * - Ready status
- * - Host can kick players and start game
- * - Display game code for sharing
  */
 
 import type { Game } from '../core/Game';
 import { ScreenType } from '../core/ScreenManager';
 import type { MultiplayerPlayer } from '../game/managers/MultiplayerManager';
-import { showNotification, showConfirmDialog } from '../core/UINotifications';
-
-// Helper to sanitize HTML to prevent XSS (defense-in-depth)
-function sanitizeHTML(str: string | number): string {
-  const text = String(str);
-  const div = document.createElement('div');
-  div.textContent = text;
-  return div.innerHTML;
-}
+import { showConfirmDialog, showNotification } from '../core/UINotifications';
 
 export class GameLobbyScreen {
   private readonly game: Game;
-  private container: HTMLElement;
+  private readonly container: HTMLElement;
   private escHandler: ((e: KeyboardEvent) => void) | null = null;
 
   constructor(game: Game) {
@@ -38,66 +22,18 @@ export class GameLobbyScreen {
   }
 
   private buildScreen(): void {
-    this.container.innerHTML = `
-      <div class="lobby-container">
-        <div class="lobby-header">
-          <button class="back-btn" id="lobby-leave-btn">&larr; Leave</button>
-          <h2>GAME LOBBY</h2>
-          <div class="lobby-game-code">
-            <span class="code-label">Game Code:</span>
-            <span class="code-value" id="lobby-code-value">----</span>
-            <button class="copy-btn" id="lobby-copy-btn">COPY</button>
-          </div>
-        </div>
-        <div class="gothic-divider" style="align-self: center;">
-          <div class="line"></div>
-          <span class="sym">&#10016;</span>
-          <span class="sym">&#9880;</span>
-          <span class="sym">&#10016;</span>
-          <div class="line"></div>
-        </div>
+    const lobbyContainer = document.createElement('div');
+    lobbyContainer.className = 'lobby-container';
 
-        <div class="lobby-content">
-          <div class="teams-row">
-            <div class="setup-section team-section">
-              <div class="corner-flourish tl"><div class="diamond"></div></div>
-              <div class="corner-flourish tr"><div class="diamond"></div></div>
-              <div class="corner-flourish bl"><div class="diamond"></div></div>
-              <div class="corner-flourish br"><div class="diamond"></div></div>
-              <h3>Team 1 (Defenders)</h3>
-              <div id="lobby-team1-slots" class="team-slots"></div>
-            </div>
-            <div class="setup-section team-section">
-              <div class="corner-flourish tl"><div class="diamond"></div></div>
-              <div class="corner-flourish tr"><div class="diamond"></div></div>
-              <div class="corner-flourish bl"><div class="diamond"></div></div>
-              <div class="corner-flourish br"><div class="diamond"></div></div>
-              <h3>Team 2 (Attackers)</h3>
-              <div id="lobby-team2-slots" class="team-slots"></div>
-            </div>
-          </div>
-        </div>
+    lobbyContainer.append(
+      createLobbyHeader(),
+      createDivider('gothic-divider', ['\u2726', '\u269c', '\u2726'], 'align-self: center;'),
+      createLobbyContent(),
+      createFooterDivider(),
+      createLobbyFooter(),
+    );
 
-        <div class="footer-divider">
-          <div class="gothic-divider" style="max-width: none; width: 80%; margin: 0 auto;">
-            <div class="line"></div>
-            <span class="sym">&#9876;</span>
-            <div class="line"></div>
-          </div>
-        </div>
-        <div class="lobby-footer">
-          <button id="lobby-ready-btn" class="lobby-action-btn ready-btn">
-            &#9884; READY &#9884;
-          </button>
-          <button id="lobby-start-btn" class="lobby-action-btn start-btn" style="display:none;">
-            &#9884; START GAME &#9884;
-          </button>
-          <button id="lobby-leave-btn-footer" class="lobby-action-btn leave-btn">
-            &#9884; LEAVE LOBBY &#9884;
-          </button>
-        </div>
-      </div>
-    `;
+    this.container.replaceChildren(lobbyContainer);
   }
 
   private injectStyles(): void {
@@ -108,10 +44,7 @@ export class GameLobbyScreen {
     style.textContent = `
       #game-lobby-screen {
         position: absolute;
-        top: 0;
-        left: 0;
-        width: 100%;
-        height: 100%;
+        inset: 0;
         background: transparent;
         z-index: 100;
         display: flex;
@@ -134,7 +67,6 @@ export class GameLobbyScreen {
         padding: 20px;
         box-sizing: border-box;
         position: relative;
-        animation: sectionBootUp 1.0s ease-out both;
         overflow: hidden;
       }
 
@@ -145,19 +77,6 @@ export class GameLobbyScreen {
         border: 1px solid var(--gold-dim);
         opacity: 0.15;
         pointer-events: none;
-      }
-
-      .lobby-container::after {
-        content: '\\269C';
-        position: absolute;
-        top: 50%;
-        left: 50%;
-        transform: translate(-50%, -50%);
-        font-size: 200px;
-        color: var(--gold);
-        opacity: 0.015;
-        pointer-events: none;
-        font-family: serif;
       }
 
       .lobby-header {
@@ -176,7 +95,6 @@ export class GameLobbyScreen {
         letter-spacing: 4px;
         margin: 0;
         font-size: 18px;
-        text-shadow: 0 0 12px rgba(255, 136, 0, 0.3);
       }
 
       .lobby-game-code {
@@ -199,7 +117,6 @@ export class GameLobbyScreen {
         font-weight: bold;
         color: var(--amber);
         letter-spacing: 3px;
-        text-shadow: 0 0 10px rgba(255, 136, 0, 0.4);
       }
 
       .lobby-game-code .copy-btn {
@@ -212,18 +129,6 @@ export class GameLobbyScreen {
         border: 1px solid var(--steel-highlight);
         color: var(--gold);
         cursor: pointer;
-        transition: all 0.2s;
-      }
-
-      .lobby-game-code .copy-btn:hover {
-        background: linear-gradient(180deg, var(--steel-highlight), var(--steel-light));
-        border-color: var(--gold);
-        color: var(--gold-light);
-      }
-
-      .lobby-game-code .copy-btn:focus-visible {
-        outline: 2px solid var(--blue-primary);
-        outline-offset: 2px;
       }
 
       .lobby-content {
@@ -236,7 +141,31 @@ export class GameLobbyScreen {
         max-height: calc(90vh - 220px);
       }
 
-      /* Player slot styling for lobby */
+      .teams-row {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 15px;
+      }
+
+      .setup-section.team-section {
+        position: relative;
+        padding: 16px;
+        border: 1px solid var(--steel-highlight);
+        background: rgba(0, 0, 0, 0.15);
+      }
+
+      .setup-section.team-section h3 {
+        margin: 0 0 12px;
+        font-family: var(--font-heading);
+        color: var(--amber);
+      }
+
+      .team-slots {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
       .lobby-player-slot {
         display: flex;
         align-items: center;
@@ -246,7 +175,6 @@ export class GameLobbyScreen {
         border: 1px solid var(--steel-light);
         font-size: 13px;
         min-height: 46px;
-        transition: border-color 0.2s;
       }
 
       .lobby-player-slot.ready {
@@ -259,11 +187,6 @@ export class GameLobbyScreen {
         border-color: rgba(0, 170, 255, 0.4);
       }
 
-      .lobby-player-slot.is-you.ready {
-        border-color: var(--cyan);
-        background: rgba(0, 255, 204, 0.1);
-      }
-
       .lobby-player-name {
         flex: 1;
         font-family: var(--font-heading);
@@ -272,22 +195,23 @@ export class GameLobbyScreen {
         color: #e0e0e0;
       }
 
-      .lobby-player-name .host-badge {
+      .lobby-player-name .host-badge,
+      .lobby-player-name .you-badge {
         font-family: var(--font-mono);
         font-size: 9px;
-        color: var(--amber);
         letter-spacing: 1px;
         margin-left: 6px;
+      }
+
+      .lobby-player-name .host-badge {
+        color: var(--amber);
         opacity: 0.8;
       }
 
       .lobby-player-name .you-badge {
-        font-family: var(--font-mono);
-        font-size: 9px;
         background: var(--blue-primary);
         color: #000;
         padding: 1px 5px;
-        margin-left: 6px;
       }
 
       .lobby-player-status {
@@ -313,17 +237,6 @@ export class GameLobbyScreen {
         border: 1px solid rgba(255, 34, 0, 0.4);
         color: var(--red-glow);
         cursor: pointer;
-        transition: all 0.2s;
-      }
-
-      .lobby-kick-btn:hover {
-        background: rgba(255, 34, 0, 0.4);
-        color: #fff;
-      }
-
-      .lobby-kick-btn:focus-visible {
-        outline: 2px solid var(--red-glow);
-        outline-offset: 2px;
       }
 
       .lobby-empty-slot {
@@ -360,48 +273,22 @@ export class GameLobbyScreen {
         clip-path: polygon(12px 0, calc(100% - 12px) 0, 100% 50%, calc(100% - 12px) 100%, 12px 100%, 0 50%);
       }
 
-      .lobby-action-btn:focus-visible {
-        outline: 2px solid var(--blue-primary);
-        outline-offset: 2px;
-      }
-
       .lobby-action-btn.ready-btn {
         background: linear-gradient(180deg, rgba(0, 255, 204, 0.3), rgba(0, 200, 160, 0.2));
         border: 1px solid var(--cyan);
         color: var(--cyan);
-        text-shadow: 0 0 8px rgba(0, 255, 204, 0.4);
-      }
-
-      .lobby-action-btn.ready-btn:hover {
-        background: linear-gradient(180deg, rgba(0, 255, 204, 0.5), rgba(0, 200, 160, 0.3));
-        box-shadow: 0 0 20px rgba(0, 255, 204, 0.3);
-        color: #fff;
       }
 
       .lobby-action-btn.ready-btn.is-ready {
         background: linear-gradient(180deg, rgba(255, 34, 0, 0.3), rgba(200, 20, 0, 0.2));
         border-color: var(--red-glow);
         color: var(--red-glow);
-        text-shadow: 0 0 8px rgba(255, 34, 0, 0.4);
-      }
-
-      .lobby-action-btn.ready-btn.is-ready:hover {
-        background: linear-gradient(180deg, rgba(255, 34, 0, 0.5), rgba(200, 20, 0, 0.3));
-        box-shadow: 0 0 20px rgba(255, 34, 0, 0.3);
-        color: #fff;
       }
 
       .lobby-action-btn.start-btn {
         background: linear-gradient(180deg, rgba(255, 136, 0, 0.3), rgba(255, 136, 0, 0.15));
         border: 1px solid var(--amber);
         color: var(--amber-light);
-        text-shadow: 0 0 8px rgba(255, 136, 0, 0.4);
-      }
-
-      .lobby-action-btn.start-btn:hover {
-        background: linear-gradient(180deg, rgba(255, 136, 0, 0.5), rgba(255, 136, 0, 0.25));
-        box-shadow: 0 0 20px rgba(255, 136, 0, 0.3);
-        color: #fff;
       }
 
       .lobby-action-btn.leave-btn {
@@ -409,37 +296,44 @@ export class GameLobbyScreen {
         border: 1px solid var(--steel-highlight);
         color: var(--steel-bright);
       }
-
-      .lobby-action-btn.leave-btn:hover {
-        background: linear-gradient(180deg, var(--steel-highlight), var(--steel-light));
-        color: #e0e0e0;
-      }
     `;
     document.head.appendChild(style);
   }
 
   private bindEvents(): void {
-    // Copy button
-    this.container.querySelector('#lobby-copy-btn')?.addEventListener('click', () => {
-      const codeEl = this.container.querySelector('#lobby-code-value');
-      const code = codeEl?.textContent;
-      if (code && code !== '----') {
-        navigator.clipboard.writeText(code);
-        const btn = this.container.querySelector('#lobby-copy-btn') as HTMLButtonElement;
-        btn.textContent = 'COPIED!';
-        setTimeout(() => { btn.textContent = 'COPY'; }, 2000);
-      }
-    });
+    const copyBtn = this.container.querySelector('#lobby-copy-btn') as HTMLButtonElement | null;
+    if (copyBtn) {
+      copyBtn.onclick = () => {
+        const code = this.container.querySelector('#lobby-code-value')?.textContent;
+        if (code && code !== '----') {
+          navigator.clipboard.writeText(code);
+          copyBtn.textContent = 'COPIED!';
+          setTimeout(() => {
+            copyBtn.textContent = 'COPY';
+          }, 2000);
+        }
+      };
+    }
 
-    // Leave buttons (header + footer)
-    this.container.querySelector('#lobby-leave-btn')?.addEventListener('click', () => this.leaveLobby());
-    this.container.querySelector('#lobby-leave-btn-footer')?.addEventListener('click', () => this.leaveLobby());
+    const leaveHeaderBtn = this.container.querySelector('#lobby-leave-btn') as HTMLButtonElement | null;
+    if (leaveHeaderBtn) {
+      leaveHeaderBtn.onclick = () => this.leaveLobby();
+    }
 
-    // Ready button
-    this.container.querySelector('#lobby-ready-btn')?.addEventListener('click', () => this.toggleReady());
+    const leaveFooterBtn = this.container.querySelector('#lobby-leave-btn-footer') as HTMLButtonElement | null;
+    if (leaveFooterBtn) {
+      leaveFooterBtn.onclick = () => this.leaveLobby();
+    }
 
-    // Start button
-    this.container.querySelector('#lobby-start-btn')?.addEventListener('click', () => this.startGame());
+    const readyBtn = this.container.querySelector('#lobby-ready-btn') as HTMLButtonElement | null;
+    if (readyBtn) {
+      readyBtn.onclick = () => this.toggleReady();
+    }
+
+    const startBtn = this.container.querySelector('#lobby-start-btn') as HTMLButtonElement | null;
+    if (startBtn) {
+      startBtn.onclick = () => this.startGame();
+    }
   }
 
   private setupCallbacks(): void {
@@ -452,7 +346,7 @@ export class GameLobbyScreen {
 
       const lobby = this.game.multiplayerManager.getCurrentLobby();
       const playerId = this.game.multiplayerManager.getPlayerId();
-      const player = lobby?.players.find(p => p.id === playerId);
+      const player = lobby?.players.find((p) => p.id === playerId);
       const deckId = player?.deckId ?? null;
       const playerTeam = player?.team === 'team2' ? 'team2' : 'team1';
 
@@ -474,9 +368,10 @@ export class GameLobbyScreen {
     const lobby = this.game.multiplayerManager.getCurrentLobby();
     if (!lobby) return;
 
-    // Update game code
     const codeEl = this.container.querySelector('#lobby-code-value');
-    if (codeEl) codeEl.textContent = lobby.code;
+    if (codeEl) {
+      codeEl.textContent = lobby.code;
+    }
 
     const team1Container = this.container.querySelector('#lobby-team1-slots');
     const team2Container = this.container.querySelector('#lobby-team2-slots');
@@ -484,89 +379,51 @@ export class GameLobbyScreen {
 
     const playerId = this.game.multiplayerManager.getPlayerId();
     const isHost = this.game.multiplayerManager.isHost();
+    const team1Players = lobby.players.filter((p) => p.team === 'team1');
+    const team2Players = lobby.players.filter((p) => p.team === 'team2');
 
-    const team1Players = lobby.players.filter((p: MultiplayerPlayer) => p.team === 'team1');
-    const team2Players = lobby.players.filter((p: MultiplayerPlayer) => p.team === 'team2');
+    team1Container.replaceChildren(this.renderTeamSlots(team1Players, playerId, isHost));
+    team2Container.replaceChildren(this.renderTeamSlots(team2Players, playerId, isHost));
 
-    // Render team slots (5 slots per team, fill empty with placeholder)
-    team1Container.innerHTML = this.renderTeamSlots(team1Players, playerId, isHost);
-    team2Container.innerHTML = this.renderTeamSlots(team2Players, playerId, isHost);
-
-    // Bind kick buttons
-    this.container.querySelectorAll('.lobby-kick-btn').forEach(btn => {
-      btn.addEventListener('click', async (e) => {
-        const target = e.currentTarget as HTMLElement;
-        const kickId = target.dataset['playerId'];
-        const kickName = target.dataset['playerName'] ?? 'this player';
-        if (kickId) {
-          const confirmed = await showConfirmDialog(`Kick ${kickName}?`);
-          if (confirmed) {
-            this.game.multiplayerManager.kickPlayer(kickId);
-          }
-        }
-      });
-    });
-
-    // Show/hide start button based on host status
-    const startBtn = this.container.querySelector('#lobby-start-btn') as HTMLElement;
+    const startBtn = this.container.querySelector('#lobby-start-btn') as HTMLElement | null;
     if (startBtn) {
       startBtn.style.display = isHost ? 'block' : 'none';
     }
   }
 
-  private renderTeamSlots(players: MultiplayerPlayer[], currentPlayerId: string, isHost: boolean): string {
+  private renderTeamSlots(players: MultiplayerPlayer[], currentPlayerId: string, isHost: boolean): DocumentFragment {
+    const fragment = document.createDocumentFragment();
     const maxSlots = 5;
-    let html = '';
 
-    for (let i = 0; i < maxSlots; i++) {
+    for (let i = 0; i < maxSlots; i += 1) {
       const player = players[i];
       if (player) {
-        const isYou = player.id === currentPlayerId;
-        const slotClass = `lobby-player-slot${player.isReady ? ' ready' : ''}${isYou ? ' is-you' : ''}`;
-        const statusClass = player.isReady ? 'ready' : 'not-ready';
-        const statusText = player.isReady ? '\u2713 READY' : 'WAITING';
-
-        let badges = '';
-        if (player.isHost) badges += '<span class="host-badge">(HOST)</span>';
-        if (isYou) badges += '<span class="you-badge">YOU</span>';
-
-        let kickBtn = '';
-        if (isHost && !isYou) {
-          kickBtn = `<button class="lobby-kick-btn" data-player-id="${sanitizeHTML(player.id)}" data-player-name="${sanitizeHTML(player.name)}">KICK</button>`;
-        }
-
-        html += `
-          <div class="${slotClass}">
-            <span class="lobby-player-name">${sanitizeHTML(player.name)}${badges}</span>
-            <span class="lobby-player-status ${statusClass}">${statusText}</span>
-            ${kickBtn}
-          </div>
-        `;
+        fragment.appendChild(createPlayerSlot(player, currentPlayerId, isHost, async (kickId, kickName) => {
+          const confirmed = await showConfirmDialog(`Kick ${kickName}?`);
+          if (confirmed) {
+            this.game.multiplayerManager.kickPlayer(kickId);
+          }
+        }));
       } else {
-        html += `<div class="lobby-empty-slot">OPEN SLOT</div>`;
+        fragment.appendChild(createEmptySlot());
       }
     }
 
-    return html;
+    return fragment;
   }
 
   private toggleReady(): void {
-    const readyBtn = this.container.querySelector('#lobby-ready-btn') as HTMLButtonElement;
+    const readyBtn = this.container.querySelector('#lobby-ready-btn') as HTMLButtonElement | null;
     if (!readyBtn) return;
 
     const isCurrentlyReady = readyBtn.classList.contains('is-ready');
+    const nextReadyState = !isCurrentlyReady;
 
     this.game.multiplayerManager.updatePlayerState({
-      isReady: !isCurrentlyReady,
+      isReady: nextReadyState,
     });
 
-    if (!isCurrentlyReady) {
-      readyBtn.classList.add('is-ready');
-      readyBtn.innerHTML = '&#9884; NOT READY &#9884;';
-    } else {
-      readyBtn.classList.remove('is-ready');
-      readyBtn.innerHTML = '&#9884; READY &#9884;';
-    }
+    setReadyButtonState(readyBtn, nextReadyState);
   }
 
   private startGame(): void {
@@ -586,11 +443,9 @@ export class GameLobbyScreen {
     this.bindEvents();
     this.refreshPlayerLists();
 
-    // Reset ready button state
-    const readyBtn = this.container.querySelector('#lobby-ready-btn') as HTMLButtonElement;
+    const readyBtn = this.container.querySelector('#lobby-ready-btn') as HTMLButtonElement | null;
     if (readyBtn) {
-      readyBtn.classList.remove('is-ready');
-      readyBtn.innerHTML = '&#9884; READY &#9884;';
+      setReadyButtonState(readyBtn, false);
     }
 
     this.escHandler = (e: KeyboardEvent) => {
@@ -612,5 +467,208 @@ export class GameLobbyScreen {
 
   getElement(): HTMLElement {
     return this.container;
+  }
+}
+
+function createLobbyHeader(): HTMLDivElement {
+  const header = document.createElement('div');
+  header.className = 'lobby-header';
+
+  const leaveBtn = document.createElement('button');
+  leaveBtn.className = 'back-btn';
+  leaveBtn.id = 'lobby-leave-btn';
+  leaveBtn.textContent = '\u2190 Leave';
+
+  const title = document.createElement('h2');
+  title.textContent = 'GAME LOBBY';
+
+  const gameCode = document.createElement('div');
+  gameCode.className = 'lobby-game-code';
+
+  const codeLabel = document.createElement('span');
+  codeLabel.className = 'code-label';
+  codeLabel.textContent = 'Game Code:';
+
+  const codeValue = document.createElement('span');
+  codeValue.className = 'code-value';
+  codeValue.id = 'lobby-code-value';
+  codeValue.textContent = '----';
+
+  const copyBtn = document.createElement('button');
+  copyBtn.className = 'copy-btn';
+  copyBtn.id = 'lobby-copy-btn';
+  copyBtn.textContent = 'COPY';
+
+  gameCode.append(codeLabel, codeValue, copyBtn);
+  header.append(leaveBtn, title, gameCode);
+  return header;
+}
+
+function createDivider(className: string, symbols: string[], style: string): HTMLDivElement {
+  const divider = document.createElement('div');
+  divider.className = className;
+  divider.style.cssText = style;
+
+  const leftLine = document.createElement('div');
+  leftLine.className = 'line';
+  divider.appendChild(leftLine);
+
+  for (const symbol of symbols) {
+    const sym = document.createElement('span');
+    sym.className = 'sym';
+    sym.textContent = symbol;
+    divider.appendChild(sym);
+  }
+
+  const rightLine = document.createElement('div');
+  rightLine.className = 'line';
+  divider.appendChild(rightLine);
+  return divider;
+}
+
+function createLobbyContent(): HTMLDivElement {
+  const content = document.createElement('div');
+  content.className = 'lobby-content';
+
+  const teamsRow = document.createElement('div');
+  teamsRow.className = 'teams-row';
+  teamsRow.append(
+    createTeamSection('Team 1 (Defenders)', 'lobby-team1-slots'),
+    createTeamSection('Team 2 (Attackers)', 'lobby-team2-slots'),
+  );
+
+  content.appendChild(teamsRow);
+  return content;
+}
+
+function createTeamSection(title: string, slotsId: string): HTMLDivElement {
+  const section = document.createElement('div');
+  section.className = 'setup-section team-section';
+
+  section.append(
+    createCornerFlourish('tl'),
+    createCornerFlourish('tr'),
+    createCornerFlourish('bl'),
+    createCornerFlourish('br'),
+  );
+
+  const heading = document.createElement('h3');
+  heading.textContent = title;
+
+  const slots = document.createElement('div');
+  slots.id = slotsId;
+  slots.className = 'team-slots';
+
+  section.append(heading, slots);
+  return section;
+}
+
+function createFooterDivider(): HTMLDivElement {
+  return createDivider('footer-divider', ['\u2694'], 'max-width: none; width: 80%; margin: 0 auto;');
+}
+
+function createLobbyFooter(): HTMLDivElement {
+  const footer = document.createElement('div');
+  footer.className = 'lobby-footer';
+
+  const readyBtn = document.createElement('button');
+  readyBtn.id = 'lobby-ready-btn';
+  readyBtn.className = 'lobby-action-btn ready-btn';
+  setReadyButtonState(readyBtn, false);
+
+  const startBtn = document.createElement('button');
+  startBtn.id = 'lobby-start-btn';
+  startBtn.className = 'lobby-action-btn start-btn';
+  startBtn.style.display = 'none';
+  startBtn.textContent = '\u269c START GAME \u269c';
+
+  const leaveBtn = document.createElement('button');
+  leaveBtn.id = 'lobby-leave-btn-footer';
+  leaveBtn.className = 'lobby-action-btn leave-btn';
+  leaveBtn.textContent = '\u269c LEAVE LOBBY \u269c';
+
+  footer.append(readyBtn, startBtn, leaveBtn);
+  return footer;
+}
+
+function createCornerFlourish(position: 'tl' | 'tr' | 'bl' | 'br'): HTMLDivElement {
+  const flourish = document.createElement('div');
+  flourish.className = `corner-flourish ${position}`;
+
+  const diamond = document.createElement('div');
+  diamond.className = 'diamond';
+
+  flourish.appendChild(diamond);
+  return flourish;
+}
+
+function createPlayerSlot(
+  player: MultiplayerPlayer,
+  currentPlayerId: string,
+  isHost: boolean,
+  onKick: (playerId: string, playerName: string) => void | Promise<void>,
+): HTMLDivElement {
+  const isYou = player.id === currentPlayerId;
+  const slot = document.createElement('div');
+  slot.className = `lobby-player-slot${player.isReady ? ' ready' : ''}${isYou ? ' is-you' : ''}`;
+
+  const name = document.createElement('span');
+  name.className = 'lobby-player-name';
+  name.appendChild(document.createTextNode(player.name));
+
+  if (player.isHost) {
+    const hostBadge = document.createElement('span');
+    hostBadge.className = 'host-badge';
+    hostBadge.textContent = '(HOST)';
+    name.appendChild(hostBadge);
+  }
+
+  if (isYou) {
+    const youBadge = document.createElement('span');
+    youBadge.className = 'you-badge';
+    youBadge.textContent = 'YOU';
+    name.appendChild(youBadge);
+  }
+
+  const status = document.createElement('span');
+  status.className = `lobby-player-status ${player.isReady ? 'ready' : 'not-ready'}`;
+  status.textContent = player.isReady ? '\u2713 READY' : 'WAITING';
+
+  slot.append(name, status);
+
+  if (isHost && !isYou) {
+    const kickBtn = document.createElement('button');
+    kickBtn.className = 'lobby-kick-btn';
+    kickBtn.textContent = 'KICK';
+    kickBtn.dataset.playerId = player.id;
+    kickBtn.dataset.playerName = player.name;
+    kickBtn.addEventListener('click', async (e) => {
+      const target = e.currentTarget as HTMLElement;
+      const kickId = target.dataset.playerId;
+      const kickName = target.dataset.playerName ?? 'this player';
+      if (kickId) {
+        await onKick(kickId, kickName);
+      }
+    });
+    slot.appendChild(kickBtn);
+  }
+
+  return slot;
+}
+
+function createEmptySlot(): HTMLDivElement {
+  const slot = document.createElement('div');
+  slot.className = 'lobby-empty-slot';
+  slot.textContent = 'OPEN SLOT';
+  return slot;
+}
+
+function setReadyButtonState(button: HTMLButtonElement, isReady: boolean): void {
+  if (isReady) {
+    button.classList.add('is-ready');
+    button.textContent = '\u269c NOT READY \u269c';
+  } else {
+    button.classList.remove('is-ready');
+    button.textContent = '\u269c READY \u269c';
   }
 }

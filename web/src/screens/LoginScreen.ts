@@ -4,6 +4,7 @@
 
 import { ScreenType, type Screen } from '../core/ScreenManager';
 import { login } from '../api/AuthApi';
+import { setFlourishedButtonLabel } from '../ui/FlourishedButton';
 
 export interface LoginScreenCallbacks {
   onLoginSuccess: () => void;
@@ -14,45 +15,77 @@ export interface LoginScreenCallbacks {
 export function createLoginScreen(callbacks: LoginScreenCallbacks): Screen {
   const element = document.createElement('div');
   element.id = 'login-screen';
-  element.innerHTML = `
-    <div class="login-container">
-      <div class="aquila-crest">\u269C \u2720 \u269C</div>
-      <h1 class="login-title" data-text="STELLAR SIEGE">STELLAR SIEGE</h1>
-      <p class="login-subtitle">AUTHENTICATION REQUIRED</p>
+  const container = document.createElement('div');
+  container.className = 'login-container';
 
-      <div class="gothic-divider">
-        <div class="line"></div>
-        <span class="sym">\u2720</span>
-        <div class="line"></div>
-      </div>
+  const crest = document.createElement('div');
+  crest.className = 'aquila-crest';
+  crest.textContent = '\u269C \u2720 \u269C';
 
-      <form class="login-form" id="login-form">
-        <div class="form-field">
-          <label>DESIGNATION</label>
-          <input type="text" id="login-username" placeholder="Username" autocomplete="username" required />
-        </div>
-        <div class="form-field">
-          <label>AUTHORIZATION CODE</label>
-          <input type="password" id="login-password" placeholder="Password" autocomplete="current-password" required />
-        </div>
-        <div class="login-error" id="login-error"></div>
-        <button type="submit" class="menu-btn primary" id="btn-login">
-          <span class="btn-flourish">\u269C</span> AUTHENTICATE <span class="btn-flourish">\u269C</span>
-        </button>
-      </form>
+  const title = document.createElement('h1');
+  title.className = 'login-title';
+  title.setAttribute('data-text', 'STELLAR SIEGE');
+  title.textContent = 'STELLAR SIEGE';
 
-      <div class="login-links">
-        <button class="menu-btn" id="btn-register">
-          <span class="btn-flourish">\u2726</span> NEW RECRUIT <span class="btn-flourish">\u2726</span>
-        </button>
-        <button class="menu-btn corrupted" id="btn-guest">
-          <span class="btn-flourish warp">\u2620</span> PLAY AS GUEST <span class="btn-flourish warp">\u2620</span>
-        </button>
-      </div>
+  const subtitle = document.createElement('p');
+  subtitle.className = 'login-subtitle';
+  subtitle.textContent = 'AUTHENTICATION REQUIRED';
 
-      <span class="menu-footer">v0.5.0 \u2014 Secure Connection</span>
-    </div>
-  `;
+  const divider = document.createElement('div');
+  divider.className = 'gothic-divider';
+  divider.append(
+    createDividerLine(),
+    createDividerSymbol('\u2720'),
+    createDividerLine(),
+  );
+
+  const loginFormShell = document.createElement('form');
+  loginFormShell.className = 'login-form';
+  loginFormShell.id = 'login-form';
+
+  const usernameField = document.createElement('div');
+  usernameField.className = 'form-field';
+  usernameField.append(
+    createFieldLabel('DESIGNATION'),
+    createTextInput('login-username', 'Username', 'username', 'text'),
+  );
+
+  const passwordField = document.createElement('div');
+  passwordField.className = 'form-field';
+  passwordField.append(
+    createFieldLabel('AUTHORIZATION CODE'),
+    createTextInput('login-password', 'Password', 'current-password', 'password'),
+  );
+
+  const loginErrorShell = document.createElement('div');
+  loginErrorShell.className = 'login-error';
+  loginErrorShell.id = 'login-error';
+
+  const loginButtonShell = document.createElement('button');
+  loginButtonShell.type = 'submit';
+  loginButtonShell.className = 'menu-btn primary';
+  loginButtonShell.id = 'btn-login';
+
+  loginFormShell.append(usernameField, passwordField, loginErrorShell, loginButtonShell);
+
+  const loginLinks = document.createElement('div');
+  loginLinks.className = 'login-links';
+
+  const registerButtonShell = document.createElement('button');
+  registerButtonShell.className = 'menu-btn';
+  registerButtonShell.id = 'btn-register';
+
+  const guestButtonShell = document.createElement('button');
+  guestButtonShell.className = 'menu-btn corrupted';
+  guestButtonShell.id = 'btn-guest';
+
+  loginLinks.append(registerButtonShell, guestButtonShell);
+
+  const footer = document.createElement('span');
+  footer.className = 'menu-footer';
+  footer.textContent = 'v0.5.0 \u2014 Secure Connection';
+
+  container.append(crest, title, subtitle, divider, loginFormShell, loginLinks, footer);
 
   const style = document.createElement('style');
   style.textContent = `
@@ -137,11 +170,27 @@ export function createLoginScreen(callbacks: LoginScreenCallbacks): Screen {
       max-width: 320px;
     }
   `;
-  element.appendChild(style);
+  element.replaceChildren(container, style);
 
   // Event handlers
   const form = element.querySelector('#login-form') as HTMLFormElement;
   const errorDiv = element.querySelector('#login-error') as HTMLDivElement;
+  const loginBtn = element.querySelector('#btn-login') as HTMLButtonElement;
+  const registerBtn = element.querySelector('#btn-register') as HTMLButtonElement;
+  const guestBtn = element.querySelector('#btn-guest') as HTMLButtonElement;
+
+  setFlourishedButtonLabel(loginBtn, 'AUTHENTICATE', {
+    flourishGlyph: '\u269C',
+    flourishClassName: 'btn-flourish',
+  });
+  setFlourishedButtonLabel(registerBtn, 'NEW RECRUIT', {
+    flourishGlyph: '\u2726',
+    flourishClassName: 'btn-flourish',
+  });
+  setFlourishedButtonLabel(guestBtn, 'PLAY AS GUEST', {
+    flourishGlyph: '\u2620',
+    flourishClassName: 'btn-flourish warp',
+  });
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -149,14 +198,19 @@ export function createLoginScreen(callbacks: LoginScreenCallbacks): Screen {
     const password = (element.querySelector('#login-password') as HTMLInputElement).value;
 
     errorDiv.textContent = '';
-    const loginBtn = element.querySelector('#btn-login') as HTMLButtonElement;
     loginBtn.disabled = true;
-    loginBtn.textContent = 'AUTHENTICATING...';
+    setFlourishedButtonLabel(loginBtn, 'AUTHENTICATING...', {
+      flourishGlyph: '\u269C',
+      flourishClassName: 'btn-flourish',
+    });
 
     const result = await login(username, password);
 
     loginBtn.disabled = false;
-    loginBtn.innerHTML = '<span class="btn-flourish">\u269C</span> AUTHENTICATE <span class="btn-flourish">\u269C</span>';
+    setFlourishedButtonLabel(loginBtn, 'AUTHENTICATE', {
+      flourishGlyph: '\u269C',
+      flourishClassName: 'btn-flourish',
+    });
 
     if (result.success) {
       callbacks.onLoginSuccess();
@@ -172,4 +226,38 @@ export function createLoginScreen(callbacks: LoginScreenCallbacks): Screen {
     type: ScreenType.Login,
     element,
   };
+}
+
+function createDividerLine(): HTMLDivElement {
+  const line = document.createElement('div');
+  line.className = 'line';
+  return line;
+}
+
+function createDividerSymbol(symbol: string): HTMLSpanElement {
+  const span = document.createElement('span');
+  span.className = 'sym';
+  span.textContent = symbol;
+  return span;
+}
+
+function createFieldLabel(label: string): HTMLLabelElement {
+  const element = document.createElement('label');
+  element.textContent = label;
+  return element;
+}
+
+function createTextInput(
+  id: string,
+  placeholder: string,
+  autocomplete: string,
+  type: string,
+): HTMLInputElement {
+  const input = document.createElement('input');
+  input.id = id;
+  input.type = type;
+  input.placeholder = placeholder;
+  input.setAttribute('autocomplete', autocomplete);
+  input.required = true;
+  return input;
 }

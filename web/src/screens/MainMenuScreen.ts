@@ -5,6 +5,7 @@
 
 import { ScreenType, type Screen } from '../core/ScreenManager';
 import { isAuthenticated, getUsername } from '../api/ApiClient';
+import { setFlourishedButtonLabel } from '../ui/FlourishedButton';
 
 export interface MainMenuCallbacks {
   onSkirmish: () => void;
@@ -19,58 +20,77 @@ export interface MainMenuCallbacks {
 export function createMainMenuScreen(callbacks: MainMenuCallbacks): Screen {
   const element = document.createElement('div');
   element.id = 'main-menu-screen';
-  element.innerHTML = `
-    <div class="menu-container">
-      <div class="aquila-crest">\u269C \u2720 \u269C</div>
+  const container = document.createElement('div');
+  container.className = 'menu-container';
 
-      <div class="title-reticle-wrap">
-        <div class="reticle-bracket reticle-tl"></div>
-        <div class="reticle-bracket reticle-tr"></div>
-        <div class="reticle-bracket reticle-bl"></div>
-        <div class="reticle-bracket reticle-br"></div>
-        <h1 class="game-title" data-text="STELLAR SIEGE">STELLAR SIEGE</h1>
-        <div class="title-scanlines"></div>
-        <p class="game-subtitle">Planetary Conflict</p>
-      </div>
+  const crest = document.createElement('div');
+  crest.className = 'aquila-crest';
+  crest.textContent = '\u269C \u2720 \u269C';
 
-      <span class="fleet-id">BATTLEFLEET OBSCURUS // MANDATE 7741-SIGMA // CRUSADE AUTHORITY ACTIVE</span>
+  const titleWrap = document.createElement('div');
+  titleWrap.className = 'title-reticle-wrap';
+  titleWrap.append(
+    createReticleBracket('reticle-tl'),
+    createReticleBracket('reticle-tr'),
+    createReticleBracket('reticle-bl'),
+    createReticleBracket('reticle-br'),
+    createTitle(),
+    createScanlines(),
+    createSubtitle(),
+  );
 
-      <div class="gothic-divider">
-        <div class="line"></div>
-        <span class="sym">\u2720</span>
-        <span class="sym">\u2698</span>
-        <span class="sym">\u2720</span>
-        <div class="line"></div>
-      </div>
+  const fleetId = document.createElement('span');
+  fleetId.className = 'fleet-id';
+  fleetId.textContent = 'BATTLEFLEET OBSCURUS // MANDATE 7741-SIGMA // CRUSADE AUTHORITY ACTIVE';
 
-      <div class="menu-buttons">
-        <button class="menu-btn primary" id="btn-skirmish"><span class="btn-flourish">\u269C</span> SKIRMISH <span class="btn-flourish">\u269C</span></button>
-        <button class="menu-btn" id="btn-join-game"><span class="btn-flourish">\u2726</span> JOIN GAME <span class="btn-flourish">\u2726</span></button>
-        <button class="menu-btn" id="btn-armoury"><span class="btn-flourish">\u2726</span> ARMOURY <span class="btn-flourish">\u2726</span></button>
-        <button class="menu-btn" id="btn-settings"><span class="btn-flourish">\u2726</span> SETTINGS <span class="btn-flourish">\u2726</span></button>
-        <button class="menu-btn" id="btn-auth"><span class="btn-flourish">\u2726</span> LOGIN <span class="btn-flourish">\u2726</span></button>
-        <button class="menu-btn corrupted" id="btn-quit"><span class="btn-flourish warp">\u2620</span> QUIT <span class="btn-flourish warp">\u2620</span></button>
-      </div>
+  const divider = document.createElement('div');
+  divider.className = 'gothic-divider';
+  divider.append(
+    createDividerLine(),
+    createDividerSymbol('\u2720'),
+    createDividerSymbol('\u2698'),
+    createDividerSymbol('\u2720'),
+    createDividerLine(),
+  );
 
-      <div class="gothic-divider" style="margin-top:8px;">
-        <div class="line"></div>
-        <span class="sym">\u269C</span>
-        <span class="sym">\u2020</span>
-        <span class="sym">\u269C</span>
-        <div class="line"></div>
-      </div>
+  const menuButtons = document.createElement('div');
+  menuButtons.className = 'menu-buttons';
 
-      <div class="organ-pipes">
-        <div class="organ-pipe"></div><div class="organ-pipe"></div><div class="organ-pipe"></div><div class="organ-pipe"></div>
-        <div class="organ-pipe"></div>
-        <div class="organ-pipe"></div><div class="organ-pipe"></div><div class="organ-pipe"></div><div class="organ-pipe"></div>
-      </div>
+  const skirmishBtn = createMenuButton('btn-skirmish', 'menu-btn primary', '\u269C', 'SKIRMISH');
+  const joinGameBtn = createMenuButton('btn-join-game', 'menu-btn', '\u2726', 'JOIN GAME');
+  const armouryBtn = createMenuButton('btn-armoury', 'menu-btn', '\u2726', 'ARMOURY');
+  const settingsBtn = createMenuButton('btn-settings', 'menu-btn', '\u2726', 'SETTINGS');
+  const authBtn = createMenuButton('btn-auth', 'menu-btn', '\u2726', 'LOGIN');
+  const quitBtn = createMenuButton('btn-quit', 'menu-btn corrupted', '\u2620', 'QUIT', 'btn-flourish warp');
 
-      <div class="user-identity" id="user-identity"></div>
+  menuButtons.append(skirmishBtn, joinGameBtn, armouryBtn, settingsBtn, authBtn, quitBtn);
 
-      <span class="menu-footer">v0.5.0 \u2014 A-move Studios</span>
-    </div>
-  `;
+  const lowerDivider = document.createElement('div');
+  lowerDivider.className = 'gothic-divider';
+  lowerDivider.style.marginTop = '8px';
+  lowerDivider.append(
+    createDividerLine(),
+    createDividerSymbol('\u269C'),
+    createDividerSymbol('\u2020'),
+    createDividerSymbol('\u269C'),
+    createDividerLine(),
+  );
+
+  const organPipes = document.createElement('div');
+  organPipes.className = 'organ-pipes';
+  for (let i = 0; i < 9; i += 1) {
+    organPipes.append(createOrganPipe());
+  }
+
+  const identityEl = document.createElement('div');
+  identityEl.className = 'user-identity';
+  identityEl.id = 'user-identity';
+
+  const footer = document.createElement('span');
+  footer.className = 'menu-footer';
+  footer.textContent = 'v0.5.0 \u2014 A-move Studios';
+
+  container.append(crest, titleWrap, fleetId, divider, menuButtons, lowerDivider, organPipes, identityEl, footer);
 
   const style = document.createElement('style');
   style.textContent = `
@@ -161,41 +181,49 @@ export function createMainMenuScreen(callbacks: MainMenuCallbacks): Screen {
       display: none;
     }
   `;
-  document.head.appendChild(style);
+  element.replaceChildren(container, style);
+
+  const renderAuthenticatedIdentity = (identityEl: HTMLElement, username: string): void => {
+    identityEl.replaceChildren(
+      createIdentitySymbol(),
+      createIdentityLabel(),
+      createIdentityName(username),
+      createIdentitySymbol(),
+    );
+    identityEl.classList.add('visible');
+  };
+
+  const hideAuthenticatedIdentity = (identityEl: HTMLElement): void => {
+    identityEl.replaceChildren();
+    identityEl.classList.remove('visible');
+  };
 
   const onEnter = () => {
-    // Bind button events
-    element.querySelector('#btn-skirmish')?.addEventListener('click', callbacks.onSkirmish);
-    element.querySelector('#btn-join-game')?.addEventListener('click', callbacks.onJoinGame);
-    element.querySelector('#btn-armoury')?.addEventListener('click', callbacks.onArmoury);
-    element.querySelector('#btn-settings')?.addEventListener('click', callbacks.onSettings);
-    element.querySelector('#btn-quit')?.addEventListener('click', callbacks.onQuit);
+    if (skirmishBtn) skirmishBtn.onclick = callbacks.onSkirmish;
+    if (joinGameBtn) joinGameBtn.onclick = callbacks.onJoinGame;
+    if (armouryBtn) armouryBtn.onclick = callbacks.onArmoury;
+    if (settingsBtn) settingsBtn.onclick = callbacks.onSettings;
+    if (quitBtn) quitBtn.onclick = callbacks.onQuit;
 
-    // Dynamic auth button: LOGIN if guest, LOGOUT if authenticated
-    const authBtn = element.querySelector('#btn-auth') as HTMLButtonElement | null;
-    const identityEl = element.querySelector('#user-identity') as HTMLElement | null;
     if (authBtn) {
       if (isAuthenticated()) {
-        authBtn.innerHTML = '<span class="btn-flourish">\u2726</span> LOGOUT <span class="btn-flourish">\u2726</span>';
-        if (callbacks.onLogout) {
-          authBtn.addEventListener('click', callbacks.onLogout);
-        }
-        // Show authenticated user identity
         const username = getUsername();
         if (identityEl && username) {
-          identityEl.innerHTML = `<span class="ident-sym">\u2720</span> <span class="ident-label">OPERATIVE:</span> <span class="ident-name"></span> <span class="ident-sym">\u2720</span>`;
-          const nameEl = identityEl.querySelector('.ident-name');
-          if (nameEl) nameEl.textContent = username;
-          identityEl.classList.add('visible');
+          renderAuthenticatedIdentity(identityEl, username);
         }
+        setFlourishedButtonLabel(authBtn, 'LOGOUT', {
+          flourishGlyph: '\u2726',
+          flourishClassName: 'btn-flourish',
+        });
+        authBtn.onclick = callbacks.onLogout ?? null;
       } else {
-        authBtn.innerHTML = '<span class="btn-flourish">\u2726</span> LOGIN <span class="btn-flourish">\u2726</span>';
-        if (callbacks.onLogin) {
-          authBtn.addEventListener('click', callbacks.onLogin);
-        }
-        // Hide identity when not authenticated
+        setFlourishedButtonLabel(authBtn, 'LOGIN', {
+          flourishGlyph: '\u2726',
+          flourishClassName: 'btn-flourish',
+        });
+        authBtn.onclick = callbacks.onLogin ?? null;
         if (identityEl) {
-          identityEl.classList.remove('visible');
+          hideAuthenticatedIdentity(identityEl);
         }
       }
     }
@@ -206,4 +234,88 @@ export function createMainMenuScreen(callbacks: MainMenuCallbacks): Screen {
     element,
     onEnter,
   };
+}
+
+function createReticleBracket(positionClass: string): HTMLDivElement {
+  const bracket = document.createElement('div');
+  bracket.className = `reticle-bracket ${positionClass}`;
+  return bracket;
+}
+
+function createTitle(): HTMLHeadingElement {
+  const title = document.createElement('h1');
+  title.className = 'game-title';
+  title.setAttribute('data-text', 'STELLAR SIEGE');
+  title.textContent = 'STELLAR SIEGE';
+  return title;
+}
+
+function createScanlines(): HTMLDivElement {
+  const scanlines = document.createElement('div');
+  scanlines.className = 'title-scanlines';
+  return scanlines;
+}
+
+function createSubtitle(): HTMLParagraphElement {
+  const subtitle = document.createElement('p');
+  subtitle.className = 'game-subtitle';
+  subtitle.textContent = 'Planetary Conflict';
+  return subtitle;
+}
+
+function createDividerLine(): HTMLDivElement {
+  const line = document.createElement('div');
+  line.className = 'line';
+  return line;
+}
+
+function createDividerSymbol(symbol: string): HTMLSpanElement {
+  const sym = document.createElement('span');
+  sym.className = 'sym';
+  sym.textContent = symbol;
+  return sym;
+}
+
+function createMenuButton(
+  id: string,
+  className: string,
+  flourishGlyph: string,
+  label: string,
+  flourishClassName = 'btn-flourish',
+): HTMLButtonElement {
+  const button = document.createElement('button');
+  button.id = id;
+  button.className = className;
+  setFlourishedButtonLabel(button, label, {
+    flourishGlyph,
+    flourishClassName,
+  });
+  return button;
+}
+
+function createOrganPipe(): HTMLDivElement {
+  const pipe = document.createElement('div');
+  pipe.className = 'organ-pipe';
+  return pipe;
+}
+
+function createIdentitySymbol(): HTMLSpanElement {
+  const symbol = document.createElement('span');
+  symbol.className = 'ident-sym';
+  symbol.textContent = '\u2720';
+  return symbol;
+}
+
+function createIdentityLabel(): HTMLSpanElement {
+  const label = document.createElement('span');
+  label.className = 'ident-label';
+  label.textContent = 'OPERATIVE:';
+  return label;
+}
+
+function createIdentityName(username: string): HTMLSpanElement {
+  const name = document.createElement('span');
+  name.className = 'ident-name';
+  name.textContent = username;
+  return name;
 }

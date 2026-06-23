@@ -9,7 +9,7 @@
  */
 
 import * as THREE from 'three';
-import type { Game } from '../../core/Game';
+import type { ClientRenderContext } from '../../core/ClientRenderContext';
 import type { Unit } from '../units/Unit';
 import { getVisionRadiusForOptics, VISION_RADIUS } from '../../data/types';
 import type { TerrainZoneShader } from './TerrainZoneShader';
@@ -26,14 +26,14 @@ const RING_COLORS: Record<number, [number, number, number]> = {
 };
 
 export class LOSPreviewRenderer {
-  private readonly game: Game;
+  private readonly game: ClientRenderContext;
   private previewRadius = 50;
   private terrainZoneShader: TerrainZoneShader | null = null;
 
   // Reusable pixel buffer to avoid per-frame allocation
   private losPixelBuffer = new Uint8Array(LOS_TEXTURE_SIZE * LOS_TEXTURE_SIZE * 4);
 
-  constructor(game: Game) {
+  constructor(game: ClientRenderContext) {
     this.game = game;
   }
 

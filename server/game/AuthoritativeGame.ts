@@ -21,6 +21,7 @@ import { SimEconomyManager } from '@shared/simulation/SimEconomyManager';
 import { SimSmokeManager } from '@shared/simulation/SimSmokeManager';
 import { SimTransportManager } from '@shared/simulation/SimTransportManager';
 import { SimBuildingManager } from '@shared/simulation/SimBuildingManager';
+import { SimUnitOwnershipManager } from '@shared/simulation/SimUnitOwnershipManager';
 import { DeterministicRNG } from '@shared/utils/DeterministicRNG';
 import { computeGameStateChecksum } from '@shared/multiplayer/StateChecksum';
 import type { GameCommand } from '@shared/multiplayer/CommandProtocol';
@@ -54,11 +55,7 @@ export class AuthoritativeGame implements SimGameContext {
   private readonly buildingManager: SimBuildingManager;
 
   // Units
-  private readonly units: Map<string, SimUnit> = new Map();
-  private readonly unitsByTeam: {
-    player: SimUnit[];
-    enemy: SimUnit[];
-  } = { player: [], enemy: [] };
+  private readonly unitOwnership: SimUnitOwnershipManager;
   private nextUnitId = 0;
 
   // Tick state
@@ -82,10 +79,9 @@ export class AuthoritativeGame implements SimGameContext {
     // Initialize managers
     this.economyManager = new SimEconomyManager();
     this.smokeManager = new SimSmokeManager();
-    this.transportManager = new SimTransportManager();
-    this.transportManager.setRNG(() => this._rng.next());
-    this.buildingManager = new SimBuildingManager();
-    this.buildingManager.setRNG(() => this._rng.next());
+    this.transportManager = new SimTransportManager(() => this._rng.next());
+    this.buildingManager = new SimBuildingManager(() => this._rng.next());
+    this.unitOwnership = new SimUnitOwnershipManager(50);
   }
 
   /** Initialize the game with a generated map */
@@ -171,7 +167,7 @@ export class AuthoritativeGame implements SimGameContext {
     }
 
     // Compute checksum
-    const checksumUnits = Array.from(this.units.values()).map(u => ({
+    const checksumUnits = this.unitOwnership.getAllUnits().map(u => ({
       id: u.id,
       health: u.health,
       morale: u.morale,
@@ -208,7 +204,7 @@ export class AuthoritativeGame implements SimGameContext {
     this.phase = GamePhase.Battle;
 
     // Unfreeze all units
-    for (const unit of this.units.values()) {
+    for (const unit of this.unitOwnership.getAllUnits()) {
       unit.setFrozen(false);
     }
 
@@ -217,12 +213,13 @@ export class AuthoritativeGame implements SimGameContext {
       phase: 'battle',
     });
 
-    console.log(`[AuthGame] Transitioned to battle phase with ${this.units.size} units`);
+    console.log(`[AuthGame] Transitioned to battle phase with ${this.unitOwnership.getAllUnits().length} units`);
   }
 
   private updateSimulation(dt: number): void {
     // Update units
-    for (const unit of this.units.values()) {
+    for (const unit of this.unitOwnership.getAllUnits()) {
+      this.unitOwnership.updateUnit(unit);
       if (unit.health > 0) {
         unit.fixedUpdate(dt);
       }
@@ -243,7 +240,7 @@ export class AuthoritativeGame implements SimGameContext {
     // For unit commands, verify unit ownership
     if (cmd.unitIds && cmd.unitIds.length > 0) {
       for (const unitId of cmd.unitIds) {
-        const unit = this.units.get(unitId);
+        const unit = this.unitOwnership.getUnitById(unitId);
         if (!unit) return false;
         if (unit.ownerId !== cmd.playerId && unit.team !== this.getPlayerTeam(cmd.playerId)) {
           return false;
@@ -289,7 +286,7 @@ export class AuthoritativeGame implements SimGameContext {
     const target = new THREE.Vector3(cmd.targetX, 0, cmd.targetZ);
 
     for (const unitId of cmd.unitIds) {
-      const unit = this.units.get(unitId);
+      const unit = this.unitOwnership.getUnitById(unitId);
       if (unit) {
         if (cmd.queue) {
           unit.queueMoveCommand(target);
@@ -305,7 +302,7 @@ export class AuthoritativeGame implements SimGameContext {
     const target = new THREE.Vector3(cmd.targetX, 0, cmd.targetZ);
 
     for (const unitId of cmd.unitIds) {
-      const unit = this.units.get(unitId);
+      const unit = this.unitOwnership.getUnitById(unitId);
       if (unit) unit.setFastMoveCommand(target);
     }
   }
@@ -315,18 +312,18 @@ export class AuthoritativeGame implements SimGameContext {
     const target = new THREE.Vector3(cmd.targetX, 0, cmd.targetZ);
 
     for (const unitId of cmd.unitIds) {
-      const unit = this.units.get(unitId);
+      const unit = this.unitOwnership.getUnitById(unitId);
       if (unit) unit.setReverseCommand(target);
     }
   }
 
   private executeAttackCommand(cmd: GameCommand): void {
     if (!cmd.targetUnitId) return;
-    const targetUnit = this.units.get(cmd.targetUnitId);
+    const targetUnit = this.unitOwnership.getUnitById(cmd.targetUnitId);
     if (!targetUnit) return;
 
     for (const unitId of cmd.unitIds) {
-      const unit = this.units.get(unitId);
+      const unit = this.unitOwnership.getUnitById(unitId);
       if (unit) unit.setAttackCommand(targetUnit);
     }
   }
@@ -336,14 +333,14 @@ export class AuthoritativeGame implements SimGameContext {
     const target = new THREE.Vector3(cmd.targetX, 0, cmd.targetZ);
 
     for (const unitId of cmd.unitIds) {
-      const unit = this.units.get(unitId);
+      const unit = this.unitOwnership.getUnitById(unitId);
       if (unit) unit.setAttackMoveCommand(target);
     }
   }
 
   private executeStopCommand(cmd: GameCommand): void {
     for (const unitId of cmd.unitIds) {
-      const unit = this.units.get(unitId);
+      const unit = this.unitOwnership.getUnitById(unitId);
       if (unit) unit.clearCommands();
     }
   }
@@ -391,7 +388,7 @@ export class AuthoritativeGame implements SimGameContext {
 
   private executeUnloadCommand(cmd: GameCommand): void {
     for (const unitId of cmd.unitIds) {
-      const unit = this.units.get(unitId);
+      const unit = this.unitOwnership.getUnitById(unitId);
       if (unit) this.transportManager.unloadAll(unit);
     }
   }
@@ -400,13 +397,7 @@ export class AuthoritativeGame implements SimGameContext {
 
   spawnUnit(config: SimUnitConfig): SimUnit {
     const unit = new SimUnit(config, this);
-    this.units.set(unit.id, unit);
-
-    if (unit.team === 'player') {
-      this.unitsByTeam.player.push(unit);
-    } else {
-      this.unitsByTeam.enemy.push(unit);
-    }
+    this.unitOwnership.registerUnit(unit);
 
     return unit;
   }
@@ -458,34 +449,15 @@ export class AuthoritativeGame implements SimGameContext {
   }
 
   getUnitsInRadius(position: THREE.Vector3, radius: number, team?: 'player' | 'enemy'): SimUnit[] {
-    const radiusSq = radius * radius;
-    const results: SimUnit[] = [];
-
-    const unitsToCheck = team ? this.unitsByTeam[team] : [...this.unitsByTeam.player, ...this.unitsByTeam.enemy];
-
-    for (const unit of unitsToCheck) {
-      if (unit.health <= 0) continue;
-      const dx = unit.simPosition.x - position.x;
-      const dz = unit.simPosition.z - position.z;
-      if (dx * dx + dz * dz <= radiusSq) {
-        results.push(unit);
-      }
-    }
-
-    return results;
+    return this.unitOwnership.getUnitsInRadius(position, radius, team);
   }
 
   getAllUnits(team: 'player' | 'enemy'): SimUnit[] {
-    return this.unitsByTeam[team];
+    return this.unitOwnership.getAllUnits(team);
   }
 
   destroyUnit(unit: SimUnit): void {
-    this.units.delete(unit.id);
-
-    // Remove from team arrays
-    const teamArr = this.unitsByTeam[unit.team];
-    const idx = teamArr.indexOf(unit);
-    if (idx >= 0) teamArr.splice(idx, 1);
+    this.unitOwnership.unregisterUnit(unit);
 
     console.log(`[AuthGame] Unit ${unit.name} (${unit.id}) destroyed`);
   }
@@ -559,7 +531,7 @@ export class AuthoritativeGame implements SimGameContext {
     zone: { x: number; z: number; width: number; height: number },
     team: 'player' | 'enemy',
   ): Array<{ id: string; x: number; z: number }> {
-    const units = this.unitsByTeam[team];
+    const units = this.unitOwnership.getAllUnits(team);
     const result: Array<{ id: string; x: number; z: number }> = [];
 
     for (const unit of units) {
@@ -590,11 +562,11 @@ export class AuthoritativeGame implements SimGameContext {
   getTick(): number { return this.tick; }
   getPhase(): GamePhase { return this.phase; }
   getScore() { return this.economyManager.getScore(); }
-  getUnitCount(): number { return this.units.size; }
+  getUnitCount(): number { return this.unitOwnership.getAllUnits().length; }
 
   /** Get full state snapshot for client resync */
   getStateSnapshot(): object {
-    const unitSnapshots = Array.from(this.units.values()).map(u => ({
+    const unitSnapshots = this.unitOwnership.getAllUnits().map(u => ({
       id: u.id,
       unitType: u.unitType,
       team: u.team,
@@ -623,9 +595,7 @@ export class AuthoritativeGame implements SimGameContext {
   /** Clean up all resources */
   dispose(): void {
     this.stop();
-    this.units.clear();
-    this.unitsByTeam.player = [];
-    this.unitsByTeam.enemy = [];
+    this.unitOwnership.clear();
     this.smokeManager.clear();
     this.transportManager.clear();
     this.buildingManager.clear();

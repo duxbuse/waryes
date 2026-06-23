@@ -11,9 +11,10 @@
  */
 
 import * as THREE from 'three';
-import { type Game, GamePhase } from '../../core/Game';
+import { GamePhase } from '@shared/core/GamePhase';
 import type { GameMap } from '../../data/types';
 import { BIOME_CONFIGS } from '../../data/biomeConfigs';
+import type { ClientRenderContext } from '../../core/ClientRenderContext';
 
 interface CombatIndicator {
   id: string;
@@ -25,7 +26,7 @@ interface CombatIndicator {
 }
 
 export class MinimapRenderer {
-  private readonly game: Game;
+  private readonly game: ClientRenderContext;
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
 
@@ -64,7 +65,7 @@ export class MinimapRenderer {
     cameraFill: 'rgba(255, 255, 255, 0.1)',
   };
 
-  constructor(game: Game) {
+  constructor(game: ClientRenderContext) {
     this.game = game;
 
     const canvas = document.getElementById('minimap-canvas') as HTMLCanvasElement;
@@ -141,6 +142,14 @@ export class MinimapRenderer {
     this.calculateScale();
     this.applyBiomeColors(map.biome);
     this.terrainCacheDirty = true; // Invalidate terrain cache on new map
+  }
+
+  clearMap(): void {
+    this.map = null;
+    this.terrainCacheDirty = true;
+    this.lastRenderTime = 0;
+    this.combatIndicators.clear();
+    this.nextIndicatorId = 0;
   }
 
   /**

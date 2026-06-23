@@ -137,8 +137,14 @@ export class BattleRuntime {
       multiplayerManager: overrides.multiplayerManager?.(game) ?? new MultiplayerManager(game),
       multiplayerBattleSync: overrides.multiplayerBattleSync?.(game) ?? new MultiplayerBattleSync(game),
       buildingManager: overrides.buildingManager?.(game) ?? new BuildingManager(game),
-      transportManager: overrides.transportManager?.({ unitManager: game.unitManager })
-        ?? new TransportManager({ unitManager: game.unitManager }),
+      transportManager: overrides.transportManager?.({
+        unitManager: game.unitManager,
+        rng: () => game.getSimContext().rng.next(),
+      })
+        ?? new TransportManager({
+          unitManager: game.unitManager,
+          rng: () => game.getSimContext().rng.next(),
+        }),
       smokeManager: overrides.smokeManager?.(game) ?? new SmokeManager(game),
       pathfindingManager: overrides.pathfindingManager?.(game) ?? new PathfindingManager(game),
       navMeshManager: overrides.navMeshManager?.(game) ?? new NavMeshManager(game),

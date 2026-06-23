@@ -1,6 +1,6 @@
 /**
  * JSON Data Validation Tests
- * Ensures all unit and weapon JSON files follow the expected schema
+ * Ensures all shared unit, weapon, and division JSON files follow the expected schema
  * Uses Bun's native test runner
  */
 
@@ -99,8 +99,8 @@ function loadJsonFiles<T>(dir: string): T[] {
   return results;
 }
 
-// Data directories
-const dataDir = path.resolve(import.meta.dir, '../src/data');
+// Shared canonical data directories
+const dataDir = path.resolve(import.meta.dir, '../../shared/src/data');
 const unitsDir = path.join(dataDir, 'units');
 const weaponsDir = path.join(dataDir, 'weapons');
 const divisionsDir = path.join(dataDir, 'divisions');

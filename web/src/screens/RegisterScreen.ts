@@ -4,6 +4,7 @@
 
 import { ScreenType, type Screen } from '../core/ScreenManager';
 import { register } from '../api/AuthApi';
+import { setFlourishedButtonLabel } from '../ui/FlourishedButton';
 
 export interface RegisterScreenCallbacks {
   onRegisterSuccess: () => void;
@@ -13,46 +14,84 @@ export interface RegisterScreenCallbacks {
 export function createRegisterScreen(callbacks: RegisterScreenCallbacks): Screen {
   const element = document.createElement('div');
   element.id = 'register-screen';
-  element.innerHTML = `
-    <div class="register-container">
-      <div class="aquila-crest">\u269C \u2720 \u269C</div>
-      <h1 class="register-title">NEW RECRUIT</h1>
-      <p class="register-subtitle">ENLISTMENT FORM</p>
+  const container = document.createElement('div');
+  container.className = 'register-container';
 
-      <div class="gothic-divider">
-        <div class="line"></div>
-        <span class="sym">\u2720</span>
-        <div class="line"></div>
-      </div>
+  const crest = document.createElement('div');
+  crest.className = 'aquila-crest';
+  crest.textContent = '\u269C \u2720 \u269C';
 
-      <form class="register-form" id="register-form">
-        <div class="form-field">
-          <label>DESIGNATION</label>
-          <input type="text" id="reg-username" placeholder="Username (3-32 chars)" autocomplete="username" required minlength="3" maxlength="32" />
-        </div>
-        <div class="form-field">
-          <label>DISPLAY NAME</label>
-          <input type="text" id="reg-display-name" placeholder="Display Name" required maxlength="64" />
-        </div>
-        <div class="form-field">
-          <label>COMMS CHANNEL</label>
-          <input type="email" id="reg-email" placeholder="Email" autocomplete="email" required />
-        </div>
-        <div class="form-field">
-          <label>AUTHORIZATION CODE</label>
-          <input type="password" id="reg-password" placeholder="Password (min 8 chars)" autocomplete="new-password" required minlength="8" />
-        </div>
-        <div class="register-error" id="register-error"></div>
-        <button type="submit" class="menu-btn primary" id="btn-enlist">
-          <span class="btn-flourish">\u269C</span> ENLIST <span class="btn-flourish">\u269C</span>
-        </button>
-      </form>
+  const title = document.createElement('h1');
+  title.className = 'register-title';
+  title.textContent = 'NEW RECRUIT';
 
-      <button class="menu-btn" id="btn-back-login">
-        <span class="btn-flourish">\u2726</span> RETURN <span class="btn-flourish">\u2726</span>
-      </button>
-    </div>
-  `;
+  const subtitle = document.createElement('p');
+  subtitle.className = 'register-subtitle';
+  subtitle.textContent = 'ENLISTMENT FORM';
+
+  const divider = document.createElement('div');
+  divider.className = 'gothic-divider';
+  divider.append(
+    createDividerLine(),
+    createDividerSymbol('\u2720'),
+    createDividerLine(),
+  );
+
+  const registerFormShell = document.createElement('form');
+  registerFormShell.className = 'register-form';
+  registerFormShell.id = 'register-form';
+
+  const usernameField = document.createElement('div');
+  usernameField.className = 'form-field';
+  usernameField.append(
+    createFieldLabel('DESIGNATION'),
+    createTextInput('reg-username', 'Username (3-32 chars)', 'username', 'text', 3, 32),
+  );
+
+  const displayNameField = document.createElement('div');
+  displayNameField.className = 'form-field';
+  displayNameField.append(
+    createFieldLabel('DISPLAY NAME'),
+    createTextInput('reg-display-name', 'Display Name', '', 'text', undefined, 64),
+  );
+
+  const emailField = document.createElement('div');
+  emailField.className = 'form-field';
+  emailField.append(
+    createFieldLabel('COMMS CHANNEL'),
+    createTextInput('reg-email', 'Email', 'email', 'email'),
+  );
+
+  const passwordField = document.createElement('div');
+  passwordField.className = 'form-field';
+  passwordField.append(
+    createFieldLabel('AUTHORIZATION CODE'),
+    createTextInput('reg-password', 'Password (min 8 chars)', 'new-password', 'password', 8),
+  );
+
+  const registerErrorShell = document.createElement('div');
+  registerErrorShell.className = 'register-error';
+  registerErrorShell.id = 'register-error';
+
+  const enlistButtonShell = document.createElement('button');
+  enlistButtonShell.type = 'submit';
+  enlistButtonShell.className = 'menu-btn primary';
+  enlistButtonShell.id = 'btn-enlist';
+
+  registerFormShell.append(
+    usernameField,
+    displayNameField,
+    emailField,
+    passwordField,
+    registerErrorShell,
+    enlistButtonShell,
+  );
+
+  const backButtonShell = document.createElement('button');
+  backButtonShell.className = 'menu-btn';
+  backButtonShell.id = 'btn-back-login';
+
+  container.append(crest, title, subtitle, divider, registerFormShell, backButtonShell);
 
   const style = document.createElement('style');
   style.textContent = `
@@ -130,10 +169,21 @@ export function createRegisterScreen(callbacks: RegisterScreenCallbacks): Screen
       min-height: 18px;
     }
   `;
-  element.appendChild(style);
+  element.replaceChildren(container, style);
 
   const form = element.querySelector('#register-form') as HTMLFormElement;
   const errorDiv = element.querySelector('#register-error') as HTMLDivElement;
+  const enlistBtn = element.querySelector('#btn-enlist') as HTMLButtonElement;
+  const backBtn = element.querySelector('#btn-back-login') as HTMLButtonElement;
+
+  setFlourishedButtonLabel(enlistBtn, 'ENLIST', {
+    flourishGlyph: '\u269C',
+    flourishClassName: 'btn-flourish',
+  });
+  setFlourishedButtonLabel(backBtn, 'RETURN', {
+    flourishGlyph: '\u2726',
+    flourishClassName: 'btn-flourish',
+  });
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -143,14 +193,19 @@ export function createRegisterScreen(callbacks: RegisterScreenCallbacks): Screen
     const password = (element.querySelector('#reg-password') as HTMLInputElement).value;
 
     errorDiv.textContent = '';
-    const enlistBtn = element.querySelector('#btn-enlist') as HTMLButtonElement;
     enlistBtn.disabled = true;
-    enlistBtn.textContent = 'PROCESSING...';
+    setFlourishedButtonLabel(enlistBtn, 'PROCESSING...', {
+      flourishGlyph: '\u269C',
+      flourishClassName: 'btn-flourish',
+    });
 
     const result = await register(username, email, password, displayName);
 
     enlistBtn.disabled = false;
-    enlistBtn.innerHTML = '<span class="btn-flourish">\u269C</span> ENLIST <span class="btn-flourish">\u269C</span>';
+    setFlourishedButtonLabel(enlistBtn, 'ENLIST', {
+      flourishGlyph: '\u269C',
+      flourishClassName: 'btn-flourish',
+    });
 
     if (result.success) {
       callbacks.onRegisterSuccess();
@@ -165,4 +220,48 @@ export function createRegisterScreen(callbacks: RegisterScreenCallbacks): Screen
     type: ScreenType.Register,
     element,
   };
+}
+
+function createDividerLine(): HTMLDivElement {
+  const line = document.createElement('div');
+  line.className = 'line';
+  return line;
+}
+
+function createDividerSymbol(symbol: string): HTMLSpanElement {
+  const span = document.createElement('span');
+  span.className = 'sym';
+  span.textContent = symbol;
+  return span;
+}
+
+function createFieldLabel(label: string): HTMLLabelElement {
+  const element = document.createElement('label');
+  element.textContent = label;
+  return element;
+}
+
+function createTextInput(
+  id: string,
+  placeholder: string,
+  autocomplete: string,
+  type: 'text' | 'email' | 'password',
+  minLength?: number,
+  maxLength?: number,
+): HTMLInputElement {
+  const input = document.createElement('input');
+  input.id = id;
+  input.type = type;
+  input.placeholder = placeholder;
+  if (autocomplete) {
+    input.setAttribute('autocomplete', autocomplete);
+  }
+  input.required = true;
+  if (minLength !== undefined) {
+    input.minLength = minLength;
+  }
+  if (maxLength !== undefined) {
+    input.maxLength = maxLength;
+  }
+  return input;
 }

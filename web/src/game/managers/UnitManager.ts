@@ -12,8 +12,9 @@ import * as THREE from 'three';
 import type { Game } from '../../core/Game';
 import { GamePhase } from '../../core/Game';
 import { Unit, type UnitConfig } from '../units/Unit';
-import { SpatialHashGrid } from '../utils/SpatialHashGrid';
 import type { Building } from '../../data/types';
+import type { SimUnit } from '@shared/simulation/SimUnit';
+import { SimUnitOwnershipManager } from '@shared/simulation/SimUnitOwnershipManager';
 
 export interface SpawnConfig {
   position: THREE.Vector3;
@@ -26,25 +27,19 @@ export interface SpawnConfig {
 export class UnitManager {
   private readonly game: Game;
   private readonly units: Map<string, Unit> = new Map();
+  private readonly simUnitOwnership: SimUnitOwnershipManager;
   private nextUnitId = 1;
 
   // Track last attacker for kill attribution
   private lastAttackers: Map<string, Unit> = new Map();
 
-  // Spatial partitioning for efficient proximity queries
-  private spatialGrid: SpatialHashGrid<Unit>;
-
-  // Cached unit arrays by team (rebuilt on add/remove)
-  private unitsByTeam: {
-    player: Unit[];
-    enemy: Unit[];
-    ally: Unit[];
-    all: Unit[];
-  } = { player: [], enemy: [], ally: [], all: [] };
-
   constructor(game: Game) {
     this.game = game;
-    this.spatialGrid = new SpatialHashGrid<Unit>(50); // 50m cells
+    this.simUnitOwnership = new SimUnitOwnershipManager(50);
+
+    this.game.combatEvents?.on('attackRecorded', ({ attacker, target }) => {
+      this.registerAttack(attacker, target);
+    });
   }
 
   initialize(): void {
@@ -71,8 +66,7 @@ export class UnitManager {
 
     const unit = new Unit(unitConfig, this.game);
     this.units.set(id, unit);
-    this.spatialGrid.insert(unit);
-    this.rebuildTeamArrays();
+    this.simUnitOwnership.registerUnit(unit.sim);
 
     // Register with instanced renderer for GPU batching
     this.game.instancedUnitRenderer?.registerUnit(unit);
@@ -143,8 +137,7 @@ export class UnitManager {
 
     // Remove from tracking
     this.units.delete(unit.id);
-    this.spatialGrid.remove(unit);
-    this.rebuildTeamArrays();
+    this.simUnitOwnership.unregisterUnit(unit.sim);
 
     // Cleanup
     unit.dispose();
@@ -167,32 +160,52 @@ export class UnitManager {
 
   /**
    * Get all units (optionally filtered by team)
-   * Returns cached array for performance - do not modify!
    */
   getAllUnits(team?: 'player' | 'enemy' | 'ally'): readonly Unit[] {
-    if (team) return this.unitsByTeam[team];
-    return this.unitsByTeam.all;
+    return this.getAllSimUnits(team).flatMap(simUnit => {
+      const unit = this.units.get(simUnit.id);
+      return unit ? [unit] : [];
+    });
   }
 
   /**
-   * Get units within a radius (uses spatial hash for O(1) lookup)
+   * Get all simulation units (optionally filtered by team)
+   */
+  getAllSimUnits(team?: 'player' | 'enemy' | 'ally'): SimUnit[] {
+    return this.simUnitOwnership.getAllUnits(team);
+  }
+
+  /**
+   * Get units within a radius using the shared simulation ownership index
    */
   getUnitsInRadius(center: THREE.Vector3, radius: number, team?: 'player' | 'enemy' | 'ally'): Unit[] {
-    const units = this.spatialGrid.queryRadius(center, radius);
-    if (team) {
-      return units.filter(u => u.team === team);
-    }
-    return units;
+    return this.getUnitsInRadiusSim(center, radius, team).flatMap(simUnit => {
+      const unit = this.units.get(simUnit.id);
+      return unit ? [unit] : [];
+    });
   }
 
   /**
-   * Rebuild cached team arrays (called after add/remove)
+   * Get simulation units within a radius
    */
-  private rebuildTeamArrays(): void {
-    this.unitsByTeam.all = Array.from(this.units.values());
-    this.unitsByTeam.player = this.unitsByTeam.all.filter(u => u.team === 'player');
-    this.unitsByTeam.enemy = this.unitsByTeam.all.filter(u => u.team === 'enemy');
-    this.unitsByTeam.ally = this.unitsByTeam.all.filter(u => u.isAllied());
+  getUnitsInRadiusSim(center: THREE.Vector3, radius: number, team?: 'player' | 'enemy' | 'ally'): SimUnit[] {
+    return this.simUnitOwnership.getUnitsInRadius(center, radius, team);
+  }
+
+  /**
+   * Destroy a unit by its simulation identity.
+   */
+  destroyUnitBySim(simUnit: SimUnit): void {
+    const unit = this.findUnitBySim(simUnit);
+    if (unit) {
+      this.destroyUnit(unit);
+      return;
+    }
+
+    const trackedSimUnit = this.simUnitOwnership.getUnitById(simUnit.id);
+    if (trackedSimUnit) {
+      this.simUnitOwnership.unregisterUnit(trackedSimUnit);
+    }
   }
 
   /**
@@ -406,6 +419,7 @@ export class UnitManager {
       unit.dispose();
     }
     this.units.clear();
+    this.simUnitOwnership.clear();
     this.game.selectionManager.clearSelection();
   }
 
@@ -414,8 +428,8 @@ export class UnitManager {
    */
   fixedUpdate(dt: number): void {
     for (const unit of this.units.values()) {
-      // Update spatial grid position for this unit
-      this.spatialGrid.update(unit);
+      // Keep the shared simulation index in sync with the wrapper state.
+      this.simUnitOwnership.updateUnit(unit.sim);
       unit.fixedUpdate(dt);
     }
   }

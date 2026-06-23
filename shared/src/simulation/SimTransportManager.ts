@@ -19,11 +19,9 @@ export interface TransportEvent {
 export class SimTransportManager {
   private readonly transports: Map<SimUnit, SimUnit[]> = new Map();
   private readonly pendingEvents: TransportEvent[] = [];
+  private readonly rng: () => number;
 
-  /** Provide RNG function for deterministic exit positions */
-  private rng: () => number = Math.random;
-
-  setRNG(rng: () => number): void {
+  constructor(rng: () => number) {
     this.rng = rng;
   }
 

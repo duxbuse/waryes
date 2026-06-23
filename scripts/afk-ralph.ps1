@@ -1,4 +1,4 @@
-param(
+﻿param(
   [Parameter(Mandatory = $true)]
   [string]$PrdPath,
   [string]$ProgressPath = 'progress.txt',
@@ -118,19 +118,361 @@ $Body
   Write-Output "Ralph report: $reportPath"
 }
 
+function Get-TaggedBlock {
+  param(
+    [string]$Text,
+    [string]$Tag
+  )
+
+  $pattern = "<$Tag>\s*(.*?)\s*</$Tag>"
+  $match = [System.Text.RegularExpressions.Regex]::Match(
+    $Text,
+    $pattern,
+    [System.Text.RegularExpressions.RegexOptions]::Singleline
+  )
+
+  if (-not $match.Success) {
+    return ''
+  }
+
+  return $match.Groups[1].Value.Trim()
+}
+
+function Resolve-RepoPath {
+  param([string]$Path)
+
+  if ([string]::IsNullOrWhiteSpace($Path)) {
+    return $null
+  }
+
+  $candidate = $Path.Trim()
+  if (-not [System.IO.Path]::IsPathRooted($candidate)) {
+    $candidate = Join-Path $repoRoot $candidate
+  }
+
+  $repoFullPath = [System.IO.Path]::GetFullPath($repoRoot)
+  $candidateFullPath = [System.IO.Path]::GetFullPath($candidate)
+  if (-not $candidateFullPath.StartsWith($repoFullPath, [System.StringComparison]::OrdinalIgnoreCase)) {
+    return $null
+  }
+
+  return $candidateFullPath
+}
+
+function Get-FirstIncompleteIssuePath {
+  $issueDir = Join-Path $prdDirectory 'issues'
+  if (-not (Test-Path -LiteralPath $issueDir)) {
+    return $null
+  }
+
+  $issueFiles = Get-ChildItem -LiteralPath $issueDir -Filter '*.md' | Sort-Object Name
+  foreach ($issueFile in $issueFiles) {
+    $issueContent = Get-Content -LiteralPath $issueFile.FullName -Raw
+    $hasIncompleteStatus = $issueContent -match '(?m)^Status:\s*(?!completed\b).+'
+    $hasUncheckedCriteria = $issueContent -match '(?m)^-\s+\[\s\]'
+    if ($hasIncompleteStatus -or $hasUncheckedCriteria) {
+      return $issueFile.FullName
+    }
+  }
+
+  return $null
+}
+
+function Write-AuditRejectionHandoff {
+  param(
+    [string]$ReviewResult,
+    [string]$RalphResult
+  )
+
+  $failedIssue = Get-TaggedBlock -Text $ReviewResult -Tag 'failed_issue'
+  $auditComment = Get-TaggedBlock -Text $ReviewResult -Tag 'audit_comment'
+  $issuePath = Resolve-RepoPath -Path $failedIssue
+
+  if (-not $issuePath -or -not (Test-Path -LiteralPath $issuePath)) {
+    $issuePath = Get-FirstIncompleteIssuePath
+  }
+
+  if (-not $issuePath) {
+    return 'No incomplete issue file was found for the audit handoff.'
+  }
+
+  if ([string]::IsNullOrWhiteSpace($auditComment)) {
+    $singleLineClaim = $RalphResult -replace "`r?`n", ' '
+    $auditComment = @"
+- Evidence gap: the completion audit rejected Ralph's completion claim but did not provide a structured audit comment.
+- Ralph claim to re-check: $singleLineClaim
+- Next run: inspect the PRD, progress log, and this issue's unchecked acceptance criteria before claiming completion.
+"@
+  }
+
+  $relativeIssuePath = Get-RelativePath -BasePath $repoRoot -TargetPath $issuePath
+  $handoff = @"
+
+## AFK Ralph Audit Handoff
+
+- Timestamp: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
+- Source: automated audit rejection from ``scripts/afk-ralph.ps1``.
+- Reported issue: ``$relativeIssuePath``
+
+$auditComment
+"@
+
+  Add-Content -LiteralPath $issuePath -Value $handoff
+  return "Audit handoff appended to $relativeIssuePath"
+}
+function Invoke-IssueBreakdownIfRequested {
+  param(
+    [string]$ReviewResult,
+    [string]$RalphResult,
+    [int]$Iteration
+  )
+
+  $breakdownRequired = Get-TaggedBlock -Text $ReviewResult -Tag 'breakdown_required'
+  if ($breakdownRequired -notmatch '^(?i:true)$') {
+    return 'Issue breakdown not requested by audit.'
+  }
+
+  $failedIssue = Get-TaggedBlock -Text $ReviewResult -Tag 'failed_issue'
+  $issuePath = Resolve-RepoPath -Path $failedIssue
+  if (-not $issuePath -or -not (Test-Path -LiteralPath $issuePath)) {
+    $issuePath = Get-FirstIncompleteIssuePath
+  }
+
+  if (-not $issuePath) {
+    return 'Issue breakdown requested, but no failed issue file could be resolved.'
+  }
+
+  $relativeIssuePath = Get-RelativePath -BasePath $repoRoot -TargetPath $issuePath
+  $breakdownComment = Get-TaggedBlock -Text $ReviewResult -Tag 'breakdown_comment'
+  if ([string]::IsNullOrWhiteSpace($breakdownComment)) {
+    $breakdownComment = 'The audit determined this issue is too broad or mixed-scope for one AFK implementation pass.'
+  }
+
+  $breakdownPrompt = @"
+You are the AFK Ralph issue breakdown planner.
+
+Read @$PrdPath, @$relativeProgressPath, and @$relativeIssuePath.
+
+The completion audit requested a breakdown because the failed issue is too broad, mixed-scope, or repeatedly failing for moving-target acceptance criteria.
+
+Audit breakdown reason:
+$breakdownComment
+
+Your job is to split the failed issue into independently auditable local markdown issues under the same issues directory.
+
+Rules:
+- Do not implement product code.
+- Do not run tests unless you need a quick static discovery command to identify file groups.
+- Keep the parent issue as a summary, completed partial, or parent/split issue according to the evidence already present.
+- Create child issue files in dependency order with stable names that sort after the parent and before later unrelated issues when practical.
+- Each child issue must have Status: ready-for-agent, a narrow What to build section, concrete acceptance criteria, a Blocked by section, and a short Notes for AFK Ralph section.
+- Each child issue must be small enough for one AFK Ralph implementation pass and one issue-level audit.
+- Add or update a concise PRD progress note explaining the split.
+- Preserve completed evidence; do not erase useful audit notes.
+- Output exactly <promise>BREAKDOWN_COMPLETE</promise> when the issue split is written.
+- If you cannot safely split it, output <promise>BREAKDOWN_BLOCKED</promise> with the exact reason.
+"@
+
+  $breakdownResultFile = Join-Path ([System.IO.Path]::GetTempPath()) "afk-ralph-breakdown-$PID-$Iteration.txt"
+  Write-Output "Running issue breakdown planner: $relativeIssuePath"
+  & codex exec --sandbox workspace-write --model gpt-5.5 --cd $repoRoot --output-last-message $breakdownResultFile $breakdownPrompt
+
+  $breakdownExitCode = $LASTEXITCODE
+  if ($breakdownExitCode -ne 0) {
+    return "Issue breakdown planner failed to run for $relativeIssuePath with exit code $breakdownExitCode."
+  }
+
+  $breakdownResult = ''
+  if (Test-Path $breakdownResultFile) {
+    $breakdownResult = (Get-Content $breakdownResultFile -Raw).TrimEnd()
+    Remove-Item $breakdownResultFile -ErrorAction SilentlyContinue
+  }
+
+  if ($breakdownResult -notmatch '<promise>BREAKDOWN_COMPLETE</promise>') {
+    return @"
+Issue breakdown planner did not complete for $relativeIssuePath.
+
+## Breakdown Final Response
+
+$breakdownResult
+"@
+  }
+
+  return @"
+Issue breakdown completed for $relativeIssuePath.
+
+## Breakdown Final Response
+
+$breakdownResult
+"@
+}
+function Invoke-VerificationCommands {
+  param(
+    [string]$RalphResult
+  )
+
+  Push-Location (Join-Path $repoRoot 'web')
+  try {
+    foreach ($verifyCommand in $VerifyCommands) {
+      Write-Output "Verifying completion: $verifyCommand"
+      Invoke-Expression $verifyCommand
+      if ($LASTEXITCODE -ne 0) {
+        $body = @"
+Ralph claimed completion, but verification failed.
+
+## Failed Command
+
+```powershell
+$verifyCommand
+```
+
+## Exit Code
+
+$LASTEXITCODE
+
+## Ralph Final Response
+
+$RalphResult
+"@
+        Write-RalphReport -Title 'AFK Ralph verification failure' -Body $body
+        Write-TotalRuntime -StartedAt $runStartedAt
+        Write-Error "Ralph claimed completion, but verification failed: $verifyCommand"
+        exit $LASTEXITCODE
+      }
+    }
+  } finally {
+    Pop-Location
+  }
+}
+
+function Invoke-IssueCompletionAudit {
+  param(
+    [string]$IssuePath,
+    [string]$RalphResult,
+    [int]$Iteration
+  )
+
+  $relativeIssuePath = Get-RelativePath -BasePath $repoRoot -TargetPath $IssuePath
+
+  if (-not $LlmReview) {
+    return "Issue audit skipped for $relativeIssuePath because LlmReview is disabled."
+  }
+
+  $issueReviewPrompt = @"
+You are the AFK Ralph issue completion auditor.
+
+Read @$PrdPath, @$relativeProgressPath, and @$relativeIssuePath.
+Inspect the current repo state and validation evidence.
+
+Your job is to decide whether this one issue is genuinely complete. Do not decide whether the whole PRD is complete.
+
+Rules:
+- Do not trust status markers, progress notes, or Ralph's claims unless every acceptance criterion in @$relativeIssuePath is backed by current evidence.
+- If this issue is valid, leave files unchanged and output exactly <promise>ISSUE_VALIDATED</promise>.
+- If this issue is not valid, revert unsupported issue completion markers to the appropriate incomplete status, then output <promise>ISSUE_INVALID</promise> plus exactly one structured failed issue handoff.
+- The invalid handoff must include:
+<failed_issue>
+$relativeIssuePath
+</failed_issue>
+<audit_comment>
+- Evidence gap: the concrete unmet acceptance criterion.
+- Remaining work: the smallest next implementation step.
+- Suggested test: the focused failing or missing test the next run should add first.
+- Verification: the command(s) that should pass after the fix.
+</audit_comment>
+<breakdown_required>true-or-false</breakdown_required>
+<breakdown_comment>
+Only explain why a breakdown is required when the failure is caused by broad scope, mixed concerns, or repeated moving-target acceptance criteria. Otherwise write not required.
+</breakdown_comment>
+- Set breakdown_required to true only when the failed issue should be split before another implementation attempt.- Sandbox, permission, command startup, or test execution failures are blockers, not validation evidence.
+- Do not implement feature work in this audit. Only inspect evidence, correct progress markers, and provide the structured handoff.
+"@
+
+  $issueReviewResultFile = Join-Path ([System.IO.Path]::GetTempPath()) "afk-ralph-issue-review-$PID-$Iteration.txt"
+  Write-Output "Running LLM issue completion audit: $relativeIssuePath"
+  & codex exec --sandbox workspace-write --model gpt-5.5 --cd $repoRoot --output-last-message $issueReviewResultFile $issueReviewPrompt
+
+  $issueReviewExitCode = $LASTEXITCODE
+  if ($issueReviewExitCode -ne 0) {
+    $body = @"
+The LLM issue completion audit failed to run.
+
+## Issue
+
+$relativeIssuePath
+
+## Exit Code
+
+$issueReviewExitCode
+
+## Ralph Final Response
+
+$RalphResult
+"@
+    Write-RalphReport -Title 'AFK Ralph issue audit command failure' -Body $body
+    Write-TotalRuntime -StartedAt $runStartedAt
+    Write-Error "LLM issue completion audit failed to run."
+    exit $issueReviewExitCode
+  }
+
+  $issueReviewResult = ''
+  if (Test-Path $issueReviewResultFile) {
+    $issueReviewResult = (Get-Content $issueReviewResultFile -Raw).TrimEnd()
+    Remove-Item $issueReviewResultFile -ErrorAction SilentlyContinue
+  }
+
+  if ($issueReviewResult -notmatch '<promise>ISSUE_VALIDATED</promise>') {
+    $handoffResult = Write-AuditRejectionHandoff -ReviewResult $issueReviewResult -RalphResult $RalphResult
+    $breakdownResult = Invoke-IssueBreakdownIfRequested -ReviewResult $issueReviewResult -RalphResult $RalphResult -Iteration $Iteration
+    $body = @"
+The LLM issue completion audit did not validate the issue. It may have reverted unsupported progress markers.
+
+## Issue
+
+$relativeIssuePath
+
+## Ralph Final Response
+
+$RalphResult
+
+## Audit Final Response
+
+$issueReviewResult
+
+## Audit Handoff Result
+
+$handoffResult
+
+## Issue Breakdown Result
+
+$breakdownResult
+"@
+    Write-RalphReport -Title 'AFK Ralph issue audit rejected completion' -Body $body
+    Write-TotalRuntime -StartedAt $runStartedAt
+    Write-Error "LLM issue completion audit did not validate the issue. Progress markers may have been reverted."
+    exit 3
+  }
+
+  return "Issue audit validated $relativeIssuePath"
+}
 $prompt = @"
 @$PrdPath @$relativeProgressPath
-1. Find the highest-priority task and implement it.
-2. Run your tests and type checks.
-3. Update the PRD with what was done.
-4. Append your progress to $relativeProgressPath.
-5. Do not run git add, git commit, git push, or any other git write command. The wrapper script owns commits after validation.
+1. Read the selected PRD, progress file, and local issue files under the PRD's issues directory.
+2. Find the highest-priority issue whose status is not `completed` or whose acceptance criteria still have unchecked boxes, then implement that single issue slice.
+3. If any local issue file is incomplete, do not claim the PRD is complete.
+4. Run your tests and type checks.
+5. Update the PRD and the issue file you worked on with what was done and the exact remaining gap if anything is still incomplete.
+6. Append your progress to $relativeProgressPath.
+7. Do not run git add, git commit, git push, or any other git write command. The wrapper script owns commits after validation.
 ONLY WORK ON A SINGLE TASK.
 Do not mark any issue or PRD complete unless its acceptance criteria are actually verified.
 If tests cannot run because of sandboxing, permissions, or tool startup errors, do not mark complete; output <promise>BLOCKED</promise> with the exact command and error.
-If the PRD is complete and all verification commands pass, output <promise>COMPLETE</promise>.
+If you complete one issue and any PRD work remains, output <promise>ISSUE_COMPLETE</promise> and include the issue path:
+<completed_issue>
+relative/path/to/the/completed-issue.md
+</completed_issue>
+If every local issue file is complete and all verification commands pass, output <promise>COMPLETE</promise>.
 "@
-
 $reviewPrompt = @"
 You are the final AFK Ralph completion auditor.
 
@@ -142,11 +484,24 @@ Your job is to decide whether the PRD is genuinely complete.
 Rules:
 - Do not trust status markers, progress notes, or claims by earlier agents unless the acceptance criteria are backed by current evidence.
 - If completion is valid, leave files unchanged and output exactly <promise>VALIDATED</promise>.
-- If completion is not valid, revert unsupported completion/progress markers in the PRD and issue files to the appropriate incomplete status, add a concise note with the blocker/evidence gap, and output exactly <promise>INVALID</promise>.
-- Sandbox, permission, command startup, or test execution failures are blockers, not validation evidence.
-- Do not implement feature work in this audit. Only inspect evidence and correct progress markers.
+- If completion is not valid, revert unsupported completion/progress markers in the PRD and issue files to the appropriate incomplete status, then output <promise>INVALID</promise> plus exactly one structured failed issue handoff.
+- The invalid handoff must include:
+<failed_issue>
+relative/path/to/the/issue.md
+</failed_issue>
+<audit_comment>
+- Evidence gap: the concrete unmet acceptance criterion.
+- Remaining work: the smallest next implementation step.
+- Suggested test: the focused failing or missing test the next run should add first.
+- Verification: the command(s) that should pass after the fix.
+</audit_comment>
+<breakdown_required>true-or-false</breakdown_required>
+<breakdown_comment>
+Only explain why a breakdown is required when the failure is caused by broad scope, mixed concerns, or repeated moving-target acceptance criteria. Otherwise write not required.
+</breakdown_comment>
+- Set breakdown_required to true only when the failed issue should be split before another implementation attempt.- Sandbox, permission, command startup, or test execution failures are blockers, not validation evidence.
+- Do not implement feature work in this audit. Only inspect evidence, correct progress markers, and provide the structured handoff.
 "@
-
 $previousCodexAccessToken = $env:CODEX_ACCESS_TOKEN
 $previousOpenAiApiKey = $env:OPENAI_API_KEY
 
@@ -177,39 +532,39 @@ No final response was available from Ralph.
     Remove-Item $resultFile -ErrorAction SilentlyContinue
   }
 
-  if ($result -match '<promise>COMPLETE</promise>') {
-    Push-Location (Join-Path $repoRoot 'web')
-    try {
-      foreach ($verifyCommand in $VerifyCommands) {
-        Write-Output "Verifying completion: $verifyCommand"
-        Invoke-Expression $verifyCommand
-        if ($LASTEXITCODE -ne 0) {
-          $body = @"
-Ralph claimed completion, but verification failed.
+  if ($result -match '<promise>ISSUE_COMPLETE</promise>') {
+    $completedIssue = Get-TaggedBlock -Text $result -Tag 'completed_issue'
+    $completedIssuePath = Resolve-RepoPath -Path $completedIssue
 
-## Failed Command
-
-```powershell
-$verifyCommand
-```
-
-## Exit Code
-
-$LASTEXITCODE
+    if (-not $completedIssuePath -or -not (Test-Path -LiteralPath $completedIssuePath)) {
+      $body = @"
+Ralph claimed issue completion, but did not provide a valid completed issue path.
 
 ## Ralph Final Response
 
 $result
 "@
-          Write-RalphReport -Title 'AFK Ralph verification failure' -Body $body
-          Write-TotalRuntime -StartedAt $runStartedAt
-          Write-Error "Ralph claimed completion, but verification failed: $verifyCommand"
-          exit $LASTEXITCODE
-        }
-      }
-    } finally {
-      Pop-Location
+      Write-RalphReport -Title 'AFK Ralph issue completion missing issue path' -Body $body
+      Write-TotalRuntime -StartedAt $runStartedAt
+      Write-Error 'Ralph claimed issue completion without a valid <completed_issue> path.'
+      exit 2
     }
+
+    Invoke-VerificationCommands -RalphResult $result
+    $issueAuditResult = Invoke-IssueCompletionAudit -IssuePath $completedIssuePath -RalphResult $result -Iteration $i
+    Write-Output $issueAuditResult
+
+    if ($i -eq $Iterations) {
+      Write-Output "Issue complete after $i iteration(s)."
+      Write-TotalRuntime -StartedAt $runStartedAt
+      exit 0
+    }
+
+    continue
+  }
+
+  if ($result -match '<promise>COMPLETE</promise>') {
+    Invoke-VerificationCommands -RalphResult $result
 
     if ($LlmReview) {
       $reviewResultFile = Join-Path ([System.IO.Path]::GetTempPath()) "afk-ralph-review-$PID-$i.txt"
@@ -242,6 +597,8 @@ $result
       }
 
       if ($reviewResult -notmatch '<promise>VALIDATED</promise>') {
+        $handoffResult = Write-AuditRejectionHandoff -ReviewResult $reviewResult -RalphResult $result
+        $breakdownResult = Invoke-IssueBreakdownIfRequested -ReviewResult $reviewResult -RalphResult $result -Iteration $i
         $body = @"
 The LLM completion audit did not validate the PRD. It may have reverted unsupported progress markers.
 
@@ -252,6 +609,14 @@ $result
 ## Audit Final Response
 
 $reviewResult
+
+## Audit Handoff Result
+
+$handoffResult
+
+## Issue Breakdown Result
+
+$breakdownResult
 "@
         Write-RalphReport -Title 'AFK Ralph audit rejected completion' -Body $body
         Write-TotalRuntime -StartedAt $runStartedAt
@@ -284,7 +649,7 @@ $result
 $body = @"
 Ralph stopped after $Iterations iteration(s) without proving completion.
 
-The last iteration did not output <promise>COMPLETE</promise> or <promise>BLOCKED</promise>.
+The last iteration did not output <promise>ISSUE_COMPLETE</promise>, <promise>COMPLETE</promise>, or <promise>BLOCKED</promise>.
 "@
 Write-RalphReport -Title 'AFK Ralph stopped without proof' -Body $body
 Write-TotalRuntime -StartedAt $runStartedAt

@@ -8,7 +8,7 @@ import { AIManager } from '../../src/game/managers/AIManager';
 import type { Game } from '../../src/core/Game';
 import type { Unit } from '../../src/game/units/Unit';
 import type { UnitData, WeaponData } from '../../src/data/types';
-import { setGameSeed, getGameRNGState } from '../../src/game/utils/DeterministicRNG';
+import { gameRNG, setGameSeed, getGameRNGState } from '../../src/game/utils/DeterministicRNG';
 
 // Mock the factions module so AIManager's imported getWeaponById uses our test weapons
 vi.mock('../../src/data/factions', async (importOriginal) => {
@@ -344,6 +344,7 @@ describe('AIManager - Group Composition Analysis', () => {
         economyManager: {
           getCaptureZones: vi.fn().mockReturnValue([]),
         },
+        getSimContext: () => ({ rng: gameRNG }),
         getElevationAt: vi.fn().mockReturnValue(0),
         currentMap: null,
       } as unknown as Game;
@@ -402,8 +403,8 @@ describe('AIManager - Group Composition Analysis', () => {
     });
 
     it('should use gameRNG for random decisions', () => {
-      // This test verifies that AI uses gameRNG, not Math.random()
-      // We can verify this by checking that RNG state changes after AI decisions
+      // This test verifies that AI uses the injected simulation RNG capability,
+      // not ambient Math.random().
 
       const enemy1 = createMockUnit('INF');
       enemy1.position.set(10, 0, 10);
@@ -420,6 +421,12 @@ describe('AIManager - Group Composition Analysis', () => {
         getUnitsInRadius: vi.fn(() => [enemy1, enemy2]),
       };
 
+      const rng = {
+        next: vi.fn()
+          .mockReturnValueOnce(0.05)
+          .mockReturnValueOnce(0.75),
+      };
+
       const testGame = {
         ...mockGame,
         unitManager: mockUnitManager,
@@ -427,26 +434,18 @@ describe('AIManager - Group Composition Analysis', () => {
         economyManager: {
           getCaptureZones: vi.fn().mockReturnValue([]),
         },
+        getSimContext: () => ({ rng }),
       } as unknown as Game;
 
       const testAI = new AIManager(testGame);
       testAI.initialize('easy');
 
-      // Set seed and record initial state
-      setGameSeed(54321);
-      const initialState = getGameRNGState();
-
       // Make AI decision (on easy difficulty, has 30% chance to make random choice)
       const aiManagerAny = testAI as any;
 
-      // Call multiple times to ensure RNG is used
-      for (let i = 0; i < 10; i++) {
-        aiManagerAny.selectBestTarget(aiUnit, 100);
-      }
+      aiManagerAny.selectBestTarget(aiUnit, 100);
 
-      // RNG state should have changed (proving gameRNG was used)
-      const finalState = getGameRNGState();
-      expect(finalState).not.toBe(initialState);
+      expect(rng.next).toHaveBeenCalled();
     });
   });
 });

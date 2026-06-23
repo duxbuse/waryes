@@ -105,115 +105,7 @@ export function createSkirmishSetupScreen(callbacks: SkirmishSetupCallbacks): Sc
 
   const element = document.createElement('div');
   element.id = 'skirmish-setup-screen';
-  element.innerHTML = `
-    <div class="skirmish-container">
-      <div class="skirmish-header">
-        <button class="back-btn" id="skirmish-back-btn">&larr; Back</button>
-        <h2>SKIRMISH SETUP</h2>
-        <div class="game-code-display hidden" id="game-code-display">
-          <span class="code-label">CODE:</span>
-          <span class="code-value" id="game-code-value">----</span>
-          <button class="code-copy-btn" id="code-copy-btn" title="Copy game code">COPY</button>
-        </div>
-      </div>
-      <div class="gothic-divider" style="align-self: center;">
-        <div class="line"></div>
-        <span class="sym">&#10016;</span>
-        <span class="sym">&#9880;</span>
-        <span class="sym">&#10016;</span>
-        <div class="line"></div>
-      </div>
-
-      <div class="skirmish-content">
-        <div class="teams-row">
-          <div class="setup-section team-section">
-            <div class="corner-flourish tl"><div class="diamond"></div></div>
-            <div class="corner-flourish tr"><div class="diamond"></div></div>
-            <div class="corner-flourish bl"><div class="diamond"></div></div>
-            <div class="corner-flourish br"><div class="diamond"></div></div>
-            <h3>Team 1 (Defenders)</h3>
-            <div id="team1-slots" class="team-slots"></div>
-          </div>
-          <div class="setup-section team-section">
-            <div class="corner-flourish tl"><div class="diamond"></div></div>
-            <div class="corner-flourish tr"><div class="diamond"></div></div>
-            <div class="corner-flourish bl"><div class="diamond"></div></div>
-            <div class="corner-flourish br"><div class="diamond"></div></div>
-            <h3>Team 2 (Attackers)</h3>
-            <div id="team2-slots" class="team-slots"></div>
-          </div>
-        </div>
-
-        <div class="config-row">
-          <div class="setup-section">
-            <h3>Deck Info</h3>
-            <div id="deck-preview" class="deck-preview">
-              <p class="placeholder">Select a deck to see details</p>
-            </div>
-          </div>
-
-          <div class="setup-section">
-            <h3>Map Settings</h3>
-            <div class="setting-row">
-              <label>Map Size:</label>
-              <div class="size-buttons">
-                <button class="size-btn" data-size="small">Small (300m)</button>
-                <button class="size-btn active" data-size="medium">Medium (1km)</button>
-                <button class="size-btn" data-size="large">Large (10km)</button>
-              </div>
-            </div>
-            <div class="setting-row">
-              <label>Map Seed:</label>
-              <div class="seed-input-row">
-                <input type="number" id="map-seed" class="seed-input" value="${mapSeed}" />
-                <button id="random-seed-btn" class="random-btn">Random</button>
-              </div>
-            </div>
-            <div class="setting-row">
-              <label>Biome:</label>
-              <select id="biome-select" class="biome-select">
-                <option value="">Auto (From Seed)</option>
-                <option value="rainforest">Rainforest</option>
-                <option value="tundra">Tundra</option>
-                <option value="mesa">Mesa</option>
-                <option value="mountains">Mountains</option>
-                <option value="plains">Plains</option>
-                <option value="farmland">Farmland</option>
-                <option value="cities">Urban</option>
-              </select>
-            </div>
-          </div>
-
-          <div class="setup-section map-preview-section">
-            <h3>Map Preview</h3>
-            <div id="map-preview" class="map-preview">
-              <canvas id="preview-canvas" width="200" height="200"></canvas>
-              <div id="map-loading" class="map-preview-loading hidden">
-                <div class="loading-spinner"></div>
-                <span>Generating...</span>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div class="footer-divider">
-        <div class="gothic-divider" style="max-width: none; width: 80%; margin: 0 auto;">
-          <div class="line"></div>
-          <span class="sym">&#9876;</span>
-          <div class="line"></div>
-        </div>
-      </div>
-      <div class="skirmish-footer">
-        <button id="skirmish-host-online-btn" class="host-online-btn">
-          &#9884; HOST ONLINE &#9884;
-        </button>
-        <button id="skirmish-start-btn" class="start-btn" disabled>
-          &#9884; START BATTLE &#9884;
-        </button>
-      </div>
-    </div>
-  `;
+  element.replaceChildren(buildSkirmishSetupShell(mapSeed));
 
   const style = document.createElement('style');
   style.textContent = `
@@ -911,34 +803,416 @@ export function createSkirmishSetupScreen(callbacks: SkirmishSetupCallbacks): Sc
   `;
   document.head.appendChild(style);
 
-  function getDeckOptionsHTML(selectedId?: string): string {
+  function createDiv(className?: string, id?: string): HTMLDivElement {
+    const div = document.createElement('div');
+    if (className) {
+      div.className = className;
+    }
+    if (id) {
+      div.id = id;
+    }
+    return div;
+  }
+
+  function createSpan(className?: string, textContent = ''): HTMLSpanElement {
+    const span = document.createElement('span');
+    if (className) {
+      span.className = className;
+    }
+    span.textContent = textContent;
+    return span;
+  }
+
+  function createButton(className?: string, id?: string, textContent = ''): HTMLButtonElement {
+    const button = document.createElement('button');
+    if (className) {
+      button.className = className;
+    }
+    if (id) {
+      button.id = id;
+    }
+    button.type = 'button';
+    button.textContent = textContent;
+    return button;
+  }
+
+  function createOption(value: string, label: string, selected = false): HTMLOptionElement {
+    const option = document.createElement('option');
+    option.value = value;
+    option.textContent = label;
+    option.selected = selected;
+    return option;
+  }
+
+  function createOptGroup(label: string, options: Array<HTMLOptionElement>): HTMLOptGroupElement {
+    const group = document.createElement('optgroup');
+    group.label = label;
+    group.append(...options);
+    return group;
+  }
+
+  function buildGothicDivider(alignSelf?: string, maxWidth?: string, width?: string, margin?: string): HTMLDivElement {
+    const divider = createDiv('gothic-divider');
+    if (alignSelf) divider.style.alignSelf = alignSelf;
+    if (maxWidth) divider.style.maxWidth = maxWidth;
+    if (width) divider.style.width = width;
+    if (margin) divider.style.margin = margin;
+
+    const firstLine = createDiv('line');
+    const firstSymbol = createSpan('sym', '\u2730');
+    const secondSymbol = createSpan('sym', '\u26F0');
+    const thirdSymbol = createSpan('sym', '\u2730');
+    const lastLine = createDiv('line');
+    divider.append(firstLine, firstSymbol, secondSymbol, thirdSymbol, lastLine);
+    return divider;
+  }
+
+  function buildCornerFlourish(position: 'tl' | 'tr' | 'bl' | 'br'): HTMLDivElement {
+    const flourish = createDiv(`corner-flourish ${position}`);
+    flourish.append(createDiv('diamond'));
+    return flourish;
+  }
+
+  function buildSetupSection(title: string, content: HTMLElement, extraClass = ''): HTMLDivElement {
+    const section = createDiv(['setup-section', extraClass].filter(Boolean).join(' '));
+    section.append(
+      buildCornerFlourish('tl'),
+      buildCornerFlourish('tr'),
+      buildCornerFlourish('bl'),
+      buildCornerFlourish('br'),
+      (() => {
+        const heading = document.createElement('h3');
+        heading.textContent = title;
+        return heading;
+      })(),
+      content,
+    );
+    return section;
+  }
+
+  function buildSettingRow(labelText: string, content: HTMLElement): HTMLDivElement {
+    const row = createDiv('setting-row');
+    const label = document.createElement('label');
+    label.textContent = labelText;
+    row.append(label, content);
+    return row;
+  }
+
+  function buildSizeButtons(): HTMLDivElement {
+    const container = createDiv('size-buttons');
+    const sizes: Array<{ size: MapSize; label: string }> = [
+      { size: 'small', label: 'Small (300m)' },
+      { size: 'medium', label: 'Medium (1km)' },
+      { size: 'large', label: 'Large (10km)' },
+    ];
+
+    for (const { size, label } of sizes) {
+      const button = createButton(`size-btn${size === mapSize ? ' active' : ''}`);
+      button.dataset['size'] = size;
+      button.textContent = label;
+      container.append(button);
+    }
+
+    return container;
+  }
+
+  function buildSeedInputRow(seedValue: number): HTMLDivElement {
+    const row = createDiv('seed-input-row');
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.id = 'map-seed';
+    input.className = 'seed-input';
+    input.value = String(seedValue);
+    const randomButton = createButton('random-btn', 'random-seed-btn', 'Random');
+    row.append(input, randomButton);
+    return row;
+  }
+
+  function buildBiomeSelect(): HTMLSelectElement {
+    const select = document.createElement('select');
+    select.id = 'biome-select';
+    select.className = 'biome-select';
+    const options: Array<[string, string]> = [
+      ['', 'Auto (From Seed)'],
+      ['rainforest', 'Rainforest'],
+      ['tundra', 'Tundra'],
+      ['mesa', 'Mesa'],
+      ['mountains', 'Mountains'],
+      ['plains', 'Plains'],
+      ['farmland', 'Farmland'],
+      ['cities', 'Urban'],
+    ];
+    select.append(...options.map(([value, label]) => createOption(value, label)));
+    return select;
+  }
+
+  function buildMapPreviewShell(): HTMLDivElement {
+    const preview = createDiv('map-preview', 'map-preview');
+    const canvas = document.createElement('canvas');
+    canvas.id = 'preview-canvas';
+    canvas.width = 200;
+    canvas.height = 200;
+    const loading = createDiv('map-preview-loading hidden', 'map-loading');
+    const spinner = createDiv('loading-spinner');
+    const label = document.createElement('span');
+    label.textContent = 'Generating...';
+    loading.append(spinner, label);
+    preview.append(canvas, loading);
+    return preview;
+  }
+
+  function buildDeckOptions(selectedId?: string): DocumentFragment {
     const savedDecks = loadSavedDecks();
 
     // Group starter decks by faction
     const sdfStarters = STARTER_DECKS.filter(d => d.id.includes('sdf'));
     const vanguardStarters = STARTER_DECKS.filter(d => d.id.includes('vanguard'));
 
-    const isDefault = selectedId === 'default_deck';
+    const fragment = document.createDocumentFragment();
+    fragment.append(createOption('', '-- Select a deck --'));
+    fragment.append(createOption('default', 'Quick Start (Default Deck)', selectedId === 'default_deck'));
+    fragment.append(createOptGroup('SDF Starter Decks', sdfStarters.map(d => createOption(d.id, d.name, selectedId === d.id))));
+    fragment.append(createOptGroup('Vanguard Starter Decks', vanguardStarters.map(d => createOption(d.id, d.name, selectedId === d.id))));
 
-    return `
-      <option value="">-- Select a deck --</option>
-      <option value="default" ${isDefault ? 'selected' : ''}>Quick Start (Default Deck)</option>
-      <optgroup label="SDF Starter Decks">
-        ${sdfStarters.map(d => `<option value="${d.id}" ${selectedId === d.id ? 'selected' : ''}>${d.name}</option>`).join('')}
-      </optgroup>
-      <optgroup label="Vanguard Starter Decks">
-        ${vanguardStarters.map(d => `<option value="${d.id}" ${selectedId === d.id ? 'selected' : ''}>${d.name}</option>`).join('')}
-      </optgroup>
-      ${savedDecks.length > 0 ? `
-        <optgroup label="My Decks">
-          ${savedDecks.map(d => {
-            const safeName = d.name.replace(/[<>&"']/g, (c: string) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#39;' }[c] || c));
-            const safeId = String(d.id).replace(/[<>&"']/g, (c: string) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#39;' }[c] || c));
-            return `<option value="${safeId}" ${selectedId === d.id ? 'selected' : ''}>${safeName}</option>`;
-          }).join('')}
-        </optgroup>
-      ` : ''}
-    `;
+    if (savedDecks.length > 0) {
+      fragment.append(createOptGroup('My Decks', savedDecks.map(d => createOption(String(d.id), d.name, selectedId === d.id))));
+    }
+
+    return fragment;
+  }
+
+  function buildCpuDeckOptions(selectedId?: string): DocumentFragment {
+    const fragment = document.createDocumentFragment();
+    fragment.append(createOption('', 'Random Deck'));
+
+    for (const deck of STARTER_DECKS) {
+      fragment.append(createOption(deck.id, deck.name, selectedId === deck.id));
+    }
+
+    return fragment;
+  }
+
+  function buildDeckSelect(selectedId?: string, includeSavedDecks = true): HTMLSelectElement {
+    const select = document.createElement('select');
+    select.className = 'deck-select';
+    if (includeSavedDecks) {
+      select.append(buildDeckOptions(selectedId));
+    } else {
+      select.append(buildCpuDeckOptions(selectedId));
+    }
+    return select;
+  }
+
+  function buildSlotButton(teamNum: 1 | 2, index: number, action: 'open' | 'cpu' | 'close', label: string, active = false): HTMLButtonElement {
+    const button = createButton(`slot-btn${active ? ' active' : ''}`);
+    button.dataset['team'] = String(teamNum);
+    button.dataset['slot'] = String(index);
+    button.dataset['action'] = action;
+    button.textContent = label;
+    return button;
+  }
+
+  function buildSlotControls(slot: PlayerSlot, index: number, teamNum: 1 | 2): HTMLDivElement {
+    const controls = createDiv('slot-controls');
+    const isYou = slot.type === 'YOU';
+    const isCpu = slot.type === 'CPU';
+    const isOpen = slot.type === 'OPEN';
+
+    if (isYou) {
+      const select = buildDeckSelect(selectedDeck?.id, true);
+      select.id = 'your-deck-select';
+      select.style.maxWidth = '200px';
+      controls.append(select);
+    } else if (isCpu) {
+      controls.append(
+        buildSlotButton(teamNum, index, 'open', 'OPEN'),
+        buildSlotButton(teamNum, index, 'cpu', 'CPU', true),
+      );
+
+      const difficultySelect = document.createElement('select');
+      difficultySelect.className = 'difficulty-select';
+      difficultySelect.dataset['team'] = String(teamNum);
+      difficultySelect.dataset['slot'] = String(index);
+      difficultySelect.append(
+        createOption('Easy', 'Easy', slot.difficulty === 'Easy'),
+        createOption('Medium', 'Medium', slot.difficulty === 'Medium'),
+        createOption('Hard', 'Hard', slot.difficulty === 'Hard'),
+      );
+      controls.append(difficultySelect);
+
+      const cpuDeckSelect = buildDeckSelect(slot.deckId, false);
+      cpuDeckSelect.dataset['team'] = String(teamNum);
+      cpuDeckSelect.dataset['slot'] = String(index);
+      controls.append(cpuDeckSelect, buildSlotButton(teamNum, index, 'close', 'X'));
+    } else if (isOpen) {
+      controls.append(
+        buildSlotButton(teamNum, index, 'open', 'OPEN', true),
+        buildSlotButton(teamNum, index, 'cpu', 'CPU'),
+        buildSlotButton(teamNum, index, 'close', 'X'),
+      );
+    } else {
+      controls.append(
+        buildSlotButton(teamNum, index, 'open', 'OPEN'),
+        buildSlotButton(teamNum, index, 'cpu', 'CPU'),
+      );
+    }
+
+    return controls;
+  }
+
+  function buildSlotRow(slot: PlayerSlot, index: number, teamNum: 1 | 2): HTMLDivElement {
+    const isYou = slot.type === 'YOU';
+    const isCpu = slot.type === 'CPU';
+    const isOpen = slot.type === 'OPEN';
+    const slotClass = isYou ? 'you' : isCpu ? 'cpu' : isOpen ? 'open' : 'closed';
+    const typeLabel = isYou ? getPlayerDisplayName() : isCpu ? `CPU (${slot.difficulty})` : isOpen ? 'OPEN SLOT' : 'CLOSED';
+
+    const row = createDiv(`slot-row ${slotClass}`);
+    row.append(
+      createSpan('slot-number', String(index + 1)),
+      createSpan(`slot-type ${slotClass}`, typeLabel),
+      buildSlotControls(slot, index, teamNum),
+    );
+    return row;
+  }
+
+  function buildDeckPreviewContent(): DocumentFragment {
+    const fragment = document.createDocumentFragment();
+    if (!selectedDeck) {
+      const placeholder = document.createElement('p');
+      placeholder.className = 'placeholder';
+      placeholder.textContent = 'Select a deck to see details';
+      fragment.append(placeholder);
+      return fragment;
+    }
+
+    const deckInfo = createDiv('deck-info');
+    const totalUnits = selectedDeck.units.reduce((sum, unit) => sum + (unit.quantity || 1), 0);
+    const rows: Array<[string, string]> = [
+      ['Name:', selectedDeck.name],
+      ['Units:', String(totalUnits)],
+      ['Activation Points:', `${selectedDeck.activationPoints}/50`],
+    ];
+
+    for (const [labelText, valueText] of rows) {
+      const row = document.createElement('div');
+      row.append(
+        createSpan('label', labelText),
+        document.createTextNode(' '),
+        createSpan('value', valueText),
+      );
+      deckInfo.append(row);
+    }
+
+    fragment.append(deckInfo);
+    return fragment;
+  }
+
+  function setButtonContent(button: HTMLButtonElement, content: Array<Node | string>): void {
+    button.replaceChildren(...content.map(item => typeof item === 'string' ? document.createTextNode(item) : item));
+  }
+
+  function setStartButtonState(button: HTMLButtonElement, isLoading: boolean): void {
+    button.classList.toggle('loading', isLoading);
+    button.disabled = !selectedDeck || isGeneratingMap;
+
+    if (isLoading) {
+      const spinner = createDiv('button-spinner');
+      setButtonContent(button, [spinner, 'GENERATING MAP...']);
+    } else {
+      setButtonContent(button, ['\u2694 START BATTLE \u2694']);
+    }
+  }
+
+  function setHostButtonState(button: HTMLButtonElement, state: 'idle' | 'connecting' | 'hosting'): void {
+    button.classList.toggle('hosting', state === 'hosting');
+
+    if (state === 'connecting') {
+      button.disabled = true;
+      const spinner = createDiv('button-spinner');
+      setButtonContent(button, [spinner, 'CONNECTING...']);
+      return;
+    }
+
+    if (state === 'hosting') {
+      button.disabled = false;
+      const hint = createSpan('host-cancel-hint', 'press to cancel');
+      setButtonContent(button, ['\u2694 HOSTING \u2694', hint]);
+      return;
+    }
+
+    button.disabled = false;
+    setButtonContent(button, ['\u2694 HOST ONLINE \u2694']);
+  }
+
+  function buildSkirmishSetupShell(seedValue: number): DocumentFragment {
+    const fragment = document.createDocumentFragment();
+    const container = createDiv('skirmish-container');
+    fragment.append(container);
+
+    const header = createDiv('skirmish-header');
+    const backButton = createButton('back-btn', 'skirmish-back-btn', '\u2190 Back');
+    const title = document.createElement('h2');
+    title.textContent = 'SKIRMISH SETUP';
+
+    const codeDisplay = createDiv('game-code-display hidden', 'game-code-display');
+    codeDisplay.append(
+      createSpan('code-label', 'CODE:'),
+      createSpan('code-value', '----'),
+      createButton('code-copy-btn', 'code-copy-btn', 'COPY'),
+    );
+    (codeDisplay.querySelector('#code-copy-btn') as HTMLButtonElement).title = 'Copy game code';
+
+    header.append(backButton, title, codeDisplay);
+
+    const topDivider = buildGothicDivider('center');
+    topDivider.style.alignSelf = 'center';
+
+    const teamsRow = createDiv('teams-row');
+    const team1Slots = createDiv('team-slots', 'team1-slots');
+    const team2Slots = createDiv('team-slots', 'team2-slots');
+    teamsRow.append(
+      buildSetupSection('Team 1 (Defenders)', team1Slots, 'team-section'),
+      buildSetupSection('Team 2 (Attackers)', team2Slots, 'team-section'),
+    );
+
+    const deckPreview = createDiv('deck-preview', 'deck-preview');
+    deckPreview.append(buildDeckPreviewContent());
+
+    const mapSettingsContent = document.createDocumentFragment();
+    mapSettingsContent.append(
+      buildSettingRow('Map Size:', buildSizeButtons()),
+      buildSettingRow('Map Seed:', buildSeedInputRow(seedValue)),
+      buildSettingRow('Biome:', buildBiomeSelect()),
+    );
+
+    const configRow = createDiv('config-row');
+    configRow.append(
+      buildSetupSection('Deck Info', deckPreview),
+      buildSetupSection('Map Settings', (() => {
+        const wrapper = document.createElement('div');
+        wrapper.append(mapSettingsContent);
+        return wrapper;
+      })()),
+      buildSetupSection('Map Preview', buildMapPreviewShell(), 'map-preview-section'),
+    );
+
+    const footerDivider = createDiv('footer-divider');
+    footerDivider.append(buildGothicDivider('center', 'none', '80%', '0 auto'));
+
+    const footer = createDiv('skirmish-footer');
+    const hostButton = createButton('host-online-btn', 'skirmish-host-online-btn', '\u2694 HOST ONLINE \u2694');
+    const startButton = createButton('start-btn', 'skirmish-start-btn', '\u2694 START BATTLE \u2694');
+    startButton.disabled = true;
+    footer.append(hostButton, startButton);
+
+    container.append(topDivider, createDiv('skirmish-content'));
+
+    const content = container.querySelector('.skirmish-content') as HTMLDivElement;
+    content.append(teamsRow, configRow);
+
+    container.append(footerDivider, footer);
+    return fragment;
   }
 
   // Remove the old renderDeckSelect function as it's no longer needed
@@ -948,69 +1222,8 @@ export function createSkirmishSetupScreen(callbacks: SkirmishSetupCallbacks): Sc
     const team1Container = element.querySelector('#team1-slots')!;
     const team2Container = element.querySelector('#team2-slots')!;
 
-    function renderSlot(slot: PlayerSlot, index: number, teamNum: 1 | 2): string {
-      const isYou = slot.type === 'YOU';
-      const isCpu = slot.type === 'CPU';
-      const isOpen = slot.type === 'OPEN';
-
-      const slotClass = isYou ? 'you' : isCpu ? 'cpu' : isOpen ? 'open' : 'closed';
-      const typeLabel = isYou ? getPlayerDisplayName() : isCpu ? `CPU (${slot.difficulty})` : isOpen ? 'OPEN SLOT' : 'CLOSED';
-
-      let controls = '';
-      if (isYou) {
-        controls = `
-          <div class="slot-controls">
-            <select id="your-deck-select" class="deck-select" style="max-width: 200px;">
-              ${getDeckOptionsHTML(selectedDeck?.id)}
-            </select>
-          </div>
-        `;
-      } else if (isCpu) {
-        controls = `
-          <div class="slot-controls">
-              <button class="slot-btn" data-team="${teamNum}" data-slot="${index}" data-action="open">OPEN</button>
-              <button class="slot-btn active" data-team="${teamNum}" data-slot="${index}" data-action="cpu">CPU</button>
-              <select class="difficulty-select" data-team="${teamNum}" data-slot="${index}">
-                  <option value="Easy" ${slot.difficulty === 'Easy' ? 'selected' : ''}>Easy</option>
-                  <option value="Medium" ${slot.difficulty === 'Medium' ? 'selected' : ''}>Medium</option>
-                  <option value="Hard" ${slot.difficulty === 'Hard' ? 'selected' : ''}>Hard</option>
-              </select>
-              <select class="deck-select" data-team="${teamNum}" data-slot="${index}">
-                  <option value="">Random Deck</option>
-                  ${STARTER_DECKS.map(d => `<option value="${d.id}" ${slot.deckId === d.id ? 'selected' : ''}>${d.name}</option>`).join('')}
-              </select>
-              <button class="slot-btn" data-team="${teamNum}" data-slot="${index}" data-action="close">X</button>
-          </div>
-          `;
-      } else if (isOpen) {
-        controls = `
-          <div class="slot-controls">
-              <button class="slot-btn active" data-team="${teamNum}" data-slot="${index}" data-action="open">OPEN</button>
-              <button class="slot-btn" data-team="${teamNum}" data-slot="${index}" data-action="cpu">CPU</button>
-              <button class="slot-btn" data-team="${teamNum}" data-slot="${index}" data-action="close">X</button>
-          </div>
-          `;
-      } else {
-        // Closed slot
-        controls = `
-          <div class="slot-controls">
-              <button class="slot-btn" data-team="${teamNum}" data-slot="${index}" data-action="open">OPEN</button>
-              <button class="slot-btn" data-team="${teamNum}" data-slot="${index}" data-action="cpu">CPU</button>
-          </div>
-          `;
-      }
-
-      return `
-        <div class="slot-row ${slotClass}">
-          <span class="slot-number">${index + 1}</span>
-          <span class="slot-type ${slotClass}">${typeLabel}</span>
-          ${controls}
-        </div>
-      `;
-    }
-
-    team1Container.innerHTML = team1.map((slot, i) => renderSlot(slot, i, 1)).join('');
-    team2Container.innerHTML = team2.map((slot, i) => renderSlot(slot, i, 2)).join('');
+    team1Container.replaceChildren(...team1.map((slot, i) => buildSlotRow(slot, i, 1)));
+    team2Container.replaceChildren(...team2.map((slot, i) => buildSlotRow(slot, i, 2)));
   }
 
   function setupTeamSlotEvents(): void {
@@ -1106,27 +1319,7 @@ export function createSkirmishSetupScreen(callbacks: SkirmishSetupCallbacks): Sc
 
   function renderDeckPreview(): void {
     const preview = element.querySelector('#deck-preview')!;
-
-    if (!selectedDeck) {
-      preview.innerHTML = '<p class="placeholder">Select a deck to see details</p>';
-      return;
-    }
-
-    // Count units by category
-    const categoryCounts = new Map<string, number>();
-    for (const unit of selectedDeck.units) {
-      const count = categoryCounts.get(unit.unitId) ?? 0;
-      categoryCounts.set(unit.unitId, count + 1);
-    }
-
-    const deckName = selectedDeck.name.replace(/[<>&"']/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#39;' }[c] || c));
-    preview.innerHTML = `
-      <div class="deck-info">
-        <div><span class="label">Name:</span> <span class="value">${deckName}</span></div>
-        <div><span class="label">Units:</span> <span class="value">${selectedDeck.units.reduce((sum, u) => sum + (u.quantity || 1), 0)}</span></div>
-        <div><span class="label">Activation Points:</span> <span class="value">${selectedDeck.activationPoints}/50</span></div>
-      </div>
-    `;
+    preview.replaceChildren(buildDeckPreviewContent());
   }
 
   function renderMapPreview(): void {
@@ -1568,15 +1761,7 @@ export function createSkirmishSetupScreen(callbacks: SkirmishSetupCallbacks): Sc
 
   function updateStartButton(): void {
     const btn = element.querySelector('#skirmish-start-btn') as HTMLButtonElement;
-    btn.disabled = !selectedDeck || isGeneratingMap;
-
-    if (isGeneratingMap) {
-      btn.classList.add('loading');
-      btn.innerHTML = '<span class="button-spinner"></span>GENERATING MAP...';
-    } else {
-      btn.classList.remove('loading');
-      btn.innerHTML = '&#9884; START BATTLE &#9884;';
-    }
+    setStartButtonState(btn, isGeneratingMap);
   }
 
   let escHandler: ((e: KeyboardEvent) => void) | null = null;
@@ -1700,14 +1885,12 @@ export function createSkirmishSetupScreen(callbacks: SkirmishSetupCallbacks): Sc
         if (codeDisplay) codeDisplay.classList.add('hidden');
 
         // Reset button
-        hostBtn.classList.remove('hosting');
-        hostBtn.innerHTML = '&#9884; HOST ONLINE &#9884;';
+        setHostButtonState(hostBtn, 'idle');
         return;
       }
 
       if (selectedDeck) {
-        hostBtn.disabled = true;
-        hostBtn.innerHTML = '<span class="button-spinner"></span>CONNECTING...';
+        setHostButtonState(hostBtn, 'connecting');
 
         const gameCode = await callbacks.onHostOnline({
           deck: selectedDeck,
@@ -1731,13 +1914,10 @@ export function createSkirmishSetupScreen(callbacks: SkirmishSetupCallbacks): Sc
           }
 
           // Update button to hosting state (clickable to cancel)
-          hostBtn.classList.add('hosting');
-          hostBtn.innerHTML = '&#9884; HOSTING &#9884;<span class="host-cancel-hint">press to cancel</span>';
-          hostBtn.disabled = false;
+          setHostButtonState(hostBtn, 'hosting');
         } else {
           // Failed to create lobby
-          hostBtn.disabled = false;
-          hostBtn.innerHTML = '&#9884; HOST ONLINE &#9884;';
+          setHostButtonState(hostBtn, 'idle');
         }
       }
     });
@@ -1758,9 +1938,7 @@ export function createSkirmishSetupScreen(callbacks: SkirmishSetupCallbacks): Sc
     if (codeDisplay) codeDisplay.classList.add('hidden');
     const hostBtn = element.querySelector('#skirmish-host-online-btn') as HTMLButtonElement | null;
     if (hostBtn) {
-      hostBtn.classList.remove('hosting');
-      hostBtn.disabled = false;
-      hostBtn.innerHTML = '&#9884; HOST ONLINE &#9884;';
+      setHostButtonState(hostBtn, 'idle');
     }
   };
 

@@ -38,6 +38,11 @@ const createMockGame = () => ({
     remove: vi.fn(),
   },
   getElevationAt: vi.fn().mockReturnValue(0),
+  getSimContext: vi.fn(() => ({
+    rng: {
+      next: vi.fn().mockReturnValue(0.5),
+    },
+  })),
 } as unknown as Game);
 
 const createTestEntryPoint = (overrides: Partial<EntryPoint> = {}): EntryPoint => ({
@@ -399,6 +404,23 @@ describe('ReinforcementManager', () => {
       const callArg = mockUnit.setMoveCommand.mock.calls[0][0] as THREE.Vector3;
       expect(callArg.x).toBe(300);
       expect(callArg.z).toBe(300);
+    });
+
+    it('should use the simulation RNG for deterministic spawn offsets', () => {
+      const rng = {
+        next: vi.fn()
+          .mockReturnValueOnce(0.25)
+          .mockReturnValueOnce(0.75),
+      };
+      (mockGame.getSimContext as ReturnType<typeof vi.fn>).mockReturnValue({ rng });
+
+      manager.queueUnitAtResupplyPoint('ep1', 'infantry', null, null);
+      manager.update(0.1);
+
+      const spawnArgs = (mockGame.unitManager.spawnUnit as ReturnType<typeof vi.fn>).mock.calls[0][0];
+      expect(spawnArgs.position.x).toBeCloseTo(96, 5);
+      expect(spawnArgs.position.z).toBeCloseTo(106, 5);
+      expect(rng.next).toHaveBeenCalledTimes(2);
     });
   });
 

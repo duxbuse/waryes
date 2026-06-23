@@ -11,7 +11,19 @@ export type { SimGameContext } from './core/SimGameContext';
 
 // Data types (re-export everything from types)
 export * from './data/types';
-export { FACTIONS, getFactionById } from './data/factions';
+export {
+  FACTIONS,
+  DIVISIONS,
+  UNITS,
+  WEAPONS,
+  getDivisionById,
+  getDivisionsByFaction,
+  getFactionById,
+  getUnitById,
+  getUnitsByCategory,
+  getUnitsByFaction,
+  getWeaponById,
+} from './data/gameData';
 export {
   STARTER_DECKS,
   getStarterDecksByFaction,
@@ -45,6 +57,7 @@ export type { ChecksumUnit } from './multiplayer/StateChecksum';
 // Simulation
 export { SimUnit, UnitCommand } from './simulation/SimUnit';
 export type { SimUnitConfig, SimCommandData, SimUnitEvent } from './simulation/SimUnit';
+export { SimUnitOwnershipManager } from './simulation/SimUnitOwnershipManager';
 export { SimEconomyManager } from './simulation/SimEconomyManager';
 export type { TeamScore, ZoneCaptureEvent, ZonePresence, ZoneUnitEntry, GetUnitsInZoneFn } from './simulation/SimEconomyManager';
 export { SimSmokeManager } from './simulation/SimSmokeManager';
@@ -53,6 +66,12 @@ export { SimTransportManager } from './simulation/SimTransportManager';
 export type { TransportEvent } from './simulation/SimTransportManager';
 export { SimBuildingManager } from './simulation/SimBuildingManager';
 export type { BuildingEvent } from './simulation/SimBuildingManager';
+export { calculateHitChance, calculateKineticScale, resolveDamage } from './simulation/CombatMath';
+export type { DamageResult, DamageResolutionInput, HitChanceInput, KineticScaleInput } from './simulation/CombatMath';
+export { findGridPath, gridToWorld, worldToGrid } from './simulation/GridPathfinding';
+export type { GridCoordinate, GridPathSearchOptions } from './simulation/GridPathfinding';
+export { analyzeGroupComposition } from './simulation/AIGroupAnalysis';
+export type { AIUnitView, GroupComposition } from './simulation/AIGroupAnalysis';
 
 // Utils
 export {

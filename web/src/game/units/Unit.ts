@@ -14,7 +14,6 @@ import type { SimUnitConfig } from '@shared/simulation/SimUnit';
 import { UnitUI } from '../ui/UnitUI';
 import { getUnitMaterial, getWireframeMaterial } from './SharedMaterials';
 import { getUnitGeometry, CATEGORY_HEIGHTS, FLYING_ALTITUDES } from '../utils/SharedGeometryCache';
-import { gameRNG } from '../utils/DeterministicRNG';
 import { LAYERS } from '../utils/LayerConstants';
 
 // Re-export UnitCommand for backward compatibility
@@ -123,7 +122,7 @@ export class Unit {
     this.mesh.add(this.selectionRing);
 
     // Initialize animation time with random offset (deterministic per unit)
-    this.selectionRingTime = gameRNG.next() * Math.PI * 2;
+    this.selectionRingTime = this.game.getSimContext().rng.next() * Math.PI * 2;
 
     // Create UI (health bars, morale bars)
     this.unitUI = new UnitUI(this, game);

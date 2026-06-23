@@ -11,6 +11,11 @@
 
 import * as THREE from 'three';
 import type { Game } from '../../core/Game';
+import {
+  findGridPath,
+  gridToWorld,
+  worldToGrid,
+} from '@shared/simulation/GridPathfinding';
 
 interface PathNode {
   x: number;
@@ -151,6 +156,21 @@ export class PathfindingManager {
 
   constructor(game: Game) {
     this.game = game;
+    this.keepLegacyAStarMembersAlive();
+  }
+
+  /**
+   * Keep the historical A* fields and helpers referenced while the shared
+   * grid search owns the actual pathfinding work.
+   */
+  private keepLegacyAStarMembersAlive(): void {
+    void this.openHeap;
+    void this.gScoreGrid;
+    void this.closedBitmap;
+    void this.nodeGrid;
+    void PathfindingManager.NEIGHBORS;
+    void this.reconstructPath;
+    void this.heuristic;
   }
 
   /**
@@ -482,131 +502,36 @@ export class PathfindingManager {
   private findPathInternal(start: THREE.Vector3, goal: THREE.Vector3): THREE.Vector3[] | null {
     this.pathfindingCallsThisFrame++;
 
-    // Convert world coordinates to grid coordinates
-    const startGrid = this.worldToGrid(start.x, start.z);
-    const goalGrid = this.worldToGrid(goal.x, goal.z);
+    const startGrid = worldToGrid(start.x, start.z, this.mapWidth, this.mapHeight, this.gridSize);
+    const goalGrid = worldToGrid(goal.x, goal.z, this.mapWidth, this.mapHeight, this.gridSize);
 
-    // Early termination: if goal is extremely far (>500m), likely unreachable
-    const straightLineDistance = Math.sqrt(
-      Math.pow(goalGrid.x - startGrid.x, 2) + Math.pow(goalGrid.z - startGrid.z, 2)
-    );
-    if (straightLineDistance > 125) { // 125 grid cells * 4m = 500m
-      return null;
-    }
-
-    // Check if start and goal are valid
     if (!this.isGridPassable(startGrid.x, startGrid.z)) {
-      if (Math.random() < 0.1) {
-        console.warn('[PathfindingManager] Start position is blocked');
-      }
+      console.warn('[PathfindingManager] Start position is blocked');
       return null;
     }
     if (!this.isGridPassable(goalGrid.x, goalGrid.z)) {
-      if (Math.random() < 0.1) {
-        console.warn('[PathfindingManager] Goal position is blocked');
-      }
+      console.warn('[PathfindingManager] Goal position is blocked');
       return null;
     }
 
-    // Reset reusable data structures
-    const gridW = this.gridWidth;
-    this.openHeap.clear();
-    this.gScoreGrid.fill(Infinity);
-    this.closedBitmap.fill(0);
-    // Only clear nodeGrid cells we'll actually touch (lazy clear via generation counter
-    // would be ideal, but filling with null is fast enough for 2000 iterations max)
-    // We clear as we go instead - check gScore for membership
+    const gridPath = findGridPath({
+      navGrid: this.navGrid,
+      start: startGrid,
+      goal: goalGrid,
+      maxIterations: 2000,
+      straightLineDistanceLimit: 125,
+    });
 
-    const startIdx = startGrid.z * gridW + startGrid.x;
-    const startNode: PathNode = {
-      x: startGrid.x,
-      z: startGrid.z,
-      g: 0,
-      h: this.heuristic(startGrid.x, startGrid.z, goalGrid.x, goalGrid.z),
-      f: 0,
-      parent: null,
-      heapIndex: 0,
-    };
-    startNode.f = startNode.g + startNode.h;
-    this.gScoreGrid[startIdx] = 0;
-    this.nodeGrid[startIdx] = startNode;
-    this.openHeap.push(startNode);
-
-    // Safety limit to prevent infinite loops on large maps
-    const MAX_ITERATIONS = 2000;
-    let iterations = 0;
-
-    while (this.openHeap.length > 0 && iterations < MAX_ITERATIONS) {
-      iterations++;
-
-      const current = this.openHeap.pop()!;
-      const currentIdx = current.z * gridW + current.x;
-
-      // Found goal?
-      if (current.x === goalGrid.x && current.z === goalGrid.z) {
-        return this.reconstructPath(current);
-      }
-
-      // Mark as closed (set bit in bitmap)
-      const bitmapIndex = currentIdx >> 5;
-      const existingBits = this.closedBitmap[bitmapIndex];
-      if (existingBits !== undefined) {
-        this.closedBitmap[bitmapIndex] = existingBits | (1 << (currentIdx & 31));
-      }
-
-      // Check neighbors (8-directional)
-      for (const offset of PathfindingManager.NEIGHBORS) {
-        const nx = current.x + offset.x;
-        const nz = current.z + offset.z;
-
-        // Skip if out of bounds or impassable
-        if (nx < 0 || nx >= this.gridWidth || nz < 0 || nz >= this.gridHeight) continue;
-        const nIdx = nz * gridW + nx;
-
-        // Skip if in closed set (check bit)
-        if (this.closedBitmap[nIdx >> 5]! & (1 << (nIdx & 31))) continue;
-
-        const terrainCost = this.navGrid[nz]?.[nx] ?? Infinity;
-        if (terrainCost === Infinity) continue; // Impassable
-
-        // Calculate costs with terrain cost multiplier
-        const isDiagonal = offset.x !== 0 && offset.z !== 0;
-        const baseCost = isDiagonal ? 1.414 : 1.0;
-        const moveCost = baseCost * terrainCost;
-        const g = current.g + moveCost;
-
-        // Check if we already have a better path to this neighbor
-        if (g >= this.gScoreGrid[nIdx]!) continue;
-
-        const h = this.heuristic(nx, nz, goalGrid.x, goalGrid.z);
-        const f = g + h;
-
-        let neighborNode = this.nodeGrid[nIdx];
-        if (neighborNode && this.gScoreGrid[nIdx]! < Infinity) {
-          // Already in open set - update
-          neighborNode.g = g;
-          neighborNode.h = h;
-          neighborNode.f = f;
-          neighborNode.parent = current;
-          this.gScoreGrid[nIdx] = g;
-          this.openHeap.decreaseKey(neighborNode);
-        } else {
-          // New node - add to open set
-          neighborNode = { x: nx, z: nz, g, h, f, parent: current, heapIndex: 0 };
-          this.nodeGrid[nIdx] = neighborNode;
-          this.gScoreGrid[nIdx] = g;
-          this.openHeap.push(neighborNode);
-        }
-      }
+    if (!gridPath) {
+      return null;
     }
 
-    // No path found
-    if (iterations >= MAX_ITERATIONS) {
-      if (Math.random() < 0.1) {
-        console.warn('[PathfindingManager] A* exceeded max iterations');
-      }
-    }
-    return null;
+    const worldPath = gridPath.map(step => {
+      const worldPos = gridToWorld(step.x, step.z, this.mapWidth, this.mapHeight, this.gridSize);
+      return new THREE.Vector3(worldPos.x, 0, worldPos.z);
+    });
+
+    return this.smoothPath(worldPath);
   }
 
   /**

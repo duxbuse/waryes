@@ -11,14 +11,12 @@ import { MapGenerator } from '../map/MapGenerator';
 import { ObjectPool } from '../utils/ObjectPool';
 import { PooledProjectile } from '../combat/PooledProjectile';
 import { VectorPool } from '../utils/VectorPool';
-import { gameRNG } from '../utils/DeterministicRNG';
-
-export interface DamageResult {
-  damage: number;
-  penetrated: boolean;
-  criticalHit: boolean;
-  suppression: number;
-}
+import {
+  calculateHitChance,
+  calculateKineticScale,
+  resolveDamage,
+  type DamageResult,
+} from '@shared/simulation/CombatMath';
 
 export interface Projectile {
   id: string;
@@ -163,24 +161,17 @@ export class CombatManager {
       return;
     }
 
-    // Base hit chance from weapon accuracy
-    let hitChance = weapon.accuracy;
-
-    // Distance falloff
-    const distanceRatio = distance / weapon.range;
-    hitChance *= 1 - (distanceRatio * 0.3);
-
-    // Cover modifier
-    const coverValue = this.getTargetCover(target);
-    hitChance *= 1 - coverValue;
-
-    // Morale-accuracy scaling: accuracy malus = (100 - morale) / 100
-    // At 100 morale: no penalty. At 0 morale: 100% penalty (can't hit)
-    const moralePenalty = (100 - attacker.morale) / 100;
-    hitChance *= (1 - moralePenalty * 0.5); // Max 50% penalty at 0 morale
+    const hitChance = calculateHitChance({
+      accuracy: weapon.accuracy,
+      distance,
+      range: weapon.range,
+      coverValue: this.getTargetCover(target),
+      morale: attacker.morale,
+    });
+    const rng = this.game.getSimContext().rng;
 
     // Roll for hit (deterministic)
-    if (gameRNG.next() > hitChance) {
+    if (rng.next() > hitChance) {
       // Miss - create tracer anyway for visual
       this.createProjectile(attacker, target, weapon, false, distance, weaponIndex ?? 0);
       // Create muzzle flash and sound
@@ -228,9 +219,9 @@ export class CombatManager {
     targetPos.y += 1;
 
     if (!willHit) {
-      // Miss offset (deterministic)
-      targetPos.x += (gameRNG.next() - 0.5) * 5;
-      targetPos.z += (gameRNG.next() - 0.5) * 5;
+    // Miss offset (deterministic)
+      targetPos.x += (this.game.getSimContext().rng.next() - 0.5) * 5;
+      targetPos.z += (this.game.getSimContext().rng.next() - 0.5) * 5;
     }
 
     // Acquire pooled projectile
@@ -243,7 +234,10 @@ export class CombatManager {
 
     // Kinetic scaling at close range - damage increases at shorter distances
     // At max range: 100% damage. At point blank: 150% damage
-    const kineticScale = 1 + (1 - firingDistance / weaponData.range) * 0.5;
+    const kineticScale = calculateKineticScale({
+      firingDistance,
+      range: weaponData.range,
+    });
     const scaledDamage = willHit ? Math.round(weaponData.damage * kineticScale) : 0;
 
     // Penetration also increases at close range
@@ -318,29 +312,23 @@ export class CombatManager {
 
     // Calculate damage based on armor
     const result = this.calculateDamage(proj, proj.targetUnit);
+    const attackerForAttribution = proj.attackerUnit ?? this.getClosestAttacker(proj);
+
+    if (attackerForAttribution) {
+      this.game.combatEvents.emit('attackRecorded', {
+        attacker: attackerForAttribution,
+        target: proj.targetUnit,
+        weaponId: proj.weaponData?.id ?? '',
+        weaponIndex: proj.weaponIndex,
+      });
+    }
 
     // Apply damage
     if (result.damage > 0) {
       // Register attack for kill attribution and track damage per weapon
       if (proj.attackerUnit) {
-        this.game.unitManager.registerAttack(proj.attackerUnit, proj.targetUnit);
         // Track damage dealt by this weapon
         proj.attackerUnit.addWeaponDamage(proj.weaponIndex, result.damage);
-      } else {
-        // Fallback: find closest attacker by team (for backward compatibility)
-        const attackers = this.game.unitManager.getAllUnits(proj.sourceTeam);
-        if (attackers.length > 0) {
-          let closest = attackers[0]!;
-          let closestDist = closest.position.distanceTo(proj.start);
-          for (const attacker of attackers) {
-            const dist = attacker.position.distanceTo(proj.start);
-            if (dist < closestDist) {
-              closest = attacker;
-              closestDist = dist;
-            }
-          }
-          this.game.unitManager.registerAttack(closest, proj.targetUnit);
-        }
       }
       proj.targetUnit.takeDamage(result.damage);
 
@@ -378,6 +366,14 @@ export class CombatManager {
     // Apply suppression (always applies even on miss)
     proj.targetUnit.suppressMorale(result.suppression);
 
+    this.game.combatEvents.emit('damageResolved', {
+      attacker: attackerForAttribution ?? proj.targetUnit,
+      target: proj.targetUnit,
+      damage: result.damage,
+      criticalHit: result.criticalHit,
+      penetrated: result.penetrated,
+    });
+
     // Deploy smoke if weapon has smoke effect
     if (proj.weaponData?.smokeEffect) {
       const smokePos = VectorPool.acquire().copy(proj.targetUnit.position);
@@ -390,40 +386,41 @@ export class CombatManager {
     const armor = this.getTargetArmor(proj, target);
 
     // Check penetration (deterministic)
-    const penetrationRoll = gameRNG.next() * proj.penetration;
+    const rng = this.game.getSimContext().rng;
+    const penetrationRoll = rng.next() * proj.penetration;
     const penetrated = penetrationRoll > armor;
-
-    if (!penetrated) {
-      // Bounced - no damage, reduced suppression
-      return {
-        damage: 0,
-        penetrated: false,
-        criticalHit: false,
-        suppression: proj.suppression * 0.3,
-      };
-    }
-
-    // Critical hit chance (10% base, deterministic)
-    const criticalHit = gameRNG.nextBool(0.1);
-    const damageMultiplier = criticalHit ? 2 : 1;
-
-    // Calculate base damage after armor
-    const armorReduction = Math.max(0, armor - proj.penetration * 0.5);
-    let damage = Math.max(1, proj.damage * damageMultiplier - armorReduction);
-
-    // Apply defense bonus from garrison
-    if (target.isGarrisoned && target.garrisonedBuilding) {
-      const defenseBonus = target.garrisonedBuilding.defenseBonus ?? 0.5;
-      const damageReduction = 1 - defenseBonus;
-      damage = Math.max(1, damage * damageReduction);
-    }
-
-    return {
-      damage,
-      penetrated: true,
+    const criticalHit = penetrated ? rng.next() < 0.1 : false;
+    const damageInput = {
+      damage: proj.damage,
+      penetration: proj.penetration,
+      armor,
+      penetrated,
       criticalHit,
       suppression: proj.suppression,
+      ...(target.isGarrisoned && target.garrisonedBuilding
+        ? { defenseBonus: target.garrisonedBuilding.defenseBonus ?? 0.5 }
+        : {}),
     };
+
+    return resolveDamage(damageInput);
+  }
+
+  private getClosestAttacker(proj: PooledProjectile): Unit | null {
+    const attackers = this.game.unitManager.getAllUnits(proj.sourceTeam);
+    if (attackers.length === 0) return null;
+
+    let closest = attackers[0]!;
+    let closestDist = closest.position.distanceTo(proj.start);
+
+    for (const attacker of attackers) {
+      const dist = attacker.position.distanceTo(proj.start);
+      if (dist < closestDist) {
+        closest = attacker;
+        closestDist = dist;
+      }
+    }
+
+    return closest;
   }
 
   private getTargetArmor(proj: PooledProjectile, target: Unit): number {
@@ -489,10 +486,10 @@ export class CombatManager {
 
       // Try to find new target if needed and timer ready
       // This staggers expensive scan operations across multiple frames/seconds
-      if (!unit.combatTarget && unit.targetScanTimer <= 0) {
+    if (!unit.combatTarget && unit.targetScanTimer <= 0) {
         unit.combatTarget = this.findTarget(unit);
         // Reset timer (1.0s average + random jitter to keep staggered, deterministic)
-        unit.targetScanTimer = 0.8 + gameRNG.next() * 0.4;
+        unit.targetScanTimer = 0.8 + this.game.getSimContext().rng.next() * 0.4;
       }
 
       // Engage target if we have one

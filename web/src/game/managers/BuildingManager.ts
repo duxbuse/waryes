@@ -29,7 +29,7 @@ export class BuildingManager {
 
   constructor(game: Game) {
     this.game = game;
-    this.sim = new SimBuildingManager();
+    this.sim = new SimBuildingManager(() => this.game.getSimContext().rng.next());
   }
 
   /** Initialize building manager with map buildings */

@@ -32,13 +32,9 @@ import { VisualEffectsManager } from '../game/effects/VisualEffects';
 import { AudioManager } from '../game/audio/AudioManager';
 import { ScreenManager, ScreenType } from './ScreenManager';
 import { generateMapAsync } from '../game/map/generateMapAsync';
-import { MapRenderer } from '../game/map/MapRenderer';
-import { MinimapRenderer } from '../game/ui/MinimapRenderer';
 import { PathRenderer } from '../game/rendering/PathRenderer';
 import { InstancedUnitRenderer } from '../game/rendering/InstancedUnitRenderer';
 import { BatchedUnitUIRenderer } from '../game/rendering/BatchedUnitUIRenderer';
-import { LOSPreviewRenderer } from '../game/map/LOSPreviewRenderer';
-import { FogOfWarRenderer } from '../game/rendering/FogOfWarRenderer';
 import { TacticalIconRenderer } from '../game/rendering/TacticalIconRenderer';
 import { LAYERS } from '../game/utils/LayerConstants';
 import { BattleRuntime } from './BattleRuntime';
@@ -48,11 +44,12 @@ import type { PlayerSlot } from '../screens/SkirmishSetupScreen';
 import { STARTER_DECKS } from '../data/starterDecks';
 import { getUnitById } from '../data/factions';
 import { BenchmarkManager } from '../game/debug/BenchmarkManager';
-import { TraversabilityDebugRenderer } from '../game/debug/TraversabilityDebugRenderer';
 import { VectorPool } from '../game/utils/VectorPool';
 import { QuaternionPool } from '../game/utils/QuaternionPool';
 import { SoundLibrary } from '../game/audio/SoundLibrary';
 import { SpatialAudioManager } from '../game/audio/SpatialAudioManager';
+import { TypedEventBus } from '../game/events/TypedEventBus';
+import type { CombatEventMap } from '../game/events/CombatEvents';
 import { AUDIO_MANIFEST } from '../data/audioManifest';
 import { showConfirmDialog } from './UINotifications';
 import { GamePhase } from '@shared/core/GamePhase';
@@ -60,6 +57,7 @@ import type { SimGameContext } from '@shared/core/SimGameContext';
 import type { SimUnit } from '@shared/simulation/SimUnit';
 import { getWeaponById as getWeaponByIdLookup } from '../data/factions';
 import { gameRNG } from '../game/utils/DeterministicRNG';
+import { ClientVisualLifecycle } from './ClientVisualLifecycle';
 
 // Re-export GamePhase so existing imports from '../../core/Game' continue working
 export { GamePhase } from '@shared/core/GamePhase';
@@ -100,18 +98,14 @@ export class Game {
   public readonly spatialAudioManager: SpatialAudioManager;
   public readonly screenManager: ScreenManager;
   private readonly uiManager: GameUIManager;
-  public mapRenderer: MapRenderer | null = null;
-  public minimapRenderer: MinimapRenderer | null = null;
   public pathRenderer: PathRenderer | null = null;
   public instancedUnitRenderer: InstancedUnitRenderer | null = null;
   public batchedUIRenderer: BatchedUnitUIRenderer | null = null;
-  public losPreviewRenderer: LOSPreviewRenderer | null = null;
-  public fogOfWarRenderer: FogOfWarRenderer | null = null;
   public tacticalIconRenderer: TacticalIconRenderer | null = null;
   public benchmarkManager: BenchmarkManager;
   private readonly battleRuntime: BattleRuntime;
   private readonly battleRuntimeGraph: ReturnType<BattleRuntime['createManagers']>;
-  private traversabilityRenderer: TraversabilityDebugRenderer | null = null;
+  private readonly clientVisualLifecycle: ClientVisualLifecycle;
 
   // Game state
   private _phase: GamePhase = GamePhase.Loading;
@@ -152,13 +146,15 @@ export class Game {
   // Victory callback
   private onVictoryCallback: ((winner: 'player' | 'enemy') => void) | null = null;
 
+  // Typed combat events for manager-to-manager communication
+  public readonly combatEvents = new TypedEventBus<CombatEventMap>();
+
   // Game stats tracking
   private gameStartTime = 0;
   private unitsDeployed = 0;
   private unitsLost = 0;
   private unitsDestroyed = 0;
   private _shadowUpdateCounter = 0;
-  private _minimapRenderCounter = 0;
   private creditsEarned = 0;
   private creditsSpent = 0;
 
@@ -248,9 +244,8 @@ export class Game {
     this.screenManager = this.battleRuntimeGraph.screenManager;
     this.uiManager = new GameUIManager();
     this.benchmarkManager = this.battleRuntimeGraph.benchmarkManager;
+    this.clientVisualLifecycle = new ClientVisualLifecycle(this, this.scene);
     this.uiManager.createFpsOverlay();
-    // MapRenderer will be created when starting a battle (needs biome parameter)
-    this.minimapRenderer = new MinimapRenderer(this);
     this.pathRenderer = new PathRenderer(this.scene, this);
     this.instancedUnitRenderer = new InstancedUnitRenderer(this, this.scene);
     this.instancedUnitRenderer.initialize();
@@ -258,13 +253,28 @@ export class Game {
     this.batchedUIRenderer.initialize();
     this.tacticalIconRenderer = new TacticalIconRenderer(this, this.scene);
     this.tacticalIconRenderer.initialize();
-    this.losPreviewRenderer = new LOSPreviewRenderer(this);
 
     // Setup lighting
     this.setupLighting();
 
     // Handle window resize
     window.addEventListener('resize', this.onResize.bind(this));
+  }
+
+  get mapRenderer() {
+    return this.clientVisualLifecycle.map;
+  }
+
+  get minimapRenderer() {
+    return this.clientVisualLifecycle.minimap;
+  }
+
+  get losPreviewRenderer() {
+    return this.clientVisualLifecycle.losPreview;
+  }
+
+  get fogOfWarRenderer() {
+    return this.clientVisualLifecycle.fogOfWar;
   }
 
   private setupLighting(): void {
@@ -533,7 +543,6 @@ export class Game {
 
     if (!this._isPaused && (this._phase === GamePhase.Setup || this._phase === GamePhase.Battle)) {
       this.cameraController.update(dt);
-      this.mapRenderer?.update(dt); // Animate capture zone borders, etc.
       this.buildingManager.update(); // Update building occupancy indicators (billboard effect)
       this.pathRenderer?.update(dt); // Update path lines as units move
       this.instancedUnitRenderer?.update(); // Update instanced unit rendering
@@ -554,15 +563,9 @@ export class Game {
       }
     }
 
+    this.clientVisualLifecycle.update(dt, this._phase, this._isPaused);
+
     this.battleRuntime.updateManagers(this.battleRuntimeGraph, dt);
-
-    if (!this._isPaused && this._phase === GamePhase.Setup) {
-      this.fogOfWarRenderer?.update(dt);
-    }
-
-    if (!this._isPaused && this._phase === GamePhase.Battle) {
-      this.fogOfWarRenderer?.update(dt);
-    }
 
     this.screenManager.update(dt);
     this.benchmarkManager.update(dt);
@@ -588,15 +591,7 @@ export class Game {
     }
 
     this.renderer.render(this.scene, this.camera);
-
-    // Render minimap at 20 Hz (every 3 frames) — saves ~1ms per frame on off-frames
-    this._minimapRenderCounter++;
-    if (this._minimapRenderCounter >= 3) {
-      this._minimapRenderCounter = 0;
-      if (this.minimapRenderer && (this._phase === GamePhase.Setup || this._phase === GamePhase.Battle)) {
-        this.minimapRenderer.render();
-      }
-    }
+    this.clientVisualLifecycle.render(this._phase);
   }
 
   private onResize(): void {
@@ -695,29 +690,7 @@ export class Game {
       this.currentMap = await generateMapAsync(mapSeed, mapSize, biome);
     }
 
-    // Recreate MapRenderer with biome colors
-    if (this.mapRenderer) {
-      this.mapRenderer.dispose();
-    }
-    this.mapRenderer = new MapRenderer(this.scene, this.currentMap.biome);
-
-    // Render map
-    if (this.mapRenderer) {
-      this.mapRenderer.render(this.currentMap);
-
-      // Generate navmesh from rendered terrain
-      this.navMeshManager.generateFromScene();
-
-      // Wire terrain zone shader to LOS preview renderer
-      if (this.losPreviewRenderer) {
-        this.losPreviewRenderer.setTerrainZoneShader(this.mapRenderer.getTerrainZoneShader());
-      }
-    }
-
-    // Set map for minimap
-    if (this.minimapRenderer) {
-      this.minimapRenderer.setMap(this.currentMap);
-    }
+    this.clientVisualLifecycle.loadMap(this.currentMap);
 
     // Set camera bounds based on map size
     this.cameraController.setBounds(this.currentMap.width, this.currentMap.height);
@@ -772,13 +745,7 @@ export class Game {
     this.spawnAllyAIUnits();
 
     // Initialize fog of war during deployment so map starts black
-    this.fogOfWarManager.initialize();
-
-    // Create fog of war renderer if it doesn't exist
-    if (!this.fogOfWarRenderer) {
-      this.fogOfWarRenderer = new FogOfWarRenderer(this, this.scene);
-    }
-    this.fogOfWarRenderer.initialize();
+    this.clientVisualLifecycle.initializeFogOfWar();
 
     // Reveal player deployment zones (not unit-based vision, just the zone rectangles)
     const playerDeployZones = this.currentMap.deploymentZones.filter(z => z.team === 'player');
@@ -806,23 +773,7 @@ export class Game {
     // Generate map deterministically from seed (must match server) in worker
     this.currentMap = await generateMapAsync(mapSeed, mapSize);
 
-    // Setup map rendering
-    if (this.mapRenderer) {
-      this.mapRenderer.dispose();
-    }
-    this.mapRenderer = new MapRenderer(this.scene, this.currentMap.biome);
-    this.mapRenderer.render(this.currentMap);
-
-    // Generate navmesh from rendered terrain
-    this.navMeshManager.generateFromScene();
-
-    if (this.losPreviewRenderer) {
-      this.losPreviewRenderer.setTerrainZoneShader(this.mapRenderer.getTerrainZoneShader());
-    }
-
-    if (this.minimapRenderer) {
-      this.minimapRenderer.setMap(this.currentMap);
-    }
+    this.clientVisualLifecycle.loadMap(this.currentMap);
 
     // Camera setup
     this.cameraController.setBounds(this.currentMap.width, this.currentMap.height);
@@ -867,11 +818,7 @@ export class Game {
     }
 
     // Initialize fog of war
-    this.fogOfWarManager.initialize();
-    if (!this.fogOfWarRenderer) {
-      this.fogOfWarRenderer = new FogOfWarRenderer(this, this.scene);
-    }
-    this.fogOfWarRenderer.initialize();
+    this.clientVisualLifecycle.initializeFogOfWar();
 
     // Reveal player deployment zones
     for (const zone of deployZones) {
@@ -1065,7 +1012,8 @@ export class Game {
       if (deck) return deck;
     }
     // Return random starter deck (guaranteed to exist)
-    const randomDeck = STARTER_DECKS[Math.floor(Math.random() * STARTER_DECKS.length)];
+    const rng = this.getSimContext().rng;
+    const randomDeck = STARTER_DECKS[Math.floor(rng.next() * STARTER_DECKS.length)];
     if (!randomDeck) {
       throw new Error('No starter decks available');
     }
@@ -1133,7 +1081,8 @@ export class Game {
     }
 
     const deployed: { unitId: string; x: number; z: number }[] = [];
-    const jitter = (base: number, range: number) => base + (Math.random() - 0.5) * range;
+    const rng = this.getSimContext().rng;
+    const jitter = (base: number, range: number) => base + (rng.next() - 0.5) * range;
 
     // 1. Deploy 2-3 infantry at front line
     const infToSpawn = Math.min(3, unitsByCategory.INF.length);
@@ -1232,16 +1181,7 @@ export class Game {
     this.gameStartTime = performance.now();
 
     // Re-initialize fog of war for battle (clears deployment-only vision)
-    this.fogOfWarManager.initialize();
-
-    // Initialize fog of war renderer
-    if (!this.fogOfWarRenderer) {
-      this.fogOfWarRenderer = new FogOfWarRenderer(this, this.scene);
-    }
-    this.fogOfWarRenderer.initialize();
-
-    // Immediately compute vision for all units so fog clears around them
-    this.fogOfWarManager.forceImmediateUpdate();
+    this.clientVisualLifecycle.initializeFogOfWar();
 
     // Initialize pathfinding
     this.pathfindingManager.initialize();
@@ -1547,22 +1487,8 @@ export class Game {
     this.unitManager.destroyAllUnits();
     this.aiManager.clear();
 
-    if (this.mapRenderer) {
-      this.mapRenderer.clear();
-    }
-
-    // Clean up fog of war renderer
-    if (this.fogOfWarRenderer) {
-      this.fogOfWarRenderer.dispose();
-      this.fogOfWarRenderer = null;
-    }
-
-    // Clean up traversability debug overlay
-    if (this.traversabilityRenderer) {
-      this.traversabilityRenderer.dispose();
-      this.traversabilityRenderer = null;
-      Game.showTraversability = false;
-    }
+    this.clientVisualLifecycle.dispose();
+    Game.showTraversability = false;
 
     // Clean up visual effects
     this.visualEffectsManager.dispose();
@@ -1666,21 +1592,7 @@ export class Game {
       showTraversability: Game.showTraversability,
       showFpsOverlay: true,
       onFogOfWarToggle: (enabled) => {
-        this.fogOfWarManager.setEnabled(enabled);
-        if (this.fogOfWarRenderer) {
-          if (!enabled) {
-            this.fogOfWarRenderer.dispose();
-            this.fogOfWarRenderer = null;
-          } else if (this.currentMap) {
-            this.fogOfWarRenderer = new FogOfWarRenderer(this, this.scene);
-            this.fogOfWarRenderer.initialize();
-            this.fogOfWarManager.forceImmediateUpdate();
-          }
-        } else if (enabled && this.currentMap) {
-          this.fogOfWarRenderer = new FogOfWarRenderer(this, this.scene);
-          this.fogOfWarRenderer.initialize();
-          this.fogOfWarManager.forceImmediateUpdate();
-        }
+        this.clientVisualLifecycle.setFogOfWarEnabled(enabled);
       },
       onPoolStatsToggle: (enabled) => {
         Game.showPoolStats = enabled;
@@ -1690,14 +1602,7 @@ export class Game {
       },
       onTraversabilityToggle: (enabled) => {
         Game.showTraversability = enabled;
-        if (enabled) {
-          if (!this.traversabilityRenderer) {
-            this.traversabilityRenderer = new TraversabilityDebugRenderer(this, this.scene);
-          }
-          this.traversabilityRenderer.build();
-        } else {
-          this.traversabilityRenderer?.dispose();
-        }
+        this.clientVisualLifecycle.setTraversabilityEnabled(enabled);
       },
       onFpsOverlayToggle: (enabled) => {
         this.uiManager.setFpsOverlayVisible(enabled);
@@ -1806,15 +1711,13 @@ export class Game {
       getUnitData: (id) => getUnitById(id),
 
       getUnitsInRadius: (position, radius, team?) => {
-        const units = game.unitManager.getUnitsInRadius(position, radius, team);
-        return units.map(u => u.sim);
+        return game.unitManager.getUnitsInRadiusSim(position, radius, team);
       },
       getAllUnits: (team) => {
-        return game.unitManager.getAllUnits(team).map(u => u.sim);
+        return game.unitManager.getAllSimUnits(team);
       },
       destroyUnit: (simUnit: SimUnit) => {
-        const unit = game.unitManager.findUnitBySim(simUnit);
-        if (unit) game.unitManager.destroyUnit(unit);
+        game.unitManager.destroyUnitBySim(simUnit);
       },
 
       findPath: (from, to) => {

@@ -102,6 +102,20 @@ describe('Unit', () => {
       expect(unit.maxHealth).toBe(50);
     });
 
+    it('should initialize selection ring timing from the simulation RNG capability', () => {
+      currentSimContext.rng = { next: () => 0.25 };
+
+      const unit = createTestUnit({
+        id: 'rng_unit',
+        name: 'RNG Unit',
+      });
+
+      expect((unit as unknown as { selectionRingTime: number }).selectionRingTime).toBeCloseTo(
+        Math.PI / 2,
+        12
+      );
+    });
+
     it('should start at full health', () => {
       const unit = createTestUnit({ maxHealth: 100 });
       expect(unit.health).toBe(100);

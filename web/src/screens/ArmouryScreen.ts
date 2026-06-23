@@ -15,12 +15,254 @@ export interface ArmouryCallbacks {
 
 const CATEGORIES: UnitCategory[] = ['LOG', 'INF', 'TNK', 'REC', 'AA', 'ART', 'HEL', 'AIR'];
 
-// Helper to sanitize HTML to prevent XSS
-function sanitizeHTML(str: string | number): string {
-  const text = String(str);
-  const div = document.createElement('div');
-  div.textContent = text;
-  return div.innerHTML;
+type ElementOptions = {
+  className?: string;
+  id?: string;
+  text?: string;
+  title?: string;
+  attrs?: Record<string, string>;
+  dataset?: Record<string, string>;
+  style?: Partial<CSSStyleDeclaration>;
+};
+
+function createEl<K extends keyof HTMLElementTagNameMap>(
+  tagName: K,
+  options: ElementOptions = {},
+  children: Array<Node | string> = [],
+): HTMLElementTagNameMap[K] {
+  const element = document.createElement(tagName);
+
+  if (options.className) {
+    element.className = options.className;
+  }
+  if (options.id) {
+    element.id = options.id;
+  }
+  if (options.text !== undefined) {
+    element.textContent = options.text;
+  }
+  if (options.title) {
+    element.title = options.title;
+  }
+  if (options.attrs) {
+    for (const [key, value] of Object.entries(options.attrs)) {
+      element.setAttribute(key, value);
+    }
+  }
+  if (options.dataset) {
+    for (const [key, value] of Object.entries(options.dataset)) {
+      element.dataset[key] = value;
+    }
+  }
+  if (options.style) {
+    Object.assign(element.style, options.style);
+  }
+
+  if (children.length > 0) {
+    element.append(...children);
+  }
+
+  return element;
+}
+
+function createStatRow(label: string, value: Node, valueClass = 'stat-value'): HTMLDivElement {
+  const children: Array<Node | string> = [];
+  if (label) {
+    children.push(createEl('span', { className: 'stat-label', text: label }));
+  }
+  children.push(createEl('span', { className: valueClass }, [value]));
+  return createEl('div', { className: 'stat-row' }, children);
+}
+
+function createSection(title: string, rows: HTMLElement[]): HTMLDivElement {
+  return createEl('div', { className: 'stat-section' }, [
+    createEl('div', { className: 'stat-section-title', text: title }),
+    ...rows,
+  ]);
+}
+
+function createUnitCard(unit: UnitData, remaining: number, totalAvail: number, primaryWeapon: { name: string; range: number } | null): HTMLDivElement {
+  const card = createEl('div', {
+    className: `unit-card ${remaining <= 0 ? 'unavailable' : ''}`.trim(),
+    dataset: {
+      unitId: unit.id,
+      ...(remaining <= 0 ? { unavailable: 'true' } : {}),
+    },
+    attrs: remaining > 0 ? { tabindex: '0' } : {},
+  });
+
+  card.append(
+    createEl('div', { className: 'card-bracket-tr' }),
+    createEl('div', { className: 'card-bracket-bl' }),
+    createEl('div', { className: 'unit-card-header' }, [
+      createEl('span', { className: 'unit-card-name', text: unit.name }),
+      createEl('span', { className: 'unit-card-cost', text: String(unit.cost) }),
+    ]),
+    createEl('div', { className: 'unit-card-category', text: `[${unit.category}]` }),
+    createEl('div', { className: 'unit-card-divider' }),
+    createEl('div', { className: 'unit-card-stats' }, [
+      createEl('div', { className: 'card-stat' }, [
+        createEl('span', { className: 'card-stat-label', text: 'HP' }),
+        createEl('span', { className: 'card-stat-value', text: String(unit.health) }),
+      ]),
+      createEl('div', { className: 'card-stat' }, [
+        createEl('span', { className: 'card-stat-label', text: 'SPD' }),
+        createEl('span', { className: 'card-stat-value', text: String(unit.speed.road) }),
+      ]),
+      createEl('div', { className: 'card-stat' }, [
+        createEl('span', { className: 'card-stat-label', text: 'ARM' }),
+        createEl('span', { className: 'card-stat-value', text: String(unit.armor.front) }),
+      ]),
+      createEl('div', { className: 'card-stat' }, [
+        createEl('span', { className: 'card-stat-label', text: 'RNG' }),
+        createEl('span', { className: 'card-stat-value', text: primaryWeapon ? `${primaryWeapon.range}m` : '—' }),
+      ]),
+    ]),
+    createEl('div', { className: 'unit-card-weapon', text: primaryWeapon ? primaryWeapon.name : '—' }),
+    createEl('div', { className: 'unit-card-tags' }, unit.tags.slice(0, 3).map((tag) => createEl('span', { className: 'unit-tag', text: `+ ${tag}` }))),
+    createEl('div', { className: 'unit-card-availability', text: `Available: ${remaining}/${totalAvail}` }),
+  );
+
+  return card;
+}
+
+function createDeckChip(unit: UnitData, unitId: string, count: number): HTMLDivElement {
+  return createEl('div', { className: 'deck-unit-chip', dataset: { unitId } }, [
+    createEl('button', {
+      className: 'remove-btn',
+      dataset: { removeUnit: unitId },
+      attrs: {
+        style: 'background:none;border:none;color:var(--red-glow);cursor:pointer;font-size:12px;margin-right:4px;padding:0;',
+      },
+      text: '×',
+    }),
+    document.createTextNode(count > 1 ? `${unit.name} x${count}` : unit.name),
+  ]);
+}
+
+function createTransportOption(unit: UnitData): HTMLDivElement {
+  return createEl('div', {
+    className: 'transport-option',
+    dataset: { transportId: unit.id },
+    attrs: { tabindex: '0' },
+  }, [
+    document.createTextNode(`${unit.name} (${unit.transportCapacity} slots, ${unit.cost}c)`),
+  ]);
+}
+
+function createSavedDeckItem(deck: DeckData): HTMLDivElement {
+  const unitCount = deck.units.reduce((sum, unit) => sum + (unit.quantity || 1), 0);
+  return createEl('div', {
+    className: 'saved-deck-item',
+    dataset: { deckId: deck.id },
+    attrs: { tabindex: '0' },
+  }, [
+    createEl('span', { text: `${deck.name} (${unitCount} units)` }),
+    createEl('span', { className: 'delete-deck', dataset: { deleteDeck: deck.id }, text: '×' }),
+  ]);
+}
+
+function createArmouryShell(): DocumentFragment {
+  const fragment = document.createDocumentFragment();
+
+  fragment.append(
+    createEl('div', { className: 'armoury-container' }, [
+      createEl('div', { className: 'deck-header' }, [
+        createEl('button', { className: 'back-btn', id: 'db-back-btn', text: '\u2190 Back' }),
+        createEl('div', { className: 'deck-header-center' }, [
+          createEl('div', { className: 'warning-light' }),
+          createEl('span', { className: 'header-diamond', text: '\u25C6' }),
+          createEl('h2', { text: 'ARMOURY MANIFEST' }),
+          createEl('span', { className: 'header-diamond', text: '\u25C6' }),
+          createEl('div', { className: 'warning-light' }),
+        ]),
+        createEl('div', { className: 'deck-actions' }, [
+          createEl('span', { className: 'deck-id-label', id: 'deck-id-label', text: 'DECK: NEW DECK' }),
+          createEl('button', { className: 'action-btn', id: 'db-load-btn', text: 'Load' }),
+          createEl('button', { className: 'action-btn', id: 'db-save-btn', text: 'Save' }),
+        ]),
+      ]),
+      createEl('div', { className: 'deck-main' }, [
+        createEl('div', { className: 'deck-sidebar' }, [
+          createEl('div', { className: 'faction-selection' }, [
+            createEl('label', { text: 'Faction:' }),
+            createEl('select', { id: 'faction-select' }),
+          ]),
+          createEl('div', { className: 'division-selection' }, [
+            createEl('label', { text: 'Division:' }),
+            createEl('select', { id: 'division-select' }),
+          ]),
+          createEl('div', { className: 'deck-name-input' }, [
+            createEl('label', { text: 'Deck Name:' }),
+            createEl('input', { id: 'deck-name', attrs: { type: 'text', value: 'New Deck' } }),
+          ]),
+          createEl('div', { className: 'deck-stats' }, [
+            createEl('div', { className: 'stat' }, [
+              createEl('span', { text: 'Activation Points:' }),
+              createEl('span', { id: 'ap-used', text: '0' }),
+              document.createTextNode(` / ${GAME_CONSTANTS.MAX_ACTIVATION_POINTS}`),
+            ]),
+            createEl('div', { className: 'stat' }, [
+              createEl('span', { text: 'Total Cost:' }),
+              createEl('span', { id: 'total-cost', text: '0' }),
+            ]),
+            createEl('div', { className: 'stat' }, [
+              createEl('span', { text: 'Units:' }),
+              createEl('span', { id: 'unit-count', text: '0' }),
+            ]),
+          ]),
+        ]),
+        createEl('div', { className: 'deck-content' }, [
+          createEl('div', { className: 'category-tabs', id: 'category-tabs' }),
+          createEl('div', { className: 'unit-library', id: 'unit-library' }),
+        ]),
+        createEl('div', { className: 'deck-right' }, [
+          createEl('div', { className: 'stats-panel' }, [
+            createEl('div', { className: 'stats-header' }, [
+              createEl('span', { id: 'stats-title', text: 'Unit Stats' }),
+              createEl('button', { className: 'pin-btn', id: 'pin-btn', title: 'Pin for comparison', text: 'Pin' }),
+            ]),
+            createEl('div', {
+              id: 'stats-content',
+              className: 'stats-content',
+            }, [
+              createEl('p', { className: 'placeholder', text: 'Hover over a unit to see stats' }),
+            ]),
+            createEl('div', { id: 'pinned-stats', className: 'pinned-stats hidden' }),
+          ]),
+        ]),
+      ]),
+      createEl('div', { className: 'deck-strip' }, [
+        createEl('div', { className: 'deck-strip-header' }, [
+          createEl('span', { text: '\u2730 ACTIVE DECK' }),
+          createEl('div', { className: 'deck-strip-right' }, [
+            createEl('div', { className: 'deck-strip-units', id: 'deck-strip-units' }),
+            createEl('span', { className: 'ap-counter' }, [
+              createEl('span', { id: 'ap-display', text: '0', style: { color: 'var(--amber)' } }),
+              document.createTextNode(` / ${GAME_CONSTANTS.MAX_ACTIVATION_POINTS} AP`),
+            ]),
+          ]),
+          createEl('button', { className: 'clear-btn', id: 'clear-deck-btn', text: 'Clear All' }),
+        ]),
+      ]),
+    ]),
+    createEl('div', { id: 'transport-popup', className: 'transport-popup hidden' }, [
+      createEl('div', { className: 'popup-content' }, [
+        createEl('h3', { text: 'Select Transport' }),
+        createEl('div', { id: 'transport-options' }),
+        createEl('button', { className: 'popup-close', id: 'close-transport-popup', text: 'No Transport' }),
+      ]),
+    ]),
+    createEl('div', { id: 'load-popup', className: 'load-popup hidden' }, [
+      createEl('div', { className: 'popup-content' }, [
+        createEl('h3', { text: 'Load Deck' }),
+        createEl('div', { id: 'saved-decks-list' }),
+        createEl('button', { className: 'popup-close', id: 'close-load-popup', text: 'Cancel' }),
+      ]),
+    ]),
+  );
+
+  return fragment;
 }
 
 // Helper to calculate total availability from UnitAvailability object
@@ -52,101 +294,7 @@ export function createArmouryScreen(callbacks: ArmouryCallbacks): Screen {
 
   const element = document.createElement('div');
   element.id = 'armoury-screen';
-  element.innerHTML = `
-    <div class="armoury-container">
-      <div class="deck-header">
-        <button class="back-btn" id="db-back-btn">&larr; Back</button>
-        <div class="deck-header-center">
-          <div class="warning-light"></div>
-          <span class="header-diamond">&#9670;</span>
-          <h2>ARMOURY MANIFEST</h2>
-          <span class="header-diamond">&#9670;</span>
-          <div class="warning-light"></div>
-        </div>
-        <div class="deck-actions">
-          <span class="deck-id-label" id="deck-id-label">DECK: NEW DECK</span>
-          <button class="action-btn" id="db-load-btn">Load</button>
-          <button class="action-btn" id="db-save-btn">Save</button>
-        </div>
-      </div>
-
-      <div class="deck-main">
-        <div class="deck-sidebar">
-          <div class="faction-selection">
-            <label>Faction:</label>
-            <select id="faction-select"></select>
-          </div>
-          <div class="division-selection">
-            <label>Division:</label>
-            <select id="division-select"></select>
-          </div>
-          <div class="deck-name-input">
-            <label>Deck Name:</label>
-            <input type="text" id="deck-name" value="New Deck" />
-          </div>
-          <div class="deck-stats">
-            <div class="stat">
-              <span>Activation Points:</span>
-              <span id="ap-used">0</span> / ${GAME_CONSTANTS.MAX_ACTIVATION_POINTS}
-            </div>
-            <div class="stat">
-              <span>Total Cost:</span>
-              <span id="total-cost">0</span>
-            </div>
-            <div class="stat">
-              <span>Units:</span>
-              <span id="unit-count">0</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="deck-content">
-          <div class="category-tabs" id="category-tabs"></div>
-          <div class="unit-library" id="unit-library"></div>
-        </div>
-
-        <div class="deck-right">
-          <div class="stats-panel">
-            <div class="stats-header">
-              <span id="stats-title">Unit Stats</span>
-              <button class="pin-btn" id="pin-btn" title="Pin for comparison">Pin</button>
-            </div>
-            <div id="stats-content" class="stats-content">
-              <p class="placeholder">Hover over a unit to see stats</p>
-            </div>
-            <div id="pinned-stats" class="pinned-stats hidden"></div>
-          </div>
-        </div>
-      </div>
-
-      <div class="deck-strip">
-        <div class="deck-strip-header">
-          <span>&#10016; ACTIVE DECK</span>
-          <div class="deck-strip-right">
-            <div class="deck-strip-units" id="deck-strip-units"></div>
-            <span class="ap-counter"><span id="ap-display" style="color: var(--amber);">0</span> / ${GAME_CONSTANTS.MAX_ACTIVATION_POINTS} AP</span>
-          </div>
-          <button class="clear-btn" id="clear-deck-btn">Clear All</button>
-        </div>
-      </div>
-    </div>
-
-    <div id="transport-popup" class="transport-popup hidden">
-      <div class="popup-content">
-        <h3>Select Transport</h3>
-        <div id="transport-options"></div>
-        <button class="popup-close" id="close-transport-popup">No Transport</button>
-      </div>
-    </div>
-
-    <div id="load-popup" class="load-popup hidden">
-      <div class="popup-content">
-        <h3>Load Deck</h3>
-        <div id="saved-decks-list"></div>
-        <button class="popup-close" id="close-load-popup">Cancel</button>
-      </div>
-    </div>
-  `;
+  element.replaceChildren(createArmouryShell());
 
   const style = document.createElement('style');
   style.textContent = `
@@ -1051,18 +1199,14 @@ export function createArmouryScreen(callbacks: ArmouryCallbacks): Screen {
 
   function renderFactionSelect(): void {
     const select = element.querySelector('#faction-select') as HTMLSelectElement;
-    select.innerHTML = FACTIONS.map(f =>
-      `<option value="${sanitizeHTML(f.id)}">${sanitizeHTML(f.name)}</option>`
-    ).join('');
+    select.replaceChildren(...FACTIONS.map((f) => createEl('option', { attrs: { value: f.id }, text: f.name })));
     select.value = currentFactionId;
   }
 
   function renderDivisionSelect(): void {
     const select = element.querySelector('#division-select') as HTMLSelectElement;
     const divisions = getDivisionsByFaction(currentFactionId);
-    select.innerHTML = divisions.map(d =>
-      `<option value="${sanitizeHTML(d.id)}">${sanitizeHTML(d.name)}</option>`
-    ).join('');
+    select.replaceChildren(...divisions.map((d) => createEl('option', { attrs: { value: d.id }, text: d.name })));
 
     if (divisions.length > 0 && !divisions.find(d => d.id === currentDivisionId)) {
       currentDivisionId = divisions[0]!.id;
@@ -1072,9 +1216,11 @@ export function createArmouryScreen(callbacks: ArmouryCallbacks): Screen {
 
   function renderCategoryTabs(): void {
     const tabs = element.querySelector('#category-tabs')!;
-    tabs.innerHTML = CATEGORIES.map(cat =>
-      `<button class="category-tab ${cat === currentCategory ? 'active' : ''}" data-category="${sanitizeHTML(cat)}">${sanitizeHTML(cat)}</button>`
-    ).join('');
+    tabs.replaceChildren(...CATEGORIES.map((cat) => createEl('button', {
+      className: `category-tab ${cat === currentCategory ? 'active' : ''}`.trim(),
+      dataset: { category: cat },
+      text: cat,
+    })));
   }
 
   function renderUnitLibrary(): void {
@@ -1084,148 +1230,81 @@ export function createArmouryScreen(callbacks: ArmouryCallbacks): Screen {
     // Only show units available in the current division
     const categoryUnits = UNITS.filter(u => u.category === currentCategory && available.has(u.id));
 
-    library.innerHTML = categoryUnits.map(unit => {
+    library.replaceChildren(...categoryUnits.map((unit) => {
       const availability = available.get(unit.id)!;
       const usedCount = getUsedCount(unit.id);
       const totalAvail = getTotalAvailability(availability.availability);
       const remaining = totalAvail - usedCount;
       const primaryWeapon = unit.weapons.length > 0 ? getWeaponById(unit.weapons[0]!.weaponId) : undefined;
 
-      return `
-        <div class="unit-card ${remaining <= 0 ? 'unavailable' : ''}"
-             data-unit-id="${sanitizeHTML(unit.id)}"
-             ${remaining > 0 ? 'tabindex="0"' : 'data-unavailable="true"'}>
-          <div class="card-bracket-tr"></div>
-          <div class="card-bracket-bl"></div>
-          <div class="unit-card-header">
-            <span class="unit-card-name">${sanitizeHTML(unit.name)}</span>
-            <span class="unit-card-cost">${sanitizeHTML(unit.cost)}</span>
-          </div>
-          <div class="unit-card-category">[${sanitizeHTML(unit.category)}]</div>
-          <div class="unit-card-divider"></div>
-          <div class="unit-card-stats">
-            <div class="card-stat">
-              <span class="card-stat-label">HP</span>
-              <span class="card-stat-value">${sanitizeHTML(unit.health)}</span>
-            </div>
-            <div class="card-stat">
-              <span class="card-stat-label">SPD</span>
-              <span class="card-stat-value">${sanitizeHTML(unit.speed.road)}</span>
-            </div>
-            <div class="card-stat">
-              <span class="card-stat-label">ARM</span>
-              <span class="card-stat-value">${sanitizeHTML(unit.armor.front)}</span>
-            </div>
-            <div class="card-stat">
-              <span class="card-stat-label">RNG</span>
-              <span class="card-stat-value">${primaryWeapon ? sanitizeHTML(primaryWeapon.range) + 'm' : '—'}</span>
-            </div>
-          </div>
-          <div class="unit-card-weapon">
-            ${primaryWeapon ? sanitizeHTML(primaryWeapon.name) : '—'}
-          </div>
-          <div class="unit-card-tags">
-            ${unit.tags.slice(0, 3).map(t => `<span class="unit-tag">+ ${sanitizeHTML(t)}</span>`).join('')}
-          </div>
-          <div class="unit-card-availability">
-            Available: ${sanitizeHTML(remaining)}/${sanitizeHTML(totalAvail)}
-          </div>
-        </div>
-      `;
-    }).join('');
+      return createUnitCard(
+        unit,
+        remaining,
+        totalAvail,
+        primaryWeapon ? { name: primaryWeapon.name, range: primaryWeapon.range } : null,
+      );
+    }));
   }
 
   function renderUnitStats(unit: UnitData | null): void {
     const content = element.querySelector('#stats-content')!;
 
     if (!unit) {
-      content.innerHTML = '<p class="placeholder">Hover over a unit to see stats</p>';
+      content.replaceChildren(createEl('p', { className: 'placeholder', text: 'Hover over a unit to see stats' }));
       return;
     }
 
-    content.innerHTML = `
-      <div class="stat-row">
-        <span class="stat-label">Name:</span>
-        <span class="stat-value">${sanitizeHTML(unit.name)}</span>
-      </div>
-      <div class="stat-row">
-        <span class="stat-label">Cost:</span>
-        <span class="stat-value" style="color: var(--amber)">${sanitizeHTML(unit.cost)}</span>
-      </div>
-      <div class="stat-row">
-        <span class="stat-label">Category:</span>
-        <span class="stat-value">${sanitizeHTML(unit.category)}</span>
-      </div>
-      <div class="stat-row">
-        <span class="stat-label">Health:</span>
-        <span class="stat-value">${sanitizeHTML(unit.health)}</span>
-      </div>
+    const sections: HTMLElement[] = [
+      createStatRow('Name:', createEl('span', { className: 'stat-value', text: unit.name })),
+      createStatRow('Cost:', createEl('span', {
+        className: 'stat-value',
+        text: String(unit.cost),
+        style: { color: 'var(--amber)' },
+      })),
+      createStatRow('Category:', createEl('span', { className: 'stat-value', text: unit.category })),
+      createStatRow('Health:', createEl('span', { className: 'stat-value', text: String(unit.health) })),
+      createSection('Speed', [
+        createStatRow('Road:', createEl('span', { className: 'stat-value', text: `${unit.speed.road} km/h` })),
+        createStatRow('Off-road:', createEl('span', { className: 'stat-value', text: `${unit.speed.offRoad} km/h` })),
+      ]),
+      createSection('Armor', [
+        createStatRow('Front:', createEl('span', { className: 'stat-value', text: String(unit.armor.front) })),
+        createStatRow('Side:', createEl('span', { className: 'stat-value', text: String(unit.armor.side) })),
+        createStatRow('Rear:', createEl('span', { className: 'stat-value', text: String(unit.armor.rear) })),
+        createStatRow('Top:', createEl('span', { className: 'stat-value', text: String(unit.armor.top) })),
+      ]),
+    ];
 
-      <div class="stat-section">
-        <div class="stat-section-title">Speed</div>
-        <div class="stat-row">
-          <span class="stat-label">Road:</span>
-          <span class="stat-value">${sanitizeHTML(unit.speed.road)} km/h</span>
-        </div>
-        <div class="stat-row">
-          <span class="stat-label">Off-road:</span>
-          <span class="stat-value">${sanitizeHTML(unit.speed.offRoad)} km/h</span>
-        </div>
-      </div>
+    const otherRows: HTMLElement[] = [
+      createStatRow('Optics:', createEl('span', { className: 'stat-value', text: unit.optics })),
+      createStatRow('Stealth:', createEl('span', { className: 'stat-value', text: unit.stealth })),
+    ];
 
-      <div class="stat-section">
-        <div class="stat-section-title">Armor</div>
-        <div class="stat-row">
-          <span class="stat-label">Front:</span>
-          <span class="stat-value">${sanitizeHTML(unit.armor.front)}</span>
-        </div>
-        <div class="stat-row">
-          <span class="stat-label">Side:</span>
-          <span class="stat-value">${sanitizeHTML(unit.armor.side)}</span>
-        </div>
-        <div class="stat-row">
-          <span class="stat-label">Rear:</span>
-          <span class="stat-value">${sanitizeHTML(unit.armor.rear)}</span>
-        </div>
-        <div class="stat-row">
-          <span class="stat-label">Top:</span>
-          <span class="stat-value">${sanitizeHTML(unit.armor.top)}</span>
-        </div>
-      </div>
+    if (unit.transportCapacity > 0) {
+      otherRows.push(createStatRow('Transport:', createEl('span', {
+        className: 'stat-value',
+        text: `${unit.transportCapacity} slots`,
+      })));
+    }
 
-      <div class="stat-section">
-        <div class="stat-section-title">Other</div>
-        <div class="stat-row">
-          <span class="stat-label">Optics:</span>
-          <span class="stat-value">${sanitizeHTML(unit.optics)}</span>
-        </div>
-        <div class="stat-row">
-          <span class="stat-label">Stealth:</span>
-          <span class="stat-value">${sanitizeHTML(unit.stealth)}</span>
-        </div>
-        ${unit.transportCapacity > 0 ? `
-        <div class="stat-row">
-          <span class="stat-label">Transport:</span>
-          <span class="stat-value">${sanitizeHTML(unit.transportCapacity)} slots</span>
-        </div>
-        ` : ''}
-        ${unit.isCommander ? `
-        <div class="stat-row">
-          <span class="stat-label">Commander:</span>
-          <span class="stat-value" style="color: var(--amber)">Yes</span>
-        </div>
-        ` : ''}
-      </div>
+    if (unit.isCommander) {
+      otherRows.push(createStatRow('Commander:', createEl('span', {
+        className: 'stat-value',
+        text: 'Yes',
+        style: { color: 'var(--amber)' },
+      })));
+    }
 
-      <div class="stat-section">
-        <div class="stat-section-title">Weapons (${sanitizeHTML(unit.weapons.length)})</div>
-        ${unit.weapons.map(w => `
-          <div class="stat-row">
-            <span class="stat-value">${sanitizeHTML(w.count)}x ${sanitizeHTML(w.weaponId)}</span>
-          </div>
-        `).join('')}
-      </div>
-    `;
+    sections.push(createSection('Other', otherRows));
+    sections.push(createSection(
+      `Weapons (${unit.weapons.length})`,
+      unit.weapons.map((weapon) => createStatRow(
+        '',
+        createEl('span', { className: 'stat-value', text: `${weapon.count}x ${weapon.weaponId}` }),
+      )),
+    ));
+
+    content.replaceChildren(...sections);
   }
 
   function renderPinnedStats(): void {
@@ -1243,28 +1322,25 @@ export function createArmouryScreen(callbacks: ArmouryCallbacks): Screen {
     pinBtn.classList.add('pinned');
     pinBtn.textContent = 'Unpin';
 
-    pinnedEl.innerHTML = `
-      <div class="pinned-header">Pinned: ${sanitizeHTML(pinnedUnit.name)}</div>
-      <div class="stat-row">
-        <span class="stat-label">Cost:</span>
-        <span class="stat-value">${sanitizeHTML(pinnedUnit.cost)}</span>
-      </div>
-      <div class="stat-row">
-        <span class="stat-label">Health:</span>
-        <span class="stat-value">${sanitizeHTML(pinnedUnit.health)}</span>
-      </div>
-      <div class="stat-row">
-        <span class="stat-label">Armor (F/S/R):</span>
-        <span class="stat-value">${sanitizeHTML(pinnedUnit.armor.front)}/${sanitizeHTML(pinnedUnit.armor.side)}/${sanitizeHTML(pinnedUnit.armor.rear)}</span>
-      </div>
-    `;
+    pinnedEl.replaceChildren(
+      createEl('div', { className: 'pinned-header', text: `Pinned: ${pinnedUnit.name}` }),
+      createStatRow('Cost:', createEl('span', { className: 'stat-value', text: String(pinnedUnit.cost) })),
+      createStatRow('Health:', createEl('span', { className: 'stat-value', text: String(pinnedUnit.health) })),
+      createStatRow('Armor (F/S/R):', createEl('span', {
+        className: 'stat-value',
+        text: `${pinnedUnit.armor.front}/${pinnedUnit.armor.side}/${pinnedUnit.armor.rear}`,
+      })),
+    );
   }
 
   function renderDeckStrip(): void {
     const strip = element.querySelector('#deck-strip-units')!;
 
     if (deckUnits.length === 0) {
-      strip.innerHTML = '<p style="color: #aaa; padding: 10px;">Add units from the library above</p>';
+      strip.replaceChildren(createEl('p', {
+        text: 'Add units from the library above',
+        style: { color: '#aaa', padding: '10px' },
+      }));
       return;
     }
 
@@ -1280,17 +1356,12 @@ export function createArmouryScreen(callbacks: ArmouryCallbacks): Screen {
       }
     });
 
-    strip.innerHTML = Array.from(grouped.entries()).map(([unitId, data]) => {
+    strip.replaceChildren(...Array.from(grouped.entries()).map(([unitId, data]) => {
       const unit = getUnitById(unitId);
       if (!unit) return '';
 
-      return `
-        <div class="deck-unit-chip" data-unit-id="${sanitizeHTML(unitId)}">
-          <button class="remove-btn" data-remove-unit="${sanitizeHTML(unitId)}" style="background:none;border:none;color:var(--red-glow);cursor:pointer;font-size:12px;margin-right:4px;padding:0;">&times;</button>
-          ${sanitizeHTML(unit.name)}${data.count > 1 ? ` x${sanitizeHTML(data.count)}` : ''}
-        </div>
-      `;
-    }).join('');
+      return createDeckChip(unit, unitId, data.count);
+    }).filter((chip): chip is HTMLDivElement => chip !== ''));
   }
 
   function updateStats(): void {
@@ -1360,11 +1431,7 @@ export function createArmouryScreen(callbacks: ArmouryCallbacks): Screen {
       return u.transportCapacity > 0 && used < total;
     });
 
-    options.innerHTML = transports.map(t => `
-      <div class="transport-option" data-transport-id="${sanitizeHTML(t.id)}" tabindex="0">
-        ${sanitizeHTML(t.name)} (${sanitizeHTML(t.transportCapacity)} slots, ${sanitizeHTML(t.cost)}c)
-      </div>
-    `).join('');
+    options.replaceChildren(...transports.map((transport) => createTransportOption(transport)));
 
     // Store the unit being added
     popup.setAttribute('data-adding-unit', unitId);
@@ -1458,14 +1525,12 @@ export function createArmouryScreen(callbacks: ArmouryCallbacks): Screen {
     }
 
     if (savedDecks.length === 0) {
-      list.innerHTML = '<p style="color: #bbb; text-align: center;">No saved decks</p>';
+      list.replaceChildren(createEl('p', {
+        text: 'No saved decks',
+        style: { color: '#bbb', textAlign: 'center' },
+      }));
     } else {
-      list.innerHTML = savedDecks.map(d => `
-        <div class="saved-deck-item" data-deck-id="${sanitizeHTML(d.id)}" tabindex="0">
-          <span>${sanitizeHTML(d.name)} (${sanitizeHTML(d.units.reduce((sum: number, u: {quantity?: number}) => sum + (u.quantity || 1), 0))} units)</span>
-          <span class="delete-deck" data-delete-deck="${sanitizeHTML(d.id)}">&times;</span>
-        </div>
-      `).join('');
+      list.replaceChildren(...savedDecks.map((deck) => createSavedDeckItem(deck)));
     }
 
     popup.classList.remove('hidden');

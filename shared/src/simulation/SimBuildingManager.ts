@@ -23,11 +23,9 @@ export class SimBuildingManager {
   private readonly cellSize = 2;
   private readonly pendingEvents: BuildingEvent[] = [];
   private buildings: Building[] = [];
+  private readonly rng: () => number;
 
-  /** Provide RNG function for deterministic exit positions */
-  private rng: () => number = Math.random;
-
-  setRNG(rng: () => number): void {
+  constructor(rng: () => number) {
     this.rng = rng;
   }
 
