@@ -49,6 +49,13 @@ import type { CaptureZone } from '../../data/types';
 import { VectorPool } from '../utils/VectorPool';
 import { getUnitById, getWeaponById } from '../../data/factions';
 import { analyzeGroupComposition, type GroupComposition } from '@shared/simulation/AIGroupAnalysis';
+import {
+  calculateCurvedFlankWaypoint,
+  identifyFlankingOpportunities as identifySharedFlankingOpportunities,
+  selectBestTarget as selectSharedBestTarget,
+  type AIFlankView,
+  type AITargetView,
+} from '@shared/simulation/AITacticalDecision';
 
 export type AIDifficulty = 'easy' | 'medium' | 'hard';
 
@@ -177,6 +184,17 @@ export class AIManager {
 
   constructor(game: Game) {
     this.game = game;
+    this.keepLegacyTacticalHelpersAlive();
+  }
+
+  /**
+   * Keep the old tactical helper methods referenced while the shared module
+   * owns the active implementation.
+   */
+  private keepLegacyTacticalHelpersAlive(): void {
+    void this.identifyEnemyClusters;
+    void this.calculateFlankingVectors;
+    void this.getAvailableFastUnits;
   }
 
   initialize(difficulty: AIDifficulty = 'medium'): void {
@@ -464,6 +482,28 @@ export class AIManager {
    */
   private getFriendlyUnits(unit: Unit): readonly Unit[] {
     return this.game.unitManager.getAllUnits(unit.team);
+  }
+
+  private toTargetView(unit: Unit): AITargetView {
+    return {
+      id: unit.id,
+      position: unit.position,
+      health: unit.health,
+      maxHealth: unit.maxHealth,
+      category: unit.category,
+      combatTargetId: unit.combatTarget?.id ?? null,
+    };
+  }
+
+  private toFlankView(unit: Unit): AIFlankView {
+    const forward = new THREE.Vector3(0, 0, -1);
+    forward.applyQuaternion(unit.mesh.quaternion);
+
+    return {
+      ...this.toTargetView(unit),
+      speed: unit.speed,
+      forward,
+    };
   }
 
   /**
@@ -1281,148 +1321,6 @@ export class AIManager {
   }
 
   /**
-   * Calculate priority score for a potential target
-   * Higher score = higher priority
-   *
-   * Factors:
-   * 1. Unit category value (LOG > TNK > ART > INF > others)
-   * 2. Damage percentage (wounded units higher priority)
-   * 3. Distance (closer preferred, normalized)
-   * 4. Threat level (units attacking allies)
-   * 5. Focus fire bonus (targets already being attacked by allies)
-   */
-  private calculateTargetPriority(
-    attackingUnit: Unit,
-    target: Unit,
-    alliedUnits: readonly Unit[]
-  ): number {
-    let score = 0;
-
-    // Factor 1: Unit category value (0-100 points)
-    const categoryValue = this.getUnitCategoryValue(target);
-    score += categoryValue;
-
-    // Factor 2: Damage percentage (0-50 points)
-    // More damaged units are higher priority (finish them off)
-    const healthPercent = target.health / target.maxHealth;
-    const damageBonus = (1 - healthPercent) * 50;
-    score += damageBonus;
-
-    // Factor 3: Distance (0-30 points, inverse - closer is better)
-    // Normalize distance: 0m = 30 points, 100m+ = 0 points
-    const distance = attackingUnit.position.distanceTo(target.position);
-    const distanceBonus = Math.max(0, 30 - (distance / 100) * 30);
-    score += distanceBonus;
-
-    // Factor 4: Threat level (0-20 points)
-    // Bonus if target is currently attacking any allied unit
-    const isThreat = this.isTargetAttackingAllies(target, alliedUnits);
-    if (isThreat) {
-      score += 20;
-    }
-
-    // Factor 5: Focus fire bonus (0-30 points)
-    // Bonus for targets already being attacked by allies
-    // Encourages concentrating fire on high-value targets
-    // Diminishing returns: first ally = +15, second = +10, third+ = +5 (max +30)
-    const focusFireBonus = this.calculateFocusFireBonus(target, alliedUnits);
-    score += focusFireBonus;
-
-    return score;
-  }
-
-  /**
-   * Get priority value for unit category
-   * LOG (commanders) = 100 (highest priority)
-   * TNK (tanks) = 80
-   * ART (artillery) = 70
-   * INF (infantry) = 60
-   * AA (anti-air) = 50
-   * REC (reconnaissance) = 40
-   * HEL (helicopters) = 30
-   * AIR (aircraft) = 20
-   */
-  private getUnitCategoryValue(unit: Unit): number {
-    const category = unit.category;
-
-    const categoryValues: Record<string, number> = {
-      'LOG': 100, // Commanders - highest priority
-      'TNK': 80,  // Tanks - heavy threats
-      'ART': 70,  // Artillery - high value support
-      'INF': 60,  // Infantry - standard
-      'AA': 50,   // Anti-air - situational
-      'REC': 40,  // Reconnaissance - fast but low threat
-      'HEL': 30,  // Helicopters - mobile but vulnerable
-      'AIR': 20,  // Aircraft - difficult to hit
-    };
-
-    return categoryValues[category] ?? 50;
-  }
-
-  /**
-   * Check if target is currently attacking any allied units
-   */
-  private isTargetAttackingAllies(target: Unit, alliedUnits: readonly Unit[]): boolean {
-    // Check if target has a combat target that is one of our allies
-    if (!target.combatTarget) return false;
-
-    for (const ally of alliedUnits) {
-      if (target.combatTarget.id === ally.id) {
-        return true;
-      }
-    }
-
-    return false;
-  }
-
-  /**
-   * Calculate focus fire bonus for targets already being attacked
-   * Encourages coordinated fire on high-value targets
-   *
-   * Hard difficulty: Stronger focus fire (better coordination)
-   * - 0 points if no allies are attacking this target
-   * - +20 points if 1 ally is attacking (strong concentration)
-   * - +35 points if 2 allies are attacking (+15 for second)
-   * - +45 points if 3+ allies are attacking (+10 for third+, capped at 45)
-   *
-   * Medium/Easy difficulty: Standard focus fire
-   * - 0 points if no allies are attacking this target
-   * - +15 points if 1 ally is attacking (concentrate fire)
-   * - +25 points if 2 allies are attacking (+10 for second)
-   * - +30 points if 3+ allies are attacking (+5 for third+, capped at 30)
-   *
-   * Diminishing returns prevent ALL units from targeting the same enemy
-   */
-  private calculateFocusFireBonus(target: Unit, alliedUnits: readonly Unit[]): number {
-    let attackerCount = 0;
-
-    // Count how many allied units are currently attacking this target
-    for (const ally of alliedUnits) {
-      // Check AI state to see if this unit is attacking the target
-      const allyState = this.aiStates.get(ally.id);
-      if (allyState && allyState.targetUnit && allyState.targetUnit.id === target.id) {
-        attackerCount++;
-      }
-    }
-
-    // Hard difficulty: Stronger focus fire bonuses (better coordination)
-    if (this.difficulty === 'hard') {
-      if (attackerCount === 0) return 0;
-      if (attackerCount === 1) return 20;
-      if (attackerCount === 2) return 35;
-      // Cap at 45 for 3+ attackers (harder to overwhelm with focus fire)
-      return 45;
-    }
-
-    // Easy/Medium: Standard focus fire
-    if (attackerCount === 0) return 0;
-    if (attackerCount === 1) return 15;
-    if (attackerCount === 2) return 25;
-    // Cap at 30 for 3+ attackers
-    return 30;
-  }
-
-  /**
    * Select the best target using priority scoring system
    * Returns the enemy unit with the highest priority score within range
    *
@@ -1441,61 +1339,27 @@ export class AIManager {
 
     // Get allied units for threat assessment
     const alliedUnits = this.getFriendlyUnits(unit);
+    const visibleEnemyUnits =
+      this.difficulty === 'easy' || !this.game.fogOfWarManager || !this.game.fogOfWarManager.isEnabled()
+        ? enemyUnits
+        : enemyUnits.filter(enemy => this.game.fogOfWarManager.isUnitVisibleToTeam(enemy, unit.team));
 
-    let bestTarget: Unit | null = null;
-    let bestScore = -Infinity;
+    const alliedTargetViews = alliedUnits.map(ally => ({
+      ...this.toTargetView(ally),
+      combatTargetId: this.aiStates.get(ally.id)?.targetUnit?.id ?? null,
+    }));
 
-    for (const enemy of enemyUnits) {
-      if (enemy.health <= 0) continue;
+    const selected = selectSharedBestTarget({
+      attacker: this.toTargetView(unit),
+      candidates: visibleEnemyUnits.map(enemy => this.toTargetView(enemy)),
+      alliedUnits: alliedTargetViews,
+      difficulty: this.difficulty,
+      range,
+      rng: this.game.getSimContext().rng,
+    });
 
-      // On easy difficulty, AI sees all units (helps new players)
-      // On medium/hard difficulty, AI only sees units revealed by fog of war
-      if (this.difficulty !== 'easy' && this.game.fogOfWarManager && this.game.fogOfWarManager.isEnabled()) {
-        if (!this.game.fogOfWarManager.isUnitVisibleToTeam(enemy, unit.team)) {
-          continue; // Skip invisible enemies
-        }
-      }
-
-      // Check if enemy is within actual range (spatial query might include units slightly outside)
-      const distance = unit.position.distanceTo(enemy.position);
-      if (distance > range) continue;
-
-      // Calculate priority score for this target
-      const score = this.calculateTargetPriority(unit, enemy, alliedUnits);
-
-      if (score > bestScore) {
-        bestScore = score;
-        bestTarget = enemy;
-      }
-    }
-
-    // Easy AI: 30% chance to pick a suboptimal target (makes mistakes)
-    // This makes the AI less accurate and easier to beat for beginners
-    if (this.difficulty === 'easy' && bestTarget && enemyUnits.length > 1) {
-      const rng = this.game.getSimContext().rng;
-      const shouldMakeMistake = rng.next() < 0.30; // 30% chance
-
-      if (shouldMakeMistake) {
-        // Pick a random enemy instead of the best target
-        const validEnemies = [];
-        for (const enemy of enemyUnits) {
-          if (enemy.health <= 0) continue;
-
-          // Skip fog of war check on easy (sees all units)
-          const distance = unit.position.distanceTo(enemy.position);
-          if (distance <= range) {
-            validEnemies.push(enemy);
-          }
-        }
-
-        if (validEnemies.length > 0) {
-          const randomIndex = Math.floor(rng.next() * validEnemies.length);
-          bestTarget = validEnemies[randomIndex] ?? bestTarget;
-        }
-      }
-    }
-
-    return bestTarget;
+    if (!selected) return null;
+    return enemyUnits.find(enemy => enemy.id === selected.id) ?? null;
   }
 
   private findNearestEnemy(unit: Unit): Unit | null {
@@ -1806,49 +1670,13 @@ export class AIManager {
     flankPosition: THREE.Vector3,
     enemyCenter: THREE.Vector3
   ): THREE.Vector3 {
-    const currentPos = unit.position;
-    const distToFlank = currentPos.distanceTo(flankPosition);
-
-    // If close to flank position, move directly to it
-    if (distToFlank < 30) {
-      return flankPosition.clone();
-    }
-
-    // Calculate waypoint that curves around enemy position
-    // The waypoint is perpendicular to the line between current position and enemy center
-    const toEnemy = VectorPool.acquire();
-    toEnemy.copy(enemyCenter).sub(currentPos).normalize();
-
-    // Create perpendicular vector (rotate 90 degrees in XZ plane)
-    const perpendicular = VectorPool.acquire();
-    perpendicular.set(-toEnemy.z, toEnemy.y, toEnemy.x);
-
-    // Determine which direction to curve (toward the flank position)
-    const toFlank = VectorPool.acquire();
-    toFlank.copy(flankPosition).sub(currentPos);
-
-    // Check if perpendicular points toward flank or away from it
-    const dot = perpendicular.dot(toFlank);
-    if (dot < 0) {
-      // Perpendicular points away, flip it
-      perpendicular.multiplyScalar(-1);
-    }
-
-    // Create waypoint at perpendicular offset from current position
-    const waypoint = VectorPool.acquire();
-    waypoint.copy(currentPos).add(perpendicular.multiplyScalar(this.flankWaypointDistance));
-
-    // Clamp to terrain height
-    const waypointY = this.game.getElevationAt(waypoint.x, waypoint.z);
-    const result = new THREE.Vector3(waypoint.x, waypointY, waypoint.z);
-
-    // Release all pooled vectors
-    VectorPool.release(toEnemy);
-    VectorPool.release(perpendicular);
-    VectorPool.release(toFlank);
-    VectorPool.release(waypoint);
-
-    return result;
+    return calculateCurvedFlankWaypoint({
+      currentPosition: unit.position,
+      flankPosition,
+      enemyCenter,
+      getElevationAt: (x, z) => this.game.getElevationAt(x, z),
+      flankWaypointDistance: this.flankWaypointDistance,
+    });
   }
 
   private orderAttack(unit: Unit, state: AIUnitState, target: Unit): void {
@@ -2294,68 +2122,48 @@ export class AIManager {
       priority: number;
     }> = [];
 
-    // Get friendly and enemy units
     const friendlyUnits = this.game.unitManager.getAllUnits(aiTeam as 'player' | 'enemy');
     const enemyUnits = this.game.unitManager
       .getAllUnits()
       .filter(u => u.team !== aiTeam && u.health > 0);
 
-    // Filter by fog of war (except on easy difficulty)
     const visibleEnemies =
       this.difficulty === 'easy'
         ? enemyUnits
         : enemyUnits.filter(u => this.game.fogOfWarManager.isUnitVisibleToTeam(u, aiTeam));
 
-    // Get available fast units for flanking
-    const availableFlankers = this.getAvailableFastUnits(friendlyUnits);
+    const sharedOpportunities = identifySharedFlankingOpportunities({
+      friendlyUnits: friendlyUnits.map(unit => this.toFlankView(unit)),
+      enemyUnits: visibleEnemies.map(unit => this.toFlankView(unit)),
+      getElevationAt: (x, z) => this.game.getElevationAt(x, z),
+    });
 
-    // Only proceed if we have fast units and visible enemies
-    if (availableFlankers.length === 0 || visibleEnemies.length === 0) {
+    if (sharedOpportunities.length === 0) {
       return opportunities;
     }
 
-    // Identify enemy clusters
-    const clusters = this.identifyEnemyClusters(visibleEnemies);
+    const friendlyById = new Map(friendlyUnits.map(unit => [unit.id, unit] as const));
+    const enemyById = new Map(visibleEnemies.map(unit => [unit.id, unit] as const));
 
-    // For each cluster, calculate flanking vectors and priority
-    for (const cluster of clusters) {
-      const flankPositions = this.calculateFlankingVectors(cluster);
-      if (!flankPositions) continue;
+    for (const sharedOpportunity of sharedOpportunities) {
+      const cluster = sharedOpportunity.cluster
+        .map(unit => enemyById.get(unit.id))
+        .filter((unit): unit is Unit => unit !== undefined);
+      const availableFlankers = sharedOpportunity.availableFlankers
+        .map(unit => friendlyById.get(unit.id))
+        .filter((unit): unit is Unit => unit !== undefined);
 
-      // Calculate priority based on cluster size and unit value
-      let priority = 0;
-
-      // Base priority: cluster size (more units = higher priority)
-      priority += cluster.length * 10;
-
-      // Bonus for high-value targets in cluster
-      for (const unit of cluster) {
-        const categoryValue = this.getUnitCategoryValue(unit);
-        priority += categoryValue / 10; // Add 10% of category value
-      }
-
-      // Distance factor: closer clusters are higher priority
-      let minDistance = Infinity;
-      for (const flanker of availableFlankers) {
-        const dist = flanker.position.distanceTo(flankPositions.center);
-        if (dist < minDistance) minDistance = dist;
-      }
-
-      // Closer is better (inverse distance bonus, max 30 points)
-      if (minDistance < 200) {
-        priority += (200 - minDistance) / 200 * 30;
+      if (cluster.length === 0 || availableFlankers.length === 0) {
+        continue;
       }
 
       opportunities.push({
         cluster,
-        flankPositions,
+        flankPositions: sharedOpportunity.flankPositions,
         availableFlankers,
-        priority,
+        priority: sharedOpportunity.priority,
       });
     }
-
-    // Sort by priority (highest first)
-    opportunities.sort((a, b) => b.priority - a.priority);
 
     return opportunities;
   }

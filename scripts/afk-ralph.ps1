@@ -1,15 +1,14 @@
-﻿param(
+param(
   [Parameter(Mandatory = $true)]
   [string]$PrdPath,
   [string]$ProgressPath = 'progress.txt',
-  [int]$Iterations = 1,
+  [int]$Iterations = 10,
   [string[]]$VerifyCommands = @(
     'bun run typecheck',
     'bun run test'
   ),
   [bool]$LlmReview = $true,
-  [bool]$CommitOnValidated = $true,
-  [string]$CommitMessage = 'chore: apply AFK Ralph changes'
+  [bool]$CommitOnValidated = $true
 )
 
 if ($Iterations -lt 1) {
@@ -47,6 +46,19 @@ function Get-RelativePath {
   return $relativePath
 }
 
+function Get-CommitMessage {
+  param([string]$PrdPath)
+
+  $fullPath = [System.IO.Path]::GetFullPath($PrdPath)
+  $prdDirectory = [System.IO.Path]::GetDirectoryName($fullPath)
+  $prdName = [System.IO.Path]::GetFileName($prdDirectory)
+  if ([string]::IsNullOrWhiteSpace($prdName)) {
+    $prdName = 'afk-ralph'
+  }
+
+  return "chore: update $prdName via AFK Ralph"
+}
+
 $relativeProgressPath = Get-RelativePath -BasePath $repoRoot -TargetPath $resolvedProgressPath
 
 function Write-TotalRuntime {
@@ -59,7 +71,7 @@ function Write-TotalRuntime {
 function Commit-ValidatedChanges {
   param(
     [string]$Root,
-    [string]$Message
+    [string]$PrdPath
   )
 
   if (-not $CommitOnValidated) {
@@ -79,7 +91,8 @@ function Commit-ValidatedChanges {
       throw 'git add failed after validation.'
     }
 
-    git commit -m $Message
+    $message = Get-CommitMessage -PrdPath $PrdPath
+    git commit -m $message
     if ($LASTEXITCODE -ne 0) {
       throw 'git commit failed after validation.'
     }
@@ -625,7 +638,7 @@ $breakdownResult
       }
     }
 
-    Commit-ValidatedChanges -Root $repoRoot -Message $CommitMessage
+    Commit-ValidatedChanges -Root $repoRoot -PrdPath $resolvedPrdPath
     Write-Output "PRD complete after $i iterations."
     Write-TotalRuntime -StartedAt $runStartedAt
     exit 0

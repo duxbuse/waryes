@@ -10,6 +10,7 @@ import * as THREE from 'three';
 import type { UnitData, WeaponSlot, WeaponData, Building } from '../data/types';
 import type { SimGameContext } from '../core/SimGameContext';
 import { computeAvoidanceVelocity } from './LocalAvoidance';
+import { resolveCombatAttack } from './CombatResolution';
 
 // ─── Reusable temp vectors (module-level, zero per-frame allocation) ───
 const _sepForce = new THREE.Vector3();
@@ -1178,9 +1179,85 @@ export class SimUnit {
       const targetAngle = Math.atan2(_moveDir.x, _moveDir.z);
       this.simRotationY = targetAngle;
 
-      if (this.context.rng.next() < dt * 2) {
+      const weapons = this.getWeapons();
+      let firedAnyWeapon = false;
+
+      for (let weaponIndex = 0; weaponIndex < weapons.length; weaponIndex++) {
+        const weaponSlot = weapons[weaponIndex];
+        if (!weaponSlot || !this.canWeaponFire(weaponIndex)) continue;
+
+        const weaponData = this.getResolvedWeapon(weaponIndex);
+        if (!weaponData) continue;
+
+        for (let shot = 0; shot < weaponSlot.count; shot++) {
+          const attackOrigin = {
+            x: this.simPosition.x + Math.sin(this.simRotationY) * 2,
+            y: this.simPosition.y + 1,
+            z: this.simPosition.z + Math.cos(this.simRotationY) * 2,
+          };
+
+          const attackResult = resolveCombatAttack({
+            attackOrigin,
+            targetPosition: target.simPosition,
+            targetFacingY: target.simRotationY,
+            targetArmor: {
+              front: target.getArmor('front'),
+              side: target.getArmor('side'),
+              rear: target.getArmor('rear'),
+            },
+            weapon: weaponData,
+            attackerMorale: this._morale,
+            targetCoverValue: this.getTargetCover(target),
+            rng: this.context.rng,
+            ...(target.isGarrisoned && target.garrisonedBuilding
+              ? { defenseBonus: target.garrisonedBuilding.defenseBonus ?? 0.5 }
+              : {}),
+          });
+
+          firedAnyWeapon = true;
+
+          if (attackResult.impact.damageResult.damage > 0) {
+            this.addWeaponDamage(weaponIndex, attackResult.impact.damageResult.damage);
+            target.takeDamage(attackResult.impact.damageResult.damage);
+          }
+
+          target.suppressMorale(attackResult.impact.damageResult.suppression);
+
+          if (target.health <= 0) {
+            break;
+          }
+        }
+
+        this.resetWeaponCooldown(weaponIndex, weaponSlot.weaponId);
+
+        if (target.health <= 0) {
+          break;
+        }
+      }
+
+      if (!firedAnyWeapon && weapons.length === 0 && this.context.rng.next() < dt * 2) {
         target.takeDamage(5);
       }
+    }
+  }
+
+  private getTargetCover(target: SimUnit): number {
+    if (target.isGarrisoned && target.garrisonedBuilding) {
+      return target.garrisonedBuilding.stealthBonus ?? 0.5;
+    }
+
+    const terrain = this.context.getTerrainAt(target.simPosition.x, target.simPosition.z);
+    if (!terrain) return 0;
+
+    switch (terrain.cover) {
+      case 'light':
+        return 0.2;
+      case 'heavy':
+        return 0.5;
+      case 'full':
+        return 0.8;
+      default:
+        return 0;
     }
   }
 

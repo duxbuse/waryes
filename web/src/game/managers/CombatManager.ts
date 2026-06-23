@@ -12,11 +12,10 @@ import { ObjectPool } from '../utils/ObjectPool';
 import { PooledProjectile } from '../combat/PooledProjectile';
 import { VectorPool } from '../utils/VectorPool';
 import {
-  calculateHitChance,
-  calculateKineticScale,
-  resolveDamage,
-  type DamageResult,
-} from '@shared/simulation/CombatMath';
+  resolveCombatImpact,
+  resolveCombatLaunch,
+} from '@shared/simulation/CombatResolution';
+import type { DamageResult } from '@shared/simulation/CombatMath';
 
 export interface Projectile {
   id: string;
@@ -161,33 +160,17 @@ export class CombatManager {
       return;
     }
 
-    const hitChance = calculateHitChance({
-      accuracy: weapon.accuracy,
-      distance,
-      range: weapon.range,
-      coverValue: this.getTargetCover(target),
-      morale: attacker.morale,
+    const launch = resolveCombatLaunch({
+      weapon,
+      attackOrigin: attackerPos,
+      targetPosition: target.position,
+      attackerMorale: attacker.morale,
+      targetCoverValue: this.getTargetCover(target),
+      rng: this.game.getSimContext().rng,
     });
-    const rng = this.game.getSimContext().rng;
 
-    // Roll for hit (deterministic)
-    if (rng.next() > hitChance) {
-      // Miss - create tracer anyway for visual
-      this.createProjectile(attacker, target, weapon, false, distance, weaponIndex ?? 0);
-      // Create muzzle flash and sound
-      const forward = VectorPool.acquire().set(0, 0, 1).applyQuaternion(attacker.mesh.quaternion);
-      this.game.visualEffectsManager.createMuzzleFlash(attacker.position, forward);
-      this.game.audioManager.playWeaponSound(weapon, attackerPos);
-      VectorPool.release(forward);
-      // Create minimap combat indicator
-      this.game.minimapRenderer?.createCombatIndicator(attackerPos, attacker.team);
-      // Clean up pooled vector if garrisoned
-      if (isGarrisoned) VectorPool.release(attackerPos);
-      return;
-    }
-
-    // Hit - create projectile with kinetic scaling
-    this.createProjectile(attacker, target, weapon, true, distance, weaponIndex ?? 0);
+    // Create projectile for both hits and misses, using the shared launch math.
+    this.createProjectile(attacker, target, weapon, launch, weaponIndex ?? 0);
     // Create muzzle flash and sound
     const forward = VectorPool.acquire().set(0, 0, 1).applyQuaternion(attacker.mesh.quaternion);
     this.game.visualEffectsManager.createMuzzleFlash(attacker.position, forward);
@@ -203,8 +186,13 @@ export class CombatManager {
     attacker: Unit,
     target: Unit,
     weaponData: WeaponData,
-    willHit: boolean,
-    firingDistance: number,
+    launch: {
+      distance: number;
+      hit: boolean;
+      projectileDamage: number;
+      projectilePenetration: number;
+      projectileSuppression: number;
+    },
     weaponIndex: number
   ): void {
     const id = `proj_${this.nextProjectileId++}`;
@@ -218,8 +206,8 @@ export class CombatManager {
     const targetPos = VectorPool.acquire().copy(target.position);
     targetPos.y += 1;
 
-    if (!willHit) {
-    // Miss offset (deterministic)
+    if (!launch.hit) {
+      // Miss offset (deterministic)
       targetPos.x += (this.game.getSimContext().rng.next() - 0.5) * 5;
       targetPos.z += (this.game.getSimContext().rng.next() - 0.5) * 5;
     }
@@ -231,17 +219,6 @@ export class CombatManager {
     const distance = start.distanceTo(targetPos);
     const speed = 100; // meters per second
     const maxTime = distance / speed + 0.5;
-
-    // Kinetic scaling at close range - damage increases at shorter distances
-    // At max range: 100% damage. At point blank: 150% damage
-    const kineticScale = calculateKineticScale({
-      firingDistance,
-      range: weaponData.range,
-    });
-    const scaledDamage = willHit ? Math.round(weaponData.damage * kineticScale) : 0;
-
-    // Penetration also increases at close range
-    const scaledPenetration = weaponData.penetration * kineticScale;
 
     // Get appropriate materials
     const material = attacker.team === 'player'
@@ -258,11 +235,11 @@ export class CombatManager {
       start,
       targetPos,
       speed,
-      scaledDamage,
-      scaledPenetration,
-      willHit ? weaponData.suppression : weaponData.suppression * 0.5,
+      launch.projectileDamage,
+      launch.projectilePenetration,
+      launch.projectileSuppression,
       attacker.team,
-      willHit ? target : undefined,
+      launch.hit ? target : undefined,
       attacker,
       weaponIndex,
       maxTime,
@@ -382,27 +359,25 @@ export class CombatManager {
   }
 
   private calculateDamage(proj: PooledProjectile, target: Unit): DamageResult {
-    // Get armor facing
-    const armor = this.getTargetArmor(proj, target);
-
-    // Check penetration (deterministic)
-    const rng = this.game.getSimContext().rng;
-    const penetrationRoll = rng.next() * proj.penetration;
-    const penetrated = penetrationRoll > armor;
-    const criticalHit = penetrated ? rng.next() < 0.1 : false;
-    const damageInput = {
-      damage: proj.damage,
-      penetration: proj.penetration,
-      armor,
-      penetrated,
-      criticalHit,
-      suppression: proj.suppression,
+    const result = resolveCombatImpact({
+      attackOrigin: proj.start,
+      targetPosition: target.position,
+      targetFacingY: target.mesh.rotation?.y ?? 0,
+      targetArmor: {
+        front: target.getArmor('front'),
+        side: target.getArmor('side'),
+        rear: target.getArmor('rear'),
+      },
+      projectileDamage: proj.damage,
+      projectilePenetration: proj.penetration,
+      projectileSuppression: proj.suppression,
+      rng: this.game.getSimContext().rng,
       ...(target.isGarrisoned && target.garrisonedBuilding
         ? { defenseBonus: target.garrisonedBuilding.defenseBonus ?? 0.5 }
         : {}),
-    };
+    });
 
-    return resolveDamage(damageInput);
+    return result.damageResult;
   }
 
   private getClosestAttacker(proj: PooledProjectile): Unit | null {
@@ -421,25 +396,6 @@ export class CombatManager {
     }
 
     return closest;
-  }
-
-  private getTargetArmor(proj: PooledProjectile, target: Unit): number {
-    // Calculate hit direction
-    const toTarget = VectorPool.acquire().copy(target.position).sub(proj.start);
-    const targetForward = VectorPool.acquire().set(0, 0, 1).applyQuaternion(target.mesh.quaternion);
-
-    // Dot product to determine facing
-    const dot = toTarget.normalize().dot(targetForward);
-
-    // Determine armor face
-    // Front: dot < -0.7, Rear: dot > 0.7, Sides: otherwise
-    if (dot < -0.7) {
-      return target.getArmor('front');
-    } else if (dot > 0.7) {
-      return target.getArmor('rear');
-    } else {
-      return target.getArmor('side');
-    }
   }
 
   private getTargetCover(target: Unit): number {

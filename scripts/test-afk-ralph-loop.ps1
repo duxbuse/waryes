@@ -37,12 +37,25 @@ if ($content -notmatch 'issue breakdown planner' -or $content -notmatch '<promis
   $failures += 'Wrapper must run a breakdown-only planning pass when an audit requests a split.'
 }
 
+if ($content -match '\[string\]\$CommitMessage') {
+  $failures += 'Wrapper should auto-generate commit messages instead of exposing a CommitMessage parameter.'
+}
+
+if ($content -notmatch 'function Get-CommitMessage' -or $content -notmatch 'Commit-ValidatedChanges -Root \$repoRoot -PrdPath \$resolvedPrdPath') {
+  $failures += 'Wrapper must generate its own commit message before running the validation commit.'
+}
+
+if ($content -match 'Split-Path -Leaf \(Split-Path -LiteralPath \$PrdPath -Parent\)') {
+  $failures += 'Commit message helper must not nest Split-Path -LiteralPath -Parent because it is ambiguous in PowerShell.'
+}
+
+if ($content -notmatch '\[System\.IO\.Path\]::GetDirectoryName' -or $content -notmatch '\[System\.IO\.Path\]::GetFileName') {
+  $failures += 'Commit message helper must derive the PRD slug using .NET path helpers.'
+}
+
 if ($failures.Count -gt 0) {
   $failures | ForEach-Object { Write-Error $_ }
   exit 1
 }
 
 Write-Output 'AFK Ralph loop safeguards are present.'
-
-
-
