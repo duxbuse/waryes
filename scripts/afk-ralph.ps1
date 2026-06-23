@@ -1,4 +1,4 @@
-param(
+﻿param(
   [Parameter(Mandatory = $true)]
   [string]$PrdPath,
   [string]$ProgressPath = 'progress.txt',
@@ -324,6 +324,13 @@ Issue breakdown completed for $relativeIssuePath.
 $breakdownResult
 "@
 }
+function Is-BreakdownComplete {
+  param(
+    [string]$BreakdownResult
+  )
+
+  return $BreakdownResult -match '<promise>BREAKDOWN_COMPLETE</promise>'
+}
 function Invoke-VerificationCommands {
   param(
     [string]$RalphResult
@@ -342,11 +349,21 @@ function Invoke-VerificationCommands {
       $commandOutput = ''
       $commandError = ''
       if (Test-Path -LiteralPath $stdoutFile) {
-        $commandOutput = (Get-Content -LiteralPath $stdoutFile -Raw).TrimEnd()
+        $commandOutput = Get-Content -LiteralPath $stdoutFile -Raw
+        if ($null -eq $commandOutput) {
+          $commandOutput = ''
+        } else {
+          $commandOutput = $commandOutput.TrimEnd()
+        }
         Remove-Item -LiteralPath $stdoutFile -ErrorAction SilentlyContinue
       }
       if (Test-Path -LiteralPath $stderrFile) {
-        $commandError = (Get-Content -LiteralPath $stderrFile -Raw).TrimEnd()
+        $commandError = Get-Content -LiteralPath $stderrFile -Raw
+        if ($null -eq $commandError) {
+          $commandError = ''
+        } else {
+          $commandError = $commandError.TrimEnd()
+        }
         Remove-Item -LiteralPath $stderrFile -ErrorAction SilentlyContinue
       }
 
@@ -501,6 +518,11 @@ $handoffResult
 $breakdownResult
 "@
     Write-RalphReport -Title 'AFK Ralph issue audit rejected completion' -Body $body
+    if (Is-BreakdownComplete -BreakdownResult $breakdownResult) {
+      Write-Output "Issue breakdown completed for $relativeIssuePath. Continuing to next iteration."
+      return "Issue audit rejected completion with breakdown completed"
+    }
+
     Write-TotalRuntime -StartedAt $runStartedAt
     Write-Error "LLM issue completion audit did not validate the issue. Progress markers may have been reverted."
     exit 3
@@ -703,6 +725,10 @@ $handoffResult
 $breakdownResult
 "@
         Write-RalphReport -Title 'AFK Ralph audit rejected completion' -Body $body
+        if (Is-BreakdownComplete -BreakdownResult $breakdownResult) {
+          Write-Output "Issue breakdown completed during PRD audit rejection. Continuing to next iteration."
+          continue
+        }
         Write-TotalRuntime -StartedAt $runStartedAt
         Write-Error "LLM completion audit did not validate the PRD. Progress markers may have been reverted."
         exit 3
