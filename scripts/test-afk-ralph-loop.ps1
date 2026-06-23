@@ -53,6 +53,34 @@ if ($content -notmatch '\[System\.IO\.Path\]::GetDirectoryName' -or $content -no
   $failures += 'Commit message helper must derive the PRD slug using .NET path helpers.'
 }
 
+if ($content -match 'Issue complete after \$i iteration\(s\)\..*?exit 0') {
+  $failures += 'Issue-only completion on the final iteration must not exit 0 because PRD work remains.'
+}
+
+if ($content -notmatch 'AFK Ralph partial issue progress' -or $content -notmatch 'Validated issue progress exhausted the configured iteration budget') {
+  $failures += 'Wrapper must report validated issue-only progress as partial progress when iterations are exhausted.'
+}
+
+if ($content -notmatch 'Last Ralph Final Response') {
+  $failures += 'No-proof reports must include the last unrecognized Ralph response.'
+}
+
+if ($content -notmatch 'repoFullPathWithSeparator' -or $content -notmatch 'StartsWith\(\$repoFullPathWithSeparator') {
+  $failures += 'Repo path resolution must compare against a normalized repo root with a trailing separator.'
+}
+
+if ($content -match 'Invoke-Expression') {
+  $failures += 'Verification commands must not use Invoke-Expression.'
+}
+
+if ($content -notmatch 'Command Output' -or $content -notmatch 'Command Error') {
+  $failures += 'Verification failure reports must include captured stdout and stderr.'
+}
+
+if ($content -notmatch 'Restore-EnvironmentVariable' -or $content -notmatch 'finally\s*\{\s*Restore-EnvironmentVariable') {
+  $failures += 'Temporary Codex/OpenAI credential removal must be restored in a finally block.'
+}
+
 if ($failures.Count -gt 0) {
   $failures | ForEach-Object { Write-Error $_ }
   exit 1

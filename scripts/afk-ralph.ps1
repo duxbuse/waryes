@@ -164,8 +164,13 @@ function Resolve-RepoPath {
   }
 
   $repoFullPath = [System.IO.Path]::GetFullPath($repoRoot)
+  $repoFullPathWithSeparator = $repoFullPath
+  if (-not $repoFullPathWithSeparator.EndsWith([System.IO.Path]::DirectorySeparatorChar)) {
+    $repoFullPathWithSeparator += [System.IO.Path]::DirectorySeparatorChar
+  }
+
   $candidateFullPath = [System.IO.Path]::GetFullPath($candidate)
-  if (-not $candidateFullPath.StartsWith($repoFullPath, [System.StringComparison]::OrdinalIgnoreCase)) {
+  if ($candidateFullPath -ne $repoFullPath -and -not $candidateFullPath.StartsWith($repoFullPathWithSeparator, [System.StringComparison]::OrdinalIgnoreCase)) {
     return $null
   }
 
@@ -326,10 +331,33 @@ function Invoke-VerificationCommands {
 
   Push-Location (Join-Path $repoRoot 'web')
   try {
+    $commandIndex = 0
     foreach ($verifyCommand in $VerifyCommands) {
+      $commandIndex++
       Write-Output "Verifying completion: $verifyCommand"
-      Invoke-Expression $verifyCommand
-      if ($LASTEXITCODE -ne 0) {
+
+      $stdoutFile = Join-Path ([System.IO.Path]::GetTempPath()) "afk-ralph-verify-$PID-$commandIndex.out"
+      $stderrFile = Join-Path ([System.IO.Path]::GetTempPath()) "afk-ralph-verify-$PID-$commandIndex.err"
+      $process = Start-Process -FilePath 'powershell' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', $verifyCommand) -NoNewWindow -Wait -PassThru -RedirectStandardOutput $stdoutFile -RedirectStandardError $stderrFile
+      $commandOutput = ''
+      $commandError = ''
+      if (Test-Path -LiteralPath $stdoutFile) {
+        $commandOutput = (Get-Content -LiteralPath $stdoutFile -Raw).TrimEnd()
+        Remove-Item -LiteralPath $stdoutFile -ErrorAction SilentlyContinue
+      }
+      if (Test-Path -LiteralPath $stderrFile) {
+        $commandError = (Get-Content -LiteralPath $stderrFile -Raw).TrimEnd()
+        Remove-Item -LiteralPath $stderrFile -ErrorAction SilentlyContinue
+      }
+
+      if (-not [string]::IsNullOrWhiteSpace($commandOutput)) {
+        Write-Output $commandOutput
+      }
+      if (-not [string]::IsNullOrWhiteSpace($commandError)) {
+        Write-Output $commandError
+      }
+
+      if ($process.ExitCode -ne 0) {
         $body = @"
 Ralph claimed completion, but verification failed.
 
@@ -341,7 +369,19 @@ $verifyCommand
 
 ## Exit Code
 
-$LASTEXITCODE
+$($process.ExitCode)
+
+## Command Output
+
+```text
+$commandOutput
+```
+
+## Command Error
+
+```text
+$commandError
+```
 
 ## Ralph Final Response
 
@@ -350,7 +390,7 @@ $RalphResult
         Write-RalphReport -Title 'AFK Ralph verification failure' -Body $body
         Write-TotalRuntime -StartedAt $runStartedAt
         Write-Error "Ralph claimed completion, but verification failed: $verifyCommand"
-        exit $LASTEXITCODE
+        exit $process.ExitCode
       }
     }
   } finally {
@@ -515,12 +555,29 @@ Only explain why a breakdown is required when the failure is caused by broad sco
 - Set breakdown_required to true only when the failed issue should be split before another implementation attempt.- Sandbox, permission, command startup, or test execution failures are blockers, not validation evidence.
 - Do not implement feature work in this audit. Only inspect evidence, correct progress markers, and provide the structured handoff.
 "@
+function Restore-EnvironmentVariable {
+  param(
+    [string]$Name,
+    [AllowNull()]
+    [string]$Value
+  )
+
+  if ($null -eq $Value) {
+    Remove-Item "Env:$Name" -ErrorAction SilentlyContinue
+    return
+  }
+
+  Set-Item "Env:$Name" $Value
+}
+
 $previousCodexAccessToken = $env:CODEX_ACCESS_TOKEN
 $previousOpenAiApiKey = $env:OPENAI_API_KEY
+$lastRalphResult = ''
 
 Remove-Item Env:CODEX_ACCESS_TOKEN -ErrorAction SilentlyContinue
 Remove-Item Env:OPENAI_API_KEY -ErrorAction SilentlyContinue
 
+try {
 for ($i = 1; $i -le $Iterations; $i++) {
   $resultFile = Join-Path ([System.IO.Path]::GetTempPath()) "afk-ralph-$PID-$i.txt"
 
@@ -544,6 +601,7 @@ No final response was available from Ralph.
     $result = (Get-Content $resultFile -Raw).TrimEnd()
     Remove-Item $resultFile -ErrorAction SilentlyContinue
   }
+  $lastRalphResult = $result
 
   if ($result -match '<promise>ISSUE_COMPLETE</promise>') {
     $completedIssue = Get-TaggedBlock -Text $result -Tag 'completed_issue'
@@ -568,9 +626,22 @@ $result
     Write-Output $issueAuditResult
 
     if ($i -eq $Iterations) {
-      Write-Output "Issue complete after $i iteration(s)."
+      $relativeCompletedIssuePath = Get-RelativePath -BasePath $repoRoot -TargetPath $completedIssuePath
+      $body = @"
+Validated issue progress exhausted the configured iteration budget before the whole PRD was complete.
+
+## Completed Issue
+
+$relativeCompletedIssuePath
+
+## Ralph Final Response
+
+$result
+"@
+      Write-RalphReport -Title 'AFK Ralph partial issue progress' -Body $body
       Write-TotalRuntime -StartedAt $runStartedAt
-      exit 0
+      Write-Error "Validated issue progress exhausted the configured iteration budget before PRD completion."
+      exit 2
     }
 
     continue
@@ -663,8 +734,16 @@ $body = @"
 Ralph stopped after $Iterations iteration(s) without proving completion.
 
 The last iteration did not output <promise>ISSUE_COMPLETE</promise>, <promise>COMPLETE</promise>, or <promise>BLOCKED</promise>.
+
+## Last Ralph Final Response
+
+$lastRalphResult
 "@
 Write-RalphReport -Title 'AFK Ralph stopped without proof' -Body $body
 Write-TotalRuntime -StartedAt $runStartedAt
 Write-Error "Ralph stopped after $Iterations iteration(s) without proving completion."
 exit 2
+} finally {
+  Restore-EnvironmentVariable -Name 'CODEX_ACCESS_TOKEN' -Value $previousCodexAccessToken
+  Restore-EnvironmentVariable -Name 'OPENAI_API_KEY' -Value $previousOpenAiApiKey
+}
