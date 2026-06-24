@@ -122,8 +122,11 @@ describe('ReinforcementManager', () => {
     });
 
     it('should fail to queue unit without selected entry point', () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
       const result = manager.queueUnit('infantry_squad');
       expect(result).toBe(false);
+      expect(warnSpy).not.toHaveBeenCalled();
+      warnSpy.mockRestore();
     });
 
     it('should queue unit at selected entry point', () => {
@@ -152,6 +155,7 @@ describe('ReinforcementManager', () => {
     });
 
     it('should fail to queue at non-existent resupply point', () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
       const result = manager.queueUnitAtResupplyPoint(
         'nonexistent',
         'infantry_squad',
@@ -160,6 +164,8 @@ describe('ReinforcementManager', () => {
       );
 
       expect(result).toBe(false);
+      expect(warnSpy).not.toHaveBeenCalled();
+      warnSpy.mockRestore();
     });
 
     it('should queue unit automatically at best entry point', () => {

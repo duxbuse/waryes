@@ -203,7 +203,6 @@ export class ReinforcementManager {
    */
   queueUnit(unitType: string): boolean {
     if (!this.selectedEntryPoint) {
-      console.warn('No entry point selected');
       return false;
     }
 
@@ -328,7 +327,6 @@ export class ReinforcementManager {
   ): boolean {
     const ep = this.entryPoints.find(e => e.id === resupplyPointId);
     if (!ep) {
-      console.warn(`[REINFORCE] Resupply point ${resupplyPointId} not found`);
       return false;
     }
 
@@ -874,7 +872,6 @@ export class ReinforcementManager {
   ): void {
     const ep = this.entryPoints.find(e => e.id === entryPointId);
     if (!ep) {
-      console.warn(`[REINFORCE] Entry point ${entryPointId} not found for command`);
       return;
     }
 
