@@ -12,6 +12,7 @@ export default defineConfig({
     fileParallelism: false,
     // Verbose reporter for clear test output
     reporters: ['verbose'],
+    setupFiles: ['tests/setup/canvas.ts'],
     // Test timeout (10 seconds - no individual test should exceed this)
     testTimeout: 10000,
     coverage: {

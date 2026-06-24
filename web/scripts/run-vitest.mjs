@@ -22,6 +22,7 @@ await startVitest(
     },
     fileParallelism: false,
     reporters: ['verbose'],
+    setupFiles: ['tests/setup/canvas.ts'],
     testTimeout: 10000,
     coverage: {
       provider: 'v8',
