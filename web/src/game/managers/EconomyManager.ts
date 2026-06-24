@@ -154,13 +154,10 @@ export class EconomyManager {
       if (!zone) continue;
 
       console.log(`${zone.name} captured by ${evt.capturedBy}!`);
-      this.game.audioManager.playSound('zone_capture');
-
-      // Update fog of war over capture zones
-      const zoneIdx = captureZones.indexOf(zone);
-      if (zoneIdx >= 0) {
-        this.game.fogOfWarRenderer?.updateCaptureZoneOwner(zoneIdx, evt.capturedBy === 'player');
-      }
+      this.game.economyEvents.emit('zoneCaptured', {
+        zoneId: evt.zoneId,
+        capturedBy: evt.capturedBy,
+      });
     }
 
     // Process zone presences (audio, border visuals)

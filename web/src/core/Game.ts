@@ -49,6 +49,7 @@ import { QuaternionPool } from '../game/utils/QuaternionPool';
 import { SoundLibrary } from '../game/audio/SoundLibrary';
 import { SpatialAudioManager } from '../game/audio/SpatialAudioManager';
 import { TypedEventBus } from '../game/events/TypedEventBus';
+import type { EconomyEventMap } from '../game/events/EconomyEvents';
 import type { CombatEventMap } from '../game/events/CombatEvents';
 import { AUDIO_MANIFEST } from '../data/audioManifest';
 import { showConfirmDialog } from './UINotifications';
@@ -148,6 +149,9 @@ export class Game {
 
   // Typed combat events for manager-to-manager communication
   public readonly combatEvents = new TypedEventBus<CombatEventMap>();
+
+  // Typed economy events for manager-to-manager communication
+  public readonly economyEvents = new TypedEventBus<EconomyEventMap>();
 
   // Game stats tracking
   private gameStartTime = 0;
@@ -436,6 +440,8 @@ export class Game {
 
     // Initialize runtime-owned managers
     this.battleRuntime.initializeManagers(this.battleRuntimeGraph, this.onVictory.bind(this));
+
+    this.setupEconomyEventHandlers();
 
     // Wire up pause menu buttons
     this.setupPauseMenu();
@@ -1674,6 +1680,21 @@ export class Game {
       onMainMenu: () => {
         this.returnToMainMenu();
       },
+    });
+  }
+
+  /**
+   * Route typed economy events to the visible client systems that still own
+   * presentation concerns such as audio and fog updates.
+   */
+  private setupEconomyEventHandlers(): void {
+    this.economyEvents.on('zoneCaptured', ({ zoneId, capturedBy }) => {
+      const captureZones = this.economyManager.getCaptureZones();
+      const zoneIndex = captureZones.findIndex(zone => zone.id === zoneId);
+      if (zoneIndex < 0) return;
+
+      this.audioManager.playSound('zone_capture');
+      this.fogOfWarRenderer?.updateCaptureZoneOwner(zoneIndex, capturedBy === 'player');
     });
   }
 
