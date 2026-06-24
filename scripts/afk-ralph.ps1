@@ -518,13 +518,17 @@ $handoffResult
 $breakdownResult
 "@
     Write-RalphReport -Title 'AFK Ralph issue audit rejected completion' -Body $body
-    if (Is-BreakdownComplete -BreakdownResult $breakdownResult) {
-      Write-Output "Issue breakdown completed for $relativeIssuePath. Continuing to next iteration."
-      return "Issue audit rejected completion with breakdown completed"
+    if ($Iteration -lt $Iterations) {
+      if (Is-BreakdownComplete -BreakdownResult $breakdownResult) {
+        Write-Output "Issue breakdown completed for $relativeIssuePath. Continuing to next iteration."
+      } else {
+        Write-Output "Issue audit rejected completion. Continuing to next iteration with audit handoff comments."
+      }
+      return "Issue audit rejected completion; retry scheduled"
     }
 
     Write-TotalRuntime -StartedAt $runStartedAt
-    Write-Error "LLM issue completion audit did not validate the issue. Progress markers may have been reverted."
+    Write-Error "Audit rejected issue completion after the final iteration. Progress markers may have been reverted."
     exit 3
   }
 
@@ -725,12 +729,16 @@ $handoffResult
 $breakdownResult
 "@
         Write-RalphReport -Title 'AFK Ralph audit rejected completion' -Body $body
-        if (Is-BreakdownComplete -BreakdownResult $breakdownResult) {
-          Write-Output "Issue breakdown completed during PRD audit rejection. Continuing to next iteration."
+        if ($i -lt $Iterations) {
+          if (Is-BreakdownComplete -BreakdownResult $breakdownResult) {
+            Write-Output "Issue breakdown completed during PRD audit rejection. Continuing to next iteration."
+          } else {
+            Write-Output "PRD audit rejected completion. Continuing to next iteration with audit handoff comments."
+          }
           continue
         }
         Write-TotalRuntime -StartedAt $runStartedAt
-        Write-Error "LLM completion audit did not validate the PRD. Progress markers may have been reverted."
+        Write-Error "Audit rejected PRD completion after the final iteration. Progress markers may have been reverted."
         exit 3
       }
     }

@@ -61,6 +61,14 @@ if ($content -notmatch 'AFK Ralph partial issue progress' -or $content -notmatch
   $failures += 'Wrapper must report validated issue-only progress as partial progress when iterations are exhausted.'
 }
 
+if ($content -notmatch 'Audit rejected issue completion after the final iteration' -or $content -notmatch 'Issue audit rejected completion. Continuing to next iteration with audit handoff comments.') {
+  $failures += 'Issue audit rejection must continue while iterations remain and only fail after the final iteration.'
+}
+
+if ($content -notmatch 'Audit rejected PRD completion after the final iteration' -or $content -notmatch 'PRD audit rejected completion. Continuing to next iteration with audit handoff comments.') {
+  $failures += 'PRD audit rejection must continue while iterations remain and only fail after the final iteration.'
+}
+
 if ($content -notmatch 'Last Ralph Final Response') {
   $failures += 'No-proof reports must include the last unrecognized Ralph response.'
 }

@@ -1,15 +1,16 @@
 /**
- * ServerDataLoader - Loads unit, weapon, and division JSON data for the server.
+ * ServerDataLoader - Loads canonical shared game data for the server.
  *
- * Uses Bun's glob to scan the web/src/data/ directory for JSON files.
- * This provides the same data as the client's Vite-based dataLoader.
+ * Bun scans the shared JSON tree so the server resolves the same unit,
+ * weapon, and division records as the client-side shared data facade.
  */
 
 import { Glob } from 'bun';
-import { join, resolve } from 'path';
-import type { UnitData, WeaponData, DivisionData } from '@shared/data/types';
+import { resolve } from 'path';
+import { FACTIONS, getFactionById } from '@shared/data/factions';
+import type { DivisionData, UnitData, WeaponData } from '@shared/data/types';
 
-const DATA_DIR = resolve(import.meta.dir, '../../web/src/data');
+const DATA_DIR = resolve(import.meta.dir, '../../shared/src/data');
 
 let units: UnitData[] = [];
 let weapons: WeaponData[] = [];
@@ -37,9 +38,9 @@ export async function loadGameData(): Promise<void> {
   if (loaded) return;
 
   const [u, w, d] = await Promise.all([
-    loadJsonFiles<UnitData>(join('units', '**', '*.json')),
-    loadJsonFiles<WeaponData>(join('weapons', '**', '*.json')),
-    loadJsonFiles<DivisionData>(join('divisions', '**', '*.json')),
+    loadJsonFiles<UnitData>('units/**/*.json'),
+    loadJsonFiles<WeaponData>('weapons/**/*.json'),
+    loadJsonFiles<DivisionData>('divisions/**/*.json'),
   ]);
 
   units = u;
@@ -73,3 +74,5 @@ export function getWeaponById(id: string): WeaponData | undefined {
 export function getDivisionById(id: string): DivisionData | undefined {
   return divisions.find(d => d.id === id);
 }
+
+export { FACTIONS, getFactionById };
