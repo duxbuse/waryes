@@ -13,6 +13,8 @@ import type { Game } from '../../core/Game';
 import { getAccessToken } from '../../api/ApiClient';
 import { WS_URL, API_URL } from '../../config';
 
+export type RandomSource = () => number;
+
 export interface MultiplayerPlayer {
   id: string;
   name: string;
@@ -51,6 +53,7 @@ export class MultiplayerManager {
   private currentLobby: MultiplayerLobby | null = null;
   private reconnectAttempts = 0;
   private maxReconnectAttempts = 5;
+  private readonly rng: RandomSource;
 
   // Callbacks
   private onLobbyCreated: ((lobby: MultiplayerLobby) => void) | null = null;
@@ -67,9 +70,10 @@ export class MultiplayerManager {
   private onPhaseChange: ((phase: string, data: any) => void) | null = null;
   private onGameEvent: ((eventType: string, data: any) => void) | null = null;
 
-  constructor(_game: Game) {
+  constructor(_game: Game, rng: RandomSource) {
     // this._game = game; // Currently unused
     this.serverUrl = WS_URL;
+    this.rng = rng;
     this.playerId = this.generatePlayerId();
     this.playerName = this.loadPlayerName();
   }
@@ -80,7 +84,7 @@ export class MultiplayerManager {
   private generatePlayerId(): string {
     let id = localStorage.getItem('playerId');
     if (!id) {
-      id = `player_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+      id = `player_${Date.now()}_${this.rng().toString(36).slice(2, 11)}`;
       localStorage.setItem('playerId', id);
     }
     return id;
@@ -92,7 +96,7 @@ export class MultiplayerManager {
   private loadPlayerName(): string {
     let name = localStorage.getItem('playerName');
     if (!name) {
-      name = `Player${Math.floor(Math.random() * 10000)}`;
+      name = `Player${Math.floor(this.rng() * 10000)}`;
       localStorage.setItem('playerName', name);
     }
     return name;

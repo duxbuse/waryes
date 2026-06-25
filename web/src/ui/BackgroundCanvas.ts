@@ -29,6 +29,13 @@ interface Particle {
   to: number;
 }
 
+type RandomSource = () => number;
+
+interface BackgroundField {
+  stars: Star[];
+  particles: Particle[];
+}
+
 // --- State ---
 let starfieldCanvas: HTMLCanvasElement | null = null;
 let particleCanvas: HTMLCanvasElement | null = null;
@@ -58,8 +65,8 @@ const PARTICLE_COLORS: readonly (readonly [number, number, number])[] = [
 ] as const;
 
 // --- Initialization ---
-function createStars(): void {
-  stars.length = 0;
+function createStars(random: RandomSource): Star[] {
+  const result: Star[] = [];
   const layers = [
     { count: 260, speed: 0.000006, szMin: 0.3, szMax: 0.9, alpha: 0.35 },
     { count: 130, speed: 0.000015, szMin: 0.5, szMax: 1.4, alpha: 0.55 },
@@ -67,7 +74,7 @@ function createStars(): void {
   ];
   for (const L of layers) {
     for (let i = 0; i < L.count; i++) {
-      const hue = Math.random();
+      const hue = random();
       let col = '#fff';
       if (hue > 0.92) col = '#aaccff';
       else if (hue > 0.84) col = '#ffccaa';
@@ -75,36 +82,47 @@ function createStars(): void {
       // Store in polar coords: random angle, random distance from center
       // Distance uses sqrt for uniform area distribution
       const maxDist = Math.max(3000, 3000) * 0.85;
-      stars.push({
-        angle: Math.random() * Math.PI * 2,
-        dist: Math.sqrt(Math.random()) * maxDist,
-        sz: L.szMin + Math.random() * (L.szMax - L.szMin),
+      result.push({
+        angle: random() * Math.PI * 2,
+        dist: Math.sqrt(random()) * maxDist,
+        sz: L.szMin + random() * (L.szMax - L.szMin),
         spd: L.speed,
-        a: L.alpha * (0.4 + Math.random() * 0.6),
-        tw: 0.4 + Math.random() * 2.5,
-        to: Math.random() * 6.28,
+        a: L.alpha * (0.4 + random() * 0.6),
+        tw: 0.4 + random() * 2.5,
+        to: random() * 6.28,
         col,
       });
     }
   }
+
+  return result;
 }
 
-function createParticles(): void {
-  particles.length = 0;
+function createParticles(random: RandomSource): Particle[] {
+  const result: Particle[] = [];
   const maxDist = Math.max(3000, 3000) * 0.85;
   for (let i = 0; i < 35; i++) {
-    const c = PARTICLE_COLORS[Math.floor(Math.random() * PARTICLE_COLORS.length)]!;
-    particles.push({
-      angle: Math.random() * Math.PI * 2,
-      dist: Math.sqrt(Math.random()) * maxDist,
-      sz: 0.4 + Math.random() * 1.8,
-      spd: 0.000008 + Math.random() * 0.000020,
-      a: 0.08 + Math.random() * 0.25,
+    const c = PARTICLE_COLORS[Math.floor(random() * PARTICLE_COLORS.length)]!;
+    result.push({
+      angle: random() * Math.PI * 2,
+      dist: Math.sqrt(random()) * maxDist,
+      sz: 0.4 + random() * 1.8,
+      spd: 0.000008 + random() * 0.000020,
+      a: 0.08 + random() * 0.25,
       c,
-      tw: 0.3 + Math.random() * 2.0,
-      to: Math.random() * 6.28,
+      tw: 0.3 + random() * 2.0,
+      to: random() * 6.28,
     });
   }
+
+  return result;
+}
+
+export function buildBackgroundField(random: RandomSource): BackgroundField {
+  return {
+    stars: createStars(random),
+    particles: createParticles(random),
+  };
 }
 
 function resize(): void {
@@ -327,7 +345,7 @@ function particleFrame(t: number): void {
 }
 
 // --- Public API ---
-export function initBackground(): void {
+export function initBackground(random: RandomSource): void {
   starfieldCanvas = document.getElementById('starfield-canvas') as HTMLCanvasElement | null;
   particleCanvas = document.getElementById('particle-canvas') as HTMLCanvasElement | null;
 
@@ -338,8 +356,11 @@ export function initBackground(): void {
     particleCtx = particleCanvas.getContext('2d');
   }
 
-  createStars();
-  createParticles();
+  const backgroundField = buildBackgroundField(random);
+  stars.length = 0;
+  stars.push(...backgroundField.stars);
+  particles.length = 0;
+  particles.push(...backgroundField.particles);
   resize();
   window.addEventListener('resize', resize);
 }

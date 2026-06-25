@@ -107,7 +107,7 @@ const cases: readonly CharacterizedCase[] = [
       captureZones: 9,
       roads: 12,
       settlements: 1,
-      waterBodies: 3,
+      waterBodies: 4,
       bridges: 7,
       entryPoints: 9,
       resupplyPoints: 10,

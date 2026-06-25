@@ -928,11 +928,11 @@ export class SettlementGenerator {
 
       if (!this.checkOverlap(x, z, spec.footprint.width, spec.footprint.depth, rotation, existingBuildings, settlement.streets, densityMultiplier)) {
         // Success!
-        if (Math.random() < 0.05) console.log(`[SettlementGenerator] Placed ${category} building at ${x.toFixed(1)}, ${z.toFixed(1)} after ${attempt} attempts`);
+        if (this.random() < 0.05) console.log(`[SettlementGenerator] Placed ${category} building at ${x.toFixed(1)}, ${z.toFixed(1)} after ${attempt} attempts`);
         return this.createBuilding(spec, x, z, settlement.id, rotation);
       } else {
         // Log detailed failure (throttled)
-        // if (Math.random() < 0.001) console.warn(`[SettlementGenerator] Overlap failure at ${x.toFixed(0)},${z.toFixed(0)} (Blocks left: ${settlement.blockPool?.length})`);
+        // if (this.random() < 0.001) console.warn(`[SettlementGenerator] Overlap failure at ${x.toFixed(0)},${z.toFixed(0)} (Blocks left: ${settlement.blockPool?.length})`);
         // Smart Block Logic: Register failure
         if (layoutType === 'grid' && currentBlock && settlement.blockPool) {
           currentBlock.failures = (currentBlock.failures || 0) + 1;

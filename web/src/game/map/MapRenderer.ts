@@ -11,6 +11,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { GameMap, Building, Road, RoadType, CaptureZone, DeploymentZone, ResupplyPoint, EntryPoint, Bridge, Intersection, WaterBody, BiomeType, ObjectiveType } from '../../data/types';
 import { BIOME_CONFIGS } from '../../data/biomeConfigs';
+import { DeterministicRNG } from '../utils/DeterministicRNG';
 import { ZoneFillRenderer, type FillEntry } from './ZoneFillRenderer';
 import { TerrainZoneShader } from './TerrainZoneShader';
 
@@ -43,6 +44,21 @@ export class MapRenderer {
 
   // Road materials by type
   private roadMaterials: Record<RoadType, THREE.MeshStandardMaterial>;
+
+  private static createSeededRng(...parts: Array<number | string>): DeterministicRNG {
+    let hash = 0x811c9dc5;
+
+    for (const part of parts) {
+      const text = typeof part === 'number' ? part.toString(36) : part;
+
+      for (let i = 0; i < text.length; i++) {
+        hash ^= text.charCodeAt(i);
+        hash = Math.imul(hash, 0x01000193);
+      }
+    }
+
+    return new DeterministicRNG(hash === 0 ? 1 : hash >>> 0);
+  }
 
   constructor(scene: THREE.Scene, biome: BiomeType) {
     this.scene = scene;
@@ -2564,6 +2580,7 @@ export class MapRenderer {
   ): THREE.Group {
     const group = new THREE.Group();
     group.name = `objective-${type}`;
+    const rng = MapRenderer.createSeededRng('objective', map?.seed ?? 0, type, variant, Math.round(worldX * 10), Math.round(worldZ * 10));
 
     switch (type) {
       case 'radio_tower':
@@ -2757,7 +2774,7 @@ export class MapRenderer {
               group.add(c);
 
               // Random 2nd layer
-              if (Math.random() > 0.3) {
+              if (rng.next() > 0.3) {
                 const c2 = c.clone();
                 c2.position.y += 1;
                 group.add(c2);
@@ -2770,7 +2787,7 @@ export class MapRenderer {
           const drumMat = new THREE.MeshStandardMaterial({ color: 0x8b0000 }); // Red
           for (let k = 0; k < 5; k++) {
             const d = new THREE.Mesh(drumGeo, drumMat);
-            d.position.set(5 + (Math.random() - 0.5) * 2, 0.6, -3 + (Math.random() - 0.5) * 2);
+            d.position.set(5 + (rng.next() - 0.5) * 2, 0.6, -3 + (rng.next() - 0.5) * 2);
             group.add(d);
           }
 
@@ -2782,11 +2799,11 @@ export class MapRenderer {
             const crateMat = new THREE.MeshStandardMaterial({ color: i < 4 ? 0x8b4513 : 0x556b2f, roughness: 0.8 });
             const crate = new THREE.Mesh(crateGeo, crateMat);
             crate.position.set(
-              (i % 5 - 2) * 2.5 + (Math.random() - 0.5) * 2,
+              (i % 5 - 2) * 2.5 + (rng.next() - 0.5) * 2,
               1,
-              Math.floor(i / 5) * 2.5 + (Math.random() - 0.5) * 2
+              Math.floor(i / 5) * 2.5 + (rng.next() - 0.5) * 2
             );
-            crate.rotation.y = Math.random() * Math.PI;
+            crate.rotation.y = rng.next() * Math.PI;
             group.add(crate);
 
             if (isDepot && i % 4 === 0) {
@@ -2803,9 +2820,9 @@ export class MapRenderer {
           const barrelMat = new THREE.MeshStandardMaterial({ color: type === 'fuel_depot' && i % 3 === 0 ? 0xcc3333 : 0x444444, metalness: 0.5 });
           const barrel = new THREE.Mesh(barrelGeo, barrelMat);
           barrel.position.set(
-            (Math.random() - 0.5) * 15,
+            (rng.next() - 0.5) * 15,
             1,
-            (Math.random() - 0.5) * 15
+            (rng.next() - 0.5) * 15
           );
           group.add(barrel);
         }
@@ -3038,7 +3055,7 @@ export class MapRenderer {
         // Wind Farm: 5-20 mills
         // const isFarm = type === 'wind_farm'; // Unused
         // "at least 5 mills up to 20"
-        const millCount = 5 + Math.floor(Math.random() * 16); // 5 to 20
+        const millCount = 5 + Math.floor(rng.next() * 16); // 5 to 20
 
         const towerMat = new THREE.MeshStandardMaterial({ color: 0xdddddd });
         const bladeMat = new THREE.MeshStandardMaterial({ color: 0xeeeeee });
@@ -3060,8 +3077,8 @@ export class MapRenderer {
           // Try up to 20 times to find a clear spot
           for (let attempt = 0; attempt < 20; attempt++) {
             // Random pos in circle
-            const r = Math.random() * range;
-            const theta = Math.random() * Math.PI * 2;
+            const r = rng.next() * range;
+            const theta = rng.next() * Math.PI * 2;
             const x = r * Math.cos(theta);
             const z = r * Math.sin(theta);
 
@@ -3087,8 +3104,8 @@ export class MapRenderer {
 
           // Store placement data
           if (valid) {
-            const scale = 0.8 + Math.random() * 0.4;
-            const rotation = (Math.random() - 0.5) * 0.5;
+            const scale = 0.8 + rng.next() * 0.4;
+            const rotation = (rng.next() - 0.5) * 0.5;
             placedMills.push({ x: bestX, z: bestZ, r: buffer, scale, rotation });
           }
         }
@@ -3111,7 +3128,7 @@ export class MapRenderer {
           nacelleGeometries.push(nacelleGeo);
 
           // Blade geometries (3 blades per mill with random rotation)
-          const bladeRotation = Math.random() * Math.PI * 2;
+          const bladeRotation = rng.next() * Math.PI * 2;
           const bladeX = mill.x;
           const bladeY = h;
           const bladeZ = mill.z + 1.5 * mill.scale; // Front of nacelle (local z offset)
@@ -3553,9 +3570,9 @@ export class MapRenderer {
         for (let i = 0; i < 3; i++) {
           for (let j = 0; j < 3; j++) {
             // Varied heights
-            const h = 5 + Math.random() * 10;
-            const w = 3 + Math.random();
-            const d = 3 + Math.random();
+            const h = 5 + rng.next() * 10;
+            const w = 3 + rng.next();
+            const d = 3 + rng.next();
 
             // Building body geometry (transformed to world position)
             const bGeo = new THREE.BoxGeometry(w, h, d);
@@ -3563,7 +3580,7 @@ export class MapRenderer {
             buildingGeometries.push(bGeo);
 
             // Window strip geometry (only if visible - randomly lit)
-            if (Math.random() > 0.5) {
+            if (rng.next() > 0.5) {
               const winGeo = new THREE.BoxGeometry(w + 0.1, h * 0.5, d + 0.1);
               winGeo.translate((i - 1) * 5, h * 0.6, (j - 1) * 5);
               windowGeometries.push(winGeo);
@@ -3632,7 +3649,7 @@ export class MapRenderer {
           isUrban = true;
         }
 
-        const count = minBuildings + Math.floor(Math.random() * (maxBuildings - minBuildings + 1));
+        const count = minBuildings + Math.floor(rng.next() * (maxBuildings - minBuildings + 1));
 
         const wallMat = new THREE.MeshStandardMaterial({ color: buildingColor });
         const roofMat = new THREE.MeshStandardMaterial({ color: roofColor });
@@ -3647,12 +3664,12 @@ export class MapRenderer {
 
           // Width/Depth for collision check
           // Generate dimensions
-          const isTall = isUrban && Math.random() > 0.3;
-          let w = (8 + Math.random() * 6) * baseScale;
-          let d = (8 + Math.random() * 6) * baseScale;
-          let h = (isTall ? 20 + Math.random() * 30 : 8 + Math.random() * 8) * baseScale;
+          const isTall = isUrban && rng.next() > 0.3;
+          let w = (8 + rng.next() * 6) * baseScale;
+          let d = (8 + rng.next() * 6) * baseScale;
+          let h = (isTall ? 20 + rng.next() * 30 : 8 + rng.next() * 8) * baseScale;
 
-          if (!isUrban && Math.random() < 0.3) {
+          if (!isUrban && rng.next() < 0.3) {
             // L-shape or irregular? Simplified as box for now, maybe add wings later
             // Just make some squat and wide
             w *= 1.5;
@@ -3660,8 +3677,8 @@ export class MapRenderer {
 
           // Simple rejection sampling
           for (let attempt = 0; attempt < 20; attempt++) {
-            const r = Math.random() * radius * Math.sqrt(Math.random()); // Uniform-ish distribution in circle
-            const theta = Math.random() * Math.PI * 2;
+            const r = rng.next() * radius * Math.sqrt(rng.next()); // Uniform-ish distribution in circle
+            const theta = rng.next() * Math.PI * 2;
             const x = r * Math.cos(theta);
             const z = r * Math.sin(theta);
             const size = Math.max(w, d);
@@ -3730,7 +3747,7 @@ export class MapRenderer {
             // Create Mesh
             const bGroup = new THREE.Group();
             bGroup.position.set(bestX, 0, bestZ);
-            bGroup.rotation.y = Math.random() * Math.PI * 2; // Random orientation
+            bGroup.rotation.y = rng.next() * Math.PI * 2; // Random orientation
 
             const bGeo = new THREE.BoxGeometry(w, h, d);
             const b = new THREE.Mesh(bGeo, wallMat);
@@ -3754,7 +3771,7 @@ export class MapRenderer {
               bGroup.add(rim);
 
               // Windows
-              if (Math.random() > 0.4) {
+              if (rng.next() > 0.4) {
                 const winGeo = new THREE.BoxGeometry(w + 0.2, h * 0.7, d + 0.2);
                 const win = new THREE.Mesh(winGeo, windowMat);
                 win.position.y = h * 0.5;

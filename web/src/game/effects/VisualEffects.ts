@@ -86,6 +86,7 @@ class ParticlePool {
 
 export class VisualEffectsManager {
   private readonly game: Game;
+  private readonly rng: () => number;
   private effects: Map<string, Effect> = new Map();
   private nextId = 0;
   private particlePool: ParticlePool;
@@ -93,8 +94,9 @@ export class VisualEffectsManager {
   // Sprite Pools for different visual types
   private muzzlePool!: ObjectPool<PooledSprite>;
 
-  constructor(game: Game) {
+  constructor(game: Game, rng: () => number = () => game.getSimContext().rng.next()) {
     this.game = game;
+    this.rng = rng;
     this.particlePool = new ParticlePool(game.scene);
   }
 
@@ -121,15 +123,15 @@ export class VisualEffectsManager {
 
       p.active = true;
       p.timeAlive = 0;
-      p.duration = duration * (0.8 + Math.random() * 0.4);
+      p.duration = duration * (0.8 + this.rng() * 0.4);
       p.sprite.position.copy(position);
       p.sprite.visible = true;
       
       // Random outward burst
       const dir = VectorPool.acquire().set(
-        Math.random() - 0.5,
-        Math.random() * 0.2, // bias upwards slightly
-        Math.random() - 0.5
+        this.rng() - 0.5,
+        this.rng() * 0.2, // bias upwards slightly
+        this.rng() - 0.5
       ).normalize();
 
       p.velocity.copy(dir).multiplyScalar(isUnitHit ? 4 : 2);

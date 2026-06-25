@@ -153,7 +153,7 @@ async function main(): Promise<void> {
       onCancelHosting: () => {
         game.multiplayerManager.leaveLobby();
       },
-    });
+    }, game.getSimContext().rng);
 
     const settingsScreen = createSettingsScreen({
       onBack: () => {
@@ -174,7 +174,7 @@ async function main(): Promise<void> {
     });
 
     // Initialize animated background (starfield + planet + particles)
-    initBackground();
+    initBackground(Math.random);
     showBackground();
 
     // Create battle screen (just a placeholder - battle uses the 3D canvas)

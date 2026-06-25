@@ -10,6 +10,10 @@ import { BIOME_CONFIGS } from '../data/biomeConfigs';
 import { getUsername, isAuthenticated } from '../api/ApiClient';
 import { generateMapAsync } from '../game/map/generateMapAsync';
 
+type RandomSource = {
+  next(): number;
+};
+
 // Create a default deck for quick start using valid SDF units
 function createDefaultDeck(): DeckData {
   // Use the first starter deck as default (SDF 7th Mechanized)
@@ -65,21 +69,20 @@ export interface SkirmishSetupCallbacks {
   onCancelHosting: () => void;
 }
 
-// Generate a stable guest name for unauthenticated players
-const guestId = Math.floor(Math.random() * 900) + 100;
-
-function getPlayerDisplayName(): string {
+// Generate a stable guest name for unauthenticated players.
+function getPlayerDisplayName(guestId: number): string {
   if (isAuthenticated()) {
     return getUsername() ?? `Guest-${guestId}`;
   }
   return `Guest-${guestId}`;
 }
 
-export function createSkirmishSetupScreen(callbacks: SkirmishSetupCallbacks): Screen {
+export function createSkirmishSetupScreen(callbacks: SkirmishSetupCallbacks, rng: RandomSource): Screen {
   // Default to Quick Start deck
+  const guestId = Math.floor(rng.next() * 900) + 100;
   let selectedDeck: DeckData | null = createDefaultDeck();
   let mapSize: MapSize = 'medium';
-  let mapSeed = Math.floor(Math.random() * 999999);
+  let mapSeed = Math.floor(rng.next() * 999999);
   let selectedBiome: BiomeType | undefined = undefined;  // undefined = auto-select from seed
   let generatedMap: GameMap | null = null;
   let isGeneratingMap = false;
@@ -1065,7 +1068,7 @@ export function createSkirmishSetupScreen(callbacks: SkirmishSetupCallbacks): Sc
     const isCpu = slot.type === 'CPU';
     const isOpen = slot.type === 'OPEN';
     const slotClass = isYou ? 'you' : isCpu ? 'cpu' : isOpen ? 'open' : 'closed';
-    const typeLabel = isYou ? getPlayerDisplayName() : isCpu ? `CPU (${slot.difficulty})` : isOpen ? 'OPEN SLOT' : 'CLOSED';
+    const typeLabel = isYou ? getPlayerDisplayName(guestId) : isCpu ? `CPU (${slot.difficulty})` : isOpen ? 'OPEN SLOT' : 'CLOSED';
 
     const row = createDiv(`slot-row ${slotClass}`);
     row.append(
@@ -1804,7 +1807,7 @@ export function createSkirmishSetupScreen(callbacks: SkirmishSetupCallbacks): Sc
     });
 
     element.querySelector('#random-seed-btn')?.addEventListener('click', () => {
-      mapSeed = Math.floor(Math.random() * 999999);
+      mapSeed = Math.floor(rng.next() * 999999);
       (element.querySelector('#map-seed') as HTMLInputElement).value = mapSeed.toString();
       renderMapPreview();
     });

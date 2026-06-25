@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../src/api/ApiClient', () => ({
   getUsername: vi.fn().mockReturnValue(null),
@@ -40,7 +40,16 @@ describe('createSkirmishSetupScreen', () => {
     document.body.innerHTML = '';
   });
 
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
   it('renders the skirmish setup shell and visible control states through DOM nodes', async () => {
+    const rng = {
+      next: vi.fn()
+        .mockReturnValueOnce(0.123456)
+        .mockReturnValueOnce(0.654321),
+    };
     const onBack = vi.fn();
     const onStartBattle = vi.fn();
     const onHostOnline = vi.fn().mockResolvedValue('ABCD-1234');
@@ -51,7 +60,7 @@ describe('createSkirmishSetupScreen', () => {
       onStartBattle,
       onHostOnline,
       onCancelHosting,
-    });
+    }, rng);
 
     screen.onEnter?.();
     await Promise.resolve();
@@ -85,6 +94,46 @@ describe('createSkirmishSetupScreen', () => {
     expect(onCancelHosting).toHaveBeenCalledTimes(1);
     expect(onStartBattle).not.toHaveBeenCalled();
     expect(onBack).not.toHaveBeenCalled();
+  });
+
+  it('uses the injected deterministic RNG for the guest label, initial map seed, and reseed button', async () => {
+    const rng = {
+      next: vi.fn()
+        .mockReturnValueOnce(0.123456)
+        .mockReturnValueOnce(0.654321)
+        .mockReturnValueOnce(0.987654),
+    };
+    const expectedGuestId = Math.floor(0.123456 * 900) + 100;
+    const expectedInitialSeed = Math.floor(0.654321 * 999999);
+    const expectedRerollSeed = Math.floor(0.987654 * 999999);
+
+    const screen = createSkirmishSetupScreen({
+      onBack: vi.fn(),
+      onStartBattle: vi.fn(),
+      onHostOnline: vi.fn().mockResolvedValue(null),
+      onCancelHosting: vi.fn(),
+    }, rng);
+
+    screen.onEnter?.();
+    await Promise.resolve();
+
+    const team1Slots = screen.element.querySelector('#team1-slots');
+    const mapSeedInput = screen.element.querySelector('#map-seed') as HTMLInputElement | null;
+    const randomSeedButton = screen.element.querySelector('#random-seed-btn') as HTMLButtonElement | null;
+
+    expect(team1Slots?.textContent).toContain(`Guest-${expectedGuestId}`);
+    expect(mapSeedInput?.value).toBe(String(expectedInitialSeed));
+
+    randomSeedButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+
+    expect(mapSeedInput?.value).toBe(String(expectedRerollSeed));
+  });
+
+  it('does not import the ambient gameRNG singleton into the setup screen', () => {
+    const sourcePath = resolve(TEST_DIR, SOURCE_FILE);
+    const source = readFileSync(sourcePath, 'utf8');
+
+    expect(source).not.toMatch(/\bgameRNG\b/);
   });
 
   it('does not use raw HTML assignment in the skirmish setup screen', () => {

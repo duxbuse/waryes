@@ -134,7 +134,8 @@ export class BattleRuntime {
       aiManager: overrides.aiManager?.(game) ?? new AIManager(game),
       reinforcementManager: overrides.reinforcementManager?.(game) ?? new ReinforcementManager(game),
       fogOfWarManager: overrides.fogOfWarManager?.(game) ?? new FogOfWarManager(game),
-      multiplayerManager: overrides.multiplayerManager?.(game) ?? new MultiplayerManager(game),
+      multiplayerManager: overrides.multiplayerManager?.(game)
+        ?? new MultiplayerManager(game, () => game.getSimContext().rng.next()),
       multiplayerBattleSync: overrides.multiplayerBattleSync?.(game) ?? new MultiplayerBattleSync(game),
       buildingManager: overrides.buildingManager?.(game) ?? new BuildingManager(game),
       transportManager: overrides.transportManager?.({
@@ -153,9 +154,17 @@ export class BattleRuntime {
       audioManager,
       soundLibrary,
       spatialAudioManager: overrides.spatialAudioManager?.(game, soundLibrary)
-        ?? new SpatialAudioManager(game.audioListener, soundLibrary, game.camera),
+        ?? new SpatialAudioManager(
+          game.audioListener,
+          soundLibrary,
+          game.camera,
+          () => game.getSimContext().rng.next()
+        ),
       screenManager: overrides.screenManager?.() ?? new ScreenManager(),
-      benchmarkManager: overrides.benchmarkManager?.(game) ?? new BenchmarkManager(game),
+      benchmarkManager: overrides.benchmarkManager?.(game) ?? new BenchmarkManager(
+        game,
+        () => game.getSimContext().rng.next()
+      ),
     };
 
     graph.audioManager.initializeSpatialAudio(graph.soundLibrary, graph.spatialAudioManager);

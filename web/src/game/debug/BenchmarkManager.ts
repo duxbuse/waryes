@@ -17,8 +17,11 @@ export interface BenchmarkResults extends BenchmarkStats {
     isRunning: boolean;
 }
 
+export type RandomSource = () => number;
+
 export class BenchmarkManager {
     private game: Game;
+    private readonly rng: RandomSource;
     private running = false;
     private hasCompleted = false;
     private timeElapsed = 0;
@@ -36,8 +39,9 @@ export class BenchmarkManager {
     private lastFpsSampleTime = 0;
     private frameCount = 0;
 
-    constructor(game: Game) {
+    constructor(game: Game, rng: RandomSource) {
         this.game = game;
+        this.rng = rng;
     }
 
     /**
@@ -186,9 +190,9 @@ export class BenchmarkManager {
 
         // Spawn Blue Team (Player) - Left side
         for (let i = 0; i < unitCount; i++) {
-            const x = -100 + (Math.random() - 0.5) * spread;
-            const z = (Math.random() - 0.5) * spread;
-            const type = Math.random() > 0.7 ? 'tank' : 'riflemen'; // Mix of tanks and infantry
+            const x = -100 + (this.rng() - 0.5) * spread;
+            const z = (this.rng() - 0.5) * spread;
+            const type = this.rng() > 0.7 ? 'tank' : 'riflemen'; // Mix of tanks and infantry
 
             const terrainHeight = this.game.getElevationAt(x, z);
 
@@ -202,9 +206,9 @@ export class BenchmarkManager {
 
         // Spawn Red Team (Enemy) - Right side
         for (let i = 0; i < unitCount; i++) {
-            const x = 100 + (Math.random() - 0.5) * spread;
-            const z = (Math.random() - 0.5) * spread;
-            const type = Math.random() > 0.7 ? 'tank' : 'riflemen';
+            const x = 100 + (this.rng() - 0.5) * spread;
+            const z = (this.rng() - 0.5) * spread;
+            const type = this.rng() > 0.7 ? 'tank' : 'riflemen';
 
             const terrainHeight = this.game.getElevationAt(x, z);
 

@@ -15,10 +15,13 @@ interface ActiveSound {
   duration: number;
 }
 
+export type RandomSource = () => number;
+
 export class SpatialAudioManager {
   private listener: THREE.AudioListener;
   private soundLibrary: SoundLibrary;
   private camera: THREE.PerspectiveCamera;
+  private readonly rng: RandomSource;
   private activeSounds: ActiveSound[] = [];
   private masterVolume: number = 0.15;
   private enabled: boolean = true;
@@ -45,10 +48,16 @@ export class SpatialAudioManager {
   private lastOffScreenCueTime: number = 0;
   private offScreenCueCooldown: number = 2000; // 2 seconds between cues
 
-  constructor(listener: THREE.AudioListener, soundLibrary: SoundLibrary, camera: THREE.PerspectiveCamera) {
+  constructor(
+    listener: THREE.AudioListener,
+    soundLibrary: SoundLibrary,
+    camera: THREE.PerspectiveCamera,
+    rng: RandomSource
+  ) {
     this.listener = listener;
     this.soundLibrary = soundLibrary;
     this.camera = camera;
+    this.rng = rng;
   }
 
   /**
@@ -83,7 +92,7 @@ export class SpatialAudioManager {
       // Apply pitch variation if specified
       if (config?.pitchVariation) {
         const pitchVariation = config.pitchVariation;
-        const randomPitch = 1.0 + (Math.random() * 2 - 1) * pitchVariation;
+        const randomPitch = 1.0 + (this.rng() * 2 - 1) * pitchVariation;
         sound.setPlaybackRate(randomPitch);
       }
 

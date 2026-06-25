@@ -512,9 +512,10 @@ export class Game {
     // Calculate our measured time vs true frame time
     const measuredTime = renderEnd - fixedStart;
     const unmeasuredTime = trueFrameTime - measuredTime;
+    const diagnosticsRng = this.getSimContext().rng;
 
     // Log breakdown if frame is slow (sample 5% to avoid spam)
-    if (trueFrameTime > 20 && this._phase === GamePhase.Battle && Math.random() < 0.05) {
+    if (trueFrameTime > 20 && this._phase === GamePhase.Battle && diagnosticsRng.next() < 0.05) {
       const trueFps = trueFrameTime > 0 ? 1000 / trueFrameTime : 0;
       console.warn(`[PERF] True frame time: ${trueFrameTime.toFixed(1)}ms (${trueFps.toFixed(1)} FPS)`);
       console.log(`  FixedUpdate (${fixedIterations}x): ${fixedTime.toFixed(1)}ms`);
@@ -540,6 +541,7 @@ export class Game {
    */
   private update(dt: number): void {
     const frameStart = performance.now();
+    const diagnosticsRng = this.getSimContext().rng;
 
     // Reset vector pool at start of each frame
     VectorPool.reset();
@@ -581,7 +583,7 @@ export class Game {
 
     // Log slow frames (>16.67ms = <60 FPS), sample 30% to get more data
     const isRelevantPhase = this._phase === GamePhase.Battle || this._phase === GamePhase.Setup;
-    if (frameTime > 16.67 && isRelevantPhase && Math.random() < 0.3) {
+    if (frameTime > 16.67 && isRelevantPhase && diagnosticsRng.next() < 0.3) {
       console.warn(`[PERF] Slow frame: ${frameTime.toFixed(1)}ms (FPS: ${(1000/frameTime).toFixed(1)})`);
       console.log('  BattleRuntime now owns manager lifecycle timings');
     }
