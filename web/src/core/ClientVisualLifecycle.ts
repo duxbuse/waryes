@@ -86,6 +86,10 @@ export class ClientVisualLifecycle {
     this.minimapRenderCounter = 0;
   }
 
+  setDeploymentZonesVisible(visible: boolean): void {
+    this.mapRenderer?.setDeploymentZonesVisible(visible);
+  }
+
   initializeFogOfWar(): void {
     this.game.fogOfWarManager.initialize();
     this.ensureFogOfWarRenderer();

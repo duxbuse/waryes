@@ -1183,7 +1183,7 @@ export class Game {
     this.deploymentManager.hide();
 
     // Hide deployment zone boundaries on the map (no longer needed in battle)
-    this.mapRenderer?.setDeploymentZonesVisible(false);
+    this.clientVisualLifecycle.setDeploymentZonesVisible(false);
 
     // Record battle start time
     this.gameStartTime = performance.now();

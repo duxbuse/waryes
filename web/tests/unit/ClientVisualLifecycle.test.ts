@@ -141,6 +141,109 @@ describe('ClientVisualLifecycle', () => {
     expect(context.navMeshManager.generateFromScene).toHaveBeenCalledTimes(2);
   });
 
+  it('delegates deployment zone visibility to the active map renderer', () => {
+    const context = createContext();
+    const map = createMap('map-a');
+    const mapRenderer = {
+      render: vi.fn(),
+      dispose: vi.fn(),
+      clear: vi.fn(),
+      update: vi.fn(),
+      getTerrainZoneShader: vi.fn().mockReturnValue(null),
+      setDeploymentZonesVisible: vi.fn(),
+    };
+    const lifecycle = new ClientVisualLifecycle(context, new THREE.Scene(), {
+      createMapRenderer: vi.fn(() => mapRenderer as never),
+      createMinimapRenderer: vi.fn(() => ({
+        setMap: vi.fn(),
+        render: vi.fn(),
+        clearMap: vi.fn(),
+      } as never)),
+      createLOSPreviewRenderer: vi.fn(() => ({
+        setTerrainZoneShader: vi.fn(),
+        hide: vi.fn(),
+      } as never)),
+      createFogOfWarRenderer: vi.fn(() => ({
+        initialize: vi.fn(),
+        dispose: vi.fn(),
+        update: vi.fn(),
+        setVisible: vi.fn(),
+        setCaptureZones: vi.fn(),
+        updateCaptureZoneOwner: vi.fn(),
+      } as never)),
+      createTraversabilityDebugRenderer: vi.fn(() => ({
+        build: vi.fn(),
+        dispose: vi.fn(),
+      } as never)),
+    });
+
+    lifecycle.loadMap(map);
+    lifecycle.setDeploymentZonesVisible(false);
+
+    expect(mapRenderer.setDeploymentZonesVisible).toHaveBeenCalledWith(false);
+  });
+
+  it('disposes the previous map before rendering the next one and tears down the active map before fog and debug overlays', () => {
+    const context = createContext();
+    const mapA = createMap('map-a');
+    const mapB = createMap('map-b', 'forest');
+    const order: string[] = [];
+    const makeMapRenderer = (label: string) => ({
+      render: vi.fn(() => order.push(`${label}.render`)),
+      dispose: vi.fn(() => order.push(`${label}.dispose`)),
+      clear: vi.fn(() => order.push(`${label}.clear`)),
+      update: vi.fn(),
+      getTerrainZoneShader: vi.fn().mockReturnValue({ label }),
+      setDeploymentZonesVisible: vi.fn(),
+    });
+    const firstMapRenderer = makeMapRenderer('map-a');
+    const secondMapRenderer = makeMapRenderer('map-b');
+    const minimap = {
+      setMap: vi.fn((map: GameMap) => order.push(`minimap.set:${map.id}`)),
+      render: vi.fn(),
+      clearMap: vi.fn(() => order.push('minimap.clear')),
+    };
+    const los = {
+      setTerrainZoneShader: vi.fn(() => order.push('los.shader')),
+      hide: vi.fn(() => order.push('los.hide')),
+    };
+    const fog = {
+      initialize: vi.fn(() => order.push('fog.initialize')),
+      dispose: vi.fn(() => order.push('fog.dispose')),
+      update: vi.fn(),
+      setVisible: vi.fn(),
+      setCaptureZones: vi.fn(),
+      updateCaptureZoneOwner: vi.fn(),
+    };
+    const traversability = {
+      build: vi.fn(() => order.push('traversability.build')),
+      dispose: vi.fn(() => order.push('traversability.dispose')),
+    };
+    const lifecycle = new ClientVisualLifecycle(context, new THREE.Scene(), {
+      createMapRenderer: vi.fn()
+        .mockReturnValueOnce(firstMapRenderer as never)
+        .mockReturnValueOnce(secondMapRenderer as never),
+      createMinimapRenderer: vi.fn(() => minimap as never),
+      createLOSPreviewRenderer: vi.fn(() => los as never),
+      createFogOfWarRenderer: vi.fn(() => fog as never),
+      createTraversabilityDebugRenderer: vi.fn(() => traversability as never),
+    });
+
+    lifecycle.loadMap(mapA);
+    lifecycle.loadMap(mapB);
+    context.currentMap = mapB;
+    lifecycle.initializeFogOfWar();
+    lifecycle.setTraversabilityEnabled(true);
+    lifecycle.dispose();
+
+    expect(order.indexOf('map-a.dispose')).toBeLessThan(order.indexOf('map-b.render'));
+    expect(order.indexOf('map-b.clear')).toBeLessThan(order.indexOf('map-b.dispose'));
+    expect(order.indexOf('map-b.dispose')).toBeLessThan(order.indexOf('fog.dispose'));
+    expect(order.indexOf('fog.dispose')).toBeLessThan(order.indexOf('traversability.dispose'));
+    expect(order).toContain('los.hide');
+    expect(order).toContain('minimap.clear');
+  });
+
   it('owns fog and debug overlay teardown through explicit lifecycle methods', () => {
     const context = createContext();
     context.currentMap = createMap('fog-map');
