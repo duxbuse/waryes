@@ -9,6 +9,12 @@ import { STARTER_DECKS } from '../data/starterDecks';
 import { BIOME_CONFIGS } from '../data/biomeConfigs';
 import { getUsername, isAuthenticated } from '../api/ApiClient';
 import { generateMapAsync } from '../game/map/generateMapAsync';
+import {
+  createBrowserTextureWarmupService,
+  describeLowTierTextureWarmupState,
+  type TextureWarmupService,
+  type TextureWarmupState,
+} from '../game/textures/textureWarmup';
 
 type RandomSource = {
   next(): number;
@@ -77,7 +83,11 @@ function getPlayerDisplayName(guestId: number): string {
   return `Guest-${guestId}`;
 }
 
-export function createSkirmishSetupScreen(callbacks: SkirmishSetupCallbacks, rng: RandomSource): Screen {
+export function createSkirmishSetupScreen(
+  callbacks: SkirmishSetupCallbacks,
+  rng: RandomSource,
+  textureWarmupService: TextureWarmupService = createBrowserTextureWarmupService(),
+): Screen {
   // Default to Quick Start deck
   const guestId = Math.floor(rng.next() * 900) + 100;
   let selectedDeck: DeckData | null = createDefaultDeck();
@@ -89,6 +99,15 @@ export function createSkirmishSetupScreen(callbacks: SkirmishSetupCallbacks, rng
   let isHosting = false;
   let hostedGameCode: string | null = null;
   let currentGenerationId = 0; // Track generation requests to discard stale results
+  let lowTierTextureWarmupState: TextureWarmupState = {
+    tier: 'low',
+    status: 'missing',
+    manifestVersion: 'unknown',
+    requiredBytes: 0,
+    cachedBytes: 0,
+    downloadBytes: 0,
+    message: 'Low-tier texture warmup has not started yet.',
+  };
 
   // Team configuration (5v5 format)
   let team1: PlayerSlot[] = [
@@ -448,6 +467,44 @@ export function createSkirmishSetupScreen(callbacks: SkirmishSetupCallbacks, rng
       min-height: 100px;
       max-height: 150px;
       overflow-y: auto;
+    }
+
+    .texture-warmup-status {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 10px;
+      background: rgba(0, 0, 0, 0.3);
+      border: 1px solid var(--steel-light);
+      min-height: 72px;
+    }
+
+    .texture-warmup-headline {
+      font-family: var(--font-heading);
+      font-size: 11px;
+      letter-spacing: 2px;
+      text-transform: uppercase;
+      color: var(--gold);
+    }
+
+    .texture-warmup-headline.ready {
+      color: var(--cyan);
+    }
+
+    .texture-warmup-headline.warming {
+      color: var(--amber);
+    }
+
+    .texture-warmup-headline.missing,
+    .texture-warmup-headline.failed {
+      color: var(--red-glow);
+    }
+
+    .texture-warmup-detail {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: #d6d6d6;
+      line-height: 1.5;
     }
 
     .deck-preview .placeholder {
@@ -893,6 +950,13 @@ export function createSkirmishSetupScreen(callbacks: SkirmishSetupCallbacks, rng
     return section;
   }
 
+  function buildTextureWarmupStatus(): HTMLDivElement {
+    const status = createDiv('texture-warmup-status', 'texture-warmup-status');
+    status.setAttribute('aria-live', 'polite');
+    status.setAttribute('role', 'status');
+    return status;
+  }
+
   function buildSettingRow(labelText: string, content: HTMLElement): HTMLDivElement {
     const row = createDiv('setting-row');
     const label = document.createElement('label');
@@ -1117,11 +1181,15 @@ export function createSkirmishSetupScreen(callbacks: SkirmishSetupCallbacks, rng
 
   function setStartButtonState(button: HTMLButtonElement, isLoading: boolean): void {
     button.classList.toggle('loading', isLoading);
-    button.disabled = !selectedDeck || isGeneratingMap;
+    const lowTierReady = lowTierTextureWarmupState.status === 'ready';
+    button.disabled = !selectedDeck || isGeneratingMap || !lowTierReady;
 
     if (isLoading) {
       const spinner = createDiv('button-spinner');
       setButtonContent(button, [spinner, 'GENERATING MAP...']);
+    } else if (!lowTierReady) {
+      const viewModel = describeLowTierTextureWarmupState(lowTierTextureWarmupState);
+      setButtonContent(button, [viewModel.headline]);
     } else {
       setButtonContent(button, ['\u2694 START BATTLE \u2694']);
     }
@@ -1187,6 +1255,7 @@ export function createSkirmishSetupScreen(callbacks: SkirmishSetupCallbacks, rng
       buildSettingRow('Map Size:', buildSizeButtons()),
       buildSettingRow('Map Seed:', buildSeedInputRow(seedValue)),
       buildSettingRow('Biome:', buildBiomeSelect()),
+      buildSettingRow('Texture Warmup:', buildTextureWarmupStatus()),
     );
 
     const configRow = createDiv('config-row');
@@ -1767,6 +1836,49 @@ export function createSkirmishSetupScreen(callbacks: SkirmishSetupCallbacks, rng
     setStartButtonState(btn, isGeneratingMap);
   }
 
+  function updateTextureWarmupStatus(): void {
+    const status = element.querySelector('#texture-warmup-status') as HTMLDivElement | null;
+    if (!status) {
+      return;
+    }
+
+    const viewModel = describeLowTierTextureWarmupState(lowTierTextureWarmupState);
+    status.dataset['state'] = lowTierTextureWarmupState.status;
+    status.replaceChildren();
+
+    const headline = document.createElement('div');
+    headline.className = `texture-warmup-headline ${viewModel.stateClass}`;
+    headline.textContent = viewModel.headline;
+
+    const detail = document.createElement('div');
+    detail.className = 'texture-warmup-detail';
+    detail.textContent = `${viewModel.detail} ${lowTierTextureWarmupState.message}`.trim();
+
+    status.append(headline, detail);
+  }
+
+  async function refreshLowTierTextureWarmup(): Promise<void> {
+    lowTierTextureWarmupState = {
+      tier: 'low',
+      status: 'warming',
+      manifestVersion: lowTierTextureWarmupState.manifestVersion === 'unknown'
+        ? 'pending'
+        : lowTierTextureWarmupState.manifestVersion,
+      requiredBytes: lowTierTextureWarmupState.requiredBytes,
+      cachedBytes: lowTierTextureWarmupState.cachedBytes,
+      downloadBytes: lowTierTextureWarmupState.downloadBytes,
+      message: 'Low-tier texture warmup is starting.',
+    };
+
+    updateTextureWarmupStatus();
+    updateStartButton();
+
+    const nextState = await textureWarmupService.warmupLowTierTextures();
+    lowTierTextureWarmupState = nextState;
+    updateTextureWarmupStatus();
+    updateStartButton();
+  }
+
   let escHandler: ((e: KeyboardEvent) => void) | null = null;
 
   const onEnter = () => {
@@ -1774,6 +1886,8 @@ export function createSkirmishSetupScreen(callbacks: SkirmishSetupCallbacks, rng
     setupTeamSlotEvents();
     renderDeckPreview();
     renderMapPreview();
+    updateTextureWarmupStatus();
+    void refreshLowTierTextureWarmup();
     updateStartButton();
 
     // ESC key to go back
@@ -1819,7 +1933,7 @@ export function createSkirmishSetupScreen(callbacks: SkirmishSetupCallbacks, rng
     });
 
     element.querySelector('#skirmish-start-btn')?.addEventListener('click', () => {
-      if (selectedDeck && !isGeneratingMap && generatedMap) {
+      if (selectedDeck && !isGeneratingMap && generatedMap && lowTierTextureWarmupState.status === 'ready') {
         // Show global loading screen for immediate feedback
         const loadingScreen = document.getElementById('loading-screen');
         const loadingText = document.getElementById('loading-text');

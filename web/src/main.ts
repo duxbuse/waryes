@@ -32,6 +32,7 @@ import { JoinGameScreen } from './screens/JoinGameScreen';
 import { GameLobbyScreen } from './screens/GameLobbyScreen';
 import { showConfirmDialog, showNotification } from './core/UINotifications';
 import { logout } from './api/AuthApi';
+import { registerPwaServiceWorker } from './pwa/pwa';
 
 // DOM Elements
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
@@ -40,6 +41,17 @@ const loadingUi = new GameUIManager();
 // Main initialization
 async function main(): Promise<void> {
   try {
+    const serviceWorkerContainer = window.navigator.serviceWorker
+      ? {
+          register: window.navigator.serviceWorker.register.bind(window.navigator.serviceWorker),
+        }
+      : undefined;
+
+    void registerPwaServiceWorker({
+      isProductionLike: import.meta.env.PROD,
+      ...(serviceWorkerContainer ? { serviceWorkerContainer } : {}),
+    });
+
     loadingUi.updateLoadingScreen(10, 'Creating game instance...');
 
     // Create and initialize the game

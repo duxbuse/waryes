@@ -4,6 +4,13 @@
  */
 
 import { ScreenType, type Screen } from '../core/ScreenManager';
+import {
+  clearDownloadedTextureCache,
+  loadTextureQualitySelection,
+  readTextureStorageSummary,
+  saveTextureQualitySelection,
+  type TextureStorageSummary,
+} from '../game/textures/textureSettings';
 import { setFlourishedButtonLabel } from '../ui/FlourishedButton';
 
 export interface SettingsCallbacks {
@@ -68,6 +75,8 @@ const QUALITY_SIGNAL_MAP: Record<string, number> = { low: 1, medium: 2, high: 3,
 
 export function createSettingsScreen(callbacks: SettingsCallbacks): Screen {
   let settings = loadSettings();
+  let textureSelection = loadTextureQualitySelection();
+  let textureSummary: TextureStorageSummary | null = null;
 
   const element = document.createElement('div');
   element.id = 'settings-screen';
@@ -134,6 +143,69 @@ export function createSettingsScreen(callbacks: SettingsCallbacks): Screen {
       font-size: 11px;
       padding: 10px 20px;
       letter-spacing: 3px;
+    }
+
+    .texture-section {
+      display: grid;
+      gap: 12px;
+    }
+
+    .texture-storage-card {
+      display: grid;
+      gap: 10px;
+      padding: 14px;
+      border: 1px solid rgba(122, 156, 190, 0.18);
+      border-radius: 10px;
+      background: rgba(12, 18, 28, 0.55);
+    }
+
+    .texture-storage-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      letter-spacing: 2px;
+      text-transform: uppercase;
+      color: var(--steel-bright);
+    }
+
+    .texture-storage-row strong {
+      color: var(--blue-dim);
+      font-weight: 600;
+    }
+
+    .texture-clear-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      justify-content: space-between;
+    }
+
+    .texture-clear-btn {
+      border: 1px solid rgba(122, 156, 190, 0.24);
+      border-radius: 6px;
+      background: rgba(10, 15, 24, 0.9);
+      color: var(--steel-bright);
+      font-family: var(--font-mono);
+      letter-spacing: 2px;
+      text-transform: uppercase;
+      padding: 9px 12px;
+      cursor: pointer;
+    }
+
+    .texture-clear-btn:hover {
+      color: var(--gold);
+      border-color: rgba(196, 164, 74, 0.45);
+    }
+
+    .texture-clear-status {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      letter-spacing: 1px;
+      color: var(--blue-dim);
+      min-height: 1em;
     }
 
     /* Focus styles for toggles */
@@ -236,6 +308,10 @@ export function createSettingsScreen(callbacks: SettingsCallbacks): Screen {
     setToggle('setting-shadows', settings.graphics.shadows);
     setToggle('setting-vsync', settings.graphics.vsync);
 
+    // Textures
+    setTextureSelection(textureSelection);
+    renderTextureSummary();
+
     // Audio
     setSlider('slider-master', 'setting-master-value', settings.audio.master);
     setSlider('slider-music', 'setting-music-value', settings.audio.music);
@@ -267,12 +343,15 @@ export function createSettingsScreen(callbacks: SettingsCallbacks): Screen {
         healthBars: (element.querySelector('#setting-healthbars') as HTMLSelectElement).value as GameSettings['gameplay']['healthBars'],
       },
     };
+
+    textureSelection = (element.querySelector('#setting-texture-quality') as HTMLSelectElement).value as typeof textureSelection;
   }
 
   let escHandler: ((e: KeyboardEvent) => void) | null = null;
 
   const onEnter = () => {
     settings = loadSettings();
+    textureSelection = loadTextureQualitySelection();
     updateUI();
 
     // ESC key to go back
@@ -289,16 +368,23 @@ export function createSettingsScreen(callbacks: SettingsCallbacks): Screen {
     element.querySelector('#settings-apply-btn')?.addEventListener('click', () => {
       readUI();
       saveSettings(settings);
+      saveTextureQualitySelection(textureSelection);
     });
 
     element.querySelector('#settings-reset-btn')?.addEventListener('click', () => {
       settings = { ...DEFAULT_SETTINGS };
+      textureSelection = 'recommended';
       saveSettings(settings);
+      saveTextureQualitySelection(textureSelection);
       updateUI();
     });
 
     // Quality dropdown -> update signal bars
     element.querySelector('#setting-quality')?.addEventListener('change', updateSignalBars);
+    element.querySelector('#setting-texture-quality')?.addEventListener('change', () => {
+      textureSelection = (element.querySelector('#setting-texture-quality') as HTMLSelectElement).value as typeof textureSelection;
+      renderTextureSummary();
+    });
 
     // Toggle switches
     const toggles = ['setting-shadows', 'setting-vsync', 'setting-grid'];
@@ -325,6 +411,30 @@ export function createSettingsScreen(callbacks: SettingsCallbacks): Screen {
     bindSlider('slider-sfx', 'setting-sfx-value');
     bindSlider('slider-edgepan', 'setting-edgepan-value');
     bindSlider('slider-scroll', 'setting-scroll-value');
+
+    element.querySelector('#texture-clear-btn')?.addEventListener('click', async () => {
+      const clearStatus = element.querySelector('#texture-clear-status') as HTMLElement | null;
+      if (clearStatus) {
+        clearStatus.textContent = 'Clearing downloaded textures...';
+      }
+
+      const result = await clearDownloadedTextureCache({
+        caches: window.caches,
+      });
+
+      if (clearStatus) {
+        clearStatus.textContent =
+          result.status === 'cleared'
+            ? 'Downloaded textures cleared.'
+            : result.status === 'missing'
+              ? 'Texture cache was already empty.'
+              : 'Texture cache clear failed.';
+      }
+
+      await refreshTextureSummary();
+    });
+
+    void refreshTextureSummary();
   };
 
   const onExit = () => {
@@ -340,6 +450,77 @@ export function createSettingsScreen(callbacks: SettingsCallbacks): Screen {
     onEnter,
     onExit,
   };
+
+  function setTextureSelection(selection: typeof textureSelection): void {
+    const select = element.querySelector('#setting-texture-quality') as HTMLSelectElement | null;
+    if (select) {
+      select.value = selection;
+    }
+  }
+
+  function renderTextureSummary(): void {
+    const recommendedTierEl = element.querySelector('#texture-recommended-tier') as HTMLElement | null;
+    const activeTierEl = element.querySelector('#texture-active-tier') as HTMLElement | null;
+    const sizeEl = element.querySelector('#texture-downloaded-bytes') as HTMLElement | null;
+    const healthEl = element.querySelector('#texture-cache-health') as HTMLElement | null;
+    const progressEl = element.querySelector('#texture-download-progress') as HTMLElement | null;
+    const statusEl = element.querySelector('#texture-summary-status') as HTMLElement | null;
+
+    const activeTier = textureSummary?.activeTier ?? (textureSelection === 'recommended' ? 'low' : textureSelection);
+
+    if (recommendedTierEl) {
+      recommendedTierEl.textContent = textureSummary
+        ? textureSummary.recommendedTier.toUpperCase()
+        : 'LOW';
+    }
+
+    if (activeTierEl) {
+      activeTierEl.textContent = activeTier.toUpperCase();
+    }
+
+    if (sizeEl) {
+      sizeEl.textContent = textureSummary
+        ? `${textureSummary.approxDownloadedBytes.toLocaleString('en-US')} bytes`
+        : '0 bytes';
+    }
+
+    if (healthEl) {
+      healthEl.textContent = textureSummary
+        ? textureSummary.cacheHealth
+        : 'unknown';
+    }
+
+    if (progressEl) {
+      progressEl.textContent = textureSummary
+        ? textureSummary.downloadProgressLabel
+        : 'Texture cache status is loading.';
+    }
+
+    if (statusEl) {
+      statusEl.textContent = textureSummary
+        ? textureSummary.statusLabel
+        : 'Texture cache status is loading.';
+    }
+  }
+
+  async function refreshTextureSummary(): Promise<void> {
+    const textureNavigator = window.navigator as Navigator & {
+      connection?: {
+        saveData?: boolean;
+        effectiveType?: string | null;
+        downlink?: number | null;
+      };
+      deviceMemory?: number;
+    };
+
+    textureSummary = await readTextureStorageSummary({
+      caches: window.caches,
+      storage: window.navigator.storage,
+      connection: textureNavigator.connection ?? null,
+      deviceMemory: textureNavigator.deviceMemory ?? null,
+    });
+    renderTextureSummary();
+  }
 }
 
 function createCornerFlourish(position: 'tl' | 'tr' | 'bl' | 'br'): HTMLDivElement {
@@ -395,6 +576,9 @@ function createSettingsBody(): HTMLDivElement {
       createToggleRow('Shadows:', 'setting-shadows', 'shadows-status', true),
       createToggleRow('VSync:', 'setting-vsync', 'vsync-status', true),
     ),
+    createPanelFiligree('\u2726'),
+    createSectionHeader('TEXTURES'),
+    createTextureSection(),
     createPanelFiligree('\u2726'),
     createSectionHeader('AUDIO'),
     createSettingsGrid(
@@ -468,6 +652,105 @@ function createGraphicsQualityRow(): HTMLDivElement {
     ),
     createSignalBars('quality-signal', 4),
   );
+  return row;
+}
+
+function createTextureSection(): HTMLDivElement {
+  const section = document.createElement('div');
+  section.className = 'texture-section';
+  section.append(
+    createSettingsGrid(
+      createTextureQualityRow(),
+    ),
+    createTextureStorageCard(),
+  );
+  return section;
+}
+
+function createTextureQualityRow(): HTMLDivElement {
+  const row = document.createElement('div');
+  row.className = 'slider-row';
+  row.append(
+    createSettingLabel('Texture Quality:'),
+    createDropdownWrap(
+      'setting-texture-quality',
+      [
+        ['recommended', 'Recommended'],
+        ['low', 'Low'],
+        ['medium', 'Medium'],
+        ['high', 'High'],
+      ],
+    ),
+    createTextureQualityStatus(),
+  );
+  return row;
+}
+
+function createTextureQualityStatus(): HTMLDivElement {
+  const wrap = document.createElement('div');
+  wrap.className = 'texture-quick-status';
+  wrap.append(
+    createTextureQuickStatusLine('Recommended tier', 'texture-recommended-tier', 'LOW'),
+    createTextureQuickStatusLine('Active tier', 'texture-active-tier', 'LOW'),
+  );
+  return wrap;
+}
+
+function createTextureQuickStatusLine(label: string, valueId: string, initialValue: string): HTMLDivElement {
+  const row = document.createElement('div');
+  row.className = 'texture-storage-row';
+  row.append(
+    createSettingLabel(`${label}:`),
+    createTextureStatusValue(valueId, initialValue),
+  );
+  return row;
+}
+
+function createTextureStorageCard(): HTMLDivElement {
+  const card = document.createElement('div');
+  card.className = 'texture-storage-card';
+  card.append(
+    createTextureStorageRow('Downloaded size', 'texture-downloaded-bytes', '0 bytes'),
+    createTextureStorageRow('Cache health', 'texture-cache-health', 'unknown'),
+    createTextureStorageRow('Download progress', 'texture-download-progress', 'Texture cache status is loading.'),
+    createTextureStorageRow('Status', 'texture-summary-status', 'Texture cache status is loading.'),
+    createTextureClearRow(),
+  );
+  return card;
+}
+
+function createTextureStorageRow(label: string, valueId: string, initialValue: string): HTMLDivElement {
+  const row = document.createElement('div');
+  row.className = 'texture-storage-row';
+  row.append(
+    createSettingLabel(`${label}:`),
+    createTextureStatusValue(valueId, initialValue),
+  );
+  return row;
+}
+
+function createTextureStatusValue(id: string, text: string): HTMLSpanElement {
+  const value = document.createElement('span');
+  value.id = id;
+  value.textContent = text;
+  return value;
+}
+
+function createTextureClearRow(): HTMLDivElement {
+  const row = document.createElement('div');
+  row.className = 'texture-clear-row';
+
+  const button = document.createElement('button');
+  button.id = 'texture-clear-btn';
+  button.className = 'texture-clear-btn';
+  button.textContent = 'Clear downloaded textures';
+
+  const status = document.createElement('span');
+  status.className = 'texture-clear-status';
+  status.id = 'texture-clear-status';
+  status.textContent = '';
+
+  row.append(button, status);
   return row;
 }
 

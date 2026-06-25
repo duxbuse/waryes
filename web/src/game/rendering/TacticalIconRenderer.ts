@@ -3,6 +3,12 @@ import type { Unit } from '../units/Unit';
 import type { Game } from '../../core/Game';
 import type { UnitCategory } from '../../data/types';
 import { LAYERS } from '../utils/LayerConstants';
+import { TEXTURE_MANIFEST_FIXTURE, type TextureManifest, type TextureTier } from '../textures/textureManifest';
+import {
+  resolveUnitTextureBinding,
+  type UnitTextureBindingOverrides,
+  type UnitTextureBinding,
+} from '../textures/unitTextureBindings';
 
 /**
  * TacticalIconRenderer - Renders 2D tactical icons for units when zoomed out
@@ -28,9 +34,15 @@ interface UnitIconData {
 export class TacticalIconRenderer {
   private game: Game;
   private scene: THREE.Scene;
+  private textureManifest: TextureManifest;
+  private textureTier: TextureTier;
+  private unitTextureOverrides: UnitTextureBindingOverrides;
 
   // Icon textures cached by category and team
   private iconTextures: Map<string, THREE.Texture> = new Map();
+
+  // Manifest-backed unit textures cached by URL
+  private unitTextures: Map<string, THREE.Texture> = new Map();
 
   // Active unit icons
   private unitIcons: Map<string, UnitIconData> = new Map();
@@ -64,9 +76,18 @@ export class TacticalIconRenderer {
     AIR: 'triangle-inverted', // Aircraft - inverted triangle
   };
 
-  constructor(game: Game, scene: THREE.Scene) {
+  constructor(
+    game: Game,
+    scene: THREE.Scene,
+    textureManifest: TextureManifest = TEXTURE_MANIFEST_FIXTURE,
+    textureTier: TextureTier = 'low',
+    unitTextureOverrides: UnitTextureBindingOverrides = {}
+  ) {
     this.game = game;
     this.scene = scene;
+    this.textureManifest = textureManifest;
+    this.textureTier = textureTier;
+    this.unitTextureOverrides = unitTextureOverrides;
   }
 
   /**
@@ -213,6 +234,37 @@ export class TacticalIconRenderer {
     return texture;
   }
 
+  private annotateUnitTexture(texture: THREE.Texture, binding: UnitTextureBinding): void {
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.userData['logicalTextureId'] = binding.logicalTextureId;
+    texture.userData['resolvedTier'] = binding.resolvedTier;
+    if (binding.entry) {
+      texture.userData['sourceUrl'] = binding.entry.url;
+    }
+  }
+
+  private loadUnitTexture(binding: UnitTextureBinding): THREE.Texture | undefined {
+    if (binding.status !== 'resolved' || !binding.entry) {
+      return undefined;
+    }
+
+    const cachedTexture = this.unitTextures.get(binding.entry.url);
+    if (cachedTexture) {
+      return cachedTexture;
+    }
+
+    const texture = new THREE.TextureLoader().load(binding.entry.url, (loadedTexture) => {
+      this.annotateUnitTexture(loadedTexture, binding);
+      loadedTexture.needsUpdate = true;
+    });
+
+    this.annotateUnitTexture(texture, binding);
+    texture.needsUpdate = true;
+    this.unitTextures.set(binding.entry.url, texture);
+
+    return texture;
+  }
+
   /**
    * Register a unit for tactical icon rendering
    */
@@ -233,7 +285,13 @@ export class TacticalIconRenderer {
     }
 
     const textureKey = `${unit.category}_${team}`;
-    const texture = this.iconTextures.get(textureKey);
+    const binding = resolveUnitTextureBinding(
+      this.textureManifest,
+      unit,
+      this.textureTier,
+      this.unitTextureOverrides
+    );
+    const texture = this.loadUnitTexture(binding) ?? this.iconTextures.get(textureKey);
 
     if (!texture) {
       console.error(`[TacticalIconRenderer] No texture for ${textureKey}`);
@@ -243,6 +301,7 @@ export class TacticalIconRenderer {
     // Create sprite material
     const material = new THREE.SpriteMaterial({
       map: texture,
+      color: new THREE.Color(this.TEAM_COLORS[team]),
       transparent: true,
       depthTest: false,
       sizeAttenuation: true, // Scale with distance
@@ -256,6 +315,7 @@ export class TacticalIconRenderer {
     sprite.renderOrder = 1500; // Render above UI bars
     sprite.layers.set(LAYERS.RENDER_ONLY);
     sprite.visible = false; // Start hidden (shown when in tactical view)
+    sprite.userData['textureBinding'] = binding;
     this.scene.add(sprite);
 
     this.unitIcons.set(unit.id, {
@@ -361,6 +421,11 @@ export class TacticalIconRenderer {
       texture.dispose();
     }
     this.iconTextures.clear();
+
+    for (const texture of this.unitTextures.values()) {
+      texture.dispose();
+    }
+    this.unitTextures.clear();
 
     console.log('[TacticalIconRenderer] Disposed');
   }

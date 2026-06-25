@@ -81,6 +81,45 @@ describe('createSettingsScreen', () => {
     expect(onBack).not.toHaveBeenCalled();
   });
 
+  it('renders texture delivery controls and the clear downloaded textures action', async () => {
+    localStorage.setItem(
+      'stellarSiegeTextureSettings',
+      JSON.stringify({
+        selection: 'medium',
+      }),
+    );
+
+    const deleteCache = vi.fn().mockResolvedValue(true);
+    vi.stubGlobal('caches', {
+      delete: deleteCache,
+    });
+
+    const onBack = vi.fn();
+    const screen = createSettingsScreen({ onBack });
+
+    screen.onEnter?.();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const textureSelect = screen.element.querySelector('#setting-texture-quality') as HTMLSelectElement | null;
+    const activeTier = screen.element.querySelector('#texture-active-tier');
+    const cacheHealth = screen.element.querySelector('#texture-cache-health');
+    const clearButton = screen.element.querySelector('#texture-clear-btn') as HTMLButtonElement | null;
+
+    expect(textureSelect?.value).toBe('medium');
+    expect(textureSelect?.options).toHaveLength(4);
+    expect(activeTier?.textContent).toContain('MEDIUM');
+    expect(cacheHealth?.textContent).toBeTruthy();
+    expect(clearButton?.textContent).toContain('Clear downloaded textures');
+
+    clearButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(deleteCache).toHaveBeenCalledTimes(1);
+    expect(onBack).not.toHaveBeenCalled();
+  });
+
   it('does not use raw HTML shell APIs in the auth, menu, or settings screens', () => {
     for (const relativePath of SCREEN_FILES) {
       const sourcePath = resolve(TEST_DIR, relativePath);

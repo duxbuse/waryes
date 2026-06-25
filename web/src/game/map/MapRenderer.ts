@@ -14,6 +14,16 @@ import { BIOME_CONFIGS } from '../../data/biomeConfigs';
 import { DeterministicRNG } from '../utils/DeterministicRNG';
 import { ZoneFillRenderer, type FillEntry } from './ZoneFillRenderer';
 import { TerrainZoneShader } from './TerrainZoneShader';
+import {
+  getBiomeSurfaceTextureId,
+  getBridgeSurfaceTextureId,
+  getBuildingRoofTextureId,
+  getBuildingWallTextureId,
+  getRoadSurfaceTextureId,
+  resolveMapTextureBinding,
+} from '../textures/mapTextureBindings';
+import { applyTextureBindingToMaterial } from '../textures/mapTextureResolver';
+import { TEXTURE_MANIFEST_FIXTURE, type TextureManifest, type TextureTier } from '../textures/textureManifest';
 
 export class MapRenderer {
   private scene: THREE.Scene;
@@ -26,6 +36,10 @@ export class MapRenderer {
   private terrainZoneShader: TerrainZoneShader | null = null;
   private biomeGroundColor: number; // Store biome ground color for terrain rendering
   private biome: BiomeType;
+  private textureManifest: TextureManifest;
+  private textureTier: TextureTier;
+  private textureLoader: THREE.TextureLoader;
+  private loadedTextures: Map<string, THREE.Texture>;
 
   // Zone fill renderer for territorial capture visualization
   private zoneFillRenderer: ZoneFillRenderer | null = null;
@@ -60,11 +74,20 @@ export class MapRenderer {
     return new DeterministicRNG(hash === 0 ? 1 : hash >>> 0);
   }
 
-  constructor(scene: THREE.Scene, biome: BiomeType) {
+  constructor(
+    scene: THREE.Scene,
+    biome: BiomeType,
+    textureManifest: TextureManifest = TEXTURE_MANIFEST_FIXTURE,
+    textureTier: TextureTier = 'low'
+  ) {
     this.scene = scene;
     this.mapGroup = new THREE.Group();
     this.mapGroup.name = 'map';
     this.biome = biome;
+    this.textureManifest = textureManifest;
+    this.textureTier = textureTier;
+    this.textureLoader = new THREE.TextureLoader();
+    this.loadedTextures = new Map<string, THREE.Texture>();
 
     // Get biome configuration for colors
     const biomeConfig = BIOME_CONFIGS[biome];
@@ -361,6 +384,15 @@ export class MapRenderer {
     return value;
   }
 
+  private attachTextureBinding(object: THREE.Object3D, logicalTextureId: string): void {
+    const binding = resolveMapTextureBinding(this.textureManifest, logicalTextureId, this.textureTier);
+    object.userData['textureBinding'] = binding;
+
+    if (object instanceof THREE.Mesh) {
+      applyTextureBindingToMaterial(object.material, binding, this.textureLoader, this.loadedTextures);
+    }
+  }
+
   private createProceduralNormalMap(): THREE.Texture {
     const size = 256;
     const canvas = document.createElement('canvas');
@@ -638,6 +670,7 @@ export class MapRenderer {
         groundMesh.position.set(chunkOffsetX, 0, chunkOffsetZ);
         groundMesh.name = `terrain-chunk-${chunkX}-${chunkZ}`;
         groundMesh.frustumCulled = true; // Enable frustum culling (default, but explicit)
+        this.attachTextureBinding(groundMesh, getBiomeSurfaceTextureId(this.biome));
         this.mapGroup.add(groundMesh);
       }
     }
@@ -1188,6 +1221,8 @@ export class MapRenderer {
         const material = this.roadMaterials[roadType as RoadType];
         const mesh = new THREE.Mesh(mergedGeometry, material);
         mesh.renderOrder = 5;
+        mesh.name = `${roadType}-road-mesh`;
+        this.attachTextureBinding(mesh, getRoadSurfaceTextureId(roadType as RoadType));
         roadGroup.add(mesh);
       }
       // Dispose individual geometries after merging
@@ -2171,6 +2206,7 @@ export class MapRenderer {
         deckMesh.receiveShadow = true;
         deckMesh.castShadow = true;
         deckMesh.renderOrder = 7; // Render above roads
+        this.attachTextureBinding(deckMesh, getBridgeSurfaceTextureId());
         bridgeGroup.add(deckMesh);
 
         // Dispose individual geometries after merging
@@ -2252,6 +2288,8 @@ export class MapRenderer {
     } else if (building.type === 'factory' || building.category === 'industrial') {
       wallMaterial = this.materials.factory;
     }
+    const wallTextureId = getBuildingWallTextureId(building);
+    const roofTextureId = getBuildingRoofTextureId(building);
 
     // Main building body
     const bodyGeometry = new THREE.BoxGeometry(
@@ -2263,6 +2301,7 @@ export class MapRenderer {
     bodyMesh.position.y = building.height / 2;
     bodyMesh.castShadow = true;
     bodyMesh.receiveShadow = true;
+    this.attachTextureBinding(bodyMesh, wallTextureId);
     group.add(bodyMesh);
 
     // Style-specific geometry adjustments
@@ -2278,6 +2317,7 @@ export class MapRenderer {
         const tierMesh = new THREE.Mesh(tierGeo, wallMaterial);
         tierMesh.position.y = tierHeight / 2;
         tierMesh.castShadow = true;
+        this.attachTextureBinding(tierMesh, wallTextureId);
         group.add(tierMesh);
       }
     } else if (buildingSubtype === 'l_building') {
@@ -2285,10 +2325,12 @@ export class MapRenderer {
       const wing1Geo = new THREE.BoxGeometry(building.width, building.height, building.depth * 0.4);
       const wing1 = new THREE.Mesh(wing1Geo, wallMaterial);
       wing1.position.set(0, building.height / 2, -building.depth * 0.3);
+      this.attachTextureBinding(wing1, wallTextureId);
       group.add(wing1);
       const wing2Geo = new THREE.BoxGeometry(building.width * 0.4, building.height, building.depth);
       const wing2 = new THREE.Mesh(wing2Geo, wallMaterial);
       wing2.position.set(-building.width * 0.3, building.height / 2, 0);
+      this.attachTextureBinding(wing2, wallTextureId);
       group.add(wing2);
     } else if (buildingSubtype === 'tenement') {
       // Add balconies
@@ -2296,6 +2338,7 @@ export class MapRenderer {
         const balconyGeo = new THREE.BoxGeometry(building.width * 0.8, 0.5, 1);
         const balcony = new THREE.Mesh(balconyGeo, this.materials.roof);
         balcony.position.set(0, f * 3, building.depth / 2 + 0.5);
+        if (roofTextureId) this.attachTextureBinding(balcony, roofTextureId);
         group.add(balcony);
       }
     } else if (buildingSubtype === 'warehouse_complex') {
@@ -2311,6 +2354,7 @@ export class MapRenderer {
             building.height + 0.2,
             (r / (rows - 1) - 0.5) * building.depth * 0.8
           );
+          if (roofTextureId) this.attachTextureBinding(sky, roofTextureId);
           group.add(sky);
         }
       }
@@ -2325,25 +2369,29 @@ export class MapRenderer {
       // Columns
       for (let i = -2; i <= 2; i++) {
         const colGeo = new THREE.CylinderGeometry(0.5, 0.5, building.height, 8);
-        const column = new THREE.Mesh(colGeo, wallMaterial);
-        column.position.set(i * (building.width / 5), building.height / 2, building.depth / 2 + 2);
-        group.add(column);
+      const column = new THREE.Mesh(colGeo, wallMaterial);
+      column.position.set(i * (building.width / 5), building.height / 2, building.depth / 2 + 2);
+        this.attachTextureBinding(column, wallTextureId);
+      group.add(column);
       }
       const pedimentGeo = new THREE.ConeGeometry(building.width * 0.6, 3, 4);
       pedimentGeo.rotateY(Math.PI / 4);
       const pediment = new THREE.Mesh(pedimentGeo, wallMaterial);
       pediment.position.set(0, building.height + 1.5, building.depth / 2 + 2);
+      if (roofTextureId) this.attachTextureBinding(pediment, roofTextureId);
       group.add(pediment);
     } else if (buildingSubtype === 'clock_tower') {
       bodyMesh.visible = false;
       const shaftGeo = new THREE.BoxGeometry(building.width, building.height - 5, building.depth);
       const shaft = new THREE.Mesh(shaftGeo, wallMaterial);
       shaft.position.y = (building.height - 5) / 2;
+      this.attachTextureBinding(shaft, wallTextureId);
       group.add(shaft);
 
       const headGeo = new THREE.BoxGeometry(building.width * 1.2, 5, building.depth * 1.2);
       const head = new THREE.Mesh(headGeo, wallMaterial);
       head.position.y = building.height - 2.5;
+      this.attachTextureBinding(head, wallTextureId);
       group.add(head);
 
       const clockGeo = new THREE.CylinderGeometry(1.5, 1.5, 0.2, 16);
@@ -2356,26 +2404,31 @@ export class MapRenderer {
       const baseGeo = new THREE.BoxGeometry(building.width, 1, building.depth);
       const base = new THREE.Mesh(baseGeo, this.materials.factory);
       base.position.y = 0.5;
+      this.attachTextureBinding(base, wallTextureId);
       group.add(base);
       for (let i = 0; i < 4; i++) {
         const siloGeo = new THREE.CylinderGeometry(building.width * 0.2, building.width * 0.2, building.height, 12);
         const silo = new THREE.Mesh(siloGeo, wallMaterial);
         silo.position.set(i < 2 ? -2.5 : 2.5, building.height / 2, i % 2 === 0 ? -2.5 : 2.5);
+        this.attachTextureBinding(silo, wallTextureId);
         group.add(silo);
         const topGeo = new THREE.SphereGeometry(building.width * 0.2, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2);
         const top = new THREE.Mesh(topGeo, this.materials.roof);
         top.position.set(i < 2 ? -2.5 : 2.5, building.height, i % 2 === 0 ? -2.5 : 2.5);
+        if (roofTextureId) this.attachTextureBinding(top, roofTextureId);
         group.add(top);
       }
     } else if (buildingSubtype === 'radio_station') {
       const antennaGeo = new THREE.CylinderGeometry(0.1, 0.5, 15, 4);
       const antenna = new THREE.Mesh(antennaGeo, this.materials.factory);
       antenna.position.set(0, building.height + 7.5, 0);
+      this.attachTextureBinding(antenna, wallTextureId);
       group.add(antenna);
     } else if (buildingSubtype === 'government_office') {
       const domeGeo = new THREE.SphereGeometry(building.width * 0.3, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2);
       const dome = new THREE.Mesh(domeGeo, this.materials.roof);
       dome.position.y = building.height;
+      if (roofTextureId) this.attachTextureBinding(dome, roofTextureId);
       group.add(dome);
     }
 
@@ -2388,6 +2441,7 @@ export class MapRenderer {
         const spireMesh = new THREE.Mesh(spireGeometry, this.materials.roof);
         spireMesh.position.y = building.height + building.height * 0.4;
         spireMesh.castShadow = true;
+        if (roofTextureId) this.attachTextureBinding(spireMesh, roofTextureId);
         group.add(spireMesh);
 
         if (buildingSubtype === 'cathedral') {
@@ -2396,6 +2450,7 @@ export class MapRenderer {
             const sideSpire = new THREE.Mesh(sideSpireGeometry, this.materials.roof);
             sideSpire.position.set(building.width * 0.3 * side, building.height + building.height * 0.25, 0);
             sideSpire.castShadow = true;
+            if (roofTextureId) this.attachTextureBinding(sideSpire, roofTextureId);
             group.add(sideSpire);
           });
         }
@@ -2407,6 +2462,7 @@ export class MapRenderer {
           const xOffset = numChimneys > 1 ? (i === 0 ? -0.2 : 0.2) : 0.3;
           chimneyMesh.position.set(building.width * xOffset, building.height + building.height * 0.25, building.depth * 0.3);
           chimneyMesh.castShadow = true;
+          this.attachTextureBinding(chimneyMesh, wallTextureId);
           group.add(chimneyMesh);
         }
       } else if (building.category === 'agricultural' && buildingSubtype !== 'windmill' && buildingSubtype !== 'silo' && buildingSubtype !== 'silo_cluster') {
@@ -2415,6 +2471,7 @@ export class MapRenderer {
         const roofMesh = new THREE.Mesh(roofGeometry, this.materials.roof);
         roofMesh.position.y = building.height + building.height * 0.25;
         roofMesh.castShadow = true;
+        if (roofTextureId) this.attachTextureBinding(roofMesh, roofTextureId);
         group.add(roofMesh);
       } else if (building.category === 'infrastructure' && buildingSubtype !== 'water_tower' && buildingSubtype !== 'radio_station') {
         const roofGeometry = new THREE.ConeGeometry(Math.max(building.width, building.depth) * 0.7, building.height * 0.3, 4);
@@ -2422,6 +2479,7 @@ export class MapRenderer {
         const roofMesh = new THREE.Mesh(roofGeometry, this.materials.roof);
         roofMesh.position.y = building.height + building.height * 0.15;
         roofMesh.castShadow = true;
+        if (roofTextureId) this.attachTextureBinding(roofMesh, roofTextureId);
         group.add(roofMesh);
       } else if (building.type === 'house' || building.type === 'shop' || building.category === 'residential' || building.category === 'commercial') {
         const roofHeight = (building.floors && building.floors > 2) ? building.height * 0.3 : building.height * 0.4;
@@ -2430,6 +2488,7 @@ export class MapRenderer {
         const roofMesh = new THREE.Mesh(roofGeometry, this.materials.roof);
         roofMesh.position.y = building.height + roofHeight * 0.5;
         roofMesh.castShadow = true;
+        if (roofTextureId) this.attachTextureBinding(roofMesh, roofTextureId);
         group.add(roofMesh);
       } else if (building.category === 'civic' && buildingSubtype !== 'clock_tower' && buildingSubtype !== 'library') {
         const roofGeometry = new THREE.ConeGeometry(Math.max(building.width, building.depth) * 0.75, building.height * 0.25, 4);
@@ -2437,6 +2496,7 @@ export class MapRenderer {
         const roofMesh = new THREE.Mesh(roofGeometry, this.materials.roof);
         roofMesh.position.y = building.height + building.height * 0.125;
         roofMesh.castShadow = true;
+        if (roofTextureId) this.attachTextureBinding(roofMesh, roofTextureId);
         group.add(roofMesh);
       }
     }
@@ -4369,6 +4429,11 @@ export class MapRenderer {
     if (this.materials.ground.normalMap) {
       this.materials.ground.normalMap.dispose();
     }
+
+    for (const texture of this.loadedTextures.values()) {
+      texture.dispose();
+    }
+    this.loadedTextures.clear();
 
     // Dispose all materials
     Object.values(this.materials).forEach(mat => mat.dispose());

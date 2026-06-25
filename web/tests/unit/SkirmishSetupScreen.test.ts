@@ -54,15 +54,27 @@ describe('createSkirmishSetupScreen', () => {
     const onStartBattle = vi.fn();
     const onHostOnline = vi.fn().mockResolvedValue('ABCD-1234');
     const onCancelHosting = vi.fn();
+    const textureWarmupService = {
+      warmupLowTierTextures: vi.fn().mockResolvedValue({
+        tier: 'low',
+        status: 'ready',
+        manifestVersion: '2026.06.25-1',
+        requiredBytes: 12345,
+        cachedBytes: 12345,
+        downloadBytes: 0,
+        message: 'Low-tier textures are ready.',
+      }),
+    };
 
     const screen = createSkirmishSetupScreen({
       onBack,
       onStartBattle,
       onHostOnline,
       onCancelHosting,
-    }, rng);
+    }, rng, textureWarmupService);
 
     screen.onEnter?.();
+    await Promise.resolve();
     await Promise.resolve();
 
     const element = screen.element;
@@ -96,6 +108,48 @@ describe('createSkirmishSetupScreen', () => {
     expect(onBack).not.toHaveBeenCalled();
   });
 
+  it('starts low-tier texture warmup on enter and blocks battle start while textures are missing', async () => {
+    const rng = {
+      next: vi.fn()
+        .mockReturnValueOnce(0.123456)
+        .mockReturnValueOnce(0.654321),
+    };
+    const onStartBattle = vi.fn();
+    const textureWarmupService = {
+      warmupLowTierTextures: vi.fn().mockResolvedValue({
+        tier: 'low',
+        status: 'missing',
+        manifestVersion: '2026.06.25-1',
+        requiredBytes: 12345,
+        cachedBytes: 0,
+        downloadBytes: 12345,
+        message: 'Low-tier textures are missing from cache.',
+      }),
+    };
+
+    const screen = createSkirmishSetupScreen({
+      onBack: vi.fn(),
+      onStartBattle,
+      onHostOnline: vi.fn().mockResolvedValue(null),
+      onCancelHosting: vi.fn(),
+    }, rng, textureWarmupService);
+
+    screen.onEnter?.();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const status = screen.element.querySelector('#texture-warmup-status');
+    const startBtn = screen.element.querySelector('#skirmish-start-btn') as HTMLButtonElement | null;
+
+    expect(textureWarmupService.warmupLowTierTextures).toHaveBeenCalledTimes(1);
+    expect(status?.textContent).toContain('LOW-TIER TEXTURES ARE MISSING');
+    expect(status?.textContent).toContain('match start stays blocked');
+    expect(startBtn?.disabled).toBe(true);
+
+    startBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(onStartBattle).not.toHaveBeenCalled();
+  });
+
   it('uses the injected deterministic RNG for the guest label, initial map seed, and reseed button', async () => {
     const rng = {
       next: vi.fn()
@@ -127,6 +181,46 @@ describe('createSkirmishSetupScreen', () => {
     randomSeedButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
 
     expect(mapSeedInput?.value).toBe(String(expectedRerollSeed));
+  });
+
+  it('allows battle start once low-tier textures are reported ready', async () => {
+    const rng = {
+      next: vi.fn()
+        .mockReturnValueOnce(0.123456)
+        .mockReturnValueOnce(0.654321),
+    };
+    const onStartBattle = vi.fn();
+    const textureWarmupService = {
+      warmupLowTierTextures: vi.fn().mockResolvedValue({
+        tier: 'low',
+        status: 'ready',
+        manifestVersion: '2026.06.25-1',
+        requiredBytes: 12345,
+        cachedBytes: 12345,
+        downloadBytes: 0,
+        message: 'Low-tier textures are ready.',
+      }),
+    };
+
+    const screen = createSkirmishSetupScreen({
+      onBack: vi.fn(),
+      onStartBattle,
+      onHostOnline: vi.fn().mockResolvedValue(null),
+      onCancelHosting: vi.fn(),
+    }, rng, textureWarmupService);
+
+    screen.onEnter?.();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const status = screen.element.querySelector('#texture-warmup-status');
+    const startBtn = screen.element.querySelector('#skirmish-start-btn') as HTMLButtonElement | null;
+
+    expect(status?.textContent).toContain('LOW-TIER TEXTURES ARE READY');
+    expect(startBtn?.disabled).toBe(false);
+
+    startBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(onStartBattle).toHaveBeenCalledTimes(1);
   });
 
   it('does not import the ambient gameRNG singleton into the setup screen', () => {
