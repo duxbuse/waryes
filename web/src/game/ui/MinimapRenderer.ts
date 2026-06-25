@@ -14,7 +14,7 @@ import * as THREE from 'three';
 import { GamePhase } from '@shared/core/GamePhase';
 import type { GameMap } from '../../data/types';
 import { BIOME_CONFIGS } from '../../data/biomeConfigs';
-import type { ClientRenderContext } from '../../core/ClientRenderContext';
+import type { ClientGameContext } from '../../core/ClientGameContext';
 
 interface CombatIndicator {
   id: string;
@@ -26,7 +26,7 @@ interface CombatIndicator {
 }
 
 export class MinimapRenderer {
-  private readonly game: ClientRenderContext;
+  private readonly game: ClientGameContext;
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
 
@@ -65,7 +65,7 @@ export class MinimapRenderer {
     cameraFill: 'rgba(255, 255, 255, 0.1)',
   };
 
-  constructor(game: ClientRenderContext) {
+  constructor(game: ClientGameContext) {
     this.game = game;
 
     const canvas = document.getElementById('minimap-canvas') as HTMLCanvasElement;

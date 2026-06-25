@@ -14,12 +14,12 @@
  */
 
 import * as THREE from 'three';
-import type { ClientRenderContext } from '../../core/ClientRenderContext';
+import type { ClientGameContext } from '../../core/ClientGameContext';
 
 const MAX_CAPTURE_ZONES = 8;
 
 export class FogOfWarRenderer {
-  private readonly game: ClientRenderContext;
+  private readonly game: ClientGameContext;
   private readonly scene: THREE.Scene;
 
   // Fog overlay
@@ -43,7 +43,7 @@ export class FogOfWarRenderer {
   private readonly _vpMatrix = new THREE.Matrix4();
   private readonly _invVPMatrix = new THREE.Matrix4();
 
-  constructor(game: ClientRenderContext, scene: THREE.Scene) {
+  constructor(game: ClientGameContext, scene: THREE.Scene) {
     this.game = game;
     this.scene = scene;
   }

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
 import { GamePhase } from '@shared/core/GamePhase';
 import { ClientVisualLifecycle } from '../../src/core/ClientVisualLifecycle';
-import type { ClientRenderContext } from '../../src/core/ClientRenderContext';
+import type { ClientGameContext } from '../../src/core/ClientGameContext';
 import type { GameMap } from '../../src/data/types';
 
 const createMap = (id: string, biome: GameMap['biome'] = 'plains'): GameMap =>
@@ -30,7 +30,7 @@ const createMap = (id: string, biome: GameMap['biome'] = 'plains'): GameMap =>
     maxElevation: 0,
   }) as GameMap;
 
-const createContext = (): ClientRenderContext =>
+const createContext = (): ClientGameContext =>
   ({
     camera: new THREE.PerspectiveCamera(),
     cameraController: {
@@ -57,14 +57,22 @@ const createContext = (): ClientRenderContext =>
     } as never,
     navMeshManager: {
       generateFromScene: vi.fn(),
+      getNavMesh: vi.fn().mockReturnValue(null),
     } as never,
     pathfindingManager: {
-      getNavGridData: vi.fn(),
+      getNavGridData: vi.fn().mockReturnValue({
+        navGrid: [[1]],
+        gridWidth: 1,
+        gridHeight: 1,
+        gridSize: 4,
+        mapWidth: 4,
+        mapHeight: 4,
+      }),
     } as never,
     currentMap: null,
     phase: GamePhase.MainMenu,
     getElevationAt: vi.fn().mockReturnValue(0),
-  }) as ClientRenderContext;
+  }) as ClientGameContext;
 
 describe('ClientVisualLifecycle', () => {
   it('owns map, minimap, and LOS wiring when a map is loaded', () => {

@@ -12,15 +12,15 @@
 import * as THREE from 'three';
 import { NavMeshHelper } from '@recast-navigation/three';
 import type { NavMesh } from '@recast-navigation/core';
-import type { ClientRenderContext } from '../../core/ClientRenderContext';
+import type { ClientGameContext } from '../../core/ClientGameContext';
 
 export class TraversabilityDebugRenderer {
   private mesh: THREE.Mesh | null = null;
   private navMeshHelper: THREE.Object3D | null = null;
-  private readonly game: ClientRenderContext;
+  private readonly game: ClientGameContext;
   private readonly scene: THREE.Scene;
 
-  constructor(game: ClientRenderContext, scene: THREE.Scene) {
+  constructor(game: ClientGameContext, scene: THREE.Scene) {
     this.game = game;
     this.scene = scene;
   }

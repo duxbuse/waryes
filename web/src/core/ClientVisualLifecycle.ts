@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GamePhase } from '@shared/core/GamePhase';
 import type { GameMap } from '../data/types';
-import type { ClientRenderContext } from './ClientRenderContext';
+import type { ClientGameContext } from './ClientGameContext';
 import { MapRenderer } from '../game/map/MapRenderer';
 import { MinimapRenderer } from '../game/ui/MinimapRenderer';
 import { LOSPreviewRenderer } from '../game/map/LOSPreviewRenderer';
@@ -10,10 +10,10 @@ import { TraversabilityDebugRenderer } from '../game/debug/TraversabilityDebugRe
 
 export interface ClientVisualLifecycleFactories {
   createMapRenderer(scene: THREE.Scene, biome: GameMap['biome']): MapRenderer;
-  createMinimapRenderer(game: ClientRenderContext): MinimapRenderer;
-  createLOSPreviewRenderer(game: ClientRenderContext): LOSPreviewRenderer;
-  createFogOfWarRenderer(game: ClientRenderContext, scene: THREE.Scene): FogOfWarRenderer;
-  createTraversabilityDebugRenderer(game: ClientRenderContext, scene: THREE.Scene): TraversabilityDebugRenderer;
+  createMinimapRenderer(game: ClientGameContext): MinimapRenderer;
+  createLOSPreviewRenderer(game: ClientGameContext): LOSPreviewRenderer;
+  createFogOfWarRenderer(game: ClientGameContext, scene: THREE.Scene): FogOfWarRenderer;
+  createTraversabilityDebugRenderer(game: ClientGameContext, scene: THREE.Scene): TraversabilityDebugRenderer;
 }
 
 const defaultFactories: ClientVisualLifecycleFactories = {
@@ -34,7 +34,7 @@ export class ClientVisualLifecycle {
   private minimapRenderCounter = 0;
 
   constructor(
-    private readonly game: ClientRenderContext,
+    private readonly game: ClientGameContext,
     private readonly scene: THREE.Scene,
     factories: Partial<ClientVisualLifecycleFactories> = {},
   ) {
