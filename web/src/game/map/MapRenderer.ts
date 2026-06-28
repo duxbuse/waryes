@@ -20,10 +20,12 @@ import {
   getBuildingRoofTextureId,
   getBuildingWallTextureId,
   getRoadSurfaceTextureId,
+  getWaterSurfaceTextureId,
   resolveMapTextureBinding,
 } from '../textures/mapTextureBindings';
-import { applyTextureBindingToMaterial } from '../textures/mapTextureResolver';
+import { applyTextureBindingToMaterial, loadTextureForBinding } from '../textures/mapTextureResolver';
 import { TEXTURE_MANIFEST_FIXTURE, type TextureManifest, type TextureTier } from '../textures/textureManifest';
+import { appendMultiRowStripUvs, appendWorldSpaceUvs, SURFACE_TEXTURE_TILE_SIZE } from './surfaceUvs';
 
 export class MapRenderer {
   private scene: THREE.Scene;
@@ -179,6 +181,8 @@ export class MapRenderer {
           opacity: { value: 0.8 },
           waveScale: { value: 0.5 },
           waveSpeed: { value: 0.3 },
+          waterMap: { value: new THREE.Texture() },
+          waterMapTileSize: { value: SURFACE_TEXTURE_TILE_SIZE },
         },
         vertexShader: `
           varying vec3 vWorldPos;
@@ -236,6 +240,8 @@ export class MapRenderer {
           uniform vec3 deepWaterColor;
           uniform float opacity;
           uniform float time;
+          uniform sampler2D waterMap;
+          uniform float waterMapTileSize;
 
           // Hash-based noise (no periodic grid artifacts)
           float hash(vec2 p) {
@@ -280,6 +286,11 @@ export class MapRenderer {
             // Mix water colors based on Fresnel
             vec3 finalColor = mix(deepWaterColor, waterColor, fresnel);
 
+            // Sample water albedo texture using world-space tiling
+            vec2 waterUv = vWorldPos.xz / waterMapTileSize;
+            vec3 waterTex = texture2D(waterMap, waterUv).rgb;
+            finalColor *= mix(vec3(1.0), waterTex, 0.85);
+
             // Subtle shimmer using layered noise
             float shimmer = fbm(distorted * 2.4 + time * 0.4) * 0.15 + 0.925;
             finalColor *= shimmer;
@@ -323,6 +334,22 @@ export class MapRenderer {
         metalness: 0.0,
       }),
     };
+
+    this.applyWaterTexture();
+  }
+
+  private applyWaterTexture(): void {
+    const binding = resolveMapTextureBinding(
+      this.textureManifest,
+      getWaterSurfaceTextureId(),
+      this.textureTier
+    );
+    const texture = loadTextureForBinding(binding, this.textureLoader, this.loadedTextures);
+    if (texture) {
+      texture.wrapS = THREE.RepeatWrapping;
+      texture.wrapT = THREE.RepeatWrapping;
+      this.materials.water.uniforms['waterMap']!.value = texture;
+    }
   }
 
   /**
@@ -389,7 +416,19 @@ export class MapRenderer {
     object.userData['textureBinding'] = binding;
 
     if (object instanceof THREE.Mesh) {
-      applyTextureBindingToMaterial(object.material, binding, this.textureLoader, this.loadedTextures);
+      const texture = applyTextureBindingToMaterial(object.material, binding, this.textureLoader, this.loadedTextures);
+      if (texture) {
+        const isRoadTexture = logicalTextureId === 'surface.road.albedo' || logicalTextureId === 'surface.bridge.albedo';
+        const isTerrainTexture = logicalTextureId === 'terrain.grass.albedo' || logicalTextureId === 'terrain.rock.albedo';
+
+        if (isRoadTexture) {
+          texture.repeat.set(1.25, 1.25);
+          texture.offset.set(0.1, 0.05);
+        } else if (isTerrainTexture) {
+          texture.repeat.set(2.4, 2.4);
+          texture.offset.set(0.15, 0.1);
+        }
+      }
     }
   }
 
@@ -572,6 +611,7 @@ export class MapRenderer {
         }
 
         groundGeometry.computeVertexNormals();
+        appendWorldSpaceUvs(groundGeometry, SURFACE_TEXTURE_TILE_SIZE, chunkOffsetX, chunkOffsetZ);
 
         // Apply vertex colors based on slope (cliffs = rock color, flat = grass color)
         const normalAttr = groundGeometry.attributes['normal']!;
@@ -995,6 +1035,7 @@ export class MapRenderer {
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
     geometry.setIndex(indices);
     geometry.computeVertexNormals();
+    appendMultiRowStripUvs(geometry, WIDTH_SEGMENTS + 1);
 
     return geometry;
   }
@@ -1065,6 +1106,7 @@ export class MapRenderer {
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
     geometry.setIndex(indices);
     geometry.computeVertexNormals();
+    appendWorldSpaceUvs(geometry);
 
     return geometry;
   }
@@ -1412,6 +1454,7 @@ export class MapRenderer {
           geometry.setAttribute('position', new THREE.Float32BufferAttribute(currentSegmentPoints, 3));
           geometry.setIndex(currentSegmentIndices);
           geometry.computeVertexNormals();
+          appendMultiRowStripUvs(geometry, 2);
           allGeometries.push(geometry);
         }
         currentSegmentPoints = [];
@@ -1491,6 +1534,7 @@ export class MapRenderer {
       geometry.setAttribute('position', new THREE.Float32BufferAttribute(currentSegmentPoints, 3));
       geometry.setIndex(currentSegmentIndices);
       geometry.computeVertexNormals();
+      appendMultiRowStripUvs(geometry, 2);
       allGeometries.push(geometry);
     }
 
@@ -1623,10 +1667,12 @@ export class MapRenderer {
       geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
       geometry.setIndex(indices);
       geometry.computeVertexNormals();
+      appendWorldSpaceUvs(geometry);
 
       const material = this.roadMaterials[bestType];
       const mesh = new THREE.Mesh(geometry, material);
       mesh.renderOrder = 6;
+      this.attachTextureBinding(mesh, getRoadSurfaceTextureId(bestType));
       intersectionGroup.add(mesh);
     }
 
@@ -2142,6 +2188,7 @@ export class MapRenderer {
       deckGeometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
       deckGeometry.setIndex(indices);
       deckGeometry.computeVertexNormals();
+      appendMultiRowStripUvs(deckGeometry, 2);
       deckGeometries.push(deckGeometry);
 
       // Create railing geometry following bridge curve

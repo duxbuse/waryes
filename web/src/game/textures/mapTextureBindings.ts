@@ -37,6 +37,10 @@ export function getBridgeSurfaceTextureId(): string {
   return 'surface.bridge.albedo';
 }
 
+export function getWaterSurfaceTextureId(): string {
+  return 'terrain.water.albedo';
+}
+
 export function getBuildingWallTextureId(_building: Building): string {
   return 'building.wall.albedo';
 }

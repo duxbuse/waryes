@@ -6,7 +6,18 @@ function setMaterialMap(material: THREE.Material, texture: THREE.Texture): void 
     return;
   }
 
-  (material as THREE.MeshStandardMaterial).map = texture;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(1.0, 1.0);
+  texture.offset.set(0, 0);
+  texture.rotation = 0;
+  texture.center.set(0.5, 0.5);
+
+  const standardMaterial = material as THREE.MeshStandardMaterial;
+  standardMaterial.map = texture;
+  standardMaterial.color.setHex(0xffffff);
+  standardMaterial.roughness = Math.min(standardMaterial.roughness ?? 0.9, 0.95);
+  standardMaterial.metalness = 0;
   material.needsUpdate = true;
 }
 

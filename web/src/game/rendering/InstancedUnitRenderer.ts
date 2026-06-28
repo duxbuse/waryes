@@ -3,7 +3,11 @@ import type { Unit } from '../units/Unit';
 import type { Game } from '../../core/Game';
 import { LAYERS } from '../utils/LayerConstants';
 import { getUnitGeometry } from '../utils/SharedGeometryCache';
-import { getUnitMaterial, getWireframeMaterial } from '../units/SharedMaterials';
+import { getWireframeMaterial } from '../units/SharedMaterials';
+import { TEXTURE_MANIFEST_FIXTURE, type TextureManifest, type TextureTier } from '../textures/textureManifest';
+import { resolveUnitTextureBinding } from '../textures/unitTextureBindings';
+import { loadTextureForBinding } from '../textures/mapTextureResolver';
+import type { MapTextureBinding } from '../textures/mapTextureBindings';
 
 /**
  * InstancedUnitRenderer - Batches unit rendering using THREE.InstancedMesh
@@ -33,6 +37,12 @@ interface InstanceGroup {
 export class InstancedUnitRenderer {
   private game: Game;
   private scene: THREE.Scene;
+  private textureManifest: TextureManifest;
+  private textureTier: TextureTier;
+  private textureLoader = new THREE.TextureLoader();
+  private textureCache = new Map<string, THREE.Texture>();
+  private unitTextures = new Map<string, THREE.Texture>();
+  private unitMaterials = new Map<string, THREE.MeshBasicMaterial>();
   private groups: Map<string, InstanceGroup> = new Map(); // Key: "category_team_ownerId"
   private unitToGroupKey: Map<string, string> = new Map(); // Map unit ID to group key
 
@@ -44,10 +54,24 @@ export class InstancedUnitRenderer {
   private readonly tempPosition = new THREE.Vector3();
   private readonly tempQuaternion = new THREE.Quaternion();
   private readonly tempScale = new THREE.Vector3(1, 1, 1);
+  private readonly closeDetailHeightThreshold = 55;
 
-  constructor(game: Game, scene: THREE.Scene) {
+  private readonly TEAM_COLORS = {
+    player: 0x4aff4a,
+    ally: 0x4a9eff,
+    enemy: 0xff4a4a,
+  } as const;
+
+  constructor(
+    game: Game,
+    scene: THREE.Scene,
+    textureManifest: TextureManifest = TEXTURE_MANIFEST_FIXTURE,
+    textureTier: TextureTier = 'low'
+  ) {
     this.game = game;
     this.scene = scene;
+    this.textureManifest = textureManifest;
+    this.textureTier = textureTier;
   }
 
   /**
@@ -103,7 +127,7 @@ export class InstancedUnitRenderer {
    */
   private createGroup(category: string, team: string, ownerId: string, groupKey: string): InstanceGroup {
     const geometry = getUnitGeometry(category);
-    const material = getUnitMaterial(team as 'player' | 'enemy', ownerId);
+    const material = this.getUnitMaterial(category, team, ownerId);
     const wireframeMaterial = getWireframeMaterial();
 
     // Create instanced mesh for bodies
@@ -155,8 +179,9 @@ export class InstancedUnitRenderer {
    * Update instance matrices - called every frame
    */
   update(): void {
-    // Check if in tactical view (hide 3D models when zoomed out)
     const isTacticalView = this.game.cameraController?.isTacticalView ?? false;
+    const cameraHeight = this.game.camera?.position.y ?? this.closeDetailHeightThreshold + 1;
+    const shouldRenderDetailedUnits = !isTacticalView && cameraHeight <= this.closeDetailHeightThreshold;
 
     // Use reusable temp objects to avoid GC pressure
     const tempMatrix = this.tempMatrix;
@@ -166,12 +191,12 @@ export class InstancedUnitRenderer {
 
     // Update each group
     for (const [_groupKey, group] of this.groups) {
-      // Set visibility based on tactical view
-      group.bodyMesh.visible = !isTacticalView;
-      group.wireframeMesh.visible = !isTacticalView;
+      // Hide detailed meshes when zoomed out or in tactical view.
+      group.bodyMesh.visible = shouldRenderDetailedUnits;
+      group.wireframeMesh.visible = shouldRenderDetailedUnits;
 
       // Skip matrix updates if not visible (performance optimization)
-      if (isTacticalView) {
+      if (!shouldRenderDetailedUnits) {
         group.bodyMesh.count = 0;
         group.wireframeMesh.count = 0;
         continue;
@@ -218,6 +243,70 @@ export class InstancedUnitRenderer {
   }
 
   /**
+   * Resolve team tint for instanced unit materials.
+   */
+  private resolveTeamColor(team: string, ownerId: string): number {
+    if (team === 'enemy') {
+      return this.TEAM_COLORS.enemy;
+    }
+    if (ownerId === 'player') {
+      return this.TEAM_COLORS.player;
+    }
+    return this.TEAM_COLORS.ally;
+  }
+
+  private loadUnitTexture(category: string): THREE.Texture | undefined {
+    const binding = resolveUnitTextureBinding(this.textureManifest, { category }, this.textureTier);
+
+    if (binding.status !== 'resolved' || !binding.entry) {
+      return undefined;
+    }
+
+    const cached = this.unitTextures.get(binding.entry.url);
+    if (cached) {
+      return cached;
+    }
+
+    const textureCache = this.textureCache;
+    const texture = loadTextureForBinding(binding as MapTextureBinding, this.textureLoader, textureCache);
+    if (texture) {
+      texture.wrapS = THREE.RepeatWrapping;
+      texture.wrapT = THREE.RepeatWrapping;
+      this.unitTextures.set(binding.entry.url, texture);
+    }
+    return texture;
+  }
+
+  private getUnitMaterial(category: string, team: string, ownerId: string): THREE.MeshBasicMaterial {
+    const materialKey = `${category}_${team}_${ownerId}`;
+    const existing = this.unitMaterials.get(materialKey);
+    if (existing) {
+      return existing;
+    }
+
+    const teamColor = this.resolveTeamColor(team, ownerId);
+    const texture = this.loadUnitTexture(category);
+    const material = new THREE.MeshBasicMaterial({
+      color: teamColor,
+      map: texture,
+      depthWrite: true,
+      depthTest: true,
+      transparent: false,
+      side: THREE.DoubleSide,
+    });
+    material.color.setHex(teamColor);
+    if (texture) {
+      texture.generateMipmaps = true;
+      texture.minFilter = THREE.LinearMipMapLinearFilter;
+      texture.magFilter = THREE.LinearFilter;
+      texture.anisotropy = 4;
+    }
+
+    this.unitMaterials.set(materialKey, material);
+    return material;
+  }
+
+  /**
    * Get height for a unit category
    */
   private getCategoryHeight(category: string): number {
@@ -241,6 +330,10 @@ export class InstancedUnitRenderer {
       this.destroyGroup(groupKey);
     }
     this.unitToGroupKey.clear();
+    for (const material of this.unitMaterials.values()) {
+      material.dispose();
+    }
+    this.unitMaterials.clear();
     console.log('[InstancedUnitRenderer] Disposed');
   }
 
