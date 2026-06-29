@@ -6,6 +6,12 @@ import type { Game } from '../core/Game';
 import { ScreenType } from '../core/ScreenManager';
 import type { MultiplayerPlayer } from '../game/managers/MultiplayerManager';
 import { showConfirmDialog, showNotification } from '../core/UINotifications';
+import {
+  FRIEND_TEST_DEFAULT_DECK_ID,
+  getCachedFriendTestDeckId,
+  resolveFriendTestDeck,
+  setCachedFriendTestDeckId,
+} from '../data/friendTestDecks';
 
 export class GameLobbyScreen {
   private readonly game: Game;
@@ -177,6 +183,14 @@ export class GameLobbyScreen {
         min-height: 46px;
       }
 
+      .lobby-player-info {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        min-width: 0;
+      }
+
       .lobby-player-slot.ready {
         border-color: var(--cyan);
         background: rgba(0, 255, 204, 0.06);
@@ -188,11 +202,11 @@ export class GameLobbyScreen {
       }
 
       .lobby-player-name {
-        flex: 1;
         font-family: var(--font-heading);
         font-size: 13px;
         font-weight: bold;
         color: #e0e0e0;
+        min-width: 0;
       }
 
       .lobby-player-name .host-badge,
@@ -227,6 +241,15 @@ export class GameLobbyScreen {
       .lobby-player-status.not-ready {
         color: var(--steel-bright);
         opacity: 0.6;
+      }
+
+      .lobby-player-deck {
+        font-family: var(--font-mono);
+        font-size: 10px;
+        letter-spacing: 1px;
+        color: var(--steel-bright);
+        opacity: 0.8;
+        text-transform: uppercase;
       }
 
       .lobby-kick-btn {
@@ -339,7 +362,14 @@ export class GameLobbyScreen {
   private setupCallbacks(): void {
     this.game.multiplayerManager.on('player_joined', () => this.refreshPlayerLists());
     this.game.multiplayerManager.on('player_left', () => this.refreshPlayerLists());
-    this.game.multiplayerManager.on('player_updated', () => this.refreshPlayerLists());
+    this.game.multiplayerManager.on('player_updated', (playerId: string, updates: Partial<MultiplayerPlayer>) => {
+      const lobby = this.game.multiplayerManager.getCurrentLobby();
+      const player = lobby?.players.find((entry) => entry.id === playerId);
+      if (player) {
+        Object.assign(player, updates);
+      }
+      this.refreshPlayerLists();
+    });
 
     this.game.multiplayerManager.on('game_starting', async (mapSeed: number, mapSize: string) => {
       showNotification(`Game starting! Map: ${mapSize}, Seed: ${mapSeed}`, 5000);
@@ -391,6 +421,29 @@ export class GameLobbyScreen {
     }
   }
 
+  private syncDeckSelection(): void {
+    const lobby = this.game.multiplayerManager.getCurrentLobby();
+    if (!lobby) return;
+
+    const playerId = this.game.multiplayerManager.getPlayerId();
+    const currentPlayer = lobby.players.find((player) => player.id === playerId);
+    if (!currentPlayer) return;
+
+    const cachedDeckId = getCachedFriendTestDeckId();
+    const targetDeckId = resolveFriendTestDeck(cachedDeckId)?.id
+      ?? resolveFriendTestDeck(currentPlayer.deckId)?.id
+      ?? (currentPlayer.deckId ?? FRIEND_TEST_DEFAULT_DECK_ID);
+
+    if (currentPlayer.deckId !== targetDeckId) {
+      currentPlayer.deckId = targetDeckId;
+      currentPlayer.isReady = false;
+      setCachedFriendTestDeckId(targetDeckId);
+      this.game.multiplayerManager.updatePlayerState({ deckId: targetDeckId, isReady: false });
+    } else if (cachedDeckId !== targetDeckId) {
+      setCachedFriendTestDeckId(targetDeckId);
+    }
+  }
+
   private renderTeamSlots(players: MultiplayerPlayer[], currentPlayerId: string, isHost: boolean): DocumentFragment {
     const fragment = document.createDocumentFragment();
     const maxSlots = 5;
@@ -427,7 +480,13 @@ export class GameLobbyScreen {
   }
 
   private startGame(): void {
-    this.game.multiplayerManager.startGame();
+    const lobby = this.game.multiplayerManager.getCurrentLobby();
+    const playerId = this.game.multiplayerManager.getPlayerId();
+    const deckId = lobby?.players.find((player) => player.id === playerId)?.deckId
+      ?? getCachedFriendTestDeckId()
+      ?? null;
+
+    this.game.multiplayerManager.startGame(deckId);
   }
 
   private async leaveLobby(): Promise<void> {
@@ -441,6 +500,7 @@ export class GameLobbyScreen {
   show(): void {
     this.container.style.display = 'flex';
     this.bindEvents();
+    this.syncDeckSelection();
     this.refreshPlayerLists();
 
     const readyBtn = this.container.querySelector('#lobby-ready-btn') as HTMLButtonElement | null;
@@ -612,6 +672,9 @@ function createPlayerSlot(
   const slot = document.createElement('div');
   slot.className = `lobby-player-slot${player.isReady ? ' ready' : ''}${isYou ? ' is-you' : ''}`;
 
+  const info = document.createElement('div');
+  info.className = 'lobby-player-info';
+
   const name = document.createElement('span');
   name.className = 'lobby-player-name';
   name.appendChild(document.createTextNode(player.name));
@@ -630,11 +693,20 @@ function createPlayerSlot(
     name.appendChild(youBadge);
   }
 
+  const deck = document.createElement('span');
+  deck.className = 'lobby-player-deck';
+  const deckLabel = resolveFriendTestDeck(player.deckId)?.name;
+  deck.textContent = player.deckId
+    ? `Deck: ${deckLabel ?? player.deckId}`
+    : 'Deck: Not selected';
+
+  info.append(name, deck);
+
   const status = document.createElement('span');
   status.className = `lobby-player-status ${player.isReady ? 'ready' : 'not-ready'}`;
   status.textContent = player.isReady ? '\u2713 READY' : 'WAITING';
 
-  slot.append(name, status);
+  slot.append(info, status);
 
   if (isHost && !isYou) {
     const kickBtn = document.createElement('button');

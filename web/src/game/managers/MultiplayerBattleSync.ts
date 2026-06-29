@@ -34,6 +34,21 @@ export interface BattleStateUpdate {
   scores: { player: number; enemy: number };
 }
 
+export interface AuthoritativePublicState {
+  tick: number;
+  phase: string;
+  score: { player: number; enemy: number };
+  captureZones: Array<{
+    id: string;
+    owner: 'neutral' | 'player' | 'enemy';
+    captureProgress: number;
+    pointsPerTick: number;
+    objectiveType: string;
+    isContested?: boolean;
+  }>;
+  victory: 'player' | 'enemy' | null;
+}
+
 export interface UnitState {
   id: string;
   x: number;
@@ -64,6 +79,8 @@ export class MultiplayerBattleSync {
   private serverTick: number = 0;
   private consecutiveDesyncs: number = 0;
   private readonly MAX_DESYNCS_BEFORE_RESYNC = 3;
+  private latestStateSnapshot: any | null = null;
+  private latestPublicState: AuthoritativePublicState | null = null;
 
   constructor(game: Game) {
     this.game = game;
@@ -87,6 +104,8 @@ export class MultiplayerBattleSync {
     this.useAuthoritativeSync = false;
     this.useCommandSync = false;
     this.consecutiveDesyncs = 0;
+    this.latestStateSnapshot = null;
+    this.latestPublicState = null;
   }
 
   /**
@@ -200,8 +219,8 @@ export class MultiplayerBattleSync {
     this.consecutiveDesyncs = 0;
 
     // Register server message handlers
-    this.game.multiplayerManager.on('tick_update', (tick: number, commands: any[], checksum: number) => {
-      this.handleTickUpdate(tick, commands, checksum);
+    this.game.multiplayerManager.on('tick_update', (tick: number, commands: any[], checksum: number, publicState?: AuthoritativePublicState) => {
+      this.handleTickUpdate(tick, commands, checksum, publicState);
     });
 
     this.game.multiplayerManager.on('state_snapshot', (snapshot: any) => {
@@ -215,7 +234,7 @@ export class MultiplayerBattleSync {
    * Handle a tick update from the authoritative server.
    * Executes confirmed commands and verifies checksum.
    */
-  private handleTickUpdate(tick: number, commands: any[], serverChecksum: number): void {
+  private handleTickUpdate(tick: number, commands: any[], serverChecksum: number, publicState?: AuthoritativePublicState): void {
     this.serverTick = tick;
 
     // Execute confirmed commands from server
@@ -244,24 +263,32 @@ export class MultiplayerBattleSync {
       }
       this.consecutiveDesyncs = 0;
     }
+
+    if (publicState) {
+      this.latestPublicState = publicState;
+      this.game.economyManager?.applyAuthoritativeState?.(publicState);
+    }
   }
 
   /**
    * Handle a full state snapshot from the server for resync.
    */
   private handleStateSnapshot(snapshot: any): void {
-    console.log(`[MP Battle] Applying state snapshot at tick ${snapshot.tick}`);
+    this.latestStateSnapshot = snapshot;
+    if (snapshot?.publicState) {
+      this.latestPublicState = snapshot.publicState;
+      this.game.economyManager?.applyAuthoritativeState?.(snapshot.publicState);
+    }
+    if (typeof snapshot?.tick === 'number') {
+      this.serverTick = snapshot.tick;
+    }
 
-    this.serverTick = snapshot.tick;
     this.consecutiveDesyncs = 0;
 
-    // TODO: Full state resync would require:
-    // 1. Remove units not in snapshot
-    // 2. Create units in snapshot that don't exist locally
-    // 3. Update all unit positions, health, morale, etc.
-    // This is complex and will be implemented when needed.
-
-    console.log(`[MP Battle] State snapshot applied (${snapshot.units?.length ?? 0} units)`);
+    const visibleUnitCount = snapshot?.visibleUnits?.length ?? snapshot?.units?.length ?? 0;
+    const phase = snapshot?.publicState?.phase ?? snapshot?.phase ?? 'unknown';
+    console.log(`[MP Battle] Applying state snapshot at tick ${this.serverTick}`);
+    console.log(`[MP Battle] State snapshot applied (${visibleUnitCount} visible units, phase: ${phase})`);
   }
 
   /**
@@ -554,5 +581,19 @@ export class MultiplayerBattleSync {
   getCurrentTick(): number {
     if (this.useAuthoritativeSync) return this.serverTick;
     return tickManager.getCurrentTick();
+  }
+
+  /**
+   * Get the latest authoritative snapshot received from the server.
+   */
+  getLatestStateSnapshot(): any | null {
+    return this.latestStateSnapshot;
+  }
+
+  /**
+   * Get the latest authoritative public match state from the server.
+   */
+  getLatestPublicState(): AuthoritativePublicState | null {
+    return this.latestPublicState;
   }
 }

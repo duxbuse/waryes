@@ -3,6 +3,7 @@
  * Reads from window.APP_CONFIG (injected at runtime) with fallbacks to build-time env vars
  */
 
+import { derivePublicRuntimeConfig } from '@shared/runtime/publicRuntimeConfig';
 import type { AppConfig } from './config.d';
 
 /**
@@ -23,10 +24,32 @@ function getConfig(): AppConfig {
     return window.APP_CONFIG;
   }
 
-  // Fallback to build-time environment variables (development mode)
+  const explicitApiUrl = import.meta.env.VITE_API_URL || null;
+  const explicitWsUrl = import.meta.env.VITE_WS_URL || null;
+
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    try {
+      return derivePublicRuntimeConfig({
+        requestOrigin: window.location.origin,
+        apiUrl: explicitApiUrl,
+        wsUrl: explicitWsUrl,
+      });
+    } catch {
+      // Fall through to build-time or development defaults.
+    }
+  }
+
+  if (explicitApiUrl && explicitWsUrl) {
+    return {
+      API_URL: explicitApiUrl,
+      WS_URL: explicitWsUrl,
+    };
+  }
+
+  // Fallback to build-time environment variables or local development defaults.
   return {
-    API_URL: import.meta.env.VITE_API_URL || 'http://localhost:3001',
-    WS_URL: import.meta.env.VITE_WS_URL || 'ws://localhost:3001',
+    API_URL: explicitApiUrl || 'http://localhost:3001',
+    WS_URL: explicitWsUrl || 'ws://localhost:3001',
   };
 }
 

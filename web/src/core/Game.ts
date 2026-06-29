@@ -59,6 +59,7 @@ import type { SimUnit } from '@shared/simulation/SimUnit';
 import { getWeaponById as getWeaponByIdLookup } from '../data/factions';
 import { gameRNG } from '../game/utils/DeterministicRNG';
 import { ClientVisualLifecycle } from './ClientVisualLifecycle';
+import { resolveFriendTestDeck } from '../data/friendTestDecks';
 
 // Re-export GamePhase so existing imports from '../../core/Game' continue working
 export { GamePhase } from '@shared/core/GamePhase';
@@ -622,14 +623,7 @@ export class Game {
       return; // Only allow pause during gameplay
     }
 
-    this._isPaused = !this._isPaused;
-    this.battleRuntime.setPaused(this._isPaused);
-
-    if (this._isPaused) {
-      this.uiManager.showPauseMenu(this.buildPauseMenuState());
-    } else {
-      this.uiManager.hidePauseMenu();
-    }
+    this.setPauseState(!this._isPaused);
 
     console.log(`Game ${this._isPaused ? 'paused' : 'resumed'}`);
   }
@@ -849,6 +843,10 @@ export class Game {
       if (eventType === 'victory') {
         const winner = data.winner === playerTeam ? 'player' : 'enemy';
         this.onVictory(winner);
+      } else if (eventType === 'pause_for_reconnect') {
+        this.applyReconnectPause();
+      } else if (eventType === 'reconnect_resumed') {
+        this.clearReconnectPause();
       }
     });
 
@@ -863,22 +861,7 @@ export class Game {
    * Get deck for multiplayer from localStorage or starter decks
    */
   private getMultiplayerDeck(deckId: string | null): DeckData | null {
-    if (!deckId) return null;
-
-    // Check starter decks
-    const starterDeck = STARTER_DECKS.find(d => d.id === deckId);
-    if (starterDeck) return starterDeck;
-
-    // Check saved decks in localStorage
-    try {
-      const savedDecks: DeckData[] = JSON.parse(localStorage.getItem('waryes_decks') || '[]');
-      const savedDeck = savedDecks.find(d => d.id === deckId);
-      if (savedDeck) return savedDeck;
-    } catch {
-      // Ignore parse errors
-    }
-
-    return null;
+    return resolveFriendTestDeck(deckId);
   }
 
   private spawnEnemyUnits(): void {
@@ -1621,20 +1604,9 @@ export class Game {
 
   private buildPauseMenuState(): { team1Players: { name: string; deckName: string; badge?: string }[]; team2Players: { name: string; deckName: string; badge?: string }[] } {
     const getDeckName = (slot: PlayerSlot): string => {
-      if (slot.deckId) {
-        const starterDeck = STARTER_DECKS.find(d => d.id === slot.deckId);
-        if (starterDeck) return starterDeck.name;
+      if (!slot.deckId) return 'Random Deck';
 
-        try {
-          const savedDecks = JSON.parse(localStorage.getItem('waryes_decks') || '[]');
-          const savedDeck = savedDecks.find((d: DeckData) => d.id === slot.deckId);
-          if (savedDeck) return savedDeck.name;
-        } catch {
-          // Corrupted localStorage data, fall through to fallback deck name.
-        }
-      }
-
-      return 'Random Deck';
+      return resolveFriendTestDeck(slot.deckId)?.name ?? 'Random Deck';
     };
 
     const team1Players: { name: string; deckName: string; badge?: string }[] = [
@@ -1665,6 +1637,35 @@ export class Game {
     }
 
     return { team1Players, team2Players };
+  }
+
+  private applyReconnectPause(): void {
+    this.setPauseState(true);
+
+    const pauseTitle = document.querySelector('#pause-menu h2');
+    if (pauseTitle) {
+      pauseTitle.textContent = 'WAITING FOR RECONNECT';
+    }
+  }
+
+  private clearReconnectPause(): void {
+    this.setPauseState(false);
+
+    const pauseTitle = document.querySelector('#pause-menu h2');
+    if (pauseTitle) {
+      pauseTitle.textContent = 'GAME PAUSED';
+    }
+  }
+
+  private setPauseState(paused: boolean): void {
+    this._isPaused = paused;
+    this.battleRuntime.setPaused(paused);
+
+    if (paused) {
+      this.uiManager.showPauseMenu(this.buildPauseMenuState());
+    } else {
+      this.uiManager.hidePauseMenu();
+    }
   }
 
   /**

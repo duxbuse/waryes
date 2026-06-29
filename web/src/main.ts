@@ -144,13 +144,14 @@ async function main(): Promise<void> {
         }
       },
       onHostOnline: async (config: SkirmishConfig): Promise<string | null> => {
-        if (config.deck) {
+        const deck = config.deck;
+        if (deck) {
           try {
             return new Promise<string | null>((resolve) => {
               game.multiplayerManager.on('lobby_created', (lobby: { code: string }) => {
                 resolve(lobby.code);
               });
-              game.multiplayerManager.createLobby(config.mapSize).catch((error) => {
+              game.multiplayerManager.createLobby(config.mapSize, deck.id).catch((error) => {
                 showNotification(`Failed to create online lobby: ${error}`, 5000);
                 resolve(null);
               });

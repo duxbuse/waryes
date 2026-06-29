@@ -4,33 +4,6 @@ import { EconomyManager } from '../../src/game/managers/EconomyManager';
 import { TypedEventBus } from '../../src/game/events/TypedEventBus';
 import type { EconomyEventMap } from '../../src/game/events/EconomyEvents';
 
-const { simMock, simCtor } = vi.hoisted(() => {
-  const simMock = {
-    initialize: vi.fn(),
-    registerPlayer: vi.fn(),
-    update: vi.fn(),
-    getTickProgress: vi.fn(),
-    wasTickProcessed: vi.fn(),
-    getVictoryWinner: vi.fn(),
-    getCaptureZones: vi.fn(),
-    getZoneUnitEntries: vi.fn(),
-    getCaptureEvents: vi.fn(),
-    getZonePresences: vi.fn(),
-    applyZoneCapture: vi.fn(),
-    setZoneCaptureProgress: vi.fn(),
-    getCredits: vi.fn(),
-    getScore: vi.fn(),
-  };
-
-  const simCtor = vi.fn(() => simMock);
-
-  return { simMock, simCtor };
-});
-
-vi.mock('@shared/simulation/SimEconomyManager', () => ({
-  SimEconomyManager: simCtor,
-}));
-
 const createGame = (): Game =>
   ({
     getLocalPlayerId: vi.fn().mockReturnValue('player-1'),
@@ -52,7 +25,20 @@ const createGame = (): Game =>
     economyEvents: new TypedEventBus<EconomyEventMap>(),
   }) as unknown as Game;
 
-const primeSim = (captureZones: Array<{
+type SimSpies = {
+  update: ReturnType<typeof vi.spyOn>;
+  getTickProgress: ReturnType<typeof vi.spyOn>;
+  wasTickProcessed: ReturnType<typeof vi.spyOn>;
+  getVictoryWinner: ReturnType<typeof vi.spyOn>;
+  getZoneUnitEntries: ReturnType<typeof vi.spyOn>;
+  getCaptureEvents: ReturnType<typeof vi.spyOn>;
+  getZonePresences: ReturnType<typeof vi.spyOn>;
+  applyAuthoritativeState: ReturnType<typeof vi.spyOn>;
+};
+
+const primeSim = (
+  manager: EconomyManager,
+  captureZones: Array<{
   id: string;
   name: string;
   owner: 'neutral' | 'player' | 'enemy';
@@ -63,20 +49,49 @@ const primeSim = (captureZones: Array<{
   width: number;
   height: number;
 }>) => {
-  simMock.getTickProgress.mockReturnValue(0);
-  simMock.wasTickProcessed.mockReturnValue(false);
-  simMock.getVictoryWinner.mockReturnValue(null);
-  simMock.getCaptureZones.mockReturnValue(captureZones);
-  simMock.getZoneUnitEntries.mockReturnValue([]);
-  simMock.getCaptureEvents.mockReturnValue([]);
-  simMock.getZonePresences.mockReturnValue([]);
-  simMock.getCredits.mockReturnValue(100);
-  simMock.getScore.mockReturnValue({ player: 0, enemy: 0 });
+  return {
+    update: vi.spyOn(manager.sim, 'update').mockImplementation(() => undefined),
+    getTickProgress: vi.spyOn(manager.sim, 'getTickProgress').mockReturnValue(0),
+    wasTickProcessed: vi.spyOn(manager.sim, 'wasTickProcessed').mockReturnValue(false),
+    getVictoryWinner: vi.spyOn(manager.sim, 'getVictoryWinner').mockReturnValue(null),
+    getZoneUnitEntries: vi.spyOn(manager.sim, 'getZoneUnitEntries').mockReturnValue([]),
+    getCaptureEvents: vi.spyOn(manager.sim, 'getCaptureEvents').mockReturnValue([]),
+    getZonePresences: vi.spyOn(manager.sim, 'getZonePresences').mockReturnValue([]),
+    applyAuthoritativeState: vi.spyOn(manager.sim, 'applyAuthoritativeState'),
+  };
 };
+
+let game: Game;
+let manager: EconomyManager;
+let simSpies: SimSpies;
 
 beforeEach(() => {
   vi.clearAllMocks();
-  primeSim([
+  document.body.innerHTML = `
+    <div id="credits-value"></div>
+    <div id="income-value"></div>
+    <div id="score-blue"></div>
+    <div id="score-red"></div>
+    <div id="bar-credits-value"></div>
+    <div id="bar-income-value"></div>
+    <div id="battle-info-panel"></div>
+  `;
+  game = createGame();
+  manager = new EconomyManager(game);
+  manager.initialize([
+    {
+      id: 'zone-1',
+      name: 'Harbor',
+      owner: 'neutral',
+      captureProgress: 35,
+      pointsPerTick: 2,
+      x: 0,
+      z: 0,
+      width: 20,
+      height: 20,
+    },
+  ]);
+  simSpies = primeSim(manager, [
     {
       id: 'zone-1',
       name: 'Harbor',
@@ -93,13 +108,11 @@ beforeEach(() => {
 
 describe('EconomyManager event fan-out characterization', () => {
   it('emits a typed zoneCaptured event when a zone is captured', () => {
-    const game = createGame();
-    const manager = new EconomyManager(game);
     const listener = vi.fn();
 
     game.economyEvents.on('zoneCaptured', listener);
 
-    simMock.getCaptureEvents.mockReturnValue([
+    simSpies.getCaptureEvents.mockReturnValue([
       { zoneId: 'zone-1', capturedBy: 'player' },
     ]);
 
@@ -112,9 +125,6 @@ describe('EconomyManager event fan-out characterization', () => {
   });
 
   it('routes a captured zone through audio and fog-of-war updates via the event bus', () => {
-    const game = createGame();
-    const manager = new EconomyManager(game);
-
     game.economyEvents.on('zoneCaptured', ({ zoneId, capturedBy }) => {
       const zoneIndex = manager.getCaptureZones().findIndex(zone => zone.id === zoneId);
       if (zoneIndex < 0) return;
@@ -123,7 +133,7 @@ describe('EconomyManager event fan-out characterization', () => {
       game.fogOfWarRenderer.updateCaptureZoneOwner(zoneIndex, capturedBy === 'player');
     });
 
-    simMock.getCaptureEvents.mockReturnValue([
+    simSpies.getCaptureEvents.mockReturnValue([
       { zoneId: 'zone-1', capturedBy: 'player' },
     ]);
 
@@ -134,10 +144,7 @@ describe('EconomyManager event fan-out characterization', () => {
   });
 
   it('routes a newly contested zone through audio and map visuals on the game host', () => {
-    const game = createGame();
-    const manager = new EconomyManager(game);
-
-    simMock.getZonePresences.mockReturnValue([
+    simSpies.getZonePresences.mockReturnValue([
       {
         zoneId: 'zone-1',
         playerCount: 1,
@@ -156,5 +163,49 @@ describe('EconomyManager event fan-out characterization', () => {
       0.35,
       true,
     );
+  });
+
+  it('applies authoritative score and capture-zone state from the server to the visible UI', () => {
+    game.economyEvents.on('zoneCaptured', ({ zoneId, capturedBy }) => {
+      const zoneIndex = manager.getCaptureZones().findIndex(zone => zone.id === zoneId);
+      if (zoneIndex < 0) return;
+
+      game.audioManager.playSound('zone_capture');
+      game.fogOfWarRenderer.updateCaptureZoneOwner(zoneIndex, capturedBy === 'player');
+    });
+
+    manager.applyAuthoritativeState({
+      score: { player: 9, enemy: 3 },
+      captureZones: [
+        {
+          id: 'zone-1',
+          name: 'Harbor',
+          owner: 'player',
+          captureProgress: 100,
+          pointsPerTick: 2,
+          x: 0,
+          z: 0,
+          width: 20,
+          height: 20,
+          isContested: false,
+        },
+      ],
+    });
+
+    expect(simSpies.applyAuthoritativeState).toHaveBeenCalledWith({
+      score: { player: 9, enemy: 3 },
+      captureZones: [
+        expect.objectContaining({
+          id: 'zone-1',
+          owner: 'player',
+          captureProgress: 100,
+        }),
+      ],
+    });
+    expect(game.audioManager.playSound).toHaveBeenCalledWith('zone_capture');
+    expect(game.fogOfWarRenderer.updateCaptureZoneOwner).toHaveBeenCalledWith(0, true);
+    expect(game.mapRenderer.updateCaptureZone).toHaveBeenCalledWith('zone-1', 'player', 1, false);
+    expect(document.getElementById('score-blue')?.textContent).toBe('9');
+    expect(document.getElementById('score-red')?.textContent).toBe('3');
   });
 });

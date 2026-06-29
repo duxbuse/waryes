@@ -44,6 +44,7 @@ export interface LobbyListItem {
 }
 
 export class MultiplayerManager {
+  private static readonly LAST_LOBBY_CODE_KEY = 'multiplayerLobbyCode';
   // Game reference (currently unused but kept for future features)
   // private readonly _game: Game;
   private ws: WebSocket | null = null;
@@ -51,6 +52,7 @@ export class MultiplayerManager {
   private playerId: string;
   private playerName: string;
   private currentLobby: MultiplayerLobby | null = null;
+  private lastLobbyCode: string | null = null;
   private reconnectAttempts = 0;
   private maxReconnectAttempts = 5;
   private readonly rng: RandomSource;
@@ -65,7 +67,7 @@ export class MultiplayerManager {
   private onGameState: ((state: any) => void) | null = null;
   private onKicked: (() => void) | null = null;
   private onError: ((error: string) => void) | null = null;
-  private onTickUpdate: ((tick: number, commands: any[], checksum: number) => void) | null = null;
+  private onTickUpdate: ((tick: number, commands: any[], checksum: number, publicState?: any) => void) | null = null;
   private onStateSnapshot: ((snapshot: any) => void) | null = null;
   private onPhaseChange: ((phase: string, data: any) => void) | null = null;
   private onGameEvent: ((eventType: string, data: any) => void) | null = null;
@@ -76,6 +78,7 @@ export class MultiplayerManager {
     this.rng = rng;
     this.playerId = this.generatePlayerId();
     this.playerName = this.loadPlayerName();
+    this.lastLobbyCode = this.loadLastLobbyCode();
   }
 
   /**
@@ -100,6 +103,20 @@ export class MultiplayerManager {
       localStorage.setItem('playerName', name);
     }
     return name;
+  }
+
+  /**
+   * Load the last lobby code used by this browser.
+   */
+  private loadLastLobbyCode(): string | null {
+    return localStorage.getItem(MultiplayerManager.LAST_LOBBY_CODE_KEY);
+  }
+
+  /**
+   * Persist the current lobby code so reconnect can survive a reload.
+   */
+  private saveLastLobbyCode(code: string): void {
+    localStorage.setItem(MultiplayerManager.LAST_LOBBY_CODE_KEY, code);
   }
 
   /**
@@ -186,10 +203,12 @@ export class MultiplayerManager {
     setTimeout(() => {
       this.connect().then(() => {
         // Notify server of reconnection
-        if (this.currentLobby) {
+        const lobbyCode = this.currentLobby?.code ?? this.lastLobbyCode;
+        if (lobbyCode) {
           this.send({
             type: 'reconnect',
             playerId: this.playerId,
+            code: lobbyCode,
           });
         }
       }).catch(() => {
@@ -212,7 +231,7 @@ export class MultiplayerManager {
   /**
    * Create a new lobby
    */
-  async createLobby(mapSize: 'small' | 'medium' | 'large'): Promise<void> {
+  async createLobby(mapSize: 'small' | 'medium' | 'large', deckId: string | null = null): Promise<void> {
     await this.connect();
 
     this.send({
@@ -220,6 +239,7 @@ export class MultiplayerManager {
       playerId: this.playerId,
       playerName: this.playerName,
       mapSize,
+      deckId,
     });
   }
 
@@ -283,13 +303,14 @@ export class MultiplayerManager {
   /**
    * Start the game (host only)
    */
-  startGame(): void {
+  startGame(deckId: string | null = null): void {
     if (!this.currentLobby) return;
 
     this.send({
       type: 'start_game',
       code: this.currentLobby.code,
       hostId: this.playerId,
+      deckId,
     });
   }
 
@@ -330,6 +351,7 @@ export class MultiplayerManager {
     this.send({
       type: 'game_command',
       code: this.currentLobby.code,
+      playerId: this.playerId,
       command: serializedCommand,
     });
   }
@@ -343,6 +365,8 @@ export class MultiplayerManager {
     switch (message.type) {
       case 'lobby_created':
         this.currentLobby = message.lobby;
+        this.lastLobbyCode = message.lobby.code;
+        this.saveLastLobbyCode(message.lobby.code);
         if (this.onLobbyCreated) {
           this.onLobbyCreated(message.lobby);
         }
@@ -350,6 +374,8 @@ export class MultiplayerManager {
 
       case 'lobby_joined':
         this.currentLobby = message.lobby;
+        this.lastLobbyCode = message.lobby.code;
+        this.saveLastLobbyCode(message.lobby.code);
         if (this.onLobbyJoined) {
           this.onLobbyJoined(message.lobby);
         }
@@ -381,6 +407,7 @@ export class MultiplayerManager {
 
       case 'kicked':
         this.currentLobby = null;
+        this.lastLobbyCode = null;
         if (this.onKicked) {
           this.onKicked();
         }
@@ -402,7 +429,7 @@ export class MultiplayerManager {
 
       case 'tick_update':
         if (this.onTickUpdate) {
-          this.onTickUpdate(message.tick, message.commands, message.checksum);
+          this.onTickUpdate(message.tick, message.commands, message.checksum, message.publicState);
         }
         break;
 

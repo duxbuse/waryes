@@ -4,7 +4,6 @@
 
 import { ScreenType, type Screen } from '../core/ScreenManager';
 import type { GameMap, DeckData, MapSize, BiomeType } from '../data/types';
-import { loadSavedDecks } from './ArmouryScreen';
 import { STARTER_DECKS } from '../data/starterDecks';
 import { BIOME_CONFIGS } from '../data/biomeConfigs';
 import { getUsername, isAuthenticated } from '../api/ApiClient';
@@ -15,39 +14,18 @@ import {
   type TextureWarmupService,
   type TextureWarmupState,
 } from '../game/textures/textureWarmup';
+import {
+  createQuickStartDeck,
+  getCachedFriendTestDeckId,
+  loadFriendTestSavedDecks,
+  resolveFriendTestDeck,
+  setCachedFriendTestDeckId,
+  FRIEND_TEST_DEFAULT_DECK_ID,
+} from '../data/friendTestDecks';
 
 type RandomSource = {
   next(): number;
 };
-
-// Create a default deck for quick start using valid SDF units
-function createDefaultDeck(): DeckData {
-  // Use the first starter deck as default (SDF 7th Mechanized)
-  const starterDeck = STARTER_DECKS[0];
-  if (starterDeck) {
-    return { ...starterDeck, id: 'default_deck', name: 'Quick Start Deck' };
-  }
-
-  // Fallback to hardcoded valid SDF units (matches 7th Mechanized starter deck)
-  return {
-    id: 'default_deck',
-    name: 'Quick Start Deck',
-    divisionId: 'sdf_7th_mechanized',
-    units: [
-      { unitId: 'sdf_trooper', veterancy: 0, quantity: 1 },
-      { unitId: 'sdf_trooper', veterancy: 0, quantity: 1 },
-      { unitId: 'sdf_militia', veterancy: 0, quantity: 1 },
-      { unitId: 'sdf_hwt_heavy_bolter', veterancy: 0, quantity: 1 },
-      { unitId: 'sdf_hwt_missile', veterancy: 0, quantity: 1 },
-      { unitId: 'sdf_bastion_mbt', veterancy: 0, quantity: 1 },
-      { unitId: 'sdf_scout_walker', veterancy: 0, quantity: 1 },
-      { unitId: 'sdf_skysweeper', veterancy: 0, quantity: 1 },
-      { unitId: 'sdf_field_gun_bombast', veterancy: 0, quantity: 1 },
-      { unitId: 'sdf_falcon_gunship_rotary', veterancy: 0, quantity: 1 },
-    ],
-    activationPoints: 24,
-  };
-}
 
 export type SlotType = 'YOU' | 'CPU' | 'OPEN' | 'CLOSED';
 export type CPUDifficulty = 'Easy' | 'Medium' | 'Hard';
@@ -90,7 +68,7 @@ export function createSkirmishSetupScreen(
 ): Screen {
   // Default to Quick Start deck
   const guestId = Math.floor(rng.next() * 900) + 100;
-  let selectedDeck: DeckData | null = createDefaultDeck();
+  let selectedDeck: DeckData | null = resolveFriendTestDeck(getCachedFriendTestDeckId()) ?? createQuickStartDeck();
   let mapSize: MapSize = 'medium';
   let mapSeed = Math.floor(rng.next() * 999999);
   let selectedBiome: BiomeType | undefined = undefined;  // undefined = auto-select from seed
@@ -1029,7 +1007,7 @@ export function createSkirmishSetupScreen(
   }
 
   function buildDeckOptions(selectedId?: string): DocumentFragment {
-    const savedDecks = loadSavedDecks();
+    const savedDecks = loadFriendTestSavedDecks();
 
     // Group starter decks by faction
     const sdfStarters = STARTER_DECKS.filter(d => d.id.includes('sdf'));
@@ -1037,7 +1015,7 @@ export function createSkirmishSetupScreen(
 
     const fragment = document.createDocumentFragment();
     fragment.append(createOption('', '-- Select a deck --'));
-    fragment.append(createOption('default', 'Quick Start (Default Deck)', selectedId === 'default_deck'));
+    fragment.append(createOption(FRIEND_TEST_DEFAULT_DECK_ID, 'Quick Start (Default Deck)', selectedId === FRIEND_TEST_DEFAULT_DECK_ID));
     fragment.append(createOptGroup('SDF Starter Decks', sdfStarters.map(d => createOption(d.id, d.name, selectedId === d.id))));
     fragment.append(createOptGroup('Vanguard Starter Decks', vanguardStarters.map(d => createOption(d.id, d.name, selectedId === d.id))));
 
@@ -1363,30 +1341,23 @@ export function createSkirmishSetupScreen(
     if (yourDeckSelect) {
       yourDeckSelect.addEventListener('change', (e) => {
         const target = e.target as HTMLSelectElement;
-        const value = target.value;
+      const value = target.value;
 
-        if (!value) {
-          selectedDeck = null;
-        } else if (value === 'default') {
-          selectedDeck = createDefaultDeck();
-        } else {
-          // Check starter decks
-          const starter = STARTER_DECKS.find(d => d.id === value);
-          if (starter) {
-            selectedDeck = starter;
-          } else {
-            // Check saved decks
-            const savedDecks = loadSavedDecks();
-            const saved = savedDecks.find(d => d.id === value);
-            if (saved) {
-              selectedDeck = saved;
-            }
-          }
-        }
-        renderDeckPreview();
-        updateStartButton();
-      });
-    }
+      if (!value) {
+        selectedDeck = null;
+      } else if (value === FRIEND_TEST_DEFAULT_DECK_ID) {
+        selectedDeck = createQuickStartDeck();
+      } else {
+        selectedDeck = resolveFriendTestDeck(value);
+      }
+
+      if (selectedDeck) {
+        setCachedFriendTestDeckId(selectedDeck.id);
+      }
+      renderDeckPreview();
+      updateStartButton();
+    });
+  }
   }
 
   function renderDeckPreview(): void {
@@ -1882,6 +1853,9 @@ export function createSkirmishSetupScreen(
   let escHandler: ((e: KeyboardEvent) => void) | null = null;
 
   const onEnter = () => {
+    if (selectedDeck) {
+      setCachedFriendTestDeckId(selectedDeck.id);
+    }
     renderTeamSlots();
     setupTeamSlotEvents();
     renderDeckPreview();

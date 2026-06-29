@@ -108,6 +108,12 @@ function createLobbyScreen(lobbyOverrides: Partial<{
 describe('lobby screens', () => {
   beforeEach(() => {
     document.body.innerHTML = '';
+    vi.stubGlobal('localStorage', {
+      getItem: vi.fn(() => null),
+      setItem: vi.fn(),
+      removeItem: vi.fn(),
+      clear: vi.fn(),
+    });
   });
 
   it('renders loading, empty, and populated lobby states through DOM nodes', async () => {
@@ -186,6 +192,73 @@ describe('lobby screens', () => {
 
     expect(multiplayerManager.updatePlayerState).toHaveBeenCalledWith({ isReady: true });
     expect(readyBtn?.textContent).toBe('⚜ NOT READY ⚜');
+
+    screen.hide();
+  });
+
+  it('restores the cached multiplayer deck and syncs it to the lobby state', () => {
+    const storage = new Map<string, string>([
+      ['waryes_friend_test_deck_id', 'deck-2'],
+      ['stellarSiege_decks', JSON.stringify([
+        {
+          id: 'deck-1',
+          name: 'Quick Start Deck',
+          divisionId: 'division-a',
+          units: [],
+          activationPoints: 0,
+        },
+        {
+          id: 'deck-2',
+          name: 'Cached Deck',
+          divisionId: 'division-a',
+          units: [],
+          activationPoints: 0,
+        },
+      ])],
+    ]);
+
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        storage.set(key, value);
+      },
+      removeItem: (key: string) => {
+        storage.delete(key);
+      },
+      clear: () => {
+        storage.clear();
+      },
+    });
+
+    const { screen, multiplayerManager } = createLobbyScreen({
+      players: [
+        {
+          id: 'player-1',
+          name: 'Commander',
+          team: 'team1',
+          deckId: null,
+          isReady: false,
+          isHost: true,
+        },
+        {
+          id: 'player-2',
+          name: 'Admiral',
+          team: 'team2',
+          deckId: 'deck-1',
+          isReady: false,
+          isHost: false,
+        },
+      ],
+    });
+
+    screen.show();
+
+    const element = screen.getElement();
+    const team1Player = element.querySelector('#lobby-team1-slots .lobby-player-slot') as HTMLElement | null;
+
+    expect(multiplayerManager.updatePlayerState).toHaveBeenCalledWith({ deckId: 'deck-2', isReady: false });
+    expect(team1Player?.textContent).toContain('Cached Deck');
+    expect(storage.get('waryes_friend_test_deck_id')).toBe('deck-2');
 
     screen.hide();
   });

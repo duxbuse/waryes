@@ -280,6 +280,17 @@ export class SimEconomyManager {
     return false;
   }
 
+  /** Spend credits for the first enemy player on the team */
+  spendEnemyCredits(amount: number): boolean {
+    for (const [playerId, team] of this.playerTeams.entries()) {
+      if (team !== 'enemy') continue;
+      if (this.spendCredits(playerId, amount)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /** Add credits to a specific player */
   addCredits(playerId: string, amount: number): void {
     const currentCredits = this.playerCredits.get(playerId) ?? 0;
@@ -310,4 +321,24 @@ export class SimEconomyManager {
 
   getScore(): TeamScore { return { ...this.score }; }
   getCaptureZones(): CaptureZone[] { return this.captureZones; }
+
+  /** Apply an authoritative score/capture snapshot from the server */
+  applyAuthoritativeState(state: {
+    score: TeamScore;
+    captureZones: Array<{
+      id: string;
+      owner: CaptureZone['owner'];
+      captureProgress: number;
+    }>;
+  }): void {
+    this.score = { ...state.score };
+
+    for (const zoneState of state.captureZones) {
+      const zone = this.captureZones.find((candidate) => candidate.id === zoneState.id);
+      if (!zone) continue;
+
+      zone.owner = zoneState.owner;
+      zone.captureProgress = zoneState.captureProgress;
+    }
+  }
 }

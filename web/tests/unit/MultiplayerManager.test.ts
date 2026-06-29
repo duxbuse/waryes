@@ -84,4 +84,106 @@ describe('MultiplayerManager identity defaults', () => {
     expect(rng).not.toHaveBeenCalled();
     expect(localStorageMock.setItem).not.toHaveBeenCalled();
   });
+
+  it('includes the selected deck id when creating a lobby', async () => {
+    const localStorageMock = createLocalStorage({
+      playerId: 'player_existing_123',
+      playerName: 'Player Existing',
+    });
+    const rng = vi.fn(() => 0.25);
+
+    vi.stubGlobal('localStorage', localStorageMock);
+    vi.stubGlobal('WebSocket', class WebSocketStub {
+      static readonly OPEN = 1;
+      readonly readyState = WebSocketStub.OPEN;
+      readonly sentMessages: string[] = [];
+      onopen: (() => void) | null = null;
+      onmessage: ((event: { data: string }) => void) | null = null;
+      onerror: ((event: unknown) => void) | null = null;
+      onclose: (() => void) | null = null;
+
+      constructor(_url: string) {
+        queueMicrotask(() => {
+          this.onopen?.();
+        });
+      }
+
+      send(message: string): void {
+        this.sentMessages.push(message);
+      }
+
+      close(): void {
+        this.onclose?.();
+      }
+    });
+
+    const manager = new MultiplayerManager({} as Game, rng);
+    await manager.connect();
+    await manager.createLobby('small', 'deck-2');
+
+    const ws = (manager as any).ws as { sentMessages: string[] };
+    const message = JSON.parse(ws.sentMessages.at(-1) as string);
+
+    expect(message.type).toBe('create_lobby');
+    expect(message.deckId).toBe('deck-2');
+    expect(message.playerId).toBe('player_existing_123');
+  });
+
+  it('uses the persisted lobby code when notifying the server about a reconnect after a reload', async () => {
+    const localStorageMock = createLocalStorage({
+      playerId: 'player_existing_123',
+      playerName: 'Player Existing',
+      multiplayerLobbyCode: 'ABCD-1234',
+    });
+    const rng = vi.fn(() => 0.25);
+
+    vi.stubGlobal('localStorage', localStorageMock);
+    vi.stubGlobal('WebSocket', class WebSocketStub {
+      static readonly OPEN = 1;
+      readonly readyState = WebSocketStub.OPEN;
+      readonly sentMessages: string[] = [];
+      onopen: (() => void) | null = null;
+      onmessage: ((event: { data: string }) => void) | null = null;
+      onerror: ((event: unknown) => void) | null = null;
+      onclose: (() => void) | null = null;
+
+      constructor(_url: string) {
+        queueMicrotask(() => {
+          this.onopen?.();
+        });
+      }
+
+      send(message: string): void {
+        this.sentMessages.push(message);
+      }
+
+      close(): void {
+        this.onclose?.();
+      }
+    });
+
+    const manager = new MultiplayerManager({} as Game, rng);
+    await manager.connect();
+
+    (manager as any).currentLobby = null;
+    (manager as any).connect = vi.fn().mockResolvedValue(undefined);
+    const send = vi.fn();
+    (manager as any).send = send;
+
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((handler: TimerHandler) => {
+      if (typeof handler === 'function') {
+        handler();
+      }
+      return 1 as unknown as number;
+    }) as typeof setTimeout);
+
+    (manager as any).attemptReconnect();
+    await Promise.resolve();
+
+    expect(send).toHaveBeenCalledWith({
+      type: 'reconnect',
+      playerId: 'player_existing_123',
+      code: 'ABCD-1234',
+    });
+  });
 });

@@ -198,11 +198,14 @@ export class EconomyManager {
     return result;
   }
 
-  private updateUI(): void {
+  private updateUI(state?: {
+    score?: TeamScore;
+    captureZones?: CaptureZone[];
+  }): void {
     const localPlayerId = this.game.getLocalPlayerId();
     const credits = this.sim.getCredits(localPlayerId);
-    const score = this.sim.getScore();
-    const captureZones = this.sim.getCaptureZones();
+    const score = state?.score ?? this.sim.getScore();
+    const captureZones = state?.captureZones ?? this.sim.getCaptureZones();
 
     // Update credits display (local player only)
     const creditsText = credits.toString();
@@ -239,6 +242,45 @@ export class EconomyManager {
   }
 
   // ─── Proxy methods for backward compatibility ──────────────────
+
+  /** Apply authoritative score and capture-zone state from the server */
+  applyAuthoritativeState(state: {
+    score: TeamScore;
+    captureZones: Array<{
+      id: string;
+      owner: CaptureZone['owner'];
+      captureProgress: number;
+      isContested?: boolean;
+    }>;
+  }): void {
+    const previousZones = new Map(
+      this.sim.getCaptureZones().map((zone) => [zone.id, { owner: zone.owner, captureProgress: zone.captureProgress }]),
+    );
+
+    this.sim.applyAuthoritativeState(state);
+
+    for (const zoneState of state.captureZones) {
+      const previous = previousZones.get(zoneState.id);
+      if (previous && previous.owner !== zoneState.owner && zoneState.owner !== 'neutral') {
+        this.game.economyEvents.emit('zoneCaptured', {
+          zoneId: zoneState.id,
+          capturedBy: zoneState.owner,
+        });
+      }
+
+      this.game.mapRenderer?.updateCaptureZone(
+        zoneState.id,
+        zoneState.owner,
+        zoneState.captureProgress / 100,
+        zoneState.isContested ?? false,
+      );
+    }
+
+    this.updateUI({
+      score: state.score,
+      captureZones: state.captureZones as CaptureZone[],
+    });
+  }
 
   /** Get local player's credits */
   getPlayerCredits(): number {

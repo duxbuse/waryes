@@ -183,6 +183,52 @@ describe('createSkirmishSetupScreen', () => {
     expect(mapSeedInput?.value).toBe(String(expectedRerollSeed));
   });
 
+  it('restores the cached multiplayer deck selection on a later visit', async () => {
+    const storage = new Map<string, string>([['waryes_friend_test_deck_id', 'deck-1']]);
+    storage.set('stellarSiege_decks', JSON.stringify([
+      {
+        id: 'deck-1',
+        name: 'Cached Deck',
+        divisionId: 'division-a',
+        units: [],
+        activationPoints: 0,
+      },
+    ]));
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        storage.set(key, value);
+      },
+      removeItem: (key: string) => {
+        storage.delete(key);
+      },
+      clear: () => {
+        storage.clear();
+      },
+    });
+
+    const screen = createSkirmishSetupScreen({
+      onBack: vi.fn(),
+      onStartBattle: vi.fn(),
+      onHostOnline: vi.fn().mockResolvedValue(null),
+      onCancelHosting: vi.fn(),
+    }, {
+      next: vi.fn()
+        .mockReturnValueOnce(0.123456)
+        .mockReturnValueOnce(0.654321),
+    });
+
+    screen.onEnter?.();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const deckSelect = screen.element.querySelector('#your-deck-select') as HTMLSelectElement | null;
+    const deckPreview = screen.element.querySelector('#deck-preview');
+
+    expect(deckSelect?.value).toBe('deck-1');
+    expect(deckPreview?.textContent).toContain('Cached Deck');
+  });
+
   it('allows battle start once low-tier textures are reported ready', async () => {
     const rng = {
       next: vi.fn()

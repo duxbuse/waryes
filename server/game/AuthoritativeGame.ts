@@ -32,6 +32,23 @@ import { getUnitById, getWeaponById } from './ServerDataLoader';
 /** Callback to broadcast tick updates to all clients in the session */
 export type BroadcastFn = (message: object) => void;
 
+export interface PublicCaptureZoneState {
+  id: string;
+  owner: 'neutral' | 'player' | 'enemy';
+  captureProgress: number;
+  pointsPerTick: number;
+  objectiveType?: string;
+  isContested: boolean;
+}
+
+export interface PublicMatchState {
+  tick: number;
+  phase: GamePhase | 'deployment' | 'battle' | 'victory';
+  score: { player: number; enemy: number };
+  captureZones: PublicCaptureZoneState[];
+  victory: 'player' | 'enemy' | null;
+}
+
 /** Configuration for creating an authoritative game */
 export interface AuthoritativeGameConfig {
   mapSeed: number;
@@ -132,9 +149,14 @@ export class AuthoritativeGame implements SimGameContext {
   }
 
   /** Receive a command from a player */
-  receiveCommand(command: GameCommand): void {
+  receiveCommand(command: GameCommand): boolean {
+    if (!this.validateCommand(command)) {
+      return false;
+    }
+
     // Commands are buffered and executed on the next tick
     this.commandBuffer.push(command);
+    return true;
   }
 
   // ─── Tick Processing ──────────────────────────────────────────
@@ -184,6 +206,7 @@ export class AuthoritativeGame implements SimGameContext {
       tick: this.tick,
       commands: validCommands,
       checksum,
+      publicState: this.getPublicMatchState(),
     });
 
     // Check victory
@@ -225,10 +248,33 @@ export class AuthoritativeGame implements SimGameContext {
       }
     }
 
+    this.updateCaptureOwnershipFromPresence();
+
     // Update managers
     this.economyManager.update(dt);
     this.smokeManager.update(dt);
     this.transportManager.update(dt);
+  }
+
+  private updateCaptureOwnershipFromPresence(): void {
+    if (!this.currentMap) return;
+
+    for (const zone of this.economyManager.getCaptureZones()) {
+      const playerUnits = this.getUnitsInZone(zone, 'player');
+      const enemyUnits = this.getUnitsInZone(zone, 'enemy');
+
+      let owner: 'neutral' | 'player' | 'enemy' = 'neutral';
+      if (playerUnits.length > 0 && enemyUnits.length === 0) {
+        owner = 'player';
+      } else if (enemyUnits.length > 0 && playerUnits.length === 0) {
+        owner = 'enemy';
+      }
+
+      if (owner !== 'neutral' && zone.owner !== owner) {
+        zone.owner = owner;
+        zone.captureProgress = 100;
+      }
+    }
   }
 
   // ─── Command Validation & Execution ───────────────────────────
@@ -236,6 +282,10 @@ export class AuthoritativeGame implements SimGameContext {
   private validateCommand(cmd: GameCommand): boolean {
     // Basic validation
     if (!cmd.playerId || cmd.type === undefined) return false;
+
+    if (cmd.type === CommandType.QueueReinforcement) {
+      return this.validateQueueReinforcementCommand(cmd);
+    }
 
     // For unit commands, verify unit ownership
     if (cmd.unitIds && cmd.unitIds.length > 0) {
@@ -250,6 +300,20 @@ export class AuthoritativeGame implements SimGameContext {
     }
 
     return true;
+  }
+
+  private validateQueueReinforcementCommand(cmd: GameCommand): boolean {
+    if (!this.currentMap) return false;
+    if (!cmd.unitType || cmd.unitIds.length === 0) return false;
+
+    const entryPointId = cmd.unitIds[0];
+    const resupplyPoint = this.currentMap.resupplyPoints.find((point) => point.id === entryPointId);
+    if (!resupplyPoint) return false;
+
+    const unitData = getUnitById(cmd.unitType);
+    if (!unitData) return false;
+
+    return this.economyManager.getCredits(cmd.playerId) >= unitData.cost;
   }
 
   private executeCommand(cmd: GameCommand): void {
@@ -277,6 +341,9 @@ export class AuthoritativeGame implements SimGameContext {
         break;
       case CommandType.Unload:
         this.executeUnloadCommand(cmd);
+        break;
+      case CommandType.QueueReinforcement:
+        this.executeQueueReinforcementCommand(cmd);
         break;
     }
   }
@@ -355,15 +422,10 @@ export class AuthoritativeGame implements SimGameContext {
       return;
     }
 
-    // Check credits
-    const team = this.getPlayerTeam(cmd.playerId);
-    if (team === 'player') {
-      if (!this.economyManager.spendCredits(unitData.cost)) {
-        console.warn(`[AuthGame] Insufficient credits for ${cmd.unitType}`);
-        return;
-      }
-    } else {
-      if (!this.economyManager.spendEnemyCredits(unitData.cost)) return;
+    // Check the issuing player's credits.
+    if (!this.economyManager.spendCredits(cmd.playerId, unitData.cost)) {
+      console.warn(`[AuthGame] Insufficient credits for ${cmd.unitType}`);
+      return;
     }
 
     const position = new THREE.Vector3(
@@ -376,7 +438,7 @@ export class AuthoritativeGame implements SimGameContext {
       id: `unit_${this.nextUnitId++}`,
       name: unitData.name,
       unitType: unitData.id,
-      team,
+      team: this.getPlayerTeam(cmd.playerId),
       ownerId: cmd.playerId,
       position,
       maxHealth: unitData.health,
@@ -390,6 +452,60 @@ export class AuthoritativeGame implements SimGameContext {
     for (const unitId of cmd.unitIds) {
       const unit = this.unitOwnership.getUnitById(unitId);
       if (unit) this.transportManager.unloadAll(unit);
+    }
+  }
+
+  private executeQueueReinforcementCommand(cmd: GameCommand): void {
+    if (!this.currentMap || !cmd.unitType || cmd.unitIds.length === 0) return;
+
+    const entryPointId = cmd.unitIds[0];
+    const resupplyPoint = this.currentMap.resupplyPoints.find((point) => point.id === entryPointId);
+    if (!resupplyPoint) return;
+
+    const unitData = getUnitById(cmd.unitType);
+    if (!unitData) return;
+
+    if (!this.economyManager.spendCredits(cmd.playerId, unitData.cost)) {
+      return;
+    }
+
+    const spawnPosition = new THREE.Vector3(
+      resupplyPoint.x,
+      this.getElevationAt(resupplyPoint.x, resupplyPoint.z),
+      resupplyPoint.z,
+    );
+
+    const unit = this.spawnUnit({
+      id: `unit_${this.nextUnitId++}`,
+      name: unitData.name,
+      unitType: unitData.id,
+      team: this.getPlayerTeam(cmd.playerId),
+      ownerId: cmd.playerId,
+      position: spawnPosition,
+      maxHealth: unitData.health,
+      speed: unitData.speed.offRoad,
+      rotationSpeed: unitData.speed.rotation,
+      unitData,
+    });
+
+    if (cmd.targetX === undefined || cmd.targetZ === undefined) {
+      return;
+    }
+
+    const target = new THREE.Vector3(cmd.targetX, 0, cmd.targetZ);
+    switch (cmd.moveType) {
+      case 'fast':
+        unit.setFastMoveCommand(target);
+        break;
+      case 'reverse':
+        unit.setReverseCommand(target);
+        break;
+      case 'attack':
+        unit.setAttackMoveCommand(target);
+        break;
+      default:
+        unit.setMoveCommand(target);
+        break;
     }
   }
 
@@ -549,6 +665,10 @@ export class AuthoritativeGame implements SimGameContext {
   /** Map player ID to team. Override this for actual team assignment. */
   private playerTeams: Map<string, 'player' | 'enemy'> = new Map();
 
+  registerPlayerEconomy(playerId: string, team: 'player' | 'enemy'): void {
+    this.economyManager.registerPlayer(playerId, team);
+  }
+
   setPlayerTeam(playerId: string, team: 'player' | 'enemy'): void {
     this.playerTeams.set(playerId, team);
   }
@@ -562,7 +682,30 @@ export class AuthoritativeGame implements SimGameContext {
   getTick(): number { return this.tick; }
   getPhase(): GamePhase { return this.phase; }
   getScore() { return this.economyManager.getScore(); }
+  getCaptureZones() { return this.economyManager.getCaptureZones(); }
+  getVictoryWinner(): 'player' | 'enemy' | null { return this.economyManager.getVictoryWinner(); }
   getUnitCount(): number { return this.unitOwnership.getAllUnits().length; }
+
+  getPublicMatchState(): PublicMatchState {
+    const zonePresences = new Map(
+      this.economyManager.getZonePresences().map((presence) => [presence.zoneId, presence]),
+    );
+
+    return {
+      tick: this.tick,
+      phase: this.phase,
+      score: this.economyManager.getScore(),
+      captureZones: this.economyManager.getCaptureZones().map((zone) => ({
+        id: zone.id,
+        owner: zone.owner,
+        captureProgress: zone.captureProgress,
+        pointsPerTick: zone.pointsPerTick,
+        objectiveType: zone.objectiveType ?? 'capture',
+        isContested: zonePresences.get(zone.id)?.isContested ?? false,
+      })),
+      victory: this.phase === GamePhase.Victory ? this.economyManager.getVictoryWinner() : null,
+    };
+  }
 
   /** Get full state snapshot for client resync */
   getStateSnapshot(): object {
@@ -583,12 +726,11 @@ export class AuthoritativeGame implements SimGameContext {
       type: 'state_snapshot',
       tick: this.tick,
       units: unitSnapshots,
+      publicState: this.getPublicMatchState(),
       economy: {
         playerCredits: this.economyManager.getPlayerCredits(),
         enemyCredits: this.economyManager.getEnemyCredits(),
       },
-      score: this.economyManager.getScore(),
-      phase: this.phase,
     };
   }
 

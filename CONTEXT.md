@@ -16,6 +16,26 @@ A browser-local multiplayer deck used for the first friend test. Players can bui
 
 A first-pass reconnection model where a disconnected slot can be reclaimed by the first browser that reconnects with the match code during the reconnection window. Account-bound reconnect identity is deferred until permanent player auth exists.
 
+## JSON Mode
+
+An agent-facing interactive session protocol for running and inspecting the real server-authoritative gameplay simulation through structured JSON events, snapshots, and submitted commands. It is headless because it excludes GUI rendering and browser interaction, not because it uses a separate or simplified game model.
+
+## JSON Event Detail Profile
+
+A per-session observability setting that controls how much structured simulation information JSON Mode emits. Profiles let an agent choose concise summaries, gameplay-relevant events, or deeper diagnostic data without changing the underlying game simulation.
+
+## JSON Agent-vs-AI Mode
+
+A JSON Mode session where one external agent controls a player slot and the opposing side is driven by the existing game AI. This mode exists for solo playthrough and regression testing without requiring a second external agent.
+
+## JSON Two-Agent Mode
+
+A JSON Mode session where two external agents control opposing player slots through the same structured command and observation protocol. This mode exists for agent-versus-agent playthroughs and multiplayer-style behavior testing.
+
+## JSON Interaction Guide
+
+A repo-local agent guide that documents JSON Mode's stable action vocabulary, observation shapes, event detail profiles, and recommended playthrough loops. It exists so agents can use JSON Mode without reverse-engineering internal command enums or GUI behavior.
+
 ## Texture Quality Tier
 
 A selectable resolution level for the same visual asset pack, such as low, medium, or high. Tiers change download size, GPU memory use, and visual sharpness, but they do not represent separate art styles or separate rendering approaches.
