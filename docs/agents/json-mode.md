@@ -8,6 +8,8 @@ Use JSON Mode as part of testing when a change affects server-authoritative game
 
 JSON Mode does not replace UI, rendering, or input-device tests. Pair it with browser or visual checks when the change affects the client presentation, screen flow, or mouse/keyboard interactions.
 
+The multiplayer JSON Mode suite lives in `server/tests/JsonModeMultiplayer*.test.ts`. Use it for gameplay-facing multiplayer regressions; keep `MultiplayerServer.test.ts` focused on server-only lobby validation and connection bookkeeping.
+
 For gameplay changes, run the JSON Mode suite from `server/`:
 
 ```powershell
@@ -30,6 +32,47 @@ bun run json-mode -- --help
 
 - `agent-vs-ai`: one external agent controls the player side while the existing game AI controls the opponent. This is the first implementation priority.
 - `two-agent`: two external agents control opposing slots through the same action and observation protocol. This remains required full scope after the first milestone.
+
+## Multiplayer Lifecycle
+
+Use the lifecycle actions when you want a two-player lobby envelope before the match starts:
+
+- `create_lobby`: creates a local lobby with the host player, map size, and deterministic seed.
+- `join_lobby`: adds the second player to the same lobby code.
+- `set_player_ready`: marks each player ready before the match starts.
+- `start_multiplayer_session`: validates the lobby and returns the started match plus player-specific initial snapshots.
+- `disconnect_player`: pauses the match for a disconnected player and emits the reconnect window event.
+- `reconnect_player`: reclaims the paused slot by lobby code, resumes the match, and returns a player-specific reconnect snapshot.
+
+Example flow:
+
+```json
+{"requestId":"create-1","action":"create_lobby","lobbyCode":"LIFE-0001","playerId":"host","playerName":"Host","mapSize":"small","seed":42}
+{"requestId":"join-1","action":"join_lobby","lobbyCode":"LIFE-0001","playerId":"guest","playerName":"Guest"}
+{"requestId":"ready-host-1","action":"set_player_ready","lobbyCode":"LIFE-0001","playerId":"host","ready":true}
+{"requestId":"ready-guest-1","action":"set_player_ready","lobbyCode":"LIFE-0001","playerId":"guest","ready":true}
+{"requestId":"start-1","action":"start_multiplayer_session","lobbyCode":"LIFE-0001","detail":{"profile":"gameplay"}}
+{"requestId":"disconnect-1","action":"disconnect_player","lobbyCode":"LIFE-0001","playerId":"guest"}
+{"requestId":"reconnect-1","action":"reconnect_player","lobbyCode":"LIFE-0001","playerId":"guest"}
+```
+
+## Scenario Fixtures
+
+Use named scenario fixtures to start deterministic multiplayer layouts without hand-building private state:
+
+- `movement_ready`: separates the players for movement-focused assertions and omits the synthetic resupply point.
+- `attack_duel`: places both players within visible combat range for attack assertions.
+- `reinforcement_ready`: keeps a deterministic resupply point available for reinforcement assertions.
+- `transport_loaded`: starts the host with a loaded APC and passenger for unload assertions.
+- `capture_zone_race`: starts the host on a capture zone so ownership and score progression can be asserted through a transcript.
+- `near_victory`: starts from a near-win score state so victory emission can be asserted after a single step.
+- `reconnect_ready`: starts from a deterministic two-player battle layout that is useful for pause and reconnect transcript checks.
+
+Pass the fixture name through `detail.scenario` on `start_session` or `start_multiplayer_session`:
+
+```json
+{"requestId":"start-3","action":"start_multiplayer_session","lobbyCode":"LIFE-0001","detail":{"profile":"gameplay","scenario":"movement_ready"}}
+```
 
 ## Observation Views
 
@@ -125,6 +168,38 @@ Orders owned units to attack a visible target.
 
 ```json
 {"requestId":"attack-1","action":"attack","unitIds":["unit_1"],"targetUnitId":"enemy_3"}
+```
+
+### stop
+
+Stops owned units and clears their queued commands.
+
+```json
+{"requestId":"stop-1","action":"stop","playerId":"agent","unitIds":["unit_1"]}
+```
+
+### disconnect_player
+
+Pauses the active multiplayer session for one player and emits the reconnect window event.
+
+```json
+{"requestId":"disconnect-1","action":"disconnect_player","lobbyCode":"LIFE-0001","playerId":"host"}
+```
+
+### reconnect_player
+
+Reclaims the paused multiplayer slot by lobby code, resumes the session, and returns a reconnect snapshot.
+
+```json
+{"requestId":"reconnect-1","action":"reconnect_player","lobbyCode":"LIFE-0001","playerId":"host"}
+```
+
+### unload
+
+Orders owned transports to unload mounted passengers.
+
+```json
+{"requestId":"unload-1","action":"unload","playerId":"agent","unitIds":["unit_1"]}
 ```
 
 ### set_detail_profile

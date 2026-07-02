@@ -1235,6 +1235,7 @@ ONLY WORK ON A SINGLE TASK.
 Command rules for this AFK wrapper:
 - Do not inspect MEMORY.md, memory_summary.md, raw_memories.md, or extensions unless the selected PRD explicitly requires memory-repo work.
 - Do not invoke powershell.exe -Command explicitly.
+- Keep shell commands on one physical line; do not put line breaks inside quoted rg/search patterns.
 - Do not use pipelines, ForEach-Object, Select-Object, command substitution, or wildcard searches that can expand into generated output.
 - Prefer direct bounded commands such as rg --files path, rg -n pattern path, Get-Content -LiteralPath path -Raw, and focused test commands.
 - Do not search web/dist, node_modules, build artifacts, coverage, or generated bundles unless the issue explicitly requires that exact path.
@@ -1305,7 +1306,18 @@ for ($i = 1; $i -le $Iterations; $i++) {
   $resultFile = Join-Path ([System.IO.Path]::GetTempPath()) "afk-ralph-$PID-$i.txt"
 
   $ralphProcess = Invoke-CodexExecWithIdleTimeout -Model 'gpt-5.4-mini' -OutputLastMessageFile $resultFile -Prompt $prompt -Label "implementation iteration $i"
-  Exit-ControlledCommandFailure -ProcessResult $ralphProcess -Command $ralphProcess.Command -IdleTimeoutErrorMessage "Implementation agent produced no output for $CommandIdleTimeoutSeconds second(s) during iteration $i."
+  Exit-ControlledCommandFailure -ProcessResult $ralphProcess -Command $ralphProcess.Command -IdleTimeoutErrorMessage "Implementation agent produced no output for $CommandIdleTimeoutSeconds second(s) during iteration $i." -ExitOnIdleTimeout $false
+  if ($ralphProcess.IdleTimedOut) {
+    Write-CommandIdleTimeoutReport -Label $ralphProcess.Label -Command $ralphProcess.Command -CommandOutput $ralphProcess.Output -CommandError $ralphProcess.Error
+    if ($i -lt $Iterations) {
+      Write-Output 'Implementation iteration idle timed out. Continuing to next iteration.'
+      continue
+    }
+
+    Write-TotalRuntime -StartedAt $runStartedAt
+    Write-Error "Implementation agent produced no output for $CommandIdleTimeoutSeconds second(s) during iteration $i."
+    exit $ralphProcess.ExitCode
+  }
 
   $exitCode = $ralphProcess.ExitCode
 

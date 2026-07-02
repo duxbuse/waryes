@@ -47,6 +47,22 @@ describe('json-mode entry point', () => {
     expect(result.stdout).toContain('JSON Mode');
     expect(result.stdout).toContain('agent-vs-ai');
     expect(result.stdout).toContain('two-agent');
+    expect(result.stdout).toContain('create_lobby');
+    expect(result.stdout).toContain('join_lobby');
+    expect(result.stdout).toContain('set_player_ready');
+    expect(result.stdout).toContain('start_multiplayer_session');
+    expect(result.stdout).toContain('disconnect_player');
+    expect(result.stdout).toContain('reconnect_player');
+    expect(result.stdout).toContain('Scenario fixtures');
+    expect(result.stdout).toContain('movement_ready');
+    expect(result.stdout).toContain('attack_duel');
+    expect(result.stdout).toContain('reinforcement_ready');
+    expect(result.stdout).toContain('transport_loaded');
+    expect(result.stdout).toContain('capture_zone_race');
+    expect(result.stdout).toContain('near_victory');
+    expect(result.stdout).toContain('reconnect_ready');
+    expect(result.stdout).toContain('unload');
+    expect(result.stdout).toContain('stop');
     expect(result.stdout).toContain('help');
     expect(result.stdout).toContain('quit');
     expect(result.stdout).toContain('summary');
@@ -76,6 +92,7 @@ describe('json-mode entry point', () => {
     expect(messages[0]).toMatchObject({
       type: 'help',
       requestId: 'help-1',
+      scenarioFixtures: ['movement_ready', 'attack_duel', 'reinforcement_ready', 'transport_loaded', 'capture_zone_race', 'near_victory', 'reconnect_ready'],
     });
     expect(messages[1]).toMatchObject({
       type: 'action_rejected',

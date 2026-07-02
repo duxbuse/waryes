@@ -137,6 +137,10 @@ if ($content -notmatch 'sandbox: read-only' -or $content -notmatch 'blocked by p
   $failures += 'Wrapper must fail fast on nested Codex read-only sandbox or policy-blocked command output.'
 }
 
+if ($content -notmatch 'Keep shell commands on one physical line') {
+  $failures += 'Implementation prompt must forbid multiline shell commands because they can trigger nested command policy blocks.'
+}
+
 if ($content -notmatch 'function Test-IgnorableBlockedPolicyLine' -or $content -notmatch 'Get-Content.*MEMORY' -or $content -notmatch 'Get-ChildItem.*extensions' -or $content -notmatch 'raw_memories\.md') {
   $failures += 'Wrapper must ignore automatic nested memory-discovery policy blocks while still failing fast on real policy blocks.'
 }
@@ -175,6 +179,10 @@ if ($content -notmatch 'AFK Ralph command cancellation') {
 
 if ($content -notmatch 'function Exit-ControlledCommandFailure' -or $content -notmatch '\.Canceled' -or $content -notmatch 'Exit-CommandCancellation') {
   $failures += 'Idle timeout, policy, and Ctrl+C process outcomes must be routed through one explicit helper.'
+}
+
+if ($content -notmatch 'ExitOnIdleTimeout\s+\$false' -or $content -notmatch 'Implementation iteration idle timed out\. Continuing to next iteration\.') {
+  $failures += 'Implementation-agent idle timeout must end only the current iteration and continue when iteration budget remains.'
 }
 
 if ($content -notmatch 'New-ControlledProcessResult' -or $content -notmatch '-ExitCode 130') {

@@ -3,8 +3,9 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import { GamePhase } from '@shared/core/GamePhase';
-import type { DeckData } from '@shared/data/types';
+import type { CaptureZone, DeckData } from '@shared/data/types';
 import { CommandType, type GameCommand } from '@shared/multiplayer/CommandProtocol';
+import type { SimUnit } from '@shared/simulation/SimUnit';
 import { ManualAuthoritativeSessionRunner } from './game/ManualAuthoritativeSessionRunner';
 import { buildOpponentCommands } from './game/JsonModeOpponentAI';
 import { getUnitById, loadGameData } from './game/ServerDataLoader';
@@ -13,12 +14,20 @@ type JsonModeAction =
   | 'help'
   | 'quit'
   | 'start_session'
+  | 'create_lobby'
+  | 'join_lobby'
+  | 'set_player_ready'
+  | 'start_multiplayer_session'
+  | 'disconnect_player'
+  | 'reconnect_player'
   | 'snapshot'
   | 'step'
   | 'wait'
   | 'queue_reinforcement'
   | 'move'
   | 'attack'
+  | 'unload'
+  | 'stop'
   | 'set_detail_profile'
   | 'raw_command';
 
@@ -27,6 +36,7 @@ type JsonModeDetailCategory = 'combat' | 'movement' | 'economy' | 'visibility' |
 type JsonModeView = 'player' | 'observer' | 'omniscient';
 type JsonModeSessionMode = 'agent-vs-ai' | 'two-agent';
 type JsonModeMapSize = 'small' | 'medium' | 'large';
+type JsonModeScenarioFixture = 'movement_ready' | 'attack_duel' | 'reinforcement_ready' | 'transport_loaded' | 'capture_zone_race' | 'near_victory' | 'reconnect_ready';
 
 interface JsonModeMessage {
   requestId?: string;
@@ -54,6 +64,7 @@ interface HelpResponse {
   observationViews: readonly string[];
   options: readonly string[];
   actions: readonly string[];
+  scenarioFixtures: readonly string[];
   eventDetailProfiles: readonly string[];
   eventDetailCategories: readonly string[];
   requestCorrelation: string;
@@ -71,6 +82,21 @@ interface SnapshotResponse {
   [key: string]: unknown;
 }
 
+interface JsonModeLobbyPlayer {
+  id: string;
+  name: string;
+  team: 'player' | 'enemy';
+  deckId: string;
+  isReady: boolean;
+}
+
+interface JsonModeLobbyState {
+  lobbyCode: string;
+  mapSize: JsonModeMapSize;
+  mapSeed: number;
+  players: Map<string, JsonModeLobbyPlayer>;
+}
+
 type SerializedUnit = {
   id: string;
   unitType: string;
@@ -84,6 +110,33 @@ type SerializedUnit = {
   rotationY: number;
 };
 
+interface SyntheticResupplyPoint {
+  id: string;
+  x: number;
+  z: number;
+  team: 'player' | 'enemy';
+  radius: number;
+  capacity: number;
+  isActive: boolean;
+  direction: number;
+}
+
+interface SyntheticScenarioSetup {
+  playerPosition: { x: number; y: number; z: number };
+  enemyPosition: { x: number; y: number; z: number };
+  hiddenEnemyPosition: { x: number; y: number; z: number };
+  resupplyPoints: readonly SyntheticResupplyPoint[];
+  captureZone?: {
+    owner: 'neutral' | 'player' | 'enemy';
+    captureProgress: number;
+    pointsPerTick: number;
+  };
+  score?: {
+    player: number;
+    enemy: number;
+  };
+}
+
 interface SessionStartedResponse {
   type: 'session_started';
   requestId?: string;
@@ -93,10 +146,15 @@ interface SessionStartedResponse {
   detail: {
     profile: JsonModeProfile;
     categories: readonly string[];
+    scenario?: JsonModeScenarioFixture;
   };
   playerId: string;
   opponentId: string;
+  lobbyCode?: string;
   snapshot: SnapshotResponse;
+  playerSnapshots?: readonly SnapshotResponse[];
+  players?: readonly JsonModeLobbyPlayer[];
+  scenario?: JsonModeScenarioFixture;
   controlledUnitIds: readonly string[];
   enemyUnitIds: readonly string[];
   resupplyPointIds: readonly string[];
@@ -156,21 +214,34 @@ const options = ['--help', '--record <path>'] as const;
 const actions = [
   'help',
   'start_session',
+  'create_lobby',
+  'join_lobby',
+  'set_player_ready',
+  'start_multiplayer_session',
+  'disconnect_player',
+  'reconnect_player',
   'snapshot',
   'step',
   'wait',
   'queue_reinforcement',
   'move',
   'attack',
+  'unload',
+  'stop',
   'set_detail_profile',
   'raw_command',
   'quit',
 ] as const satisfies readonly JsonModeAction[];
 const eventDetailProfiles = ['summary', 'gameplay', 'diagnostic'] as const;
 const eventDetailCategories = ['combat', 'movement', 'economy', 'visibility', 'commands', 'rng', 'performance'] as const;
+const scenarioFixtures = ['movement_ready', 'attack_duel', 'reinforcement_ready', 'transport_loaded', 'capture_zone_race', 'near_victory', 'reconnect_ready'] as const satisfies readonly JsonModeScenarioFixture[];
 const examples = [
   'bun run json-mode -- --help',
   '{"requestId":"start-1","action":"start_session","mode":"agent-vs-ai","mapSize":"small","seed":12345}',
+  '{"requestId":"create-1","action":"create_lobby","lobbyCode":"LIFE-0001","playerId":"host","playerName":"Host","mapSize":"small","seed":42}',
+  '{"requestId":"join-1","action":"join_lobby","lobbyCode":"LIFE-0001","playerId":"guest","playerName":"Guest"}',
+  '{"requestId":"ready-1","action":"set_player_ready","lobbyCode":"LIFE-0001","playerId":"host","ready":true}',
+  '{"requestId":"start-2","action":"start_multiplayer_session","lobbyCode":"LIFE-0001","detail":{"profile":"gameplay","scenario":"movement_ready"}}',
   '{"requestId":"move-1","action":"move","unitIds":["unit_0"],"target":{"x":40,"z":12}}',
   '{"requestId":"snapshot-1","action":"snapshot","view":"player"}',
   'bun run json-mode -- --record .scratch/json-mode/runs/smoke.ndjson',
@@ -182,9 +253,10 @@ export const jsonModeHelpSpec = {
   observationViews,
   options,
   actions,
+  scenarioFixtures,
   eventDetailProfiles,
   eventDetailCategories,
-  requestCorrelation: 'Every inbound action may include requestId, and two-agent command-bearing actions may also include playerId; direct responses echo requestId.',
+  requestCorrelation: 'Every inbound action may include requestId, and two-agent command-bearing actions or lobby actions may also include playerId; direct responses echo requestId.',
   rejectionBehavior: 'Invalid or unauthorized actions emit action_rejected and keep the session alive.',
   recording: 'Stdout NDJSON is primary; use --record <path> for explicit transcript recording.',
   examples,
@@ -348,8 +420,11 @@ function formatCliHelp(): string {
     'Key options:',
     `  - ${jsonModeHelpSpec.options.join('\n  - ')}`,
     '',
-    'Action vocabulary in this slice:',
+    'Action vocabulary:',
     `  - ${jsonModeHelpSpec.actions.join('\n  - ')}`,
+    '',
+    'Scenario fixtures:',
+    `  - ${jsonModeHelpSpec.scenarioFixtures.join('\n  - ')}`,
     '',
     'Event detail profiles:',
     `  - ${jsonModeHelpSpec.eventDetailProfiles.join('\n  - ')}`,
@@ -379,6 +454,7 @@ function buildHelpResponse(requestId?: string): HelpResponse {
     observationViews: jsonModeHelpSpec.observationViews,
     options: jsonModeHelpSpec.options,
     actions: jsonModeHelpSpec.actions,
+    scenarioFixtures: jsonModeHelpSpec.scenarioFixtures,
     eventDetailProfiles: jsonModeHelpSpec.eventDetailProfiles,
     eventDetailCategories: jsonModeHelpSpec.eventDetailCategories,
     requestCorrelation: jsonModeHelpSpec.requestCorrelation,
@@ -454,6 +530,12 @@ function readProfile(value: unknown): JsonModeProfile | undefined {
     : undefined;
 }
 
+function readScenario(value: unknown): JsonModeScenarioFixture | undefined {
+  return value === 'movement_ready' || value === 'attack_duel' || value === 'reinforcement_ready' || value === 'transport_loaded' || value === 'capture_zone_race' || value === 'near_victory' || value === 'reconnect_ready'
+    ? value
+    : undefined;
+}
+
 function readDetailCategories(value: unknown): JsonModeDetailCategory[] | undefined {
   if (!Array.isArray(value)) {
     return undefined;
@@ -488,11 +570,15 @@ function createDeck(id: string): DeckData {
 
 class JsonModeRuntime {
   private runner: ManualAuthoritativeSessionRunner | null = null;
+  private activeLobby: JsonModeLobbyState | null = null;
   private broadcastCursor = 0;
   private lastStateDigest: JsonModeStateDigest | null = null;
   private detailProfile: JsonModeProfile = 'summary';
   private detailCategories: string[] = [];
+  private scenario: JsonModeScenarioFixture | null = null;
   private sessionMode: JsonModeSessionMode | null = null;
+  private startedLobbyCode: string | null = null;
+  private reconnectPausedPlayerId: string | null = null;
   private controlledPlayerId = 'agent';
   private enemyPlayerId = 'enemy';
   private started = false;
@@ -535,6 +621,36 @@ class JsonModeRuntime {
       return true;
     }
 
+    if (action === 'create_lobby') {
+      this.handleCreateLobby(parsed, requestId);
+      return true;
+    }
+
+    if (action === 'join_lobby') {
+      this.handleJoinLobby(parsed, requestId);
+      return true;
+    }
+
+    if (action === 'set_player_ready') {
+      this.handleSetPlayerReady(parsed, requestId);
+      return true;
+    }
+
+    if (action === 'start_multiplayer_session') {
+      await this.handleStartMultiplayerSession(parsed, requestId);
+      return true;
+    }
+
+    if (action === 'disconnect_player') {
+      this.handleDisconnectPlayer(parsed, requestId);
+      return true;
+    }
+
+    if (action === 'reconnect_player') {
+      this.handleReconnectPlayer(parsed, requestId);
+      return true;
+    }
+
     if (action === 'snapshot') {
       this.handleSnapshot(parsed, requestId);
       return true;
@@ -565,6 +681,16 @@ class JsonModeRuntime {
       return true;
     }
 
+    if (action === 'unload') {
+      this.handleUnload(parsed, requestId);
+      return true;
+    }
+
+    if (action === 'stop') {
+      this.handleStop(parsed, requestId);
+      return true;
+    }
+
     if (action === 'set_detail_profile') {
       this.handleSetDetailProfile(parsed, requestId);
       return true;
@@ -591,6 +717,11 @@ class JsonModeRuntime {
     if (this.started) {
       this.dispose();
     }
+    this.activeLobby = null;
+    this.startedLobbyCode = null;
+    this.reconnectPausedPlayerId = null;
+    this.controlledPlayerId = 'agent';
+    this.enemyPlayerId = 'enemy';
 
     const mode = raw.mode;
     const mapSize = raw.mapSize;
@@ -598,6 +729,12 @@ class JsonModeRuntime {
     const detail = isRecord(raw.detail) ? raw.detail : undefined;
     const profile = detail ? readProfile(detail.profile) ?? 'summary' : 'summary';
     const categories = detail ? readDetailCategories(detail.categories) ?? [] : [];
+    const scenario = detail ? readScenario(detail.scenario) : undefined;
+
+    if (detail && detail.scenario !== undefined && !scenario) {
+      writeLine(buildRejectedResponse(requestId, 'invalid_payload', 'start_session requires a valid scenario fixture', this.currentTick()));
+      return;
+    }
 
     if (mode !== 'agent-vs-ai' && mode !== 'two-agent') {
       writeLine(buildRejectedResponse(requestId, 'invalid_mode', 'Unsupported session mode', this.currentTick()));
@@ -651,6 +788,7 @@ class JsonModeRuntime {
     this.lastStateDigest = null;
     this.detailProfile = profile;
     this.detailCategories = [...categories];
+    this.scenario = scenario ?? null;
     this.sessionMode = mode;
     this.started = true;
 
@@ -667,10 +805,269 @@ class JsonModeRuntime {
       detail: {
         profile,
         categories,
+        scenario: this.scenario ?? undefined,
       },
       playerId: this.controlledPlayerId,
       opponentId: this.enemyPlayerId,
       snapshot,
+      controlledUnitIds: ['unit_0'],
+      enemyUnitIds: ['unit_1'],
+      resupplyPointIds: this.getResupplyPointIds(),
+    };
+
+    writeLine(response);
+  }
+
+  private handleCreateLobby(message: JsonModeMessage, requestId?: string): void {
+    const raw = isRecord(message) ? message : {};
+    const lobbyCode = readString(raw.lobbyCode);
+    const playerId = readString(raw.playerId);
+    const playerName = readString(raw.playerName);
+    const mapSize = raw.mapSize;
+    const seed = readNumber(raw.seed);
+    const deckId = readString(raw.deckId) ?? 'host-deck';
+
+    if (!lobbyCode || !playerId || !playerName) {
+      writeLine(buildRejectedResponse(requestId, 'invalid_payload', 'create_lobby requires lobbyCode, playerId, and playerName', this.currentTick()));
+      return;
+    }
+
+    if (mapSize !== 'small' && mapSize !== 'medium' && mapSize !== 'large') {
+      writeLine(buildRejectedResponse(requestId, 'invalid_payload', 'create_lobby requires a valid mapSize', this.currentTick()));
+      return;
+    }
+
+    if (seed === undefined || !Number.isInteger(seed)) {
+      writeLine(buildRejectedResponse(requestId, 'invalid_payload', 'create_lobby requires an integer seed', this.currentTick()));
+      return;
+    }
+
+    this.dispose();
+    this.controlledPlayerId = playerId;
+    this.enemyPlayerId = 'enemy';
+    this.activeLobby = {
+      lobbyCode,
+      mapSize,
+      mapSeed: seed,
+      players: new Map<string, JsonModeLobbyPlayer>([
+        [playerId, {
+          id: playerId,
+          name: playerName,
+          team: 'player',
+          deckId,
+          isReady: false,
+        }],
+      ]),
+    };
+
+    writeLine({
+      type: 'action_accepted',
+      requestId,
+      tick: this.currentTick(),
+      action: 'create_lobby',
+      lobbyCode,
+      players: this.serializeLobbyPlayers(),
+    });
+  }
+
+  private handleJoinLobby(message: JsonModeMessage, requestId?: string): void {
+    const raw = isRecord(message) ? message : {};
+    const lobby = this.ensureLobby(requestId);
+    if (!lobby) {
+      return;
+    }
+
+    const lobbyCode = readString(raw.lobbyCode);
+    const playerId = readString(raw.playerId);
+    const playerName = readString(raw.playerName);
+    const deckId = readString(raw.deckId) ?? 'guest-deck';
+    const team = raw.team === 'player' || raw.team === 'enemy'
+      ? raw.team
+      : 'enemy';
+
+    if (lobbyCode !== lobby.lobbyCode) {
+      writeLine(buildRejectedResponse(requestId, 'invalid_payload', 'join_lobby requires the active lobbyCode', this.currentTick()));
+      return;
+    }
+
+    if (!playerId || !playerName) {
+      writeLine(buildRejectedResponse(requestId, 'invalid_payload', 'join_lobby requires playerId and playerName', this.currentTick()));
+      return;
+    }
+
+    if (lobby.players.has(playerId)) {
+      writeLine(buildRejectedResponse(requestId, 'duplicate_player', `Lobby already contains player ${playerId}`, this.currentTick()));
+      return;
+    }
+
+    if (lobby.players.size >= 2) {
+      writeLine(buildRejectedResponse(requestId, 'lobby_full', 'The lobby already has two players', this.currentTick()));
+      return;
+    }
+
+    lobby.players.set(playerId, {
+      id: playerId,
+      name: playerName,
+      team,
+      deckId,
+      isReady: false,
+    });
+
+    this.enemyPlayerId = playerId;
+
+    writeLine({
+      type: 'action_accepted',
+      requestId,
+      tick: this.currentTick(),
+      action: 'join_lobby',
+      lobbyCode: lobby.lobbyCode,
+      players: this.serializeLobbyPlayers(),
+    });
+  }
+
+  private handleSetPlayerReady(message: JsonModeMessage, requestId?: string): void {
+    const raw = isRecord(message) ? message : {};
+    const lobby = this.ensureLobby(requestId);
+    if (!lobby) {
+      return;
+    }
+
+    const lobbyCode = readString(raw.lobbyCode);
+    const playerId = readString(raw.playerId);
+    const ready = typeof raw.ready === 'boolean' ? raw.ready : true;
+    const deckId = readString(raw.deckId);
+
+    if (lobbyCode !== lobby.lobbyCode) {
+      writeLine(buildRejectedResponse(requestId, 'invalid_payload', 'set_player_ready requires the active lobbyCode', this.currentTick()));
+      return;
+    }
+
+    if (!playerId) {
+      writeLine(buildRejectedResponse(requestId, 'invalid_payload', 'set_player_ready requires playerId', this.currentTick()));
+      return;
+    }
+
+    const player = lobby.players.get(playerId);
+    if (!player) {
+      writeLine(buildRejectedResponse(requestId, 'unknown_player', `Unknown lobby player: ${playerId}`, this.currentTick()));
+      return;
+    }
+
+    player.isReady = ready;
+    if (deckId) {
+      player.deckId = deckId;
+    }
+
+    writeLine({
+      type: 'action_accepted',
+      requestId,
+      tick: this.currentTick(),
+      action: 'set_player_ready',
+      lobbyCode: lobby.lobbyCode,
+      playerId,
+      ready,
+      players: this.serializeLobbyPlayers(),
+    });
+  }
+
+  private async handleStartMultiplayerSession(message: JsonModeMessage, requestId?: string): Promise<void> {
+    const raw = isRecord(message) ? message : {};
+    const lobby = this.ensureLobby(requestId);
+    if (!lobby) {
+      return;
+    }
+
+    const lobbyCode = readString(raw.lobbyCode);
+    const detail = isRecord(raw.detail) ? raw.detail : undefined;
+    const profile = detail ? readProfile(detail.profile) ?? 'summary' : 'summary';
+    const categories = detail ? readDetailCategories(detail.categories) ?? [] : [];
+    const scenario = detail ? readScenario(detail.scenario) : undefined;
+
+    if (detail && detail.scenario !== undefined && !scenario) {
+      writeLine(buildRejectedResponse(requestId, 'invalid_payload', 'start_multiplayer_session requires a valid scenario fixture', this.currentTick()));
+      return;
+    }
+
+    if (lobbyCode !== lobby.lobbyCode) {
+      writeLine(buildRejectedResponse(requestId, 'invalid_payload', 'start_multiplayer_session requires the active lobbyCode', this.currentTick()));
+      return;
+    }
+
+    if (lobby.players.size !== 2) {
+      writeLine(buildRejectedResponse(requestId, 'lobby_incomplete', 'The lobby must have exactly two players before starting', this.currentTick()));
+      return;
+    }
+
+    const players = this.serializeLobbyPlayers();
+    if (players.some((player) => !player.isReady)) {
+      writeLine(buildRejectedResponse(requestId, 'lobby_not_ready', 'Both lobby players must be ready before starting', this.currentTick()));
+      return;
+    }
+
+    const [hostPlayer, guestPlayer] = players;
+    if (!hostPlayer || !guestPlayer) {
+      writeLine(buildRejectedResponse(requestId, 'lobby_incomplete', 'The lobby must have exactly two players before starting', this.currentTick()));
+      return;
+    }
+
+    await loadGameData();
+
+    const runner = new ManualAuthoritativeSessionRunner({
+      lobbyCode: lobby.lobbyCode,
+      mapSeed: lobby.mapSeed,
+      mapSize: lobby.mapSize,
+      players: players.map((player) => ({
+        id: player.id,
+        name: player.name,
+        team: player.team,
+        deckId: player.deckId,
+        deck: createDeck(player.deckId),
+        ws: null,
+        connected: true,
+        lastSeen: Date.now(),
+      })),
+    });
+
+    runner.start();
+    this.runner = runner;
+    this.broadcastCursor = 0;
+    this.lastStateDigest = null;
+    this.detailProfile = profile;
+    this.detailCategories = [...categories];
+    this.scenario = scenario ?? null;
+    this.sessionMode = 'two-agent';
+    this.started = true;
+    this.controlledPlayerId = hostPlayer.id;
+    this.enemyPlayerId = guestPlayer.id;
+    this.activeLobby = null;
+    this.startedLobbyCode = lobby.lobbyCode;
+    this.reconnectPausedPlayerId = null;
+
+    this.ensureSyntheticSetup();
+    if (profile === 'gameplay') {
+      (runner.session.game as any).transitionToBattle();
+    }
+    this.flushBroadcasts({ reason: 'start_session', requestId, emitSummary: false });
+
+    const hostSnapshot = this.buildSnapshot('player', requestId, hostPlayer.id);
+    const guestSnapshot = this.buildSnapshot('player', requestId, guestPlayer.id);
+    const response: SessionStartedResponse = {
+      type: 'session_started',
+      requestId,
+      mode: 'two-agent',
+      mapSize: lobby.mapSize,
+      seed: lobby.mapSeed,
+      detail: {
+        profile,
+        categories,
+        scenario: this.scenario ?? undefined,
+      },
+      lobbyCode: lobby.lobbyCode,
+      playerId: hostPlayer.id,
+      opponentId: guestPlayer.id,
+      snapshot: hostSnapshot,
+      playerSnapshots: [hostSnapshot, guestSnapshot],
+      players,
       controlledUnitIds: ['unit_0'],
       enemyUnitIds: ['unit_1'],
       resupplyPointIds: this.getResupplyPointIds(),
@@ -707,6 +1104,16 @@ class JsonModeRuntime {
   private handleStep(message: JsonModeMessage, requestId: string | undefined, responseType: 'step_completed' | 'wait_completed'): void {
     const raw = isRecord(message) ? message : {};
     if (!this.ensureSession(requestId)) {
+      return;
+    }
+
+    if (this.reconnectPausedPlayerId) {
+      writeLine(buildRejectedResponse(
+        requestId,
+        'session_paused',
+        `Resume the match with reconnect_player before using ${responseType === 'step_completed' ? 'step' : 'wait'}`,
+        this.currentTick(),
+      ));
       return;
     }
 
@@ -867,6 +1274,70 @@ class JsonModeRuntime {
     });
   }
 
+  private handleStop(message: JsonModeMessage, requestId?: string): void {
+    const raw = isRecord(message) ? message : {};
+    this.handleStableCommand('stop', requestId, () => {
+      const playerId = this.resolvePlayerId(raw.playerId, requestId);
+      if (!playerId) {
+        return null;
+      }
+
+      const unitIds = readStringArray(raw.unitIds);
+
+      if (!unitIds) {
+        return { rejected: 'invalid_payload', message: 'Stop requires unitIds', tick: this.currentTick() } as const;
+      }
+
+      const validation = this.validateOwnedUnits(unitIds, playerId);
+      if ('rejected' in validation) {
+        return validation;
+      }
+
+      const command: GameCommand = {
+        type: CommandType.Stop,
+        tick: this.currentTick(),
+        playerId,
+        unitIds,
+      };
+
+      return this.submitCommand(command, playerId)
+        ? { accepted: command } as const
+        : { rejected: 'authoritative_rejected', message: 'Authoritative game rejected stop command', tick: this.currentTick() } as const;
+    });
+  }
+
+  private handleUnload(message: JsonModeMessage, requestId?: string): void {
+    const raw = isRecord(message) ? message : {};
+    this.handleStableCommand('unload', requestId, () => {
+      const playerId = this.resolvePlayerId(raw.playerId, requestId);
+      if (!playerId) {
+        return null;
+      }
+
+      const unitIds = readStringArray(raw.unitIds);
+
+      if (!unitIds) {
+        return { rejected: 'invalid_payload', message: 'Unload requires unitIds', tick: this.currentTick() } as const;
+      }
+
+      const validation = this.validateOwnedUnits(unitIds, playerId);
+      if ('rejected' in validation) {
+        return validation;
+      }
+
+      const command: GameCommand = {
+        type: CommandType.Unload,
+        tick: this.currentTick(),
+        playerId,
+        unitIds,
+      };
+
+      return this.submitCommand(command, playerId)
+        ? { accepted: command } as const
+        : { rejected: 'authoritative_rejected', message: 'Authoritative game rejected unload command', tick: this.currentTick() } as const;
+    });
+  }
+
   private handleQueueReinforcement(message: JsonModeMessage, requestId?: string): void {
     const raw = isRecord(message) ? message : {};
     this.handleStableCommand('queue_reinforcement', requestId, () => {
@@ -971,12 +1442,134 @@ class JsonModeRuntime {
     } satisfies DetailProfileResponse);
   }
 
+  private handleDisconnectPlayer(message: JsonModeMessage, requestId?: string): void {
+    const raw = isRecord(message) ? message : {};
+    if (!this.ensureSession(requestId)) {
+      return;
+    }
+
+    const runner = this.runner;
+    if (!runner) {
+      return;
+    }
+
+    if (this.sessionMode !== 'two-agent' || !this.startedLobbyCode) {
+      writeLine(buildRejectedResponse(requestId, 'invalid_mode', 'disconnect_player requires an active multiplayer session', this.currentTick()));
+      return;
+    }
+
+    if (this.reconnectPausedPlayerId) {
+      writeLine(buildRejectedResponse(requestId, 'session_paused', 'A player is already disconnected', this.currentTick()));
+      return;
+    }
+
+    const lobbyCode = readString(raw.lobbyCode) ?? this.startedLobbyCode;
+    if (lobbyCode !== this.startedLobbyCode) {
+      writeLine(buildRejectedResponse(requestId, 'invalid_payload', 'disconnect_player requires the active lobbyCode', this.currentTick()));
+      return;
+    }
+
+    const playerId = this.resolvePlayerId(raw.playerId, requestId);
+    if (!playerId) {
+      return;
+    }
+
+    if (!runner.session.getPlayer(playerId)) {
+      writeLine(buildRejectedResponse(requestId, 'unknown_player', `Unknown session player: ${playerId}`, this.currentTick()));
+      return;
+    }
+
+    runner.session.handleDisconnect(playerId);
+    this.reconnectPausedPlayerId = playerId;
+
+    writeLine({
+      type: 'action_accepted',
+      requestId,
+      tick: this.currentTick(),
+      action: 'disconnect_player',
+      lobbyCode,
+      playerId,
+      reconnectWindow: 30,
+    });
+
+    this.flushBroadcasts({ reason: 'wait', requestId, emitSummary: false });
+  }
+
+  private handleReconnectPlayer(message: JsonModeMessage, requestId?: string): void {
+    const raw = isRecord(message) ? message : {};
+    if (!this.ensureSession(requestId)) {
+      return;
+    }
+
+    const runner = this.runner;
+    if (!runner) {
+      return;
+    }
+
+    if (this.sessionMode !== 'two-agent' || !this.startedLobbyCode) {
+      writeLine(buildRejectedResponse(requestId, 'invalid_mode', 'reconnect_player requires an active multiplayer session', this.currentTick()));
+      return;
+    }
+
+    const lobbyCode = readString(raw.lobbyCode) ?? this.startedLobbyCode;
+    if (lobbyCode !== this.startedLobbyCode) {
+      writeLine(buildRejectedResponse(requestId, 'invalid_payload', 'reconnect_player requires the active lobbyCode', this.currentTick()));
+      return;
+    }
+
+    const playerId = readString(raw.playerId) ?? this.reconnectPausedPlayerId;
+    if (!playerId) {
+      writeLine(buildRejectedResponse(requestId, 'reconnect_unavailable', 'No disconnected player is available to reconnect', this.currentTick()));
+      return;
+    }
+
+    if (this.reconnectPausedPlayerId !== playerId) {
+      writeLine(buildRejectedResponse(requestId, 'reconnect_unavailable', `Player ${playerId} is not waiting to reconnect`, this.currentTick()));
+      return;
+    }
+
+    if (!runner.session.getPlayer(playerId)) {
+      writeLine(buildRejectedResponse(requestId, 'unknown_player', `Unknown session player: ${playerId}`, this.currentTick()));
+      return;
+    }
+
+    this.reconnectPausedPlayerId = null;
+
+    writeLine({
+      type: 'action_accepted',
+      requestId,
+      tick: this.currentTick(),
+      action: 'reconnect_player',
+      lobbyCode,
+      playerId,
+    });
+
+    writeLine({
+      type: 'game_event',
+      eventType: 'reconnect_resumed',
+      playerId,
+      publicState: runner.session.game.getPublicMatchState(),
+    });
+
+    writeLine(this.buildSnapshot('player', requestId, playerId));
+  }
+
   private handleStableCommand(
     action: Exclude<JsonModeAction, 'help' | 'quit' | 'start_session' | 'snapshot' | 'step' | 'wait' | 'set_detail_profile'>,
     requestId: string | undefined,
     builder: () => StableCommandResult | null,
   ): void {
     if (!this.ensureSession(requestId)) {
+      return;
+    }
+
+    if (this.reconnectPausedPlayerId) {
+      writeLine(buildRejectedResponse(
+        requestId,
+        'session_paused',
+        'Resume the match with reconnect_player before issuing gameplay actions',
+        this.currentTick(),
+      ));
       return;
     }
 
@@ -1041,6 +1634,17 @@ class JsonModeRuntime {
   }
 
   private findUnit(unitId: string): { id: string; ownerId: string; team: 'player' | 'enemy' } | null {
+    const unit = this.findSimUnit(unitId);
+    return unit
+      ? {
+          id: unit.id,
+          ownerId: unit.ownerId,
+          team: unit.team,
+        }
+      : null;
+  }
+
+  private findSimUnit(unitId: string): SimUnit | null {
     if (!this.runner) {
       return null;
     }
@@ -1050,14 +1654,7 @@ class JsonModeRuntime {
       ...this.runner.session.game.getAllUnits('enemy'),
     ];
 
-    const unit = units.find((entry) => entry.id === unitId);
-    return unit
-      ? {
-          id: unit.id,
-          ownerId: unit.ownerId,
-          team: unit.team,
-        }
-      : null;
+    return units.find((entry) => entry.id === unitId) ?? null;
   }
 
   private hasResupplyPoint(entryPointId: string): boolean {
@@ -1076,6 +1673,109 @@ class JsonModeRuntime {
     }
 
     return map.resupplyPoints.map((point) => point.id);
+  }
+
+  private getSyntheticScenarioSetup(): SyntheticScenarioSetup | null {
+    switch (this.scenario) {
+      case 'movement_ready':
+        return {
+          playerPosition: { x: 0, y: 0, z: 0 },
+          enemyPosition: { x: 80, y: 0, z: 0 },
+          hiddenEnemyPosition: { x: 160, y: 0, z: 120 },
+          resupplyPoints: [],
+        };
+      case 'attack_duel':
+        return {
+          playerPosition: { x: -12, y: 0, z: 0 },
+          enemyPosition: { x: 12, y: 0, z: 0 },
+          hiddenEnemyPosition: { x: 160, y: 0, z: 120 },
+          resupplyPoints: [],
+        };
+      case 'reinforcement_ready':
+        return {
+          playerPosition: { x: -8, y: 0, z: 0 },
+          enemyPosition: { x: 80, y: 0, z: 0 },
+          hiddenEnemyPosition: { x: 160, y: 0, z: 120 },
+          resupplyPoints: [
+            {
+              id: 'test-resupply-point',
+              x: 0,
+              z: 0,
+              team: 'player',
+              radius: 12,
+              capacity: 1,
+              isActive: true,
+              direction: 0,
+            },
+          ],
+        };
+      case 'transport_loaded':
+        return {
+          playerPosition: { x: 0, y: 0, z: 0 },
+          enemyPosition: { x: 80, y: 0, z: 0 },
+          hiddenEnemyPosition: { x: 160, y: 0, z: 120 },
+          resupplyPoints: [],
+        };
+      case 'capture_zone_race':
+        return {
+          playerPosition: { x: 0, y: 0, z: 0 },
+          enemyPosition: { x: 120, y: 0, z: 0 },
+          hiddenEnemyPosition: { x: 220, y: 0, z: 120 },
+          resupplyPoints: [],
+          captureZone: {
+            owner: 'neutral',
+            captureProgress: 0,
+            pointsPerTick: 5,
+          },
+        };
+      case 'near_victory':
+        return {
+          playerPosition: { x: 0, y: 0, z: 0 },
+          enemyPosition: { x: 120, y: 0, z: 0 },
+          hiddenEnemyPosition: { x: 220, y: 0, z: 120 },
+          resupplyPoints: [],
+          captureZone: {
+            owner: 'player',
+            captureProgress: 100,
+            pointsPerTick: 5,
+          },
+          score: {
+            player: 1999,
+            enemy: 0,
+          },
+        };
+      case 'reconnect_ready':
+        return {
+          playerPosition: { x: -16, y: 0, z: 0 },
+          enemyPosition: { x: 16, y: 0, z: 0 },
+          hiddenEnemyPosition: { x: 140, y: 0, z: 120 },
+          resupplyPoints: [],
+        };
+      default:
+        return null;
+    }
+  }
+
+  private ensureScenarioCaptureZone(map: { captureZones: CaptureZone[] }): CaptureZone {
+    const existingZone = map.captureZones[0];
+    if (existingZone) {
+      return existingZone;
+    }
+
+    const captureZone: CaptureZone = {
+      id: 'json-mode-capture-zone',
+      name: 'JSON Mode Capture Zone',
+      x: 0,
+      z: 0,
+      width: 40,
+      height: 40,
+      pointsPerTick: 5,
+      owner: 'neutral',
+      captureProgress: 0,
+    };
+
+    map.captureZones.push(captureZone);
+    return captureZone;
   }
 
   private serializeUnits(units: readonly {
@@ -1123,7 +1823,21 @@ class JsonModeRuntime {
       suggestions.add('queue_reinforcement');
     }
 
+    if (ownedUnits.some((unit) => this.hasMountedPassengers(unit.id))) {
+      suggestions.add('unload');
+    }
+
     return Array.from(suggestions);
+  }
+
+  private hasMountedPassengers(unitId: string): boolean {
+    const transport = this.findSimUnit(unitId);
+    if (!transport || !this.runner) {
+      return false;
+    }
+
+    return this.runner.session.game.getAllUnits(transport.team)
+      .some((unit) => unit.mountedIn?.id === transport.id);
   }
 
   private isVisibleToPlayer(
@@ -1165,7 +1879,10 @@ class JsonModeRuntime {
       return;
     }
 
-    if (!map.resupplyPoints.some((point) => point.id === 'test-resupply-point')) {
+    const syntheticScenario = this.getSyntheticScenarioSetup();
+    if (syntheticScenario) {
+      map.resupplyPoints.splice(0, map.resupplyPoints.length, ...syntheticScenario.resupplyPoints);
+    } else if (!map.resupplyPoints.some((point) => point.id === 'test-resupply-point')) {
       map.resupplyPoints.unshift({
         id: 'test-resupply-point',
         x: 0,
@@ -1178,10 +1895,37 @@ class JsonModeRuntime {
       });
     }
 
-    const playerUnitData = getUnitById('sdf_bastion_mbt') ?? getUnitById('sdf_trooper');
+    const captureZone = syntheticScenario?.captureZone ? this.ensureScenarioCaptureZone(map) : null;
+    if (captureZone && syntheticScenario?.captureZone) {
+      captureZone.owner = syntheticScenario.captureZone.owner;
+      captureZone.captureProgress = syntheticScenario.captureZone.captureProgress;
+      captureZone.pointsPerTick = syntheticScenario.captureZone.pointsPerTick;
+    }
+
+    const playerUnitData = this.scenario === 'movement_ready'
+      ? getUnitById('sdf_trooper')
+      : this.scenario === 'transport_loaded'
+        ? getUnitById('sdf_wheeled_apc_mk1')
+        : getUnitById('sdf_bastion_mbt') ?? getUnitById('sdf_trooper');
     const enemyUnitData = getUnitById('sdf_trooper') ?? playerUnitData;
     if (!playerUnitData || !enemyUnitData) {
       return;
+    }
+
+    const playerPosition = captureZone
+      ? { x: captureZone.x, y: 0, z: captureZone.z }
+      : syntheticScenario?.playerPosition ?? { x: -12, y: 0, z: 0 };
+    const enemyPosition = syntheticScenario?.enemyPosition ?? { x: 12, y: 0, z: 0 };
+    const hiddenEnemyPosition = syntheticScenario?.hiddenEnemyPosition ?? { x: 140, y: 0, z: 120 };
+
+    if (syntheticScenario?.score) {
+      const economyManager = this.runner.session.game as unknown as { economyManager: { score: { player: number; enemy: number } } };
+      economyManager.economyManager.score = { ...syntheticScenario.score };
+    }
+
+    if (syntheticScenario?.captureZone) {
+      const economyManager = this.runner.session.game as unknown as { economyManager: { tickTimer: number } };
+      economyManager.economyManager.tickTimer = 3.99;
     }
 
     if (!this.findUnit('unit_0')) {
@@ -1191,7 +1935,7 @@ class JsonModeRuntime {
         unitType: playerUnitData.id,
         team: 'player',
         ownerId: this.controlledPlayerId,
-        position: new THREE.Vector3(-12, 0, 0),
+        position: new THREE.Vector3(playerPosition.x, playerPosition.y, playerPosition.z),
         maxHealth: playerUnitData.health,
         speed: playerUnitData.speed.offRoad,
         rotationSpeed: playerUnitData.speed.rotation,
@@ -1206,7 +1950,7 @@ class JsonModeRuntime {
         unitType: enemyUnitData.id,
         team: 'enemy',
         ownerId: this.enemyPlayerId,
-        position: new THREE.Vector3(12, 0, 0),
+        position: new THREE.Vector3(enemyPosition.x, enemyPosition.y, enemyPosition.z),
         maxHealth: enemyUnitData.health,
         speed: enemyUnitData.speed.offRoad,
         rotationSpeed: enemyUnitData.speed.rotation,
@@ -1221,12 +1965,40 @@ class JsonModeRuntime {
         unitType: enemyUnitData.id,
         team: 'enemy',
         ownerId: this.enemyPlayerId,
-        position: new THREE.Vector3(140, 0, 120),
+        position: new THREE.Vector3(hiddenEnemyPosition.x, hiddenEnemyPosition.y, hiddenEnemyPosition.z),
         maxHealth: enemyUnitData.health,
         speed: enemyUnitData.speed.offRoad,
         rotationSpeed: enemyUnitData.speed.rotation,
         unitData: enemyUnitData,
       });
+    }
+
+    if (this.scenario === 'transport_loaded') {
+      const passengerData = getUnitById('sdf_trooper');
+      if (!passengerData) {
+        return;
+      }
+
+      if (!this.findUnit('unit_2')) {
+        this.runner.session.game.spawnUnit({
+          id: 'unit_2',
+          name: passengerData.name,
+          unitType: passengerData.id,
+          team: 'player',
+          ownerId: this.controlledPlayerId,
+          position: new THREE.Vector3(playerPosition.x + 2, playerPosition.y, playerPosition.z),
+          maxHealth: passengerData.health,
+          speed: passengerData.speed.offRoad,
+          rotationSpeed: passengerData.speed.rotation,
+          unitData: passengerData,
+        });
+      }
+
+      const transport = this.findSimUnit('unit_0');
+      const passenger = this.findSimUnit('unit_2');
+      if (transport && passenger && passenger.mountedIn?.id !== transport.id) {
+        this.runner.session.game.tryMount(passenger, transport);
+      }
     }
   }
 
@@ -1281,16 +2053,23 @@ class JsonModeRuntime {
   dispose(): void {
     if (!this.runner) {
       this.started = false;
+      this.activeLobby = null;
+      this.startedLobbyCode = null;
+      this.reconnectPausedPlayerId = null;
       return;
     }
 
     this.runner.session.dispose();
     this.runner = null;
+    this.activeLobby = null;
     this.broadcastCursor = 0;
     this.lastStateDigest = null;
     this.detailProfile = 'summary';
     this.detailCategories = [];
+    this.scenario = null;
     this.sessionMode = null;
+    this.startedLobbyCode = null;
+    this.reconnectPausedPlayerId = null;
     this.started = false;
   }
 
@@ -1299,6 +2078,29 @@ class JsonModeRuntime {
       profile: this.detailProfile,
       categories: [...this.detailCategories],
     };
+  }
+
+  private ensureLobby(requestId?: string): JsonModeLobbyState | null {
+    if (this.activeLobby) {
+      return this.activeLobby;
+    }
+
+    writeLine(buildRejectedResponse(requestId, 'lobby_not_started', 'Create a lobby before using lobby actions', this.currentTick()));
+    return null;
+  }
+
+  private serializeLobbyPlayers(): JsonModeLobbyPlayer[] {
+    if (!this.activeLobby) {
+      return [];
+    }
+
+    return Array.from(this.activeLobby.players.values()).map((player) => ({
+      id: player.id,
+      name: player.name,
+      team: player.team,
+      deckId: player.deckId,
+      isReady: player.isReady,
+    }));
   }
 
   private resolvePlayerId(rawPlayerId: unknown, requestId?: string): string | null {
@@ -1646,7 +2448,15 @@ class JsonModeRuntime {
   }
 
   private isKnownPlayer(playerId: string): boolean {
-    return playerId === this.controlledPlayerId || playerId === this.enemyPlayerId;
+    if (playerId === this.controlledPlayerId || playerId === this.enemyPlayerId) {
+      return true;
+    }
+
+    if (this.runner?.session.getPlayer(playerId)) {
+      return true;
+    }
+
+    return this.activeLobby?.players.has(playerId) ?? false;
   }
 }
 
