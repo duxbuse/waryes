@@ -244,11 +244,17 @@ cd web
 bun test
 ```
 
-All tests should pass. Currently 19 tests covering:
-- Unit creation and stats
-- Morale and routing behavior
-- Damage calculation
-- Basic game logic
+For server-authoritative gameplay changes, use the headless JSON Mode surface:
+
+```bash
+cd server
+bun run json-mode -- --help
+bun test tests/JsonModeAcceptance.test.ts
+```
+
+JSON Mode lets agents run real gameplay from a terminal with newline-delimited JSON actions and observations, which makes it the preferred smoke-test surface for command protocol, agent-vs-AI, two-agent, reinforcement, movement, attack, capture, and victory-condition changes. See [docs/agents/json-mode.md](./docs/agents/json-mode.md).
+
+All relevant tests should pass. Use focused tests while iterating, then broaden to the affected package's full test command before handing off.
 
 ## Known Limitations
 

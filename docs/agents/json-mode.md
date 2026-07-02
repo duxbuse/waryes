@@ -2,6 +2,12 @@
 
 JSON Mode lets an agent run real server-authoritative gameplay from a terminal without driving the browser UI. The interface is newline-delimited JSON: write one JSON action per line to stdin and read one JSON event or response per line from stdout.
 
+## When Agents Should Use It
+
+Use JSON Mode as part of testing when a change affects server-authoritative gameplay, multiplayer command handling, AI-vs-player behavior, simulation event output, capture/win conditions, reinforcements, movement, attack orders, or any flow where browser automation would mainly be exercising the UI shell around the same match logic.
+
+JSON Mode does not replace UI, rendering, or input-device tests. Pair it with browser or visual checks when the change affects the client presentation, screen flow, or mouse/keyboard interactions.
+
 ## Terminal Help
 
 Use the CLI help and in-session help action to discover the protocol:

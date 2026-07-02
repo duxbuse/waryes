@@ -48,3 +48,7 @@ The default triage vocabulary is used: `needs-triage`, `needs-info`, `ready-for-
 ### Domain docs
 
 This repo uses a single-context domain docs layout. See `docs/agents/domain.md`.
+
+### JSON Mode
+
+Use `docs/agents/json-mode.md` when testing real gameplay behavior without the browser UI. JSON Mode runs the server-authoritative simulation through newline-delimited JSON, so agents should prefer it for headless playthrough, regression, and command-protocol checks before falling back to manual browser testing.
