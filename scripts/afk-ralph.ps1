@@ -8,13 +8,31 @@
     'bun run test'
   ),
   [bool]$LlmReview = $true,
-  [bool]$CommitOnValidated = $true
+  [bool]$CommitOnValidated = $true,
+  [int]$CommandHeartbeatSeconds = 30,
+  [int]$CommandIdleTimeoutSeconds = 180,
+  [string]$CodexSandboxMode = ''
 )
 
 if ($Iterations -lt 1) {
   throw 'Iterations must be at least 1.'
 }
+if ($CommandHeartbeatSeconds -lt 1) {
+  throw 'CommandHeartbeatSeconds must be at least 1.'
+}
+if ($CommandIdleTimeoutSeconds -lt 1) {
+  throw 'CommandIdleTimeoutSeconds must be at least 1.'
+}
+if (-not [string]::IsNullOrWhiteSpace($CodexSandboxMode) -and $CodexSandboxMode -notin @('read-only', 'workspace-write', 'danger-full-access')) {
+  throw 'CodexSandboxMode must be read-only, workspace-write, danger-full-access, or empty to use the Codex CLI config default.'
+}
 $runStartedAt = Get-Date
+$script:AfkRalphCancellationRequested = $false
+$script:AfkRalphActiveProcessId = $null
+$script:AfkRalphCancelHandler = $null
+$script:AfkRalphPreviousTreatControlCAsInput = $null
+$script:AfkRalphFailFastReason = $null
+$script:AfkRalphLastProcessOutputAt = $null
 $repoRoot = Split-Path $PSScriptRoot -Parent
 $resolvedPrdPath = Resolve-Path -LiteralPath (Join-Path $repoRoot $PrdPath) -ErrorAction Stop
 $prdDirectory = Split-Path $resolvedPrdPath -Parent
@@ -100,6 +118,487 @@ function Commit-ValidatedChanges {
     Pop-Location
   }
 }
+function Read-TempTextFile {
+  param(
+    [string]$Path,
+    [bool]$Remove = $true
+  )
+
+  if (-not (Test-Path -LiteralPath $Path)) {
+    return ''
+  }
+
+  $text = Get-Content -LiteralPath $Path -Raw
+  if ($null -eq $text) {
+    $text = ''
+  } else {
+    $text = $text.TrimEnd()
+  }
+
+  if ($Remove) {
+    Remove-Item -LiteralPath $Path -ErrorAction SilentlyContinue
+  }
+
+  return $text
+}
+
+function Stop-ProcessTree {
+  param([int]$ProcessId)
+
+  $children = Get-CimInstance Win32_Process -Filter "ParentProcessId = $ProcessId" -ErrorAction SilentlyContinue
+  foreach ($child in $children) {
+    Stop-ProcessTree -ProcessId ([int]$child.ProcessId)
+  }
+
+  Stop-Process -Id $ProcessId -Force -ErrorAction SilentlyContinue
+}
+function Request-AfkRalphCancellation {
+  $script:AfkRalphCancellationRequested = $true
+  $activeProcessId = $script:AfkRalphActiveProcessId
+
+  Write-Host ''
+  Write-Warning 'AFK Ralph cancellation requested. Stopping active child process...'
+  if ($activeProcessId) {
+    Stop-ProcessTree -ProcessId ([int]$activeProcessId)
+  }
+}
+
+function Test-AfkRalphCancellationInput {
+  try {
+    while ([Console]::KeyAvailable) {
+      $key = [Console]::ReadKey($true)
+      if (($key.Modifiers -band [ConsoleModifiers]::Control) -and $key.Key -eq [ConsoleKey]::C) {
+        Request-AfkRalphCancellation
+        return $true
+      }
+    }
+  } catch {
+    return $false
+  }
+
+  return $script:AfkRalphCancellationRequested
+}
+
+
+function Enable-AfkRalphCancellation {
+  if ($script:AfkRalphCancelHandler) {
+    return
+  }
+
+  $script:AfkRalphCancelHandler = [System.ConsoleCancelEventHandler]{
+    param($sender, $eventArgs)
+
+    $eventArgs.Cancel = $true
+    Request-AfkRalphCancellation
+  }
+
+  try {
+    $script:AfkRalphPreviousTreatControlCAsInput = [Console]::TreatControlCAsInput
+    [Console]::TreatControlCAsInput = $true
+  } catch {
+    $script:AfkRalphPreviousTreatControlCAsInput = $null
+  }
+
+  [Console]::add_CancelKeyPress($script:AfkRalphCancelHandler)
+}
+
+function Disable-AfkRalphCancellation {
+  if (-not $script:AfkRalphCancelHandler) {
+    return
+  }
+
+  [Console]::remove_CancelKeyPress($script:AfkRalphCancelHandler)
+  $script:AfkRalphCancelHandler = $null
+  if ($null -ne $script:AfkRalphPreviousTreatControlCAsInput) {
+    try { [Console]::TreatControlCAsInput = $script:AfkRalphPreviousTreatControlCAsInput } catch { }
+    $script:AfkRalphPreviousTreatControlCAsInput = $null
+  }
+}
+
+function ConvertTo-WindowsCommandLineArgument {
+  param([AllowNull()][string]$Argument)
+
+  if ($null -eq $Argument -or $Argument.Length -eq 0) {
+    return '""'
+  }
+  if ($Argument -notmatch '[\s"]') {
+    return $Argument
+  }
+
+  $builder = [System.Text.StringBuilder]::new()
+  [void]$builder.Append('"')
+  $backslashes = 0
+  foreach ($character in $Argument.ToCharArray()) {
+    if ($character -eq [char]92) {
+      $backslashes++
+      continue
+    }
+
+    if ($character -eq [char]34) {
+      if ($backslashes -gt 0) {
+        [void]$builder.Append('\' * ($backslashes * 2))
+        $backslashes = 0
+      }
+      [void]$builder.Append('\"')
+      continue
+    }
+
+    if ($backslashes -gt 0) {
+      [void]$builder.Append('\' * $backslashes)
+      $backslashes = 0
+    }
+    [void]$builder.Append($character)
+  }
+
+  if ($backslashes -gt 0) {
+    [void]$builder.Append('\' * ($backslashes * 2))
+  }
+  [void]$builder.Append('"')
+  return $builder.ToString()
+}
+
+function Join-ProcessArguments {
+  param([string[]]$Arguments)
+
+  return (($Arguments | ForEach-Object { ConvertTo-WindowsCommandLineArgument -Argument $_ }) -join ' ')
+}
+
+function New-ControlledProcessResult {
+  param(
+    [string]$Label,
+    [int]$ExitCode,
+    [bool]$TimedOut = $false,
+    [bool]$Canceled = $false,
+    [bool]$FailedFast = $false,
+    [string]$FailFastReason = '',
+    [bool]$IdleTimedOut = $false
+  )
+
+  return [pscustomobject]@{
+    Label = $Label
+    ExitCode = $ExitCode
+    TimedOut = $TimedOut
+    Canceled = $Canceled
+    FailedFast = $FailedFast
+    FailFastReason = $FailFastReason
+    IdleTimedOut = $IdleTimedOut
+  }
+}
+
+function Test-IgnorableBlockedPolicyLine {
+  param([string]$Text)
+
+  if ($Text -notmatch 'blocked by policy') {
+    return $false
+  }
+
+  return $Text -match 'Test-Path extensions' `
+    -or $Text -match 'Get-ChildItem\s+extensions' `
+    -or $Text -match 'Select-Object\s+-ExpandProperty\s+FullName' `
+    -or $Text -match 'Test-Path MEMORY\.md' `
+    -or $Text -match 'Get-Content.*MEMORY\.md' `
+    -or $Text -match 'Test-Path memory_summary\.md' `
+    -or $Text -match 'Get-Content.*memory_summary\.md' `
+    -or $Text -match 'Test-Path raw_memories\.md' `
+    -or $Text -match 'Get-Content.*raw_memories\.md'
+}
+
+function Write-AfkRalphProcessLine {
+  param(
+    [string]$Text,
+    [System.Text.StringBuilder]$Buffer
+  )
+
+  if ($null -eq $Text) {
+    return
+  }
+
+  [void]$Buffer.AppendLine($Text)
+  $script:AfkRalphLastProcessOutputAt = Get-Date
+  Write-Host $Text
+
+  if ($Text -match '^\s*sandbox:\s*read-only\s*$') {
+    $script:AfkRalphFailFastReason = 'nested Codex started with sandbox: read-only'
+  } elseif (-not (Test-IgnorableBlockedPolicyLine -Text $Text) -and ($Text -match 'rejected:\s*blocked by policy' -or $Text -match 'ERROR codex_core::tools::router: error=.*blocked by policy' -or $Text -match '^\s*blocked by policy\s*$')) {
+    $script:AfkRalphFailFastReason = 'nested Codex command was blocked by policy'
+  }
+}
+
+function Write-AfkRalphProcessText {
+  param(
+    [string]$Text,
+    [System.Text.StringBuilder]$Buffer
+  )
+
+  if ([string]::IsNullOrEmpty($Text)) {
+    return
+  }
+
+  $normalizedText = $Text -replace "`r`n", "`n"
+  foreach ($line in $normalizedText.Split("`n")) {
+    if ($line.Length -gt 0) {
+      Write-AfkRalphProcessLine -Text $line -Buffer $Buffer
+    }
+  }
+}
+
+function Read-AfkRalphProcessOutputFile {
+  param(
+    [string]$Path,
+    [int]$PreviousLength,
+    [System.Text.StringBuilder]$Buffer
+  )
+
+  if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path -LiteralPath $Path)) {
+    return $PreviousLength
+  }
+
+  try {
+    $text = Get-Content -LiteralPath $Path -Raw -ErrorAction Stop
+  } catch {
+    return $PreviousLength
+  }
+
+  if ($null -eq $text) {
+    $text = ''
+  }
+
+  if ($text.Length -lt $PreviousLength) {
+    $PreviousLength = 0
+  }
+
+  if ($text.Length -gt $PreviousLength) {
+    Write-AfkRalphProcessText -Text $text.Substring($PreviousLength) -Buffer $Buffer
+  }
+
+  return $text.Length
+}
+
+function New-RedirectedPowerShellArguments {
+  param(
+    [string[]]$ArgumentList,
+    [string]$StdoutFile,
+    [string]$StderrFile
+  )
+
+  if ($ArgumentList.Count -lt 2 -or $ArgumentList[-2] -ne '-Command') {
+    throw 'Invoke-ProcessWithIdleTimeout only supports PowerShell -Command invocations when output files are requested.'
+  }
+
+  $originalCommand = $ArgumentList[-1]
+  $stdoutLiteral = ConvertTo-PowerShellSingleQuotedLiteral -Value $StdoutFile
+  $stderrLiteral = ConvertTo-PowerShellSingleQuotedLiteral -Value $StderrFile
+  $wrappedCommand = @"
+& {
+$originalCommand
+} 1> $stdoutLiteral 2> $stderrLiteral
+exit `$LASTEXITCODE
+"@
+
+  $newArguments = @()
+  if ($ArgumentList.Count -gt 2) {
+    $newArguments += $ArgumentList[0..($ArgumentList.Count - 3)]
+  }
+  $newArguments += '-Command'
+  $newArguments += $wrappedCommand
+  return [string[]]$newArguments
+}
+
+function Invoke-ProcessWithIdleTimeout {
+  param(
+    [string]$FilePath,
+    [string[]]$ArgumentList,
+    [string]$WorkingDirectory,
+    [string]$StdoutFile,
+    [string]$StderrFile,
+    [string]$Label
+  )
+
+  if ($script:AfkRalphCancellationRequested) {
+    return New-ControlledProcessResult -Label $Label -ExitCode 130 -Canceled $true
+  }
+
+  if (-not [string]::IsNullOrWhiteSpace($StdoutFile)) {
+    Set-Content -LiteralPath $StdoutFile -Value '' -NoNewline
+  }
+  if (-not [string]::IsNullOrWhiteSpace($StderrFile)) {
+    Set-Content -LiteralPath $StderrFile -Value '' -NoNewline
+  }
+
+  $effectiveArgumentList = $ArgumentList
+  if (-not [string]::IsNullOrWhiteSpace($StdoutFile) -or -not [string]::IsNullOrWhiteSpace($StderrFile)) {
+    $effectiveArgumentList = New-RedirectedPowerShellArguments -ArgumentList $ArgumentList -StdoutFile $StdoutFile -StderrFile $StderrFile
+  }
+
+  $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
+  $startInfo.FileName = $FilePath
+  $startInfo.Arguments = Join-ProcessArguments -Arguments $effectiveArgumentList
+  $startInfo.UseShellExecute = $false
+  $startInfo.CreateNoWindow = $true
+  $startInfo.RedirectStandardOutput = $false
+  $startInfo.RedirectStandardError = $false
+  if (-not [string]::IsNullOrWhiteSpace($WorkingDirectory)) {
+    $startInfo.WorkingDirectory = $WorkingDirectory
+  }
+
+  $process = [System.Diagnostics.Process]::new()
+  $process.StartInfo = $startInfo
+  $stdoutBuffer = [System.Text.StringBuilder]::new()
+  $stderrBuffer = [System.Text.StringBuilder]::new()
+  $stdoutLength = 0
+  $stderrLength = 0
+  $idleTimedOut = $false
+  $canceled = $false
+  $failedFast = $false
+  $failFastReason = ''
+  $script:AfkRalphFailFastReason = $null
+  $script:AfkRalphLastProcessOutputAt = Get-Date
+
+  try {
+    [void]$process.Start()
+    $script:AfkRalphActiveProcessId = $process.Id
+
+    $startedAt = Get-Date
+    $nextHeartbeatAt = $startedAt.AddSeconds($CommandHeartbeatSeconds)
+    Write-Host "Running $Label with idle timeout ${CommandIdleTimeoutSeconds}s."
+    while (-not $process.HasExited) {
+      $stdoutLength = Read-AfkRalphProcessOutputFile -Path $StdoutFile -PreviousLength $stdoutLength -Buffer $stdoutBuffer
+      $stderrLength = Read-AfkRalphProcessOutputFile -Path $StderrFile -PreviousLength $stderrLength -Buffer $stderrBuffer
+      if ((Test-AfkRalphCancellationInput) -or $script:AfkRalphCancellationRequested) {
+        $canceled = $true
+        break
+      }
+      if (-not [string]::IsNullOrWhiteSpace($script:AfkRalphFailFastReason)) {
+        $failedFast = $true
+        $failFastReason = $script:AfkRalphFailFastReason
+        break
+      }
+
+      $now = Get-Date
+      $idleSeconds = [int][Math]::Floor(($now - $script:AfkRalphLastProcessOutputAt).TotalSeconds)
+      if ($idleSeconds -ge $CommandIdleTimeoutSeconds) {
+        $idleTimedOut = $true
+        break
+      }
+
+      [void]$process.WaitForExit(1000)
+      $stdoutLength = Read-AfkRalphProcessOutputFile -Path $StdoutFile -PreviousLength $stdoutLength -Buffer $stdoutBuffer
+      $stderrLength = Read-AfkRalphProcessOutputFile -Path $StderrFile -PreviousLength $stderrLength -Buffer $stderrBuffer
+      if ((Test-AfkRalphCancellationInput) -or $script:AfkRalphCancellationRequested) {
+        $canceled = $true
+        break
+      }
+      if (-not [string]::IsNullOrWhiteSpace($script:AfkRalphFailFastReason)) {
+        $failedFast = $true
+        $failFastReason = $script:AfkRalphFailFastReason
+        break
+      }
+      if (-not $process.HasExited -and (Get-Date) -ge $nextHeartbeatAt) {
+        $elapsed = [int][Math]::Floor(((Get-Date) - $startedAt).TotalSeconds)
+        $idleSeconds = [int][Math]::Floor(((Get-Date) - $script:AfkRalphLastProcessOutputAt).TotalSeconds)
+        Write-Host "Waiting on $Label after ${elapsed}s; idle ${idleSeconds}s/${CommandIdleTimeoutSeconds}s."
+        $nextHeartbeatAt = (Get-Date).AddSeconds($CommandHeartbeatSeconds)
+      }
+    }
+    $stdoutLength = Read-AfkRalphProcessOutputFile -Path $StdoutFile -PreviousLength $stdoutLength -Buffer $stdoutBuffer
+    $stderrLength = Read-AfkRalphProcessOutputFile -Path $StderrFile -PreviousLength $stderrLength -Buffer $stderrBuffer
+
+    if ($script:AfkRalphCancellationRequested) {
+      $canceled = $true
+    }
+    if (($canceled -or $failedFast -or $idleTimedOut) -and -not $process.HasExited) {
+      Stop-ProcessTree -ProcessId $process.Id
+      [void]$process.WaitForExit(5000)
+    }
+    $stdoutLength = Read-AfkRalphProcessOutputFile -Path $StdoutFile -PreviousLength $stdoutLength -Buffer $stdoutBuffer
+    $stderrLength = Read-AfkRalphProcessOutputFile -Path $StderrFile -PreviousLength $stderrLength -Buffer $stderrBuffer
+
+    if ($canceled) {
+      return New-ControlledProcessResult -Label $Label -ExitCode 130 -Canceled $true
+    }
+    if ($failedFast) {
+      return New-ControlledProcessResult -Label $Label -ExitCode 125 -FailedFast $true -FailFastReason $failFastReason
+    }
+    if ($idleTimedOut) {
+      return New-ControlledProcessResult -Label $Label -ExitCode 124 -TimedOut $true -FailFastReason "No child output for $CommandIdleTimeoutSeconds second(s)." -IdleTimedOut $true
+    }
+
+    return New-ControlledProcessResult -Label $Label -ExitCode $process.ExitCode
+  } finally {
+    if ($script:AfkRalphActiveProcessId -eq $process.Id) {
+      $script:AfkRalphActiveProcessId = $null
+    }
+    $process.Dispose()
+    $script:AfkRalphFailFastReason = $null
+    $script:AfkRalphLastProcessOutputAt = $null
+  }
+}
+function ConvertTo-PowerShellSingleQuotedLiteral {
+  param([string]$Value)
+
+  return "'" + $Value.Replace("'", "''") + "'"
+}
+
+function Invoke-CodexExecWithIdleTimeout {
+  param(
+    [string]$Model,
+    [string]$OutputLastMessageFile,
+    [string]$Prompt,
+    [string]$Label
+  )
+
+  $promptFile = Join-Path ([System.IO.Path]::GetTempPath()) "afk-ralph-prompt-$PID-$([System.Guid]::NewGuid().ToString('N')).txt"
+  $stdoutFile = Join-Path ([System.IO.Path]::GetTempPath()) "afk-ralph-codex-$PID-$([System.Guid]::NewGuid().ToString('N')).out"
+  $stderrFile = Join-Path ([System.IO.Path]::GetTempPath()) "afk-ralph-codex-$PID-$([System.Guid]::NewGuid().ToString('N')).err"
+  Set-Content -LiteralPath $promptFile -Value $Prompt -NoNewline
+
+  $promptLiteral = ConvertTo-PowerShellSingleQuotedLiteral -Value $promptFile
+  $repoLiteral = ConvertTo-PowerShellSingleQuotedLiteral -Value $repoRoot
+  $outputLiteral = ConvertTo-PowerShellSingleQuotedLiteral -Value $OutputLastMessageFile
+  $modelLiteral = ConvertTo-PowerShellSingleQuotedLiteral -Value $Model
+  $sandboxArgumentText = ''
+  $sandboxCommandSummary = ''
+  if (-not [string]::IsNullOrWhiteSpace($CodexSandboxMode)) {
+    $sandboxModeLiteral = ConvertTo-PowerShellSingleQuotedLiteral -Value $CodexSandboxMode
+    $sandboxArgumentText = "--sandbox $sandboxModeLiteral "
+    $sandboxCommandSummary = "--sandbox $CodexSandboxMode "
+  }
+  $command = @"
+`$promptText = Get-Content -LiteralPath $promptLiteral -Raw
+& codex exec $sandboxArgumentText--model $modelLiteral --cd $repoLiteral --output-last-message $outputLiteral `$promptText
+exit `$LASTEXITCODE
+"@
+
+  try {
+    $processResult = Invoke-ProcessWithIdleTimeout -FilePath 'powershell' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', $command) -WorkingDirectory $repoRoot -StdoutFile $stdoutFile -StderrFile $stderrFile -Label $Label
+    $commandOutput = Read-TempTextFile -Path $stdoutFile
+    $commandError = Read-TempTextFile -Path $stderrFile
+
+    if (-not [string]::IsNullOrWhiteSpace($commandOutput)) {
+      Write-Host $commandOutput
+    }
+    if (-not [string]::IsNullOrWhiteSpace($commandError)) {
+      Write-Host $commandError
+    }
+
+    return [pscustomobject]@{
+      Label = $Label
+      ExitCode = $processResult.ExitCode
+      TimedOut = $processResult.TimedOut
+      Canceled = $processResult.Canceled
+      FailedFast = $processResult.FailedFast
+      FailFastReason = $processResult.FailFastReason
+      IdleTimedOut = $processResult.IdleTimedOut
+      Output = $commandOutput
+      Error = $commandError
+      Command = "codex exec $sandboxCommandSummary--model $Model --cd $repoRoot --output-last-message $OutputLastMessageFile <prompt>"
+    }
+  } finally {
+    Remove-Item -LiteralPath $promptFile -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $stdoutFile -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $stderrFile -ErrorAction SilentlyContinue
+  }
+}
 function Write-RalphReport {
   param(
     [string]$Title,
@@ -131,6 +630,206 @@ $Body
   Write-Output "Ralph report: $reportPath"
 }
 
+function Write-CommandPolicyFailureReport {
+  param(
+    [string]$Label,
+    [string]$Command,
+    [string]$Reason,
+    [string]$CommandOutput,
+    [string]$CommandError,
+    [string]$RalphResult = ''
+  )
+
+  $body = @"
+A spawned command was stopped early because the nested Codex session reported an environment state that cannot produce a valid implementation pass.
+
+## Reason
+
+$Reason
+
+## Command Label
+
+$Label
+
+## Command
+
+~~~powershell
+$Command
+~~~
+
+## Command Output
+
+~~~text
+$CommandOutput
+~~~
+
+## Command Error
+
+~~~text
+$CommandError
+~~~
+"@
+
+  if (-not [string]::IsNullOrWhiteSpace($RalphResult)) {
+    $body = "$body`r`n`r`n## Ralph Final Response`r`n`r`n$RalphResult"
+  }
+
+  Write-RalphReport -Title 'AFK Ralph command policy failure' -Body $body
+}
+
+function Exit-CommandPolicyFailure {
+  param(
+    [string]$Label,
+    [string]$Command,
+    [string]$Reason,
+    [string]$CommandOutput,
+    [string]$CommandError,
+    [string]$RalphResult = ''
+  )
+
+  Write-CommandPolicyFailureReport -Label $Label -Command $Command -Reason $Reason -CommandOutput $CommandOutput -CommandError $CommandError -RalphResult $RalphResult
+  Write-TotalRuntime -StartedAt $runStartedAt
+  Write-Error "AFK Ralph command policy failure: $Reason"
+  exit 125
+}
+function Write-CommandCancellationReport {
+  param(
+    [string]$Label,
+    [string]$Command,
+    [string]$CommandOutput,
+    [string]$CommandError,
+    [string]$RalphResult = ''
+  )
+
+  $body = @"
+The wrapper received Ctrl+C while a spawned command was running. It stopped the active process tree and exited with code 130.
+
+## Command Label
+
+$Label
+
+## Command
+
+~~~powershell
+$Command
+~~~
+
+## Command Output
+
+~~~text
+$CommandOutput
+~~~
+
+## Command Error
+
+~~~text
+$CommandError
+~~~
+"@
+
+  if (-not [string]::IsNullOrWhiteSpace($RalphResult)) {
+    $body = "$body`r`n`r`n## Ralph Final Response`r`n`r`n$RalphResult"
+  }
+
+  Write-RalphReport -Title 'AFK Ralph command cancellation' -Body $body
+}
+
+function Exit-CommandCancellation {
+  param(
+    [string]$Label,
+    [string]$Command,
+    [string]$CommandOutput,
+    [string]$CommandError,
+    [string]$RalphResult = ''
+  )
+
+  Write-CommandCancellationReport -Label $Label -Command $Command -CommandOutput $CommandOutput -CommandError $CommandError -RalphResult $RalphResult
+  Write-TotalRuntime -StartedAt $runStartedAt
+  Write-Error "AFK Ralph command cancelled by user: $Label"
+  exit 130
+}
+function Write-CommandIdleTimeoutReport {
+  param(
+    [string]$Label,
+    [string]$Command,
+    [string]$CommandOutput,
+    [string]$CommandError,
+    [string]$RalphResult = ''
+  )
+
+  $body = @"
+A spawned command produced no output for $CommandIdleTimeoutSeconds second(s). The wrapper stopped the process tree so AFK Ralph does not wait forever.
+
+## Command Label
+
+$Label
+
+## Command
+
+~~~powershell
+$Command
+~~~
+
+## Command Output
+
+~~~text
+$CommandOutput
+~~~
+
+## Command Error
+
+~~~text
+$CommandError
+~~~
+"@
+
+  if (-not [string]::IsNullOrWhiteSpace($RalphResult)) {
+    $body = "$body`r`n`r`n## Ralph Final Response`r`n`r`n$RalphResult"
+  }
+
+  Write-RalphReport -Title 'AFK Ralph command idle timeout' -Body $body
+}
+
+function Exit-ControlledCommandFailure {
+  param(
+    [object]$ProcessResult,
+    [string]$Command,
+    [AllowNull()][string]$CommandOutput = $null,
+    [AllowNull()][string]$CommandError = $null,
+    [string]$RalphResult = '',
+    [string]$IdleTimeoutErrorMessage = '',
+    [bool]$ExitOnIdleTimeout = $true
+  )
+
+  if ($null -eq $ProcessResult) {
+    return
+  }
+
+  if ($null -eq $CommandOutput) {
+    $CommandOutput = [string]$ProcessResult.Output
+  }
+  if ($null -eq $CommandError) {
+    $CommandError = [string]$ProcessResult.Error
+  }
+
+  if ($ProcessResult.FailedFast) {
+    Exit-CommandPolicyFailure -Label $ProcessResult.Label -Command $Command -Reason $ProcessResult.FailFastReason -CommandOutput $CommandOutput -CommandError $CommandError -RalphResult $RalphResult
+  }
+
+  if ($ProcessResult.Canceled) {
+    Exit-CommandCancellation -Label $ProcessResult.Label -Command $Command -CommandOutput $CommandOutput -CommandError $CommandError -RalphResult $RalphResult
+  }
+
+  if ($ProcessResult.TimedOut -and $ExitOnIdleTimeout) {
+    Write-CommandIdleTimeoutReport -Label $ProcessResult.Label -Command $Command -CommandOutput $CommandOutput -CommandError $CommandError -RalphResult $RalphResult
+    Write-TotalRuntime -StartedAt $runStartedAt
+    if ([string]::IsNullOrWhiteSpace($IdleTimeoutErrorMessage)) {
+      $IdleTimeoutErrorMessage = "Command produced no output for $CommandIdleTimeoutSeconds second(s): $Command"
+    }
+    Write-Error $IdleTimeoutErrorMessage
+    exit $ProcessResult.ExitCode
+  }
+}
 function Get-TaggedBlock {
   param(
     [string]$Text,
@@ -293,9 +992,14 @@ Rules:
 
   $breakdownResultFile = Join-Path ([System.IO.Path]::GetTempPath()) "afk-ralph-breakdown-$PID-$Iteration.txt"
   Write-Output "Running issue breakdown planner: $relativeIssuePath"
-  & codex exec --sandbox workspace-write --model gpt-5.5 --cd $repoRoot --output-last-message $breakdownResultFile $breakdownPrompt
+  $breakdownProcess = Invoke-CodexExecWithIdleTimeout -Model 'gpt-5.5' -OutputLastMessageFile $breakdownResultFile -Prompt $breakdownPrompt -Label "issue breakdown planner: $relativeIssuePath"
+  Exit-ControlledCommandFailure -ProcessResult $breakdownProcess -Command $breakdownProcess.Command -RalphResult $RalphResult -ExitOnIdleTimeout $false
 
-  $breakdownExitCode = $LASTEXITCODE
+  if ($breakdownProcess.TimedOut) {
+    return "Issue breakdown planner produced no output for $relativeIssuePath after $CommandIdleTimeoutSeconds second(s)."
+  }
+
+  $breakdownExitCode = $breakdownProcess.ExitCode
   if ($breakdownExitCode -ne 0) {
     return "Issue breakdown planner failed to run for $relativeIssuePath with exit code $breakdownExitCode."
   }
@@ -345,44 +1049,27 @@ function Invoke-VerificationCommands {
 
       $stdoutFile = Join-Path ([System.IO.Path]::GetTempPath()) "afk-ralph-verify-$PID-$commandIndex.out"
       $stderrFile = Join-Path ([System.IO.Path]::GetTempPath()) "afk-ralph-verify-$PID-$commandIndex.err"
-      $process = Start-Process -FilePath 'powershell' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', $verifyCommand) -NoNewWindow -Wait -PassThru -RedirectStandardOutput $stdoutFile -RedirectStandardError $stderrFile
-      $commandOutput = ''
-      $commandError = ''
-      if (Test-Path -LiteralPath $stdoutFile) {
-        $commandOutput = Get-Content -LiteralPath $stdoutFile -Raw
-        if ($null -eq $commandOutput) {
-          $commandOutput = ''
-        } else {
-          $commandOutput = $commandOutput.TrimEnd()
-        }
-        Remove-Item -LiteralPath $stdoutFile -ErrorAction SilentlyContinue
-      }
-      if (Test-Path -LiteralPath $stderrFile) {
-        $commandError = Get-Content -LiteralPath $stderrFile -Raw
-        if ($null -eq $commandError) {
-          $commandError = ''
-        } else {
-          $commandError = $commandError.TrimEnd()
-        }
-        Remove-Item -LiteralPath $stderrFile -ErrorAction SilentlyContinue
-      }
+      $process = Invoke-ProcessWithIdleTimeout -FilePath 'powershell' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', $verifyCommand) -WorkingDirectory (Get-Location).Path -StdoutFile $stdoutFile -StderrFile $stderrFile -Label "verification command: $verifyCommand"
+      $commandOutput = Read-TempTextFile -Path $stdoutFile
+      $commandError = Read-TempTextFile -Path $stderrFile
 
       if (-not [string]::IsNullOrWhiteSpace($commandOutput)) {
-        Write-Output $commandOutput
+        Write-Host $commandOutput
       }
       if (-not [string]::IsNullOrWhiteSpace($commandError)) {
-        Write-Output $commandError
+        Write-Host $commandError
       }
 
+      Exit-ControlledCommandFailure -ProcessResult $process -Command $verifyCommand -CommandOutput $commandOutput -CommandError $commandError -RalphResult $RalphResult -IdleTimeoutErrorMessage "Verification command produced no output for $CommandIdleTimeoutSeconds second(s): $verifyCommand"
       if ($process.ExitCode -ne 0) {
         $body = @"
 Ralph claimed completion, but verification failed.
 
 ## Failed Command
 
-```powershell
+~~~powershell
 $verifyCommand
-```
+~~~
 
 ## Exit Code
 
@@ -390,15 +1077,15 @@ $($process.ExitCode)
 
 ## Command Output
 
-```text
+~~~text
 $commandOutput
-```
+~~~
 
 ## Command Error
 
-```text
+~~~text
 $commandError
-```
+~~~
 
 ## Ralph Final Response
 
@@ -460,9 +1147,10 @@ Only explain why a breakdown is required when the failure is caused by broad sco
 
   $issueReviewResultFile = Join-Path ([System.IO.Path]::GetTempPath()) "afk-ralph-issue-review-$PID-$Iteration.txt"
   Write-Output "Running LLM issue completion audit: $relativeIssuePath"
-  & codex exec --sandbox workspace-write --model gpt-5.5 --cd $repoRoot --output-last-message $issueReviewResultFile $issueReviewPrompt
+  $issueReviewProcess = Invoke-CodexExecWithIdleTimeout -Model 'gpt-5.5' -OutputLastMessageFile $issueReviewResultFile -Prompt $issueReviewPrompt -Label "issue completion audit: $relativeIssuePath"
+  Exit-ControlledCommandFailure -ProcessResult $issueReviewProcess -Command $issueReviewProcess.Command -RalphResult $RalphResult -IdleTimeoutErrorMessage "LLM issue completion audit produced no output for $CommandIdleTimeoutSeconds second(s)."
 
-  $issueReviewExitCode = $LASTEXITCODE
+  $issueReviewExitCode = $issueReviewProcess.ExitCode
   if ($issueReviewExitCode -ne 0) {
     $body = @"
 The LLM issue completion audit failed to run.
@@ -544,8 +1232,15 @@ $prompt = @"
 6. Append your progress to $relativeProgressPath.
 7. Do not run git add, git commit, git push, or any other git write command. The wrapper script owns commits after validation.
 ONLY WORK ON A SINGLE TASK.
+Command rules for this AFK wrapper:
+- Do not inspect MEMORY.md, memory_summary.md, raw_memories.md, or extensions unless the selected PRD explicitly requires memory-repo work.
+- Do not invoke powershell.exe -Command explicitly.
+- Do not use pipelines, ForEach-Object, Select-Object, command substitution, or wildcard searches that can expand into generated output.
+- Prefer direct bounded commands such as rg --files path, rg -n pattern path, Get-Content -LiteralPath path -Raw, and focused test commands.
+- Do not search web/dist, node_modules, build artifacts, coverage, or generated bundles unless the issue explicitly requires that exact path.
+- If a command is rejected as blocked by policy, or the session reports sandbox: read-only, stop immediately and output <promise>BLOCKED</promise> with the exact command and error.
 Do not mark any issue or PRD complete unless its acceptance criteria are actually verified.
-If tests cannot run because of sandboxing, permissions, or tool startup errors, do not mark complete; output <promise>BLOCKED</promise> with the exact command and error.
+If tests cannot run because of sandboxing, permissions, policy blocking, read-only sandbox, or tool startup errors, do not mark complete; output <promise>BLOCKED</promise> with the exact command and error.
 If you complete one issue and any PRD work remains, output <promise>ISSUE_COMPLETE</promise> and include the issue path:
 <completed_issue>
 relative/path/to/the/completed-issue.md
@@ -603,13 +1298,16 @@ $lastRalphResult = ''
 Remove-Item Env:CODEX_ACCESS_TOKEN -ErrorAction SilentlyContinue
 Remove-Item Env:OPENAI_API_KEY -ErrorAction SilentlyContinue
 
+Enable-AfkRalphCancellation
+
 try {
 for ($i = 1; $i -le $Iterations; $i++) {
   $resultFile = Join-Path ([System.IO.Path]::GetTempPath()) "afk-ralph-$PID-$i.txt"
 
-  & codex exec --sandbox workspace-write --model gpt-5.4-mini --cd $repoRoot --output-last-message $resultFile $prompt
+  $ralphProcess = Invoke-CodexExecWithIdleTimeout -Model 'gpt-5.4-mini' -OutputLastMessageFile $resultFile -Prompt $prompt -Label "implementation iteration $i"
+  Exit-ControlledCommandFailure -ProcessResult $ralphProcess -Command $ralphProcess.Command -IdleTimeoutErrorMessage "Implementation agent produced no output for $CommandIdleTimeoutSeconds second(s) during iteration $i."
 
-  $exitCode = $LASTEXITCODE
+  $exitCode = $ralphProcess.ExitCode
 
   if ($exitCode -ne 0) {
     $body = @"
@@ -679,9 +1377,10 @@ $result
     if ($LlmReview) {
       $reviewResultFile = Join-Path ([System.IO.Path]::GetTempPath()) "afk-ralph-review-$PID-$i.txt"
       Write-Output 'Running LLM completion audit'
-      & codex exec --sandbox workspace-write --model gpt-5.5 --cd $repoRoot --output-last-message $reviewResultFile $reviewPrompt
+      $reviewProcess = Invoke-CodexExecWithIdleTimeout -Model 'gpt-5.5' -OutputLastMessageFile $reviewResultFile -Prompt $reviewPrompt -Label 'PRD completion audit'
+      Exit-ControlledCommandFailure -ProcessResult $reviewProcess -Command $reviewProcess.Command -RalphResult $result -IdleTimeoutErrorMessage "LLM completion audit produced no output for $CommandIdleTimeoutSeconds second(s)."
 
-      $reviewExitCode = $LASTEXITCODE
+      $reviewExitCode = $reviewProcess.ExitCode
       if ($reviewExitCode -ne 0) {
         $body = @"
 The LLM completion audit failed to run.
@@ -778,6 +1477,7 @@ Write-TotalRuntime -StartedAt $runStartedAt
 Write-Error "Ralph stopped after $Iterations iteration(s) without proving completion."
 exit 2
 } finally {
+  Disable-AfkRalphCancellation
   Restore-EnvironmentVariable -Name 'CODEX_ACCESS_TOKEN' -Value $previousCodexAccessToken
   Restore-EnvironmentVariable -Name 'OPENAI_API_KEY' -Value $previousOpenAiApiKey
 }

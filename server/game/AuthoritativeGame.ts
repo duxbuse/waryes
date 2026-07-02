@@ -139,6 +139,14 @@ export class AuthoritativeGame implements SimGameContext {
     console.log(`[AuthGame] Started tick loop at ${this.TICK_RATE}Hz`);
   }
 
+  /** Advance the authoritative simulation by a fixed number of ticks without starting the interval loop */
+  advanceTicks(ticks: number): void {
+    const steps = Math.max(0, Math.floor(ticks));
+    for (let i = 0; i < steps; i++) {
+      this.processTick();
+    }
+  }
+
   /** Stop the tick loop */
   stop(): void {
     if (this.tickInterval) {

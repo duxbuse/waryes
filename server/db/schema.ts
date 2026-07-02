@@ -10,7 +10,6 @@ import {
   integer,
   boolean,
   timestamp,
-  text,
   pgEnum,
 } from 'drizzle-orm/pg-core';
 

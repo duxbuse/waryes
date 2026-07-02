@@ -22,7 +22,7 @@ export function isOriginAllowed(origin: string | null): boolean {
 export function getCorsHeaders(requestOrigin?: string | null): Record<string, string> {
   const origin = requestOrigin && isOriginAllowed(requestOrigin)
     ? requestOrigin
-    : ALLOWED_ORIGINS[0];
+    : (ALLOWED_ORIGINS[0] ?? 'http://localhost:5173');
 
   return {
     'Access-Control-Allow-Origin': origin,

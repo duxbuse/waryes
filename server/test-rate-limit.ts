@@ -248,8 +248,10 @@ async function testDifferentLimits(): Promise<void> {
       // Wait for responses
       setTimeout(() => {
         ws.close();
-        if (lobbyActionRateLimited) {
-          pass('Lobby actions have stricter limit (10/min)');
+        if (gameCommandRateLimited && lobbyActionRateLimited) {
+          pass('Game commands and lobby actions have different limits');
+        } else if (!gameCommandRateLimited) {
+          fail('Game commands were not rate limited');
         } else {
           fail('Lobby actions were not rate limited');
         }
