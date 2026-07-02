@@ -8,6 +8,12 @@ Use JSON Mode as part of testing when a change affects server-authoritative game
 
 JSON Mode does not replace UI, rendering, or input-device tests. Pair it with browser or visual checks when the change affects the client presentation, screen flow, or mouse/keyboard interactions.
 
+For gameplay changes, run the JSON Mode suite from `server/`:
+
+```powershell
+bun run test:json-mode
+```
+
 ## Terminal Help
 
 Use the CLI help and in-session help action to discover the protocol:

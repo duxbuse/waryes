@@ -249,10 +249,10 @@ For server-authoritative gameplay changes, use the headless JSON Mode surface:
 ```bash
 cd server
 bun run json-mode -- --help
-bun test tests/JsonModeAcceptance.test.ts
+bun run test:json-mode
 ```
 
-JSON Mode lets agents run real gameplay from a terminal with newline-delimited JSON actions and observations, which makes it the preferred smoke-test surface for command protocol, agent-vs-AI, two-agent, reinforcement, movement, attack, capture, and victory-condition changes. See [docs/agents/json-mode.md](./docs/agents/json-mode.md).
+JSON Mode lets agents run real gameplay from a terminal with newline-delimited JSON actions and observations, which makes it the preferred smoke-test surface for command protocol, agent-vs-AI, two-agent, reinforcement, movement, attack, capture, and victory-condition changes. Keep browser, rendering, screen-flow, and input-device checks in `web/` UI tests. See [docs/agents/json-mode.md](./docs/agents/json-mode.md).
 
 All relevant tests should pass. Use focused tests while iterating, then broaden to the affected package's full test command before handing off.
 
