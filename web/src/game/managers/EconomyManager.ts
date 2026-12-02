@@ -6,7 +6,7 @@
  */
 
 import type { Game } from '../../core/Game';
-import type { CaptureZone } from '../../data/types';
+import { GAME_CONSTANTS, type CaptureZone } from '../../data/types';
 import { SimEconomyManager } from '@shared/simulation/SimEconomyManager';
 import type { TeamScore, ZoneUnitEntry } from '@shared/simulation/SimEconomyManager';
 import type { FillEntry } from '../map/ZoneFillRenderer';
@@ -18,6 +18,7 @@ export type { TeamScore, ZoneUnitEntry } from '@shared/simulation/SimEconomyMana
 export class EconomyManager {
   private readonly game: Game;
   public readonly sim: SimEconomyManager;
+  private incomeTeam: 'player' | 'enemy' = 'player';
 
   // UI elements
   private creditsEl: HTMLElement | null = null;
@@ -37,6 +38,7 @@ export class EconomyManager {
   }
 
   initialize(captureZones: CaptureZone[]): void {
+    this.incomeTeam = 'player';
     // Provide the unit query function to the simulation layer
     this.sim.initialize(captureZones, (zone, team) => this.getUnitsInZone(zone, team));
 
@@ -48,9 +50,6 @@ export class EconomyManager {
     // TODO: In multiplayer, this will be handled by server/lobby setup
     this.sim.registerPlayer('ai-enemy-1', 'enemy');
     this.sim.registerPlayer('ai-ally-1', 'player'); // For potential allied AI
-
-    // Pass capture zone bounds to fog of war renderer for fog reduction
-    this.game.fogOfWarRenderer?.setCaptureZones(captureZones);
 
     this.setupUI();
     this.updateUI();
@@ -198,14 +197,11 @@ export class EconomyManager {
     return result;
   }
 
-  private updateUI(state?: {
-    score?: TeamScore;
-    captureZones?: CaptureZone[];
-  }): void {
+  private updateUI(): void {
     const localPlayerId = this.game.getLocalPlayerId();
     const credits = this.sim.getCredits(localPlayerId);
-    const score = state?.score ?? this.sim.getScore();
-    const captureZones = state?.captureZones ?? this.sim.getCaptureZones();
+    const score = this.sim.getScore();
+    const captureZones = this.sim.getCaptureZones();
 
     // Update credits display (local player only)
     const creditsText = credits.toString();
@@ -216,15 +212,13 @@ export class EconomyManager {
       this.barCreditsEl.textContent = creditsText;
     }
 
-    // Calculate and update income display (based on local player's team)
-    // TODO: Get team from sim instead of hardcoding 'player'
-    let zoneIncome = 0;
+    let income = GAME_CONSTANTS.INCOME_PER_TICK;
     for (const zone of captureZones) {
-      if (zone.owner === 'player') {
-        zoneIncome += zone.pointsPerTick;
+      if (zone.owner === this.incomeTeam) {
+        income += zone.pointsPerTick;
       }
     }
-    const incomeText = `+${10 + zoneIncome}/tick`;
+    const incomeText = `+${income}/tick`;
     if (this.incomeEl) {
       this.incomeEl.textContent = incomeText;
     }
@@ -243,7 +237,7 @@ export class EconomyManager {
 
   // ─── Proxy methods for backward compatibility ──────────────────
 
-  /** Apply authoritative score and capture-zone state from the server */
+  /** Apply canonical scores and captures, and the receiving player's economy. */
   applyAuthoritativeState(state: {
     score: TeamScore;
     captureZones: Array<{
@@ -252,15 +246,23 @@ export class EconomyManager {
       captureProgress: number;
       isContested?: boolean;
     }>;
-  }): void {
+  }, team: 'player' | 'enemy' = 'player', credits?: number): void {
     const previousZones = new Map(
-      this.sim.getCaptureZones().map((zone) => [zone.id, { owner: zone.owner, captureProgress: zone.captureProgress }]),
+      this.sim.getCaptureZones().map((zone, index) => [zone.id, { owner: zone.owner, index }]),
     );
 
+    this.incomeTeam = team;
+    if (credits !== undefined) {
+      const localPlayerId = this.game.getLocalPlayerId();
+      this.sim.addCredits(localPlayerId, credits - this.sim.getCredits(localPlayerId));
+    }
     this.sim.applyAuthoritativeState(state);
 
     for (const zoneState of state.captureZones) {
       const previous = previousZones.get(zoneState.id);
+      if (previous) {
+        this.game.fogOfWarRenderer?.updateCaptureZoneOwner(previous.index, zoneState.owner === team);
+      }
       if (previous && previous.owner !== zoneState.owner && zoneState.owner !== 'neutral') {
         this.game.economyEvents.emit('zoneCaptured', {
           zoneId: zoneState.id,
@@ -268,7 +270,7 @@ export class EconomyManager {
         });
       }
 
-      this.game.mapRenderer?.updateCaptureZone(
+      this.game.mapRenderer?.updateAuthoritativeCaptureZone(
         zoneState.id,
         zoneState.owner,
         zoneState.captureProgress / 100,
@@ -276,10 +278,7 @@ export class EconomyManager {
       );
     }
 
-    this.updateUI({
-      score: state.score,
-      captureZones: state.captureZones as CaptureZone[],
-    });
+    this.updateUI();
   }
 
   /** Get local player's credits */

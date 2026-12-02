@@ -193,7 +193,8 @@ export class BattleRuntime {
   }
 
   public fixedUpdateManagers(graph: BattleRuntimeGraph, dt: number): void {
-    if (this.config.isPaused || this.config.phase !== GamePhase.Battle) {
+    if (this.config.isPaused || this.config.phase !== GamePhase.Battle
+      || graph.multiplayerBattleSync.isUsingAuthoritativeSync()) {
       return;
     }
 
@@ -210,14 +211,19 @@ export class BattleRuntime {
     }
 
     if (!this.config.isPaused && this.config.phase === GamePhase.Battle) {
-      graph.economyManager.update(dt);
-      graph.combatManager.update(dt);
-      graph.aiManager.update(dt);
-      graph.reinforcementManager.update(dt);
+      const authoritative = graph.multiplayerBattleSync.isUsingAuthoritativeSync();
+      if (!authoritative) {
+        graph.economyManager.update(dt);
+        graph.combatManager.update(dt);
+        graph.aiManager.update(dt);
+        graph.reinforcementManager.update(dt);
+      }
       graph.fogOfWarManager.update(dt);
       graph.multiplayerBattleSync.update(dt);
-      graph.transportManager.update(dt);
-      graph.smokeManager.update(dt);
+      if (!authoritative) {
+        graph.transportManager.update(dt);
+        graph.smokeManager.update(dt);
+      }
       graph.damageNumberManager.update(dt);
       graph.visualEffectsManager.update(dt);
       graph.spatialAudioManager.update();

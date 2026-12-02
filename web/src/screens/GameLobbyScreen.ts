@@ -4,7 +4,7 @@
 
 import type { Game } from '../core/Game';
 import { ScreenType } from '../core/ScreenManager';
-import type { MultiplayerPlayer } from '../game/managers/MultiplayerManager';
+import type { MultiplayerMatchSetup, MultiplayerPlayer } from '../game/managers/MultiplayerManager';
 import { showConfirmDialog, showNotification } from '../core/UINotifications';
 import {
   FRIEND_TEST_DEFAULT_DECK_ID,
@@ -12,6 +12,7 @@ import {
   resolveFriendTestDeck,
   setCachedFriendTestDeckId,
 } from '../data/friendTestDecks';
+import { createQuickStartDeck, getBuiltInFriendTestDeckById, STARTER_DECKS } from '../data/starterDecks';
 
 export class GameLobbyScreen {
   private readonly game: Game;
@@ -151,6 +152,31 @@ export class GameLobbyScreen {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 15px;
+      }
+
+      .lobby-options {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 15px;
+      }
+
+      .lobby-options > div {
+        display: grid;
+        gap: 5px;
+        min-width: 0;
+      }
+
+      .lobby-options label {
+        color: var(--steel-bright);
+      }
+
+      .lobby-options select {
+        min-width: 0;
+        padding: 6px 8px;
+        background: var(--steel-dark);
+        color: var(--gold);
+        border: 1px solid var(--steel-highlight);
+        font: inherit;
       }
 
       .setup-section.team-section {
@@ -302,6 +328,11 @@ export class GameLobbyScreen {
         color: var(--cyan);
       }
 
+      .lobby-action-btn:disabled {
+        cursor: not-allowed;
+        opacity: 0.5;
+      }
+
       .lobby-action-btn.ready-btn.is-ready {
         background: linear-gradient(180deg, rgba(255, 34, 0, 0.3), rgba(200, 20, 0, 0.2));
         border-color: var(--red-glow);
@@ -348,6 +379,27 @@ export class GameLobbyScreen {
       leaveFooterBtn.onclick = () => this.leaveLobby();
     }
 
+    const teamSelect = this.container.querySelector<HTMLSelectElement>('#lobby-team-select');
+    if (teamSelect) {
+      teamSelect.onchange = () => {
+        const team = teamSelect.value;
+        if ((team === 'team1' || team === 'team2') && team !== this.getCurrentPlayer()?.team) {
+          this.game.multiplayerManager.updatePlayerState({ team, isReady: false });
+        }
+      };
+    }
+
+    const deckSelect = this.container.querySelector<HTMLSelectElement>('#lobby-deck-select');
+    if (deckSelect) {
+      deckSelect.onchange = () => {
+        const deck = getBuiltInFriendTestDeckById(deckSelect.value);
+        if (deck && deck.id !== this.getCurrentPlayer()?.deckId) {
+          setCachedFriendTestDeckId(deck.id);
+          this.game.multiplayerManager.updatePlayerState({ deckId: deck.id, isReady: false });
+        }
+      };
+    }
+
     const readyBtn = this.container.querySelector('#lobby-ready-btn') as HTMLButtonElement | null;
     if (readyBtn) {
       readyBtn.onclick = () => this.toggleReady();
@@ -362,36 +414,31 @@ export class GameLobbyScreen {
   private setupCallbacks(): void {
     this.game.multiplayerManager.on('player_joined', () => this.refreshPlayerLists());
     this.game.multiplayerManager.on('player_left', () => this.refreshPlayerLists());
-    this.game.multiplayerManager.on('player_updated', (playerId: string, updates: Partial<MultiplayerPlayer>) => {
-      const lobby = this.game.multiplayerManager.getCurrentLobby();
-      const player = lobby?.players.find((entry) => entry.id === playerId);
-      if (player) {
-        Object.assign(player, updates);
-      }
+    this.game.multiplayerManager.on('player_updated', () => this.refreshPlayerLists());
+
+    this.game.multiplayerManager.on('game_starting', async ({ mapSeed, mapSize, players }: MultiplayerMatchSetup) => {
       this.refreshPlayerLists();
-    });
+      const player = players.find((entry) => entry.id === this.game.multiplayerManager.getPlayerId());
+      if (!player) return;
 
-    this.game.multiplayerManager.on('game_starting', async (mapSeed: number, mapSize: string) => {
       showNotification(`Game starting! Map: ${mapSize}, Seed: ${mapSeed}`, 5000);
-
-      const lobby = this.game.multiplayerManager.getCurrentLobby();
-      const playerId = this.game.multiplayerManager.getPlayerId();
-      const player = lobby?.players.find((p) => p.id === playerId);
-      const deckId = player?.deckId ?? null;
-      const playerTeam = player?.team === 'team2' ? 'team2' : 'team1';
-
-      await this.game.startMultiplayerBattle(
-        mapSeed,
-        mapSize as 'small' | 'medium' | 'large',
-        deckId,
-        playerTeam,
-      );
+      try {
+        await this.game.startMultiplayerBattle(mapSeed, mapSize, player.deck, player.team);
+      } catch (error) {
+        console.error('[Multiplayer] Failed to open deployment:', error);
+        showNotification('Failed to open multiplayer deployment', 5000);
+      }
     });
 
     this.game.multiplayerManager.on('kicked', () => {
       showNotification('You were kicked from the lobby', 5000);
       this.game.screenManager.switchTo(ScreenType.MainMenu);
     });
+  }
+
+  private getCurrentPlayer(): MultiplayerPlayer | undefined {
+    const manager = this.game.multiplayerManager;
+    return manager.getCurrentLobby()?.players.find((player) => player.id === manager.getPlayerId());
   }
 
   private refreshPlayerLists(): void {
@@ -415,32 +462,47 @@ export class GameLobbyScreen {
     team1Container.replaceChildren(this.renderTeamSlots(team1Players, playerId, isHost));
     team2Container.replaceChildren(this.renderTeamSlots(team2Players, playerId, isHost));
 
-    const startBtn = this.container.querySelector('#lobby-start-btn') as HTMLElement | null;
+    const currentPlayer = this.getCurrentPlayer();
+    const waiting = lobby.status === 'waiting';
+    const teamSelect = this.container.querySelector<HTMLSelectElement>('#lobby-team-select');
+    if (teamSelect) {
+      teamSelect.disabled = !waiting || !currentPlayer;
+      teamSelect.value = currentPlayer?.team ?? '';
+    }
+
+    const deckSelect = this.container.querySelector<HTMLSelectElement>('#lobby-deck-select');
+    if (deckSelect) {
+      deckSelect.disabled = !waiting || !currentPlayer;
+      deckSelect.value = currentPlayer?.deckId ?? '';
+    }
+
+    const readyBtn = this.container.querySelector<HTMLButtonElement>('#lobby-ready-btn');
+    if (readyBtn) {
+      readyBtn.disabled = !waiting || !currentPlayer?.deckId;
+      setReadyButtonState(readyBtn, currentPlayer?.isReady ?? false);
+    }
+
+    const startBtn = this.container.querySelector<HTMLButtonElement>('#lobby-start-btn');
     if (startBtn) {
       startBtn.style.display = isHost ? 'block' : 'none';
+      startBtn.disabled = !waiting
+        || lobby.players.length !== 2
+        || team1Players.length !== 1
+        || team2Players.length !== 1
+        || !lobby.players.every((player) => player.isReady && player.deckId);
     }
   }
 
   private syncDeckSelection(): void {
-    const lobby = this.game.multiplayerManager.getCurrentLobby();
-    if (!lobby) return;
-
-    const playerId = this.game.multiplayerManager.getPlayerId();
-    const currentPlayer = lobby.players.find((player) => player.id === playerId);
+    const currentPlayer = this.getCurrentPlayer();
     if (!currentPlayer) return;
 
-    const cachedDeckId = getCachedFriendTestDeckId();
-    const targetDeckId = resolveFriendTestDeck(cachedDeckId)?.id
-      ?? resolveFriendTestDeck(currentPlayer.deckId)?.id
-      ?? (currentPlayer.deckId ?? FRIEND_TEST_DEFAULT_DECK_ID);
-
-    if (currentPlayer.deckId !== targetDeckId) {
-      currentPlayer.deckId = targetDeckId;
-      currentPlayer.isReady = false;
-      setCachedFriendTestDeckId(targetDeckId);
-      this.game.multiplayerManager.updatePlayerState({ deckId: targetDeckId, isReady: false });
-    } else if (cachedDeckId !== targetDeckId) {
-      setCachedFriendTestDeckId(targetDeckId);
+    const deckId = getBuiltInFriendTestDeckById(currentPlayer.deckId ?? '')?.id
+      ?? getBuiltInFriendTestDeckById(getCachedFriendTestDeckId() ?? '')?.id
+      ?? FRIEND_TEST_DEFAULT_DECK_ID;
+    setCachedFriendTestDeckId(deckId);
+    if (currentPlayer.deckId !== deckId) {
+      this.game.multiplayerManager.updatePlayerState({ deckId, isReady: false });
     }
   }
 
@@ -466,27 +528,14 @@ export class GameLobbyScreen {
   }
 
   private toggleReady(): void {
-    const readyBtn = this.container.querySelector('#lobby-ready-btn') as HTMLButtonElement | null;
-    if (!readyBtn) return;
-
-    const isCurrentlyReady = readyBtn.classList.contains('is-ready');
-    const nextReadyState = !isCurrentlyReady;
-
-    this.game.multiplayerManager.updatePlayerState({
-      isReady: nextReadyState,
-    });
-
-    setReadyButtonState(readyBtn, nextReadyState);
+    const currentPlayer = this.getCurrentPlayer();
+    if (currentPlayer?.deckId) {
+      this.game.multiplayerManager.updatePlayerState({ isReady: !currentPlayer.isReady });
+    }
   }
 
   private startGame(): void {
-    const lobby = this.game.multiplayerManager.getCurrentLobby();
-    const playerId = this.game.multiplayerManager.getPlayerId();
-    const deckId = lobby?.players.find((player) => player.id === playerId)?.deckId
-      ?? getCachedFriendTestDeckId()
-      ?? null;
-
-    this.game.multiplayerManager.startGame(deckId);
+    this.game.multiplayerManager.startGame(this.getCurrentPlayer()?.deckId);
   }
 
   private async leaveLobby(): Promise<void> {
@@ -502,11 +551,6 @@ export class GameLobbyScreen {
     this.bindEvents();
     this.syncDeckSelection();
     this.refreshPlayerLists();
-
-    const readyBtn = this.container.querySelector('#lobby-ready-btn') as HTMLButtonElement | null;
-    if (readyBtn) {
-      setReadyButtonState(readyBtn, false);
-    }
 
     this.escHandler = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -597,8 +641,37 @@ function createLobbyContent(): HTMLDivElement {
     createTeamSection('Team 2 (Attackers)', 'lobby-team2-slots'),
   );
 
-  content.appendChild(teamsRow);
+  const options = document.createElement('div');
+  options.className = 'lobby-options';
+  options.append(
+    createLobbySelect('Team', 'lobby-team-select', [
+      { id: 'team1', name: 'Team 1 (Defenders)' },
+      { id: 'team2', name: 'Team 2 (Attackers)' },
+    ]),
+    createLobbySelect('Deck', 'lobby-deck-select', [createQuickStartDeck(), ...STARTER_DECKS]),
+  );
+
+  content.append(options, teamsRow);
   return content;
+}
+
+function createLobbySelect(labelText: string, id: string, choices: ReadonlyArray<{ id: string; name: string }>): HTMLDivElement {
+  const select = document.createElement('select');
+  select.id = id;
+  for (const choice of choices) {
+    const option = document.createElement('option');
+    option.value = choice.id;
+    option.textContent = choice.name;
+    select.append(option);
+  }
+
+  const label = document.createElement('label');
+  label.htmlFor = id;
+  label.textContent = labelText;
+
+  const field = document.createElement('div');
+  field.append(label, select);
+  return field;
 }
 
 function createTeamSection(title: string, slotsId: string): HTMLDivElement {

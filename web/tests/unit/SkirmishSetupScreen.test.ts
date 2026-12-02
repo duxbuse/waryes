@@ -52,8 +52,10 @@ describe('createSkirmishSetupScreen', () => {
     };
     const onBack = vi.fn();
     const onStartBattle = vi.fn();
-    const onHostOnline = vi.fn().mockResolvedValue('ABCD-1234');
-    const onCancelHosting = vi.fn();
+    let finishHosting!: () => void;
+    const onHostOnline = vi.fn(() => new Promise<void>((resolve) => {
+      finishHosting = resolve;
+    }));
     const textureWarmupService = {
       warmupLowTierTextures: vi.fn().mockResolvedValue({
         tier: 'low',
@@ -70,7 +72,6 @@ describe('createSkirmishSetupScreen', () => {
       onBack,
       onStartBattle,
       onHostOnline,
-      onCancelHosting,
     }, rng, textureWarmupService);
 
     screen.onEnter?.();
@@ -94,16 +95,18 @@ describe('createSkirmishSetupScreen', () => {
     expect(hostBtn?.textContent).toContain('HOST ONLINE');
 
     hostBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    await Promise.resolve();
-    await Promise.resolve();
 
     expect(onHostOnline).toHaveBeenCalledTimes(1);
-    expect(hostBtn?.textContent).toContain('HOSTING');
-    expect(hostBtn?.textContent).toContain('press to cancel');
+    expect(hostBtn?.disabled).toBe(true);
+    expect(hostBtn?.textContent).toContain('CONNECTING');
+
+    finishHosting();
+    await Promise.resolve();
+    expect(hostBtn?.disabled).toBe(false);
+    expect(hostBtn?.textContent).toContain('HOST ONLINE');
 
     screen.onExit?.();
 
-    expect(onCancelHosting).toHaveBeenCalledTimes(1);
     expect(onStartBattle).not.toHaveBeenCalled();
     expect(onBack).not.toHaveBeenCalled();
   });
@@ -130,8 +133,7 @@ describe('createSkirmishSetupScreen', () => {
     const screen = createSkirmishSetupScreen({
       onBack: vi.fn(),
       onStartBattle,
-      onHostOnline: vi.fn().mockResolvedValue(null),
-      onCancelHosting: vi.fn(),
+      onHostOnline: vi.fn().mockResolvedValue(undefined),
     }, rng, textureWarmupService);
 
     screen.onEnter?.();
@@ -164,8 +166,7 @@ describe('createSkirmishSetupScreen', () => {
     const screen = createSkirmishSetupScreen({
       onBack: vi.fn(),
       onStartBattle: vi.fn(),
-      onHostOnline: vi.fn().mockResolvedValue(null),
-      onCancelHosting: vi.fn(),
+      onHostOnline: vi.fn().mockResolvedValue(undefined),
     }, rng);
 
     screen.onEnter?.();
@@ -210,8 +211,7 @@ describe('createSkirmishSetupScreen', () => {
     const screen = createSkirmishSetupScreen({
       onBack: vi.fn(),
       onStartBattle: vi.fn(),
-      onHostOnline: vi.fn().mockResolvedValue(null),
-      onCancelHosting: vi.fn(),
+      onHostOnline: vi.fn().mockResolvedValue(undefined),
     }, {
       next: vi.fn()
         .mockReturnValueOnce(0.123456)
@@ -251,8 +251,7 @@ describe('createSkirmishSetupScreen', () => {
     const screen = createSkirmishSetupScreen({
       onBack: vi.fn(),
       onStartBattle,
-      onHostOnline: vi.fn().mockResolvedValue(null),
-      onCancelHosting: vi.fn(),
+      onHostOnline: vi.fn().mockResolvedValue(undefined),
     }, rng, textureWarmupService);
 
     screen.onEnter?.();

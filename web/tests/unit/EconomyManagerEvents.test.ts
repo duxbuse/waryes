@@ -14,6 +14,7 @@ const createGame = (): Game =>
       updateZoneFill: vi.fn(),
       getZoneFillState: vi.fn().mockReturnValue(undefined),
       updateCaptureZone: vi.fn(),
+      updateAuthoritativeCaptureZone: vi.fn(),
     },
     fogOfWarRenderer: {
       updateCaptureZoneOwner: vi.fn(),
@@ -204,8 +205,23 @@ describe('EconomyManager event fan-out characterization', () => {
     });
     expect(game.audioManager.playSound).toHaveBeenCalledWith('zone_capture');
     expect(game.fogOfWarRenderer.updateCaptureZoneOwner).toHaveBeenCalledWith(0, true);
-    expect(game.mapRenderer.updateCaptureZone).toHaveBeenCalledWith('zone-1', 'player', 1, false);
+    expect(game.mapRenderer.updateAuthoritativeCaptureZone).toHaveBeenCalledWith('zone-1', 'player', 1, false);
     expect(document.getElementById('score-blue')?.textContent).toBe('9');
     expect(document.getElementById('score-red')?.textContent).toBe('3');
+  });
+
+  it('keeps Team 2 capture red and shows the receiving player’s income and credits', () => {
+    manager.applyAuthoritativeState({
+      score: { player: 2, enemy: 7 },
+      captureZones: [{ id: 'zone-1', owner: 'enemy', captureProgress: 100, isContested: false }],
+    }, 'enemy', 275);
+
+    expect(manager.getCaptureZones()[0]).toMatchObject({ owner: 'enemy', captureProgress: 100 });
+    expect(game.mapRenderer.updateAuthoritativeCaptureZone).toHaveBeenCalledWith('zone-1', 'enemy', 1, false);
+    expect(document.getElementById('score-blue')?.textContent).toBe('2');
+    expect(document.getElementById('score-red')?.textContent).toBe('7');
+    expect(document.getElementById('bar-income-value')?.textContent).toBe('+12/tick');
+    expect(document.getElementById('bar-credits-value')?.textContent).toBe('275');
+    expect(game.fogOfWarRenderer.updateCaptureZoneOwner).toHaveBeenCalledWith(0, true);
   });
 });

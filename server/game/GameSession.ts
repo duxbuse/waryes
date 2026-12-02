@@ -5,9 +5,18 @@
  * and handles the full game lifecycle from deployment to victory.
  */
 
-import { AuthoritativeGame } from './AuthoritativeGame';
-import type { GameCommand } from '@shared/multiplayer/CommandProtocol';
+import { AuthoritativeGame, serializeUnitState, type AuthoritativeGameMessage } from './AuthoritativeGame';
+import { GamePhase } from '@shared/core/GamePhase';
 import type { DeckData, GameMap } from '@shared/data/types';
+import { CommandType, type GameCommand } from '@shared/multiplayer/CommandProtocol';
+import type {
+  AuthoritativeMatchResult,
+  AuthoritativePublicState,
+  AuthoritativeStateSnapshot,
+  AuthoritativeUnitDestroyed,
+} from '@shared/multiplayer/AuthoritativeState';
+
+const SNAPSHOT_INTERVAL_TICKS = 6;
 
 export interface SessionPlayer {
   id: string;
@@ -25,6 +34,8 @@ export interface GameSessionConfig {
   mapSeed: number;
   mapSize: 'small' | 'medium' | 'large';
   players: SessionPlayer[];
+  victoryPoints?: number;
+  battleTimeLimitSeconds?: number;
 }
 
 export class GameSession {
@@ -34,12 +45,15 @@ export class GameSession {
   readonly game: AuthoritativeGame;
   private readonly players: Map<string, SessionPlayer> = new Map();
   private readonly disconnectedPlayers: Set<string> = new Set();
+  private readonly deploymentReadyPlayers = new Set<string>();
   private readonly startedAt: number;
   private endedAt: number | null = null;
+  private result: AuthoritativeMatchResult | null = null;
   private _isActive = true;
+  private live = false;
 
   /** Callback for when the game ends */
-  onGameEnd: ((session: GameSession, winner: 'player' | 'enemy') => void) | null = null;
+  onGameEnd: ((session: GameSession, result: AuthoritativeMatchResult) => void) | null = null;
 
   constructor(config: GameSessionConfig) {
     this.lobbyCode = config.lobbyCode;
@@ -56,13 +70,16 @@ export class GameSession {
     this.game = new AuthoritativeGame({
       mapSeed: config.mapSeed,
       mapSize: config.mapSize,
-      broadcast: (msg) => this.broadcastToAll(msg),
+      broadcast: (message) => this.broadcastSimulationMessage(message),
+      victoryPoints: config.victoryPoints,
+      battleTimeLimitSeconds: config.battleTimeLimitSeconds,
     });
 
     // Set up player teams
     for (const player of config.players) {
       this.game.setPlayerTeam(player.id, player.team);
       this.game.registerPlayerEconomy(player.id, player.team);
+      this.game.registerPlayerDeck(player.id, player.deck);
     }
 
     console.log(`[GameSession] Created for lobby ${config.lobbyCode} with ${config.players.length} players`);
@@ -70,14 +87,16 @@ export class GameSession {
 
   /** Initialize with a generated map and start the game */
   startGame(map: GameMap): void {
-    this.game.initialize(map);
+    this.live = true;
+    this.game.initialize(map, { liveMatch: true });
+    this.broadcastPlayerSnapshots();
     this.game.start();
     console.log(`[GameSession] Game started for lobby ${this.lobbyCode}`);
   }
 
   /** Handle a command from a player */
   handleCommand(playerId: string, command: GameCommand): boolean {
-    if (!this._isActive) return false;
+    if (!this._isActive || (this.live && this.disconnectedPlayers.size > 0)) return false;
 
     const player = this.players.get(playerId);
     if (!player) {
@@ -90,20 +109,25 @@ export class GameSession {
     return this.game.receiveCommand(command);
   }
 
+  markDeploymentReady(playerId: string): boolean {
+    if (!this._isActive || this.disconnectedPlayers.size > 0 ||
+        this.game.getPhase() !== GamePhase.Setup || !this.players.get(playerId)?.connected) {
+      return false;
+    }
+    this.deploymentReadyPlayers.add(playerId);
+    if (this.deploymentReadyPlayers.size === this.players.size) this.game.finishDeployment();
+    return true;
+  }
+
   /** Handle player disconnect */
   handleDisconnect(playerId: string, reconnectWindowSeconds = 30): void {
     const player = this.players.get(playerId);
-    if (player) {
-      player.connected = false;
-      player.lastSeen = Date.now();
-      this.disconnectedPlayers.add(playerId);
-      console.log(`[GameSession] Player ${player.name} disconnected from ${this.lobbyCode}`);
-    }
+    if (!player || !this._isActive || this.disconnectedPlayers.has(playerId)) return;
 
-    if (!this.disconnectedPlayers.size || !this._isActive) {
-      return;
-    }
-
+    player.connected = false;
+    player.lastSeen = Date.now();
+    this.disconnectedPlayers.add(playerId);
+    console.log(`[GameSession] Player ${player.name} disconnected from ${this.lobbyCode}`);
     if (this.disconnectedPlayers.size === 1) {
       this.game.stop();
       this.broadcastToAll({
@@ -117,18 +141,31 @@ export class GameSession {
   }
 
   /** Handle player reconnect */
-  handleReconnect(playerId: string, ws: any): boolean {
+  handleReconnect(
+    playerId: string,
+    ws: any,
+    sendAccepted?: (snapshot: AuthoritativeStateSnapshot) => void,
+  ): boolean {
     const player = this.players.get(playerId);
-    if (!player || !this._isActive) return false;
+    if (!player || !this._isActive || !this.disconnectedPlayers.has(playerId)) return false;
 
+    const previousSocket = player.ws;
     player.ws = ws;
     player.connected = true;
-    player.lastSeen = Date.now();
     this.disconnectedPlayers.delete(playerId);
 
-    // Send a player-specific snapshot for resync
+    // Send the resumption state before emitting any events or restarting ticks.
     const snapshot = this.getPlayerStateSnapshot(playerId);
-    this.sendToPlayer(playerId, snapshot);
+    try {
+      if (sendAccepted) sendAccepted(snapshot);
+      else ws.send(JSON.stringify(snapshot));
+    } catch {
+      player.ws = previousSocket;
+      player.connected = false;
+      this.disconnectedPlayers.add(playerId);
+      return false;
+    }
+    player.lastSeen = Date.now();
 
     if (this.disconnectedPlayers.size === 0) {
       this.game.start();
@@ -160,28 +197,41 @@ export class GameSession {
     });
 
     const winner = player.team === 'player' ? 'enemy' : 'player';
-    this.endGame(winner);
+    this.endGame(winner, 'disconnect');
 
     return { expired: true, winner };
   }
 
+  forfeit(playerId: string): boolean {
+    const player = this.players.get(playerId);
+    if (!this.live || !this._isActive || !player?.connected) return false;
+    this.endGame(player.team === 'player' ? 'enemy' : 'player', 'forfeit');
+    return true;
+  }
+
   /** End the game with a winner */
-  endGame(winner: 'player' | 'enemy'): void {
+  endGame(winner: AuthoritativeMatchResult['winner'], reason: AuthoritativeMatchResult['reason'] = 'score'): void {
     if (!this._isActive) return;
 
     this._isActive = false;
     this.endedAt = Date.now();
-    this.game.stop();
+    this.game.finishMatch(winner);
 
-    this.broadcastToAll({
-      type: 'game_event',
-      eventType: 'game_ended',
+    const result: AuthoritativeMatchResult = {
       winner,
       score: this.game.getScore(),
       duration: this.getDuration(),
+      reason,
+    };
+    this.result = result;
+    if (this.live) this.broadcastPlayerSnapshots();
+    this.broadcastToAll({
+      type: 'game_event',
+      eventType: reason === 'score' ? 'victory' : 'game_ended',
+      ...result,
     });
 
-    this.onGameEnd?.(this, winner);
+    this.onGameEnd?.(this, result);
     console.log(`[GameSession] Game ended for ${this.lobbyCode}. Winner: ${winner}`);
   }
 
@@ -253,59 +303,92 @@ export class GameSession {
     return this.players.get(playerId);
   }
 
-  /** Find the disconnected player that can currently reclaim this session */
-  getReconnectablePlayerId(requestedPlayerId?: string | null): string | null {
-    if (typeof requestedPlayerId === 'string' && requestedPlayerId.length > 0) {
-      const player = this.players.get(requestedPlayerId);
-      if (player && !player.connected && this.disconnectedPlayers.has(requestedPlayerId)) {
-        return requestedPlayerId;
-      }
-      return null;
-    }
-
-    for (const playerId of this.disconnectedPlayers) {
-      const player = this.players.get(playerId);
-      if (player && !player.connected) {
-        return playerId;
-      }
-    }
-
-    return null;
-  }
-
   /** Build a player-specific snapshot with hidden enemy state omitted */
-  getPlayerStateSnapshot(playerId: string): object {
+  getPlayerStateSnapshot(
+    playerId: string,
+    publicState: AuthoritativePublicState = this.game.getPublicMatchState(),
+  ): AuthoritativeStateSnapshot {
     const player = this.players.get(playerId);
     const team = player?.team ?? 'player';
-    const visibleUnits = this.game.getAllUnits(team)
-      .filter((unit) => unit.health > 0)
-      .map((unit) => ({
-        id: unit.id,
-        unitType: unit.unitType,
-        team: unit.team,
-        ownerId: unit.ownerId,
-        x: unit.simPosition.x,
-        y: unit.simPosition.y,
-        z: unit.simPosition.z,
-        health: unit.health,
-        morale: unit.morale,
-        rotationY: unit.simRotationY,
-      }));
+    const friendlyUnits = player ? this.game.getAllUnits(team).filter((unit) => unit.health > 0 && !unit.isMounted) : [];
+    const visibleUnits = friendlyUnits.map((unit) => {
+      const state = serializeUnitState(unit);
+      if (unit.transportCapacity > 0) state.passengerCount = this.game.getPassengerCount(unit);
+      if (unit.returnFireOnly) state.returnFireOnly = true;
+      return state;
+    });
 
-    return {
+    if (player && publicState.phase !== GamePhase.Setup) {
+      for (const unit of this.game.getVisibleEnemyUnits(team)) visibleUnits.push(serializeUnitState(unit));
+    }
+
+    const snapshot: AuthoritativeStateSnapshot = {
       type: 'state_snapshot',
+      lobbyCode: this.lobbyCode,
       playerId,
       team,
-      tick: this.game.getTick(),
-      publicState: this.game.getPublicMatchState(),
+      tick: publicState.tick,
+      publicState,
       visibleUnits,
+      pausedForReconnect: this._isActive && this.disconnectedPlayers.size > 0,
     };
+    if (publicState.phase === GamePhase.Setup) {
+      snapshot.deployment = this.game.getPlayerInventory(playerId);
+      snapshot.deploymentReady = this.deploymentReadyPlayers.has(playerId);
+    }
+    if (publicState.phase === GamePhase.Battle) snapshot.reinforcement = this.game.getPlayerInventory(playerId);
+    if (this.result) snapshot.result = this.result;
+    return snapshot;
   }
 
   // ─── Communication ────────────────────────────────────────────
 
+  private broadcastSimulationMessage(message: AuthoritativeGameMessage): void {
+    if (this.live && message.type === 'game_event') {
+      this.endGame(message.winner, message.eventType === 'victory' ? 'score' : 'time_limit');
+      return;
+    }
+    if (!this.live || message.type !== 'tick_update') {
+      this.broadcastToAll(message);
+      return;
+    }
+
+    const destructionViewers = new Set<string>();
+    for (const { team, visibleToOpponent, ...unit } of message.destroyedUnits ?? []) {
+      const event: AuthoritativeUnitDestroyed = {
+        type: 'game_event',
+        eventType: 'unit_destroyed',
+        lobbyCode: this.lobbyCode,
+        tick: message.tick,
+        ...unit,
+      };
+      for (const player of this.players.values()) {
+        if (player.team === team || visibleToOpponent) {
+          this.sendToPlayer(player.id, event);
+          destructionViewers.add(player.id);
+        }
+      }
+    }
+
+    // Confirmed orders and checksums from the full simulation can expose hidden units.
+    if (message.tick % SNAPSHOT_INTERVAL_TICKS === 0 || message.reinforcementArrived ||
+        message.commands.some((command) => command.type === CommandType.SpawnUnit || command.type === CommandType.QueueReinforcement)) {
+      this.broadcastPlayerSnapshots(message.publicState);
+    } else {
+      for (const playerId of destructionViewers) {
+        this.sendToPlayer(playerId, this.getPlayerStateSnapshot(playerId, message.publicState));
+      }
+    }
+  }
+
+  private broadcastPlayerSnapshots(publicState = this.game.getPublicMatchState()): void {
+    for (const player of this.players.values()) {
+      if (player.connected && player.ws) this.sendToPlayer(player.id, this.getPlayerStateSnapshot(player.id, publicState));
+    }
+  }
+
   private broadcastToAll(message: object): void {
-    const data = JSON.stringify(message);
+    const data = JSON.stringify(this.live ? { ...message, lobbyCode: this.lobbyCode } : message);
     for (const player of this.players.values()) {
       if (player.connected && player.ws) {
         try {

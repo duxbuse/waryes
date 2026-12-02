@@ -4,16 +4,17 @@
  * Supports three modes:
  * 1. Host-authoritative (legacy): Host broadcasts state, clients render
  * 2. Command-replication (lockstep): All clients receive commands, simulate deterministically
- * 3. Server-authoritative: Server runs simulation, clients receive confirmed commands + checksums
+ * 3. Server-authoritative: Server runs simulation, clients render player-specific snapshots
  *
  * Mode 3 (server-authoritative) is the primary multiplayer mode:
  * - Client sends commands to server via WebSocket
- * - Server validates, executes, and broadcasts tick_update messages
- * - Client executes confirmed commands and verifies local checksum
- * - On consecutive desync, server sends full state_snapshot for resync
+ * - Server validates and executes commands
+ * - Client applies snapshots of the current visible units and public match state
  */
 
 import * as THREE from 'three';
+import { GamePhase } from '@shared/core/GamePhase';
+import type { AuthoritativeStateSnapshot } from '@shared/multiplayer/AuthoritativeState';
 import type { Game } from '../../core/Game';
 import type { Unit } from '../units/Unit';
 import { tickManager } from '../multiplayer/TickManager';
@@ -34,20 +35,7 @@ export interface BattleStateUpdate {
   scores: { player: number; enemy: number };
 }
 
-export interface AuthoritativePublicState {
-  tick: number;
-  phase: string;
-  score: { player: number; enemy: number };
-  captureZones: Array<{
-    id: string;
-    owner: 'neutral' | 'player' | 'enemy';
-    captureProgress: number;
-    pointsPerTick: number;
-    objectiveType: string;
-    isContested?: boolean;
-  }>;
-  victory: 'player' | 'enemy' | null;
-}
+export type AuthoritativePublicState = AuthoritativeStateSnapshot['publicState'];
 
 export interface UnitState {
   id: string;
@@ -77,9 +65,7 @@ export class MultiplayerBattleSync {
   // Server-authoritative mode
   private useAuthoritativeSync: boolean = false;
   private serverTick: number = 0;
-  private consecutiveDesyncs: number = 0;
-  private readonly MAX_DESYNCS_BEFORE_RESYNC = 3;
-  private latestStateSnapshot: any | null = null;
+  private latestStateSnapshot: AuthoritativeStateSnapshot | null = null;
   private latestPublicState: AuthoritativePublicState | null = null;
 
   constructor(game: Game) {
@@ -103,7 +89,7 @@ export class MultiplayerBattleSync {
     this.isHost = false;
     this.useAuthoritativeSync = false;
     this.useCommandSync = false;
-    this.consecutiveDesyncs = 0;
+    this.serverTick = 0;
     this.latestStateSnapshot = null;
     this.latestPublicState = null;
   }
@@ -207,8 +193,6 @@ export class MultiplayerBattleSync {
 
   /**
    * Enable server-authoritative synchronization.
-   * In this mode, the server runs the simulation and broadcasts
-   * confirmed commands + checksums each tick.
    */
   enableAuthoritativeSync(playerId: string): void {
     this.isMultiplayer = true;
@@ -216,88 +200,45 @@ export class MultiplayerBattleSync {
     this.useAuthoritativeSync = true;
     this.localPlayerId = playerId;
     this.serverTick = 0;
-    this.consecutiveDesyncs = 0;
+    this.latestStateSnapshot = null;
+    this.latestPublicState = null;
 
-    // Register server message handlers
-    this.game.multiplayerManager.on('tick_update', (tick: number, commands: any[], checksum: number, publicState?: AuthoritativePublicState) => {
-      this.handleTickUpdate(tick, commands, checksum, publicState);
-    });
-
-    this.game.multiplayerManager.on('state_snapshot', (snapshot: any) => {
-      this.handleStateSnapshot(snapshot);
+    this.game.multiplayerManager.on('state_snapshot', (snapshot: AuthoritativeStateSnapshot) => {
+      this.applyStateSnapshot(snapshot);
     });
 
     console.log(`[MP Battle] Authoritative sync enabled for player ${playerId}`);
   }
 
-  /**
-   * Handle a tick update from the authoritative server.
-   * Executes confirmed commands and verifies checksum.
-   */
-  private handleTickUpdate(tick: number, commands: any[], serverChecksum: number, publicState?: AuthoritativePublicState): void {
-    this.serverTick = tick;
-
-    // Execute confirmed commands from server
-    for (const cmd of commands) {
-      this.executeCommand(cmd);
+  applyStateSnapshot(snapshot: AuthoritativeStateSnapshot): void {
+    if (!this.useAuthoritativeSync || snapshot.playerId !== this.localPlayerId || snapshot.tick < this.serverTick) {
+      return;
     }
 
-    // Verify local checksum matches server
-    const allUnits = this.game.unitManager.getAllUnits();
-    const localChecksum = computeGameStateChecksum(allUnits);
-
-    if (localChecksum !== serverChecksum) {
-      this.consecutiveDesyncs++;
-      console.warn(
-        `[MP Battle] Desync at tick ${tick}! Local: ${formatChecksum(localChecksum)}, Server: ${formatChecksum(serverChecksum)} (${this.consecutiveDesyncs}/${this.MAX_DESYNCS_BEFORE_RESYNC})`
-      );
-
-      if (this.consecutiveDesyncs >= this.MAX_DESYNCS_BEFORE_RESYNC) {
-        console.warn(`[MP Battle] Too many consecutive desyncs, requesting state snapshot`);
-        // The server will send a state_snapshot when it detects persistent desync
-        // For now, just log - server-side desync detection handles this
-      }
-    } else {
-      if (this.consecutiveDesyncs > 0) {
-        console.log(`[MP Battle] Resync successful at tick ${tick}`);
-      }
-      this.consecutiveDesyncs = 0;
-    }
-
-    if (publicState) {
-      this.latestPublicState = publicState;
-      this.game.economyManager?.applyAuthoritativeState?.(publicState);
-    }
-  }
-
-  /**
-   * Handle a full state snapshot from the server for resync.
-   */
-  private handleStateSnapshot(snapshot: any): void {
     this.latestStateSnapshot = snapshot;
-    if (snapshot?.publicState) {
-      this.latestPublicState = snapshot.publicState;
-      this.game.economyManager?.applyAuthoritativeState?.(snapshot.publicState);
-    }
-    if (typeof snapshot?.tick === 'number') {
-      this.serverTick = snapshot.tick;
+    this.latestPublicState = snapshot.publicState;
+    this.serverTick = snapshot.tick;
+    this.game.unitManager.applyAuthoritativeUnits(snapshot.visibleUnits, snapshot.team, this.localPlayerId);
+
+    if (snapshot.publicState.phase === GamePhase.Battle && this.game.phase === GamePhase.Setup) {
+      this.game.startBattle();
     }
 
-    this.consecutiveDesyncs = 0;
+    const inventory = snapshot.deployment ?? snapshot.reinforcement;
+    this.game.economyManager?.applyAuthoritativeState?.(snapshot.publicState, snapshot.team, inventory?.credits);
+    if (inventory) {
+      this.game.deploymentManager.applyAuthoritativeInventory(inventory.credits, inventory.remainingByUnitType);
+    }
 
-    const visibleUnitCount = snapshot?.visibleUnits?.length ?? snapshot?.units?.length ?? 0;
-    const phase = snapshot?.publicState?.phase ?? snapshot?.phase ?? 'unknown';
-    console.log(`[MP Battle] Applying state snapshot at tick ${this.serverTick}`);
-    console.log(`[MP Battle] State snapshot applied (${visibleUnitCount} visible units, phase: ${phase})`);
+    this.game.applyAuthoritativeMatchState(snapshot);
   }
 
   /**
    * Send a command to the authoritative server.
-   * The command is NOT executed locally - it will be included in
-   * a future tick_update if the server validates it.
+   * The server's next snapshots provide the resulting visible state.
    */
   sendCommandToAuthServer(cmd: GameCommand): void {
-    if (!this.useAuthoritativeSync) return;
+    if (!this.useAuthoritativeSync || this.game.isPaused) return;
 
     cmd.playerId = this.localPlayerId;
     const serialized = serializeCommand(cmd);
@@ -368,7 +309,10 @@ export class MultiplayerBattleSync {
   /**
    * Send move command for units
    */
-  sendMoveCommand(unitIds: string[], targetX: number, targetZ: number, queue: boolean = false): void {
+  sendMoveCommand(
+    unitIds: string[], targetX: number, targetZ: number, queue = false,
+    type: CommandType.Move | CommandType.FastMove | CommandType.Reverse | CommandType.AttackMove = CommandType.Move,
+  ): void {
     if (!this.useCommandSync && !this.useAuthoritativeSync) return;
 
     const cmd = createMoveCommand(
@@ -380,7 +324,7 @@ export class MultiplayerBattleSync {
       queue
     );
 
-    this.queueLocalCommand(cmd);
+    this.queueLocalCommand({ ...cmd, type });
   }
 
   /**
@@ -398,6 +342,35 @@ export class MultiplayerBattleSync {
     );
 
     this.queueLocalCommand(cmd);
+  }
+
+  sendMountCommand(unitIds: string[], targetUnitId: string): void {
+    this.sendCommandToAuthServer({
+      type: CommandType.Mount,
+      tick: this.serverTick + 2,
+      playerId: this.localPlayerId,
+      unitIds,
+      targetUnitId,
+    });
+  }
+
+  sendUnloadCommand(unitIds: string[]): void {
+    this.sendCommandToAuthServer({
+      type: CommandType.Unload,
+      tick: this.serverTick + 2,
+      playerId: this.localPlayerId,
+      unitIds,
+    });
+  }
+
+  sendReturnFireOnlyCommand(unitIds: string[], value: boolean): void {
+    this.sendCommandToAuthServer({
+      type: CommandType.SetReturnFireOnly,
+      tick: this.serverTick + 2,
+      playerId: this.localPlayerId,
+      unitIds,
+      value,
+    });
   }
 
   /**
@@ -530,11 +503,6 @@ export class MultiplayerBattleSync {
         break;
 
       case CommandType.SpawnUnit:
-        // In authoritative mode, server spawns units and clients see
-        // them via state snapshots. For now, log the event.
-        if (this.useAuthoritativeSync && cmd.unitType && cmd.targetX !== undefined && cmd.targetZ !== undefined) {
-          console.log(`[MP Battle] Server spawned unit: ${cmd.unitType} at (${cmd.targetX.toFixed(0)}, ${cmd.targetZ.toFixed(0)})`);
-        }
         break;
 
       case CommandType.QueueReinforcement:
@@ -586,7 +554,7 @@ export class MultiplayerBattleSync {
   /**
    * Get the latest authoritative snapshot received from the server.
    */
-  getLatestStateSnapshot(): any | null {
+  getLatestStateSnapshot(): AuthoritativeStateSnapshot | null {
     return this.latestStateSnapshot;
   }
 

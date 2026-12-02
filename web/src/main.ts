@@ -33,6 +33,7 @@ import { GameLobbyScreen } from './screens/GameLobbyScreen';
 import { showConfirmDialog, showNotification } from './core/UINotifications';
 import { logout } from './api/AuthApi';
 import { registerPwaServiceWorker } from './pwa/pwa';
+import { FRIEND_TEST_DEFAULT_DECK_ID, getBuiltInFriendTestDeckById } from './data/starterDecks';
 
 // DOM Elements
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
@@ -143,28 +144,18 @@ async function main(): Promise<void> {
           }, 500);
         }
       },
-      onHostOnline: async (config: SkirmishConfig): Promise<string | null> => {
-        const deck = config.deck;
-        if (deck) {
-          try {
-            return new Promise<string | null>((resolve) => {
-              game.multiplayerManager.on('lobby_created', (lobby: { code: string }) => {
-                resolve(lobby.code);
-              });
-              game.multiplayerManager.createLobby(config.mapSize, deck.id).catch((error) => {
-                showNotification(`Failed to create online lobby: ${error}`, 5000);
-                resolve(null);
-              });
-            });
-          } catch (error) {
-            showNotification(`Failed to create online lobby: ${error}`, 5000);
-            return null;
+      onHostOnline: async (config: SkirmishConfig) => {
+        const deckId = getBuiltInFriendTestDeckById(config.deck?.id ?? '')?.id ?? FRIEND_TEST_DEFAULT_DECK_ID;
+        try {
+          await game.multiplayerManager.createLobby(config.mapSize, deckId, config.mapSeed);
+          if (game.screenManager.getCurrentScreen() === ScreenType.SkirmishSetup) {
+            game.screenManager.switchTo(ScreenType.GameLobby);
+          } else {
+            game.multiplayerManager.leaveLobby();
           }
+        } catch (error) {
+          showNotification(`Failed to create online lobby: ${error instanceof Error ? error.message : error}`, 5000);
         }
-        return null;
-      },
-      onCancelHosting: () => {
-        game.multiplayerManager.leaveLobby();
       },
     }, game.getSimContext().rng);
 
@@ -178,13 +169,10 @@ async function main(): Promise<void> {
     const joinGameScreen = new JoinGameScreen(game);
     const gameLobbyScreen = new GameLobbyScreen(game);
 
-    // Setup multiplayer callbacks
-    // lobby_created is handled by the skirmish screen's onHostOnline callback
-    // (host stays on skirmish setup screen and sees the game code there)
-
     game.multiplayerManager.on('lobby_joined', () => {
       game.screenManager.switchTo(ScreenType.GameLobby);
     });
+    game.multiplayerManager.on('error', (message: string) => showNotification(message, 5000));
 
     // Initialize animated background (starfield + planet + particles)
     initBackground(Math.random);
@@ -237,8 +225,22 @@ async function main(): Promise<void> {
     loadingUi.updateLoadingScreen(90, 'Starting game loop...');
     game.start();
 
-    // Always start at main menu - guests can play without logging in
-    game.screenManager.switchTo(ScreenType.MainMenu);
+    try {
+      const reconnect = await game.multiplayerManager.reconnectSavedMatch();
+      if (reconnect?.session && reconnect.snapshot) {
+        loadingUi.updateLoadingScreen(95, 'Restoring multiplayer match...');
+        await game.restoreMultiplayerBattle(reconnect.session, reconnect.snapshot);
+      } else if (reconnect) {
+        game.screenManager.switchTo(ScreenType.GameLobby);
+      }
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      showNotification(`Could not reconnect to the match. ${reason}`, 5000);
+    }
+
+    if (!game.screenManager.getCurrentScreen()) {
+      game.screenManager.switchTo(ScreenType.MainMenu);
+    }
 
     loadingUi.updateLoadingScreen(100, 'Ready!');
 
@@ -247,8 +249,8 @@ async function main(): Promise<void> {
       loadingUi.hideLoadingScreen();
     }, 500);
 
-    // Expose game instance for debugging (dev only)
-    if (import.meta.env.DEV) {
+    // Let browser tests project canvas clicks and inspect the rendered units.
+    if (import.meta.env.DEV || import.meta.env.MODE === 'e2e') {
       (window as unknown as { game: Game }).game = game;
     }
 

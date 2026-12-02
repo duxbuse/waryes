@@ -65,17 +65,23 @@ export class SimTransportManager {
     return true;
   }
 
-  /** Dismount a specific passenger. Returns exit position or null. */
-  dismount(passenger: SimUnit, transport: SimUnit): THREE.Vector3 | null {
+  /** Remove the passenger from its transport without choosing an exit position. */
+  removePassenger(passenger: SimUnit, transport: SimUnit): boolean {
     const passengers = this.transports.get(transport);
-    if (!passengers) return null;
+    if (!passengers) return false;
 
     const index = passengers.indexOf(passenger);
-    if (index === -1) return null;
+    if (index === -1) return false;
 
     passengers.splice(index, 1);
+    if (passengers.length === 0) this.transports.delete(transport);
     passenger.setMountedIn(null);
+    return true;
+  }
 
+  /** Dismount a specific passenger. Returns exit position or null. */
+  dismount(passenger: SimUnit, transport: SimUnit): THREE.Vector3 | null {
+    if (!this.removePassenger(passenger, transport)) return null;
     const exitPos = this.getExitPosition(transport.simPosition);
 
     this.pendingEvents.push({ type: 'dismounted', passenger, transport, exitPosition: exitPos });
@@ -105,14 +111,12 @@ export class SimTransportManager {
   }
 
   /** Handle transport destruction - unload all passengers */
-  onTransportDestroyed(transport: SimUnit): void {
-    const passengers = this.transports.get(transport);
-    if (!passengers) return;
+  onTransportDestroyed(transport: SimUnit): SimUnit[] {
+    if (!this.transports.has(transport)) return [];
 
-    this.unloadAll(transport);
-    this.transports.delete(transport);
-
+    const unloaded = this.unloadAll(transport);
     this.pendingEvents.push({ type: 'transport_destroyed', transport });
+    return unloaded;
   }
 
   /** Update - synchronize passenger positions with transports */

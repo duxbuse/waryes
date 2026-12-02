@@ -1,4 +1,5 @@
 import { GamePhase } from '@shared/core/GamePhase';
+import type { AuthoritativeMatchResult } from '@shared/multiplayer/AuthoritativeState';
 
 export interface VictoryScreenTopKiller {
   name: string;
@@ -6,10 +7,16 @@ export interface VictoryScreenTopKiller {
 }
 
 export interface VictoryScreenState {
-  winner: 'player' | 'enemy';
+  winner: AuthoritativeMatchResult['winner'];
   blueScore: number;
   redScore: number;
   timeString: string;
+  reason?: AuthoritativeMatchResult['reason'];
+  canPlayAgain?: boolean;
+  details?: VictoryScreenStats;
+}
+
+export interface VictoryScreenStats {
   unitsDeployed: number;
   unitsLost: number;
   unitsDestroyed: number;
@@ -34,6 +41,7 @@ export interface PauseMenuPlayerCard {
 export interface PauseMenuState {
   team1Players: PauseMenuPlayerCard[];
   team2Players: PauseMenuPlayerCard[];
+  canSurrender?: boolean;
 }
 
 export interface PauseMenuHandlers {
@@ -81,13 +89,14 @@ export class GameUIManager {
 
   public updatePhaseUI(phase: GamePhase): void {
     const phaseText = document.getElementById('phase-text');
-    const startButton = document.getElementById('start-battle-btn');
+    const startButton = document.querySelector<HTMLButtonElement>('#start-battle-btn');
     const topBar = document.getElementById('top-bar');
     const scoreDisplay = document.getElementById('score-display');
     const phaseIndicator = document.getElementById('phase-indicator');
     const minimap = document.getElementById('minimap');
 
     const inBattle = phase === GamePhase.Setup || phase === GamePhase.Battle;
+    if (phase !== GamePhase.Battle) this.updateBattleClock();
 
     if (topBar) topBar.style.display = 'none';
     if (scoreDisplay) scoreDisplay.style.display = inBattle ? 'block' : 'none';
@@ -104,7 +113,32 @@ export class GameUIManager {
       }
     }
 
-    startButton?.classList.toggle('visible', phase === GamePhase.Setup);
+    if (startButton) {
+      startButton.classList.toggle('visible', phase === GamePhase.Setup);
+      startButton.disabled = false;
+      startButton.textContent = 'START BATTLE';
+    }
+  }
+
+  public updateBattleClock(secondsRemaining?: number): void {
+    const clock = document.getElementById('battle-clock');
+    if (!clock) return;
+
+    clock.hidden = secondsRemaining === undefined;
+    if (secondsRemaining !== undefined) {
+      const minutes = String(Math.floor(secondsRemaining / 60)).padStart(2, '0');
+      const seconds = String(secondsRemaining % 60).padStart(2, '0');
+      const label = `Time left ${minutes}:${seconds}`;
+      if (clock.textContent !== label) clock.textContent = label;
+    }
+  }
+
+  public setWaitingForDeployment(waiting: boolean): void {
+    const startButton = document.querySelector<HTMLButtonElement>('#start-battle-btn');
+    if (startButton) {
+      startButton.disabled = waiting;
+      startButton.textContent = waiting ? 'WAITING FOR OPPONENT' : 'START BATTLE';
+    }
   }
 
   public bindStartBattleButton(onStartBattle: () => void | Promise<void>): void {
@@ -244,9 +278,20 @@ export class GameUIManager {
     this.renderPauseMenuTeam('pause-team1-players', state.team1Players, false);
     this.renderPauseMenuTeam('pause-team2-players', state.team2Players, true);
 
+    const surrenderButton = this.pauseMenu?.querySelector<HTMLButtonElement>('#pause-surrender-btn');
+    if (surrenderButton) surrenderButton.hidden = state.canSurrender === false;
+
     if (this.pauseMenu) {
       this.pauseMenu.classList.add('visible');
     }
+  }
+
+  public setReconnectWaiting(waiting: boolean): void {
+    const title = this.pauseMenu?.querySelector('h2');
+    if (title) title.textContent = waiting ? 'WAITING FOR RECONNECT' : 'GAME PAUSED';
+
+    const controls = this.pauseMenu?.querySelectorAll<HTMLButtonElement>('#pause-resume-btn, #pause-settings-btn');
+    controls?.forEach(button => { button.disabled = waiting; });
   }
 
   public hidePauseMenu(): void {
@@ -317,23 +362,35 @@ export class GameUIManager {
       return;
     }
 
-    if (state.winner === 'player') {
-      victoryText.textContent = 'VICTORY!';
-      victoryText.className = 'victory-text victory-blue';
-      if (victorySubtitle) {
-        victorySubtitle.textContent = '"The Emperor Protects"';
-      }
-    } else {
-      victoryText.textContent = 'DEFEAT';
-      victoryText.className = 'victory-text victory-red';
-      if (victorySubtitle) {
-        victorySubtitle.textContent = '"We shall return..."';
+    const playAgainButton = victoryScreen.querySelector<HTMLButtonElement>('#victory-play-again-btn');
+    if (playAgainButton) playAgainButton.hidden = state.canPlayAgain === false;
+
+    const won = state.winner === 'player';
+    const draw = state.winner === null;
+    victoryText.textContent = draw ? 'DRAW' : won ? 'VICTORY!' : 'DEFEAT';
+    victoryText.className = draw ? 'victory-text' : won ? 'victory-text victory-blue' : 'victory-text victory-red';
+    if (victorySubtitle) {
+      if (state.reason === 'forfeit') {
+        victorySubtitle.textContent = won ? 'Your opponent forfeited the match.' : 'You forfeited the match.';
+      } else if (state.reason === 'time_limit') {
+        victorySubtitle.textContent = draw ? 'Time expired with the score tied.' : 'Time expired.';
+      } else {
+        victorySubtitle.textContent = won ? '"The Emperor Protects"' : '"We shall return..."';
       }
     }
 
     this.setTextContent('victory-score-blue', state.blueScore.toString());
     this.setTextContent('victory-score-red', state.redScore.toString());
     this.setTextContent('victory-time', state.timeString);
+
+    const detailSections = victoryScreen.querySelectorAll<HTMLElement>('#victory-details-title, #victory-details, #victory-highlights');
+    detailSections.forEach(section => { section.hidden = !state.details; });
+    if (state.details) this.renderVictoryStats(state.details);
+
+    victoryScreen.classList.add('visible');
+  }
+
+  private renderVictoryStats(state: VictoryScreenStats): void {
     this.setTextContent('victory-units-deployed', state.unitsDeployed.toString());
     this.setTextContent('victory-units-lost', state.unitsLost.toString());
     this.setTextContent('victory-units-destroyed', state.unitsDestroyed.toString());
@@ -385,7 +442,6 @@ export class GameUIManager {
       }
     }
 
-    victoryScreen.classList.add('visible');
   }
 
   public hideVictoryScreen(): void {

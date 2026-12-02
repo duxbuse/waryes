@@ -63,7 +63,7 @@ function createLobbyScreen(lobbyOverrides: Partial<{
         id: 'player-1',
         name: 'Commander',
         team: 'team1' as const,
-        deckId: 'deck-1',
+        deckId: 'default_deck',
         isReady: true,
         isHost: true,
       },
@@ -71,7 +71,7 @@ function createLobbyScreen(lobbyOverrides: Partial<{
         id: 'player-2',
         name: 'Admiral',
         team: 'team2' as const,
-        deckId: 'deck-2',
+        deckId: 'starter_sdf_7th_mechanized',
         isReady: false,
         isHost: false,
       },
@@ -83,8 +83,9 @@ function createLobbyScreen(lobbyOverrides: Partial<{
     ...lobbyOverrides,
   };
 
+  const callbacks = new Map<string, () => void>();
   const multiplayerManager = {
-    on: vi.fn(),
+    on: vi.fn((event: string, callback: () => void) => callbacks.set(event, callback)),
     getCurrentLobby: vi.fn().mockReturnValue(lobby),
     getPlayerId: vi.fn().mockReturnValue('player-1'),
     isHost: vi.fn().mockReturnValue(true),
@@ -102,7 +103,7 @@ function createLobbyScreen(lobbyOverrides: Partial<{
     startMultiplayerBattle: vi.fn(),
   } as any;
 
-  return { screen: new GameLobbyScreen(game), multiplayerManager, lobby };
+  return { screen: new GameLobbyScreen(game), multiplayerManager, lobby, callbacks };
 }
 
 describe('lobby screens', () => {
@@ -170,8 +171,8 @@ describe('lobby screens', () => {
     screen.hide();
   });
 
-  it('renders team slots and updates the ready label from visible DOM state', () => {
-    const { screen, multiplayerManager } = createLobbyScreen();
+  it('renders team slots and updates readiness from confirmed lobby state', () => {
+    const { screen, multiplayerManager, lobby, callbacks } = createLobbyScreen();
 
     screen.show();
 
@@ -186,35 +187,23 @@ describe('lobby screens', () => {
     expect(team1Slots?.children[0]?.querySelector('.host-badge')?.textContent).toBe('(HOST)');
     expect(team1Slots?.children[0]?.querySelector('.you-badge')?.textContent).toBe('YOU');
     expect(team2Slots?.children[0]?.querySelector('.lobby-player-status')?.textContent).toBe('WAITING');
-    expect(readyBtn?.textContent).toBe('⚜ READY ⚜');
-
-    readyBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-
-    expect(multiplayerManager.updatePlayerState).toHaveBeenCalledWith({ isReady: true });
     expect(readyBtn?.textContent).toBe('⚜ NOT READY ⚜');
+
+    readyBtn?.click();
+    expect(multiplayerManager.updatePlayerState).toHaveBeenCalledWith({ isReady: false });
+    expect(readyBtn?.textContent).toBe('⚜ NOT READY ⚜');
+
+    lobby.players[0]!.isReady = false;
+    callbacks.get('player_updated')?.();
+    expect(readyBtn?.textContent).toBe('⚜ READY ⚜');
 
     screen.hide();
   });
 
-  it('restores the cached multiplayer deck and syncs it to the lobby state', () => {
+  it('restores the cached starter deck and syncs it to the lobby state', () => {
+    const deckId = 'starter_sdf_212th_heavy_armor';
     const storage = new Map<string, string>([
-      ['waryes_friend_test_deck_id', 'deck-2'],
-      ['stellarSiege_decks', JSON.stringify([
-        {
-          id: 'deck-1',
-          name: 'Quick Start Deck',
-          divisionId: 'division-a',
-          units: [],
-          activationPoints: 0,
-        },
-        {
-          id: 'deck-2',
-          name: 'Cached Deck',
-          divisionId: 'division-a',
-          units: [],
-          activationPoints: 0,
-        },
-      ])],
+      ['waryes_friend_test_deck_id', deckId],
     ]);
 
     vi.stubGlobal('localStorage', {
@@ -230,7 +219,7 @@ describe('lobby screens', () => {
       },
     });
 
-    const { screen, multiplayerManager } = createLobbyScreen({
+    const { screen, multiplayerManager, lobby, callbacks } = createLobbyScreen({
       players: [
         {
           id: 'player-1',
@@ -244,7 +233,7 @@ describe('lobby screens', () => {
           id: 'player-2',
           name: 'Admiral',
           team: 'team2',
-          deckId: 'deck-1',
+          deckId: 'default_deck',
           isReady: false,
           isHost: false,
         },
@@ -253,12 +242,14 @@ describe('lobby screens', () => {
 
     screen.show();
 
-    const element = screen.getElement();
-    const team1Player = element.querySelector('#lobby-team1-slots .lobby-player-slot') as HTMLElement | null;
+    expect(multiplayerManager.updatePlayerState).toHaveBeenCalledWith({ deckId, isReady: false });
+    expect(lobby.players[0]!.deckId).toBeNull();
 
-    expect(multiplayerManager.updatePlayerState).toHaveBeenCalledWith({ deckId: 'deck-2', isReady: false });
-    expect(team1Player?.textContent).toContain('Cached Deck');
-    expect(storage.get('waryes_friend_test_deck_id')).toBe('deck-2');
+    lobby.players[0]!.deckId = deckId;
+    callbacks.get('player_updated')?.();
+    const element = screen.getElement();
+    expect(element.querySelector('#lobby-team1-slots .lobby-player-slot')?.textContent).toContain('212th Heavy Armor Starter');
+    expect(element.querySelector<HTMLSelectElement>('#lobby-deck-select')?.value).toBe(deckId);
 
     screen.hide();
   });

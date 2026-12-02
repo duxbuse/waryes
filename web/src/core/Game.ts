@@ -15,12 +15,12 @@ import { CameraController } from './CameraController';
 import { SelectionManager } from '../game/managers/SelectionManager';
 import { UnitManager } from '../game/managers/UnitManager';
 import { DeploymentManager } from '../game/managers/DeploymentManager';
-import { EconomyManager } from '../game/managers/EconomyManager';
+import { EconomyManager, type TeamScore } from '../game/managers/EconomyManager';
 import { CombatManager } from '../game/managers/CombatManager';
 import { AIManager } from '../game/managers/AIManager';
 import { ReinforcementManager } from '../game/managers/ReinforcementManager';
 import { FogOfWarManager } from '../game/managers/FogOfWarManager';
-import { MultiplayerManager } from '../game/managers/MultiplayerManager';
+import { MultiplayerManager, type MultiplayerMatchSetup } from '../game/managers/MultiplayerManager';
 import { MultiplayerBattleSync } from '../game/managers/MultiplayerBattleSync';
 import { BuildingManager } from '../game/managers/BuildingManager';
 import { TransportManager } from '../game/managers/TransportManager';
@@ -38,7 +38,7 @@ import { BatchedUnitUIRenderer } from '../game/rendering/BatchedUnitUIRenderer';
 import { TacticalIconRenderer } from '../game/rendering/TacticalIconRenderer';
 import { LAYERS } from '../game/utils/LayerConstants';
 import { BattleRuntime } from './BattleRuntime';
-import { GameUIManager } from './GameUIManager';
+import { GameUIManager, type PauseMenuState, type VictoryScreenStats } from './GameUIManager';
 import type { GameMap, DeckData, MapSize, BiomeType, TerrainCell, EntryPoint } from '../data/types';
 import type { PlayerSlot } from '../screens/SkirmishSetupScreen';
 import { STARTER_DECKS } from '../data/starterDecks';
@@ -52,10 +52,16 @@ import { TypedEventBus } from '../game/events/TypedEventBus';
 import type { EconomyEventMap } from '../game/events/EconomyEvents';
 import type { CombatEventMap } from '../game/events/CombatEvents';
 import { AUDIO_MANIFEST } from '../data/audioManifest';
-import { showConfirmDialog } from './UINotifications';
+import { showConfirmDialog, showNotification } from './UINotifications';
 import { GamePhase } from '@shared/core/GamePhase';
 import type { SimGameContext } from '@shared/core/SimGameContext';
+import type {
+  AuthoritativeMatchResult,
+  AuthoritativeStateSnapshot,
+  AuthoritativeUnitDestroyed,
+} from '@shared/multiplayer/AuthoritativeState';
 import type { SimUnit } from '@shared/simulation/SimUnit';
+import { getTerrainElevation } from '@shared/simulation/TerrainElevation';
 import { getWeaponById as getWeaponByIdLookup } from '../data/factions';
 import { gameRNG } from '../game/utils/DeterministicRNG';
 import { ClientVisualLifecycle } from './ClientVisualLifecycle';
@@ -114,6 +120,7 @@ export class Game {
   private _isRunning = false;
   private _lastTime = 0;
   private _isPaused = false;
+  private isPausedForReconnect = false;
   private debugPanelVisible = false;
 
   // Last skirmish config (for rematch)
@@ -619,7 +626,7 @@ export class Game {
   }
 
   togglePause(): void {
-    if (this._phase !== GamePhase.Setup && this._phase !== GamePhase.Battle) {
+    if (this.isPausedForReconnect || (this._phase !== GamePhase.Setup && this._phase !== GamePhase.Battle)) {
       return; // Only allow pause during gameplay
     }
 
@@ -675,6 +682,8 @@ export class Game {
    * Start a skirmish battle with the given configuration
    */
   async startSkirmish(deck: DeckData, mapSize: MapSize, mapSeed: number, team1?: PlayerSlot[], team2?: PlayerSlot[], biome?: BiomeType, existingMap?: GameMap): Promise<void> {
+    this.multiplayerBattleSync.disableMultiplayer();
+
     // Save configuration for rematch
     this.lastDeck = deck;
     this.lastMapSize = mapSize;
@@ -767,10 +776,21 @@ export class Game {
   async startMultiplayerBattle(
     mapSeed: number,
     mapSize: MapSize,
-    deckId: string | null,
-    playerTeam: 'team1' | 'team2',
+    deck: DeckData,
+    gameTeam: 'player' | 'enemy',
+    initialSnapshot?: AuthoritativeStateSnapshot,
   ): Promise<void> {
     this.resetStats();
+
+    const playerId = this.getLocalPlayerId();
+    const lobbyCode = this.multiplayerManager.getCurrentLobby()?.code;
+    let pendingSnapshot = initialSnapshot;
+    this.multiplayerManager.on('state_snapshot', (snapshot: AuthoritativeStateSnapshot) => {
+      if (snapshot.playerId === playerId && snapshot.lobbyCode === lobbyCode &&
+          (!pendingSnapshot || snapshot.tick >= pendingSnapshot.tick)) {
+        pendingSnapshot = snapshot;
+      }
+    });
 
     // Generate map deterministically from seed (must match server) in worker
     this.currentMap = await generateMapAsync(mapSeed, mapSize);
@@ -786,7 +806,7 @@ export class Game {
     this.economyManager.initialize(this.currentMap.captureZones);
 
     // Initialize reinforcement manager
-    const entryPointsFromResupply: EntryPoint[] = this.currentMap.resupplyPoints.map((rp) => ({
+    const entryPointsFromResupply: EntryPoint[] = this.currentMap.resupplyPoints.filter((rp) => rp.isActive).map((rp) => ({
       id: rp.id,
       team: rp.team,
       x: rp.x,
@@ -796,18 +816,14 @@ export class Game {
       queue: [],
       rallyPoint: null,
     }));
-    this.reinforcementManager.initialize(entryPointsFromResupply);
+    this.reinforcementManager.initialize(entryPointsFromResupply, gameTeam);
 
     // Initialize building manager
     this.buildingManager.initialize(this.currentMap.buildings);
 
-    // Map lobby team to game team for deployment zones
-    const gameTeam = playerTeam === 'team1' ? 'player' : 'enemy';
     const deployZones = this.currentMap.deploymentZones.filter(z => z.team === gameTeam);
 
-    // Initialize deployment with player's deck
-    const deck = this.getMultiplayerDeck(deckId);
-    if (deployZones.length > 0 && deck) {
+    if (deployZones.length > 0) {
       this.deploymentManager.initialize(deck, deployZones);
     }
 
@@ -827,8 +843,8 @@ export class Game {
       this.fogOfWarManager.revealArea(zone.minX, zone.minZ, zone.maxX, zone.maxZ, gameTeam);
     }
 
-    // Enable server-authoritative sync
-    const playerId = this.multiplayerManager.getPlayerId();
+    this.setPhase(GamePhase.Setup);
+    this.screenManager.switchTo(ScreenType.Battle);
     this.multiplayerBattleSync.enableAuthoritativeSync(playerId);
 
     // Listen for server phase changes
@@ -839,29 +855,49 @@ export class Game {
     });
 
     // Listen for game events (victory, etc.)
-    this.multiplayerManager.on('game_event', (eventType: string, data: any) => {
-      if (eventType === 'victory') {
-        const winner = data.winner === playerTeam ? 'player' : 'enemy';
-        this.onVictory(winner);
+    this.multiplayerManager.on('game_event', (eventType: string, data: Partial<AuthoritativeMatchResult> | AuthoritativeUnitDestroyed) => {
+      if (!this.multiplayerBattleSync.isUsingAuthoritativeSync()) return;
+
+      if ((eventType === 'victory' || eventType === 'game_ended') && 'winner' in data && data.winner !== undefined) {
+        const result = data.winner === null ? null : data.winner === gameTeam ? 'player' : 'enemy';
+        this.onVictory(result, data.score, data.duration, data.reason);
       } else if (eventType === 'pause_for_reconnect') {
-        this.applyReconnectPause();
+        this.setReconnectPaused(true);
       } else if (eventType === 'reconnect_resumed') {
-        this.clearReconnectPause();
+        this.setReconnectPaused(false);
+      } else if (eventType === 'unit_destroyed' && 'x' in data) {
+        this.visualEffectsManager.createDestructionEffect(new THREE.Vector3(data.x, data.y, data.z));
       }
     });
 
-    // Enter setup phase
-    this.setPhase(GamePhase.Setup);
-    this.screenManager.switchTo(ScreenType.Battle);
+    if (pendingSnapshot) this.multiplayerBattleSync.applyStateSnapshot(pendingSnapshot);
 
-    console.log(`[Game] Multiplayer battle started (seed: ${mapSeed}, size: ${mapSize}, team: ${playerTeam})`);
+    console.log(`[Game] Multiplayer battle started (seed: ${mapSeed}, size: ${mapSize}, team: ${gameTeam})`);
   }
 
-  /**
-   * Get deck for multiplayer from localStorage or starter decks
-   */
-  private getMultiplayerDeck(deckId: string | null): DeckData | null {
-    return resolveFriendTestDeck(deckId);
+  async restoreMultiplayerBattle(match: MultiplayerMatchSetup, snapshot: AuthoritativeStateSnapshot): Promise<void> {
+    const playerId = this.getLocalPlayerId();
+    const player = match.players.find(candidate => candidate.id === playerId);
+    if (!player || snapshot.lobbyCode !== match.lobbyCode || snapshot.playerId !== playerId || snapshot.team !== player.team) {
+      throw new Error('The multiplayer match could not be restored.');
+    }
+
+    await this.startMultiplayerBattle(match.mapSeed, match.mapSize, player.deck, player.team, snapshot);
+  }
+
+  applyAuthoritativeMatchState(snapshot: AuthoritativeStateSnapshot): void {
+    if (snapshot.result) {
+      const { winner, score, duration, reason } = snapshot.result;
+      const result = winner === null ? null : winner === snapshot.team ? 'player' : 'enemy';
+      this.onVictory(result, score, duration, reason);
+      return;
+    }
+
+    this.uiManager.updateBattleClock(snapshot.publicState.battleSecondsRemaining);
+    if (snapshot.pausedForReconnect !== undefined) this.setReconnectPaused(snapshot.pausedForReconnect);
+    if (snapshot.deploymentReady !== undefined && this._phase === GamePhase.Setup) {
+      this.uiManager.setWaitingForDeployment(snapshot.deploymentReady);
+    }
   }
 
   private spawnEnemyUnits(): void {
@@ -1174,6 +1210,11 @@ export class Game {
     // Re-initialize fog of war for battle (clears deployment-only vision)
     this.clientVisualLifecycle.initializeFogOfWar();
 
+    if (this.multiplayerBattleSync.isUsingAuthoritativeSync()) {
+      this.setPhase(GamePhase.Battle);
+      return;
+    }
+
     // Initialize pathfinding
     this.pathfindingManager.initialize();
 
@@ -1197,6 +1238,17 @@ export class Game {
     // Initialize AI strategy and queue initial movements
     // This ensures AI units have orders ready and begin moving immediately
     this.aiManager.initializeBattle();
+  }
+
+  requestBattleStart(): void {
+    if (this._phase !== GamePhase.Setup || this._isPaused) return;
+
+    if (this.multiplayerBattleSync.isUsingAuthoritativeSync()) {
+      if (!this.multiplayerBattleSync.getLatestStateSnapshot()?.deploymentReady) this.multiplayerManager.sendDeploymentReady();
+      return;
+    }
+
+    this.startBattle();
   }
 
   /**
@@ -1295,28 +1347,39 @@ export class Game {
     this.pathRenderer?.clearAllPreOrderPaths();
   }
 
-  private onVictory(winner: 'player' | 'enemy'): void {
+  private onVictory(
+    winner: AuthoritativeMatchResult['winner'], scores: TeamScore = this.economyManager.getScore(),
+    duration?: number, reason?: AuthoritativeMatchResult['reason'],
+  ): void {
+    if (this._phase === GamePhase.Victory) return;
+
+    this.setReconnectPaused(false);
+    if (this._isPaused) this.setPauseState(false);
     this.setPhase(GamePhase.Victory);
 
-    // Calculate game time
-    const gameTime = (performance.now() - this.gameStartTime) / 1000;
+    const gameTime = duration ?? (performance.now() - this.gameStartTime) / 1000;
     const minutes = Math.floor(gameTime / 60);
     const seconds = Math.floor(gameTime % 60);
     const timeString = `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
 
-    // Get scores
-    const scores = this.economyManager.getScore();
-    const blueScore = scores.player;
-    const redScore = scores.enemy;
-
-    // Get kill stats
-    const killStats = this.unitManager.getKillStats('player');
+    const isOnline = this.multiplayerBattleSync.isUsingAuthoritativeSync();
 
     this.uiManager.showVictoryScreen({
       winner,
-      blueScore,
-      redScore,
+      blueScore: scores.player,
+      redScore: scores.enemy,
       timeString,
+      canPlayAgain: !isOnline,
+      ...(reason ? { reason } : {}),
+      ...(isOnline ? {} : { details: this.getSkirmishVictoryStats() }),
+    });
+
+    if (winner) this.onVictoryCallback?.(winner);
+  }
+
+  private getSkirmishVictoryStats(): VictoryScreenStats {
+    const killStats = this.unitManager.getKillStats('player');
+    return {
       unitsDeployed: this.unitsDeployed,
       unitsLost: this.unitsLost,
       unitsDestroyed: this.unitsDestroyed,
@@ -1329,9 +1392,7 @@ export class Game {
         ? { name: killStats.mostCostEffective.name, ratio: killStats.mostCostEffective.ratio }
         : null,
       topKillers: killStats.topKillers.map(unit => ({ name: unit.name, kills: unit.kills })),
-    });
-
-    this.onVictoryCallback?.(winner);
+    };
   }
 
   /**
@@ -1369,57 +1430,7 @@ export class Game {
    * Get elevation at a specific world position
    */
   public getElevationAt(x: number, z: number): number {
-    if (!this.currentMap) return 0;
-
-    const map = this.currentMap;
-    const halfWidth = map.width / 2;
-    const halfHeight = map.height / 2;
-
-    // Convert world coords to grid coords
-    const gridX = (x + halfWidth) / map.cellSize;
-    const gridZ = (z + halfHeight) / map.cellSize;
-
-    // Get the four surrounding grid cells
-    const x0 = Math.floor(gridX);
-    const z0 = Math.floor(gridZ);
-    const x1 = x0 + 1;
-    const z1 = z0 + 1;
-
-    // Clamp to terrain bounds
-    if (!map.terrain || map.terrain.length === 0) return 0;
-
-    const cols = map.terrain[0]?.length || 0;
-    const rows = map.terrain.length;
-    const cx0 = Math.max(0, Math.min(cols - 1, x0));
-    const cx1 = Math.max(0, Math.min(cols - 1, x1));
-    const cz0 = Math.max(0, Math.min(rows - 1, z0));
-    const cz1 = Math.max(0, Math.min(rows - 1, z1));
-
-    // Get elevations at corners
-    const row0 = map.terrain[cz0];
-    const row1 = map.terrain[cz1];
-    if (!row0 || !row1) return 0;
-
-    const cell00 = row0[cx0];
-    const cell10 = row0[cx1];
-    const cell01 = row1[cx0];
-    const cell11 = row1[cx1];
-
-    if (!cell00 || !cell10 || !cell01 || !cell11) return 0;
-
-    const e00 = cell00.elevation;
-    const e10 = cell10.elevation;
-    const e01 = cell01.elevation;
-    const e11 = cell11.elevation;
-
-    // Bilinear interpolation
-    const fx = gridX - x0;
-    const fz = gridZ - z0;
-
-    const e0 = e00 * (1 - fx) + e10 * fx;
-    const e1 = e01 * (1 - fx) + e11 * fx;
-
-    return e0 * (1 - fz) + e1 * fz;
+    return getTerrainElevation(this.currentMap, x, z);
   }
 
   /**
@@ -1473,6 +1484,11 @@ export class Game {
    */
   returnToMainMenu(): void {
     // Clean up current game state
+    if (this.multiplayerBattleSync.isUsingAuthoritativeSync()) {
+      this.multiplayerManager.leaveLobby();
+    }
+    this.multiplayerBattleSync.disableMultiplayer();
+    this.setReconnectPaused(false);
     this._isPaused = false;
     this.battleRuntime.setPaused(false);
     this.unitManager.destroyAllUnits();
@@ -1555,6 +1571,10 @@ export class Game {
         this.screenManager.switchTo(ScreenType.Settings);
       },
       onSurrender: async () => {
+        if (this.multiplayerBattleSync.isUsingAuthoritativeSync()) {
+          await this.confirmOnlineForfeit('Surrender this match and take a defeat?');
+          return;
+        }
         const confirmed = await showConfirmDialog('Are you sure you want to surrender?');
         if (confirmed) {
           this.togglePause();
@@ -1562,6 +1582,10 @@ export class Game {
         }
       },
       onQuit: async () => {
+        if (this.multiplayerBattleSync.isUsingAuthoritativeSync()) {
+          await this.confirmOnlineForfeit('Leave this match and take a defeat?');
+          return;
+        }
         const confirmed = await showConfirmDialog('Are you sure you want to quit to main menu?');
         if (confirmed) {
           this._isPaused = false;
@@ -1570,6 +1594,13 @@ export class Game {
         }
       },
     });
+  }
+
+  private async confirmOnlineForfeit(message: string): Promise<void> {
+    if (!await showConfirmDialog(message) || this._phase === GamePhase.Victory) return;
+    if (!this.multiplayerManager.sendForfeit()) {
+      showNotification('Unable to reach the match server. Try again once you reconnect.');
+    }
   }
 
   /**
@@ -1602,7 +1633,18 @@ export class Game {
     this.uiManager.setDebugPanelVisible(this.debugPanelVisible);
   }
 
-  private buildPauseMenuState(): { team1Players: { name: string; deckName: string; badge?: string }[]; team2Players: { name: string; deckName: string; badge?: string }[] } {
+  private buildPauseMenuState(): PauseMenuState {
+    if (this.multiplayerBattleSync.isUsingAuthoritativeSync()) {
+      const players = this.multiplayerManager.getCurrentLobby()?.players ?? [];
+      const localPlayerId = this.getLocalPlayerId();
+      const buildTeam = (team: 'team1' | 'team2') => players.filter(player => player.team === team).map(player => ({
+        name: player.name,
+        deckName: resolveFriendTestDeck(player.deckId)?.name ?? 'Random Deck',
+        ...(player.id === localPlayerId ? { badge: 'YOU' } : {}),
+      }));
+      return { team1Players: buildTeam('team1'), team2Players: buildTeam('team2') };
+    }
+
     const getDeckName = (slot: PlayerSlot): string => {
       if (!slot.deckId) return 'Random Deck';
 
@@ -1639,22 +1681,12 @@ export class Game {
     return { team1Players, team2Players };
   }
 
-  private applyReconnectPause(): void {
-    this.setPauseState(true);
+  private setReconnectPaused(waiting: boolean): void {
+    if (waiting === this.isPausedForReconnect) return;
 
-    const pauseTitle = document.querySelector('#pause-menu h2');
-    if (pauseTitle) {
-      pauseTitle.textContent = 'WAITING FOR RECONNECT';
-    }
-  }
-
-  private clearReconnectPause(): void {
-    this.setPauseState(false);
-
-    const pauseTitle = document.querySelector('#pause-menu h2');
-    if (pauseTitle) {
-      pauseTitle.textContent = 'GAME PAUSED';
-    }
+    this.isPausedForReconnect = waiting;
+    this.uiManager.setReconnectWaiting(waiting);
+    this.setPauseState(waiting);
   }
 
   private setPauseState(paused: boolean): void {
@@ -1697,7 +1729,9 @@ export class Game {
       if (zoneIndex < 0) return;
 
       this.audioManager.playSound('zone_capture');
-      this.fogOfWarRenderer?.updateCaptureZoneOwner(zoneIndex, capturedBy === 'player');
+      if (!this.multiplayerBattleSync.isUsingAuthoritativeSync()) {
+        this.fogOfWarRenderer?.updateCaptureZoneOwner(zoneIndex, capturedBy === 'player');
+      }
     });
   }
 
@@ -1705,10 +1739,7 @@ export class Game {
    * Setup start battle button
    */
   private setupStartBattleButton(): void {
-    this.uiManager.bindStartBattleButton(() => {
-      console.log('[Game] Start battle button clicked');
-      this.startBattle();
-    });
+    this.uiManager.bindStartBattleButton(() => this.requestBattleStart());
   }
 
   /**

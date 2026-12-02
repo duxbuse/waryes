@@ -99,8 +99,10 @@ describe('AuthoritativeGame ownership delegation', () => {
       'player',
     );
 
+    ownershipManagerMock.getUnitById.mockReturnValue(unit);
     game.destroyUnit(unit);
 
+    expect(ownershipManagerMock.getUnitById).toHaveBeenCalledWith(unit.id);
     expect(ownershipManagerMock.unregisterUnit).toHaveBeenCalledWith(unit);
     expect(game.getPhase()).toBe(GamePhase.Loading);
     expect(broadcasts).toEqual([]);

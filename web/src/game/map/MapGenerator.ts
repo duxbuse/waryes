@@ -42,6 +42,7 @@ import { createMapGenerationDraft, runMapGenerationPasses } from './MapGeneratio
 import { runOverlayAndFinalizationPasses } from './MapOverlayFinalizationPasses';
 import { runTerrainAndWaterGeographyPasses } from './MapTerrainWaterPasses';
 import { runSettlementRoadBridgeGeographyPasses } from './MapSettlementRoadBridgePasses';
+import { ensureSmallMapObjective } from './SmallMapObjective';
 
 // Network node for road planning
 interface RoadNode {
@@ -139,6 +140,16 @@ export class MapGenerator {
   }
 
   generate(): GameMap {
+    const map = this.generateTerrainMap();
+    if (this.size !== 'small' || ensureSmallMapObjective(map)) return map;
+
+    // Keep the advertised seed so a reload regenerates the same fallback map.
+    const fallback = new MapGenerator(0, 'small', 'plains').generateTerrainMap();
+    if (!ensureSmallMapObjective(fallback)) throw new Error('No scoring objective on the fallback small map');
+    return { ...fallback, seed: this.seed };
+  }
+
+  private generateTerrainMap(): GameMap {
     // Reset water system data
     this.waterBodies = [];
     this.bridges = [];

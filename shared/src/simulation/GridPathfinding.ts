@@ -16,6 +16,7 @@ export interface GridPathSearchOptions {
   goal: GridCoordinate;
   maxIterations?: number;
   straightLineDistanceLimit?: number;
+  canTraverse?(from: GridCoordinate, to: GridCoordinate): boolean;
 }
 
 interface PathNode {
@@ -216,6 +217,7 @@ export function findGridPath(options: GridPathSearchOptions): GridCoordinate[] |
 
       const terrainCost = navGrid[nz]?.[nx] ?? Infinity;
       if (terrainCost === Infinity) continue;
+      if (options.canTraverse && !options.canTraverse(current, { x: nx, z: nz })) continue;
 
       const isDiagonal = offset.x !== 0 && offset.z !== 0;
       const moveCost = (isDiagonal ? 1.414 : 1.0) * terrainCost;

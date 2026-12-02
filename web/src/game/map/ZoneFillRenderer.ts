@@ -111,6 +111,18 @@ export class ZoneFillRenderer {
     this.renderZoneTexture(state);
   }
 
+  /** Draw the server-confirmed owner using the existing zone texture. */
+  applyAuthoritativeCapture(zoneId: string, capturedBy: 'player' | 'enemy' | null): void {
+    const state = this.zones.get(zoneId);
+    if (!state || state.capturedBy === capturedBy) return;
+
+    state.capturedBy = capturedBy;
+    state.isFullyFilled = capturedBy !== null;
+    state.isCaptured = capturedBy !== null;
+    state.fillGrid.fill(capturedBy === 'player' ? 1 : capturedBy === 'enemy' ? 2 : 0);
+    this.renderZoneTexture(state);
+  }
+
   /**
    * Update fill state with current unit entries
    */

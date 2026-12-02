@@ -11,6 +11,7 @@ import type { Game } from '../../core/Game';
 import type { UnitData, WeaponSlot, Building } from '../../data/types';
 import { SimUnit, UnitCommand } from '@shared/simulation/SimUnit';
 import type { SimUnitConfig } from '@shared/simulation/SimUnit';
+import type { AuthoritativeUnitState } from '@shared/multiplayer/AuthoritativeState';
 import { UnitUI } from '../ui/UnitUI';
 import { getUnitMaterial, getWireframeMaterial } from './SharedMaterials';
 import { getUnitGeometry, CATEGORY_HEIGHTS, FLYING_ALTITUDES } from '../utils/SharedGeometryCache';
@@ -37,6 +38,7 @@ export interface UnitConfig {
 export class Unit {
   // The underlying simulation unit - all game state lives here
   public readonly sim: SimUnit;
+  private _authoritativePassengerCount: number | undefined;
 
   // Voice line throttling (per-unit, client-only)
   private lastVoiceLineTime: number = 0;
@@ -476,12 +478,27 @@ export class Unit {
 
   // ─── Fixed Update (delegates to SimUnit, syncs mesh) ─────────
 
-  fixedUpdate(dt: number): void {
-    this.sim.fixedUpdate(dt);
+  applyAuthoritativeState(state: AuthoritativeUnitState): void {
+    this.sim.simPosition.set(state.x, state.y, state.z);
+    this.sim.simRotationY = state.rotationY;
+    this.sim.applyAuthoritativeVitals(state.health, state.morale);
+    this.sim.setReturnFireOnly(state.returnFireOnly ?? false);
+    this._authoritativePassengerCount = state.passengerCount;
+    this.syncMeshTransform();
+  }
 
-    // Sync mesh position and rotation from simulation
+  get authoritativePassengerCount(): number | undefined {
+    return this._authoritativePassengerCount;
+  }
+
+  private syncMeshTransform(): void {
     this.mesh.position.copy(this.sim.simPosition);
     this.mesh.rotation.y = this.sim.simRotationY;
+  }
+
+  fixedUpdate(dt: number): void {
+    this.sim.fixedUpdate(dt);
+    this.syncMeshTransform();
 
     // Process simulation events (death effects, voice lines, etc.)
     this.processSimEvents();

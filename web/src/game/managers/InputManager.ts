@@ -12,6 +12,7 @@ import * as THREE from 'three';
 import type { Game } from '../../core/Game';
 import { GamePhase } from '../../core/Game';
 import { showKeyboardShortcuts, hideKeyboardShortcuts } from '../../core/KeyboardShortcutsOverlay';
+import { CommandType } from '@shared/multiplayer/CommandProtocol';
 
 export interface InputState {
   mouseX: number;
@@ -106,12 +107,6 @@ export class InputManager {
 
     // Create selection box element
     this.createSelectionBox();
-
-    // Start battle button
-    const startButton = document.getElementById('start-battle-btn');
-    if (startButton) {
-      startButton.addEventListener('click', () => this.game.startBattle());
-    }
   }
 
   private createSelectionBox(): void {
@@ -339,7 +334,7 @@ export class InputManager {
 
       case 'Enter':
         if (this.game.phase === GamePhase.Setup) {
-          this.game.startBattle();
+          this.game.requestBattleStart();
         }
         break;
 
@@ -396,7 +391,7 @@ export class InputManager {
       case 'Delete':
       case 'KeyL':
         // Sell/delete selected units (setup phase only)
-        if (this.game.phase === GamePhase.Setup) {
+        if (this.game.phase === GamePhase.Setup && !this.game.multiplayerBattleSync.isUsingAuthoritativeSync()) {
           this.game.unitManager.sellSelected();
         }
         break;
@@ -489,13 +484,33 @@ export class InputManager {
 
   private toggleReturnFireOnly(): void {
     const selectedUnits = this.game.selectionManager.getSelectedUnits();
+    const sync = this.game.multiplayerBattleSync;
+    if (sync.isUsingAuthoritativeSync()) {
+      if (this.game.phase !== GamePhase.Battle) return;
+      for (const value of [true, false]) {
+        const unitIds = selectedUnits.filter(unit => unit.ownerId === 'player' && unit.returnFireOnly !== value).map(unit => unit.id);
+        if (unitIds.length > 0) sync.sendReturnFireOnlyCommand(unitIds, value);
+      }
+      return;
+    }
     for (const unit of selectedUnits) {
       unit.setReturnFireOnly(!unit.returnFireOnly);
     }
   }
 
   private unloadSelectedTransports(): void {
+    const sync = this.game.multiplayerBattleSync;
     const selectedUnits = this.game.selectionManager.getSelectedUnits();
+    if (sync.isUsingAuthoritativeSync()) {
+      if (this.game.phase !== GamePhase.Battle) return;
+      const transportIds = selectedUnits.filter((unit) =>
+        unit.ownerId === 'player' && unit.transportCapacity > 0 &&
+        this.game.transportManager.getPassengerCount(unit) > 0,
+      ).map((unit) => unit.id);
+      if (transportIds.length > 0) sync.sendUnloadCommand(transportIds);
+      return;
+    }
+
     for (const unit of selectedUnits) {
       if (this.game.transportManager.isTransport(unit)) {
         const passengers = this.game.transportManager.getPassengers(unit);
@@ -541,11 +556,44 @@ export class InputManager {
     if (selectedUnits.length === 0) return;
 
     const queue = this.state.modifiers.shift;
-    const isSetupPhase = this.game.phase === GamePhase.Setup;
+    const sync = this.game.multiplayerBattleSync;
+    const authoritative = sync.isUsingAuthoritativeSync();
+    if (authoritative && this.game.phase !== GamePhase.Battle) return;
 
     // Check if clicked on a unit
     const hits = this.game.getUnitsAtScreen(event.clientX, event.clientY);
     const targetUnit = hits.length > 0 ? this.findUnitFromMesh(hits[0]!) : null;
+
+    if (authoritative) {
+      const queueOrder = queue || event.shiftKey;
+      if (targetUnit?.team === 'enemy' && targetUnit.mesh.visible) {
+        sync.sendAttackCommand(selectedUnits.map((unit) => unit.id), targetUnit.id, queueOrder);
+        return;
+      }
+
+      if (targetUnit?.team === 'player' && targetUnit.mesh.visible && targetUnit.transportCapacity > 0) {
+        const passengerIds = selectedUnits.filter((unit) =>
+          unit.ownerId === 'player' && unit.category === 'INF' && unit.data?.canBeTransported &&
+          unit.transportCapacity === 0 && !unit.isGarrisoned,
+        ).map((unit) => unit.id);
+        if (passengerIds.length > 0) {
+          sync.sendMountCommand(passengerIds, targetUnit.id);
+          return;
+        }
+      }
+
+      const target = this.game.screenToWorld(event.clientX, event.clientY);
+      if (!target) return;
+      const { attackMove, reverse, fast } = this.state.movementModifiers;
+      let type = CommandType.Move;
+      if (attackMove) type = CommandType.AttackMove;
+      else if (reverse) type = CommandType.Reverse;
+      else if (fast) type = CommandType.FastMove;
+      sync.sendMoveCommand(selectedUnits.map((unit) => unit.id), target.x, target.z, queueOrder, type);
+      return;
+    }
+
+    const isSetupPhase = this.game.phase === GamePhase.Setup;
 
     // Check if clicked on a friendly transport - mount command
     if (targetUnit && targetUnit.team === 'player' && this.game.transportManager.isTransport(targetUnit)) {
@@ -686,6 +734,7 @@ export class InputManager {
    * Handle formation drawing via right-click drag
    */
   private handleFormationDrag(event: MouseEvent): void {
+    if (this.game.multiplayerBattleSync.isUsingAuthoritativeSync()) return;
     const selectedUnits = this.game.selectionManager.getSelectedUnits();
     if (selectedUnits.length === 0) return;
 
@@ -824,6 +873,7 @@ export class InputManager {
    * Update formation preview ghosts while right-dragging
    */
   private updateFormationPreview(mouseX: number, mouseY: number): void {
+    if (this.game.multiplayerBattleSync.isUsingAuthoritativeSync()) return;
     const selectedUnits = this.game.selectionManager.getSelectedUnits();
     if (selectedUnits.length === 0) {
       this.clearFormationPreview();

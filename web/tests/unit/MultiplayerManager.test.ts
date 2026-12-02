@@ -22,6 +22,7 @@ function createLocalStorage(initialValues: Record<string, string> = {}) {
 describe('MultiplayerManager identity defaults', () => {
   beforeEach(() => {
     vi.stubGlobal('WebSocket', class WebSocketStub {});
+    vi.stubGlobal('sessionStorage', createLocalStorage());
   });
 
   afterEach(() => {
@@ -29,37 +30,26 @@ describe('MultiplayerManager identity defaults', () => {
     vi.restoreAllMocks();
   });
 
-  it('generates repeatable fallback player identity values from a fixed random source', () => {
-    const rngValues = [0.123456789, 0.4321];
-    const createRng = () => {
-      let index = 0;
-      return vi.fn(() => {
-        const value = rngValues[index % rngValues.length]!;
-        index++;
-        return value;
-      });
-    };
-
+  it('generates distinct guest IDs even when startup time and the game RNG are the same', () => {
     const firstStorage = createLocalStorage();
     const secondStorage = createLocalStorage();
-    const dateNowSpy = vi.spyOn(Date, 'now').mockReturnValue(1700000000000);
+    vi.spyOn(Date, 'now').mockReturnValue(1700000000000);
     const randomSpy = vi.spyOn(Math, 'random').mockImplementation(() => {
       throw new Error('ambient random should not be used');
     });
 
     vi.stubGlobal('localStorage', firstStorage);
-    const firstRng = createRng();
+    const firstRng = vi.fn(() => 0.4321);
     const firstManager = new MultiplayerManager({} as Game, firstRng);
 
     vi.stubGlobal('localStorage', secondStorage);
-    const secondRng = createRng();
+    const secondRng = vi.fn(() => 0.4321);
     const secondManager = new MultiplayerManager({} as Game, secondRng);
 
-    expect(dateNowSpy).toHaveBeenCalledTimes(2);
     expect(randomSpy).not.toHaveBeenCalled();
-    expect(firstRng).toHaveBeenCalledTimes(2);
-    expect(secondRng).toHaveBeenCalledTimes(2);
-    expect(firstManager.getPlayerId()).toBe(secondManager.getPlayerId());
+    expect(firstRng).toHaveBeenCalledTimes(1);
+    expect(secondRng).toHaveBeenCalledTimes(1);
+    expect(firstManager.getPlayerId()).not.toBe(secondManager.getPlayerId());
     expect(firstManager.getPlayerName()).toBe(secondManager.getPlayerName());
     expect(firstStorage.setItem).toHaveBeenCalledWith('playerId', firstManager.getPlayerId());
     expect(firstStorage.setItem).toHaveBeenCalledWith('playerName', firstManager.getPlayerName());
@@ -85,7 +75,7 @@ describe('MultiplayerManager identity defaults', () => {
     expect(localStorageMock.setItem).not.toHaveBeenCalled();
   });
 
-  it('includes the selected deck id when creating a lobby', async () => {
+  it('includes the selected deck and map seed when creating a lobby', async () => {
     const localStorageMock = createLocalStorage({
       playerId: 'player_existing_123',
       playerName: 'Player Existing',
@@ -119,25 +109,42 @@ describe('MultiplayerManager identity defaults', () => {
 
     const manager = new MultiplayerManager({} as Game, rng);
     await manager.connect();
-    await manager.createLobby('small', 'deck-2');
+    const creation = manager.createLobby('small', 'deck-2', 42);
+    await Promise.resolve();
 
-    const ws = (manager as any).ws as { sentMessages: string[] };
+    const ws = (manager as any).ws as {
+      sentMessages: string[];
+      onmessage: (event: { data: string }) => void;
+    };
     const message = JSON.parse(ws.sentMessages.at(-1) as string);
 
     expect(message.type).toBe('create_lobby');
     expect(message.deckId).toBe('deck-2');
+    expect(message.mapSeed).toBe(42);
     expect(message.playerId).toBe('player_existing_123');
+
+    const lobby = { code: 'ABCD-1234', players: [] };
+    const resumeToken = 'host-seat-test-credential';
+    ws.onmessage({ data: JSON.stringify({ type: 'lobby_created', lobby, resumeToken }) });
+    await expect(creation).resolves.toEqual(lobby);
+    expect(sessionStorage.getItem('multiplayerActiveMatch')).toBeNull();
+    ws.onmessage({ data: JSON.stringify({ type: 'game_starting', session: { lobbyCode: lobby.code } }) });
+    expect(JSON.parse(sessionStorage.getItem('multiplayerActiveMatch')!)).toEqual({
+      code: lobby.code, playerId: 'player_existing_123', resumeToken,
+    });
   });
 
-  it('uses the persisted lobby code when notifying the server about a reconnect after a reload', async () => {
+  it('reconnects a saved match with the same player identity and clears it when the match ends', async () => {
     const localStorageMock = createLocalStorage({
       playerId: 'player_existing_123',
       playerName: 'Player Existing',
-      multiplayerLobbyCode: 'ABCD-1234',
     });
+    const seat = { code: 'ABCD-1234', playerId: 'player_existing_123', resumeToken: 'private-seat-test-credential' };
+    const matchStorage = createLocalStorage({ multiplayerActiveMatch: JSON.stringify(seat) });
     const rng = vi.fn(() => 0.25);
 
     vi.stubGlobal('localStorage', localStorageMock);
+    vi.stubGlobal('sessionStorage', matchStorage);
     vi.stubGlobal('WebSocket', class WebSocketStub {
       static readonly OPEN = 1;
       readonly readyState = WebSocketStub.OPEN;
@@ -165,25 +172,33 @@ describe('MultiplayerManager identity defaults', () => {
     const manager = new MultiplayerManager({} as Game, rng);
     await manager.connect();
 
-    (manager as any).currentLobby = null;
-    (manager as any).connect = vi.fn().mockResolvedValue(undefined);
-    const send = vi.fn();
-    (manager as any).send = send;
-
-    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((handler: TimerHandler) => {
-      if (typeof handler === 'function') {
-        handler();
-      }
-      return 1 as unknown as number;
-    }) as typeof setTimeout);
-
-    (manager as any).attemptReconnect();
+    const reconnect = manager.reconnectSavedMatch();
     await Promise.resolve();
 
-    expect(send).toHaveBeenCalledWith({
+    const ws = (manager as any).ws as {
+      sentMessages: string[];
+      onmessage: (event: { data: string }) => void;
+    };
+    expect(JSON.parse(ws.sentMessages.at(-1)!)).toEqual({
       type: 'reconnect',
       playerId: 'player_existing_123',
       code: 'ABCD-1234',
+      resumeToken: seat.resumeToken,
     });
+
+    const lobby = { code: 'ABCD-1234', status: 'in_progress', players: [] };
+    const acknowledgment = { type: 'reconnect_accepted', playerId: 'player_existing_123', lobby };
+    ws.onmessage({ data: JSON.stringify(acknowledgment) });
+    await expect(reconnect).resolves.toEqual(acknowledgment);
+    expect(manager.getCurrentLobby()).toEqual(lobby);
+
+    ws.onmessage({ data: JSON.stringify({
+      type: 'game_event',
+      eventType: 'victory',
+      lobbyCode: 'ABCD-1234',
+    }) });
+    expect(manager.getCurrentLobby()?.status).toBe('finished');
+    expect(matchStorage.getItem('multiplayerActiveMatch')).toBeNull();
+    await expect(new MultiplayerManager({} as Game, rng).reconnectSavedMatch()).resolves.toBeNull();
   });
 });

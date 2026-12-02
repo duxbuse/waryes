@@ -79,6 +79,7 @@ export class FogOfWarRenderer {
     this.fogTextureData = null;
 
     const map = this.game.currentMap;
+    this.setCaptureZones(map.captureZones);
 
     // Calculate grid dimensions based on map size and cell size
     this.gridWidth = Math.ceil(map.width / this.cellSize);
@@ -132,7 +133,7 @@ export class FogOfWarRenderer {
         mapHeight: { value: map.height },
         groundY: { value: map.baseElevation ?? 0 },
         inverseViewProjection: { value: new THREE.Matrix4() },
-        numCaptureZones: { value: 0 },
+        numCaptureZones: { value: this.numCaptureZones },
         captureZoneBounds: { value: this.captureZoneBounds },
         captureZoneCaptured: { value: this.captureZoneCaptured },
       },

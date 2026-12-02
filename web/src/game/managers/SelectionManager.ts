@@ -157,8 +157,10 @@ export class SelectionManager {
     const group = this.controlGroups.get(groupNumber);
     if (!group || group.length === 0) return;
 
-    // Filter out dead units
-    const aliveUnits = group.filter(u => u.health > 0);
+    const authoritative = this.game.multiplayerBattleSync.isUsingAuthoritativeSync();
+    const aliveUnits = group.filter(unit =>
+      unit.health > 0 && (!authoritative || this.game.unitManager.getUnitById(unit.id) === unit),
+    );
     if (aliveUnits.length === 0) {
       this.controlGroups.delete(groupNumber);
       return;
@@ -207,7 +209,7 @@ export class SelectionManager {
     this.currentTypeIndex = 0;
   }
 
-  private updateUI(): void {
+  updateUI(): void {
     if (!this.selectionPanel || !this.selectionHeader || !this.selectionStats) {
       return;
     }
@@ -245,8 +247,8 @@ export class SelectionManager {
 
       // Check if unit is a transport with passengers
       if (unit.transportCapacity > 0) {
-        const passengers = this.game.transportManager.getPassengers(unit);
-        statsHtml += `<div style="margin-top: 4px; color: var(--blue-primary, #00aaff);">🚚 Passengers: ${passengers.length}/${unit.transportCapacity}</div>`;
+        const passengerCount = this.game.transportManager.getPassengerCount(unit);
+        statsHtml += `<div style="margin-top: 4px; color: var(--blue-primary, #00aaff);">🚚 Passengers: ${passengerCount}/${unit.transportCapacity}</div>`;
       }
 
       // Add weapon stats

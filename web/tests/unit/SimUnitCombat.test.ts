@@ -86,6 +86,21 @@ const createSimUnit = (
   context: SimGameContext
 ) => new SimUnit(config, context);
 
+function createCombatant(team: 'player' | 'enemy', x: number, context: SimGameContext): SimUnit {
+  return createSimUnit({
+    id: team,
+    name: team,
+    unitType: 'test_unit',
+    team,
+    ownerId: team,
+    position: new THREE.Vector3(x, 0, 0),
+    maxHealth: 100,
+    speed: 6,
+    rotationSpeed: 3,
+    unitData: createUnitData({ armor: { front: 0, side: 0, rear: 0, top: 0 } }),
+  }, context);
+}
+
 describe('SimUnit combat resolution', () => {
   it('uses the shared combat path for a deterministic attack', () => {
     const rngValues = [0.25, 0.25, 0.1, 0.9, 0.05];
@@ -139,5 +154,50 @@ describe('SimUnit combat resolution', () => {
 
     expect(target.health).toBe(42);
     expect(attacker.getWeaponDamageDealt(0)).toBe(58);
+  });
+
+  it('engages on attack-move only while a target is visible and then keeps following the route', () => {
+    const context = createContext({ next: () => 0.2 });
+    const canAutoEngage = vi.fn().mockReturnValue(false);
+    Object.assign(context, { canAutoEngage });
+    const attacker = createCombatant('player', 0, context);
+    const target = createCombatant('enemy', 10, context);
+    vi.mocked(context.getAllUnits).mockReturnValue([target]);
+
+    attacker.setFrozen(false);
+    attacker.setAttackMoveCommand(new THREE.Vector3(30, 0, 0));
+    attacker.fixedUpdate(0.1);
+    const approachX = attacker.simPosition.x;
+    expect(approachX).toBeGreaterThan(0);
+    expect(target.health).toBe(100);
+
+    canAutoEngage.mockReturnValue(true);
+    attacker.fixedUpdate(0.1);
+    expect(target.health).toBeLessThan(100);
+    expect(attacker.getCurrentCommand().type).toBe('attackMove');
+
+    canAutoEngage.mockReturnValue(false);
+    attacker.fixedUpdate(0.1);
+    expect(attacker.simPosition.x).toBeGreaterThan(approachX);
+  });
+
+  it('returns fire at the visible attacker without dropping an active move order', () => {
+    const context = createContext({ next: () => 0.2 });
+    Object.assign(context, { canAutoEngage: () => true });
+    const attacker = createCombatant('enemy', 10, context);
+    const defender = createCombatant('player', 0, context);
+    attacker.setFrozen(false);
+    defender.setFrozen(false);
+    defender.setReturnFireOnly(true);
+    defender.setMoveCommand(new THREE.Vector3(-30, 0, 0));
+    defender.fixedUpdate(0.1);
+    expect(attacker.health).toBe(100);
+
+    attacker.setAttackCommand(defender);
+    attacker.fixedUpdate(0.1);
+    expect(defender.health).toBeLessThan(100);
+    defender.fixedUpdate(0.1);
+    expect(attacker.health).toBeLessThan(100);
+    expect(defender.getCurrentCommand().type).toBe('move');
   });
 });

@@ -104,6 +104,7 @@ export class SimUnit {
   private _isFrozen: boolean = true;
   private _isRouting: boolean = false;
   private _returnFireOnly: boolean = false;
+  private returnFireTarget: SimUnit | null = null;
   private _spawnProtectionTimer: number = 0;
 
   // Commander aura bonus
@@ -225,6 +226,11 @@ export class SimUnit {
 
   get health(): number {
     return this._health;
+  }
+
+  applyAuthoritativeVitals(health: number, morale: number): void {
+    this._health = health;
+    this._morale = morale;
   }
 
   takeDamage(amount: number): void {
@@ -511,6 +517,7 @@ export class SimUnit {
 
   setReturnFireOnly(value: boolean): void {
     this._returnFireOnly = value;
+    if (!value) this.returnFireTarget = null;
   }
 
   get isRouting(): boolean {
@@ -608,24 +615,15 @@ export class SimUnit {
   setMoveCommand(target: THREE.Vector3): void {
     this.commandQueue = [];
     this.currentCommand = { type: UnitCommand.Move, target: target.clone() };
+    this.planMovement(target);
+  }
 
-    const path = this.context.findPath(this.simPosition, target);
-
-    if (path && path.length > 0) {
-      this.waypoints = path;
-      this.currentWaypointIndex = 0;
-      this.targetPosition = this.waypoints[0]!.clone();
-      this.stuckTimer = 0;
-      this.hadSuccessfulPath = true;
-    } else {
-      // Pathfinding failed - could be queued (budget exhausted) or blocked
-      // Keep the command active with empty waypoints so retry logic can handle it
-      // The retry logic will pick up cached paths if they were queued
-      this.waypoints = [];
-      this.targetPosition = null;
-      this.hadSuccessfulPath = false;
-      // Don't clear currentCommand - let retry logic handle it
-    }
+  private planMovement(target: THREE.Vector3): void {
+    this.waypoints = this.context.findPath(this.simPosition, target) ?? [];
+    this.currentWaypointIndex = 0;
+    this.targetPosition = this.waypoints[0]?.clone() ?? null;
+    this.hadSuccessfulPath = this.targetPosition !== null;
+    if (this.hadSuccessfulPath) this.stuckTimer = 0;
   }
 
   queueMoveCommand(target: THREE.Vector3): void {
@@ -652,21 +650,7 @@ export class SimUnit {
   setFastMoveCommand(target: THREE.Vector3): void {
     this.commandQueue = [];
     this.currentCommand = { type: UnitCommand.FastMove, target: target.clone() };
-
-    const path = this.context.findPath(this.simPosition, target);
-
-    if (path && path.length > 0) {
-      this.waypoints = path;
-      this.currentWaypointIndex = 0;
-      this.targetPosition = this.waypoints[0]!.clone();
-      this.stuckTimer = 0;
-      this.hadSuccessfulPath = true;
-    } else {
-      // Pathfinding failed - keep command active for retry logic
-      this.waypoints = [];
-      this.targetPosition = null;
-      this.hadSuccessfulPath = false;
-    }
+    this.planMovement(target);
   }
 
   queueFastMoveCommand(target: THREE.Vector3): void {
@@ -680,21 +664,7 @@ export class SimUnit {
   setReverseCommand(target: THREE.Vector3): void {
     this.commandQueue = [];
     this.currentCommand = { type: UnitCommand.Reverse, target: target.clone() };
-
-    const path = this.context.findPath(this.simPosition, target);
-
-    if (path && path.length > 0) {
-      this.waypoints = path;
-      this.currentWaypointIndex = 0;
-      this.targetPosition = this.waypoints[0]!.clone();
-      this.stuckTimer = 0;
-      this.hadSuccessfulPath = true;
-    } else {
-      // Pathfinding failed - keep command active for retry logic
-      this.waypoints = [];
-      this.targetPosition = null;
-      this.hadSuccessfulPath = false;
-    }
+    this.planMovement(target);
   }
 
   queueReverseCommand(target: THREE.Vector3): void {
@@ -708,21 +678,7 @@ export class SimUnit {
   setAttackMoveCommand(target: THREE.Vector3): void {
     this.commandQueue = [];
     this.currentCommand = { type: UnitCommand.AttackMove, target: target.clone() };
-
-    const path = this.context.findPath(this.simPosition, target);
-
-    if (path && path.length > 0) {
-      this.waypoints = path;
-      this.currentWaypointIndex = 0;
-      this.targetPosition = this.waypoints[0]!.clone();
-      this.stuckTimer = 0;
-      this.hadSuccessfulPath = true;
-    } else {
-      // Pathfinding failed - keep command active for retry logic
-      this.waypoints = [];
-      this.targetPosition = null;
-      this.hadSuccessfulPath = false;
-    }
+    this.planMovement(target);
   }
 
   queueAttackMoveCommand(target: THREE.Vector3): void {
@@ -868,7 +824,7 @@ export class SimUnit {
   // ─── Fixed Update (Main Simulation Tick) ─────────────────────
 
   fixedUpdate(dt: number): void {
-    if (this._isFrozen) return;
+    if (this._isFrozen || this.isMounted) return;
 
     // Update weapon cooldowns
     for (let i = 0; i < this.weaponCooldowns.length; i++) {
@@ -905,6 +861,12 @@ export class SimUnit {
     if (this._isRouting) {
       this.processRouting(dt);
       return;
+    }
+
+    if (this.currentCommand.type !== UnitCommand.Attack && this.returnFireTarget) {
+      const target = this.returnFireTarget;
+      if (!this.canAutomaticallyEngage(target)) this.returnFireTarget = null;
+      else this.fireAt(target);
     }
 
     // Process current command
@@ -1004,18 +966,8 @@ export class SimUnit {
     const stoppingDistance = this.getCollisionRadius() * 0.8;
 
     if (distance < stoppingDistance) {
-      if (this.waypoints.length > 0 && this.currentWaypointIndex < this.waypoints.length - 1) {
-        this.currentWaypointIndex++;
-        this.targetPosition = this.waypoints[this.currentWaypointIndex]!.clone();
-        return;
-      } else {
-        this.simPosition.copy(this.targetPosition);
-        this.targetPosition = null;
-        this.waypoints = [];
-        this.currentWaypointIndex = 0;
-        this.completeCommand();
-        return;
-      }
+      this.finishMovementWaypoint(this.targetPosition);
+      return;
     }
 
     _moveDir.normalize();
@@ -1095,9 +1047,7 @@ export class SimUnit {
     const stoppingDistance = this.getCollisionRadius() * 0.8;
 
     if (distance < stoppingDistance) {
-      this.simPosition.copy(this.targetPosition);
-      this.targetPosition = null;
-      this.completeCommand();
+      this.finishMovementWaypoint(this.targetPosition);
       return;
     }
 
@@ -1139,30 +1089,45 @@ export class SimUnit {
   }
 
   private processAttackMove(dt: number): void {
+    if (this._returnFireOnly || !this.resolvedWeapons.some(Boolean)) {
+      this.processMovement(dt);
+      return;
+    }
+
     const enemies = this.context.getAllUnits(this.team === 'player' ? 'enemy' : 'player');
-    const maxRange = this.getMaxWeaponRange();
     let closestEnemy: SimUnit | null = null;
     let closestDist = Infinity;
 
     for (const enemy of enemies) {
-      if (enemy.health <= 0) continue;
       const dist = this.simPosition.distanceTo(enemy.simPosition);
-      if (dist <= maxRange && dist < closestDist) {
+      if (dist < closestDist && this.canAutomaticallyEngage(enemy)) {
         closestEnemy = enemy;
         closestDist = dist;
       }
     }
 
     if (closestEnemy) {
-      this.processAttack(dt);
+      this.fireAt(closestEnemy);
     } else {
       this.processMovement(dt);
     }
   }
 
+  private canAutomaticallyEngage(target: SimUnit): boolean {
+    return target.health > 0 && !target.isMounted && target.team !== this.team &&
+      this.simPosition.distanceTo(target.simPosition) <= this.getMaxWeaponRange() &&
+      this.context.canAutoEngage?.(this, target) !== false;
+  }
+
   private processAttack(dt: number): void {
     const target = this.currentCommand.targetUnit;
-    if (!target || target.health <= 0) {
+    if (!target || target.health <= 0 || target.isMounted) {
+      this.completeCommand();
+      return;
+    }
+
+    const visibility = this.context.getAttackVisibility?.(this, target);
+    if (visibility === 'hidden') {
       this.completeCommand();
       return;
     }
@@ -1173,70 +1138,77 @@ export class SimUnit {
     if (distance > attackRange) {
       this.targetPosition = target.simPosition.clone();
       this.processMovement(dt);
-    } else {
-      _moveDir.subVectors(target.simPosition, this.simPosition);
-      _moveDir.y = 0;
-      const targetAngle = Math.atan2(_moveDir.x, _moveDir.z);
-      this.simRotationY = targetAngle;
+      return;
+    }
 
-      const weapons = this.getWeapons();
-      let firedAnyWeapon = false;
+    if (visibility === 'blocked') return;
+    if (this.weapons.length === 0) {
+      if (this.context.rng.next() < dt * 2) target.takeDamage(5);
+      return;
+    }
+    this.fireAt(target);
+  }
 
-      for (let weaponIndex = 0; weaponIndex < weapons.length; weaponIndex++) {
-        const weaponSlot = weapons[weaponIndex];
-        if (!weaponSlot || !this.canWeaponFire(weaponIndex)) continue;
+  private fireAt(target: SimUnit): void {
+    _moveDir.subVectors(target.simPosition, this.simPosition);
+    _moveDir.y = 0;
+    const targetAngle = Math.atan2(_moveDir.x, _moveDir.z);
+    this.simRotationY = targetAngle;
 
-        const weaponData = this.getResolvedWeapon(weaponIndex);
-        if (!weaponData) continue;
+    const weapons = this.getWeapons();
 
-        for (let shot = 0; shot < weaponSlot.count; shot++) {
-          const attackOrigin = {
-            x: this.simPosition.x + Math.sin(this.simRotationY) * 2,
-            y: this.simPosition.y + 1,
-            z: this.simPosition.z + Math.cos(this.simRotationY) * 2,
-          };
+    for (let weaponIndex = 0; weaponIndex < weapons.length; weaponIndex++) {
+      const weaponSlot = weapons[weaponIndex];
+      if (!weaponSlot || !this.canWeaponFire(weaponIndex)) continue;
 
-          const attackResult = resolveCombatAttack({
-            attackOrigin,
-            targetPosition: target.simPosition,
-            targetFacingY: target.simRotationY,
-            targetArmor: {
-              front: target.getArmor('front'),
-              side: target.getArmor('side'),
-              rear: target.getArmor('rear'),
-            },
-            weapon: weaponData,
-            attackerMorale: this._morale,
-            targetCoverValue: this.getTargetCover(target),
-            rng: this.context.rng,
-            ...(target.isGarrisoned && target.garrisonedBuilding
-              ? { defenseBonus: target.garrisonedBuilding.defenseBonus ?? 0.5 }
-              : {}),
-          });
+      const weaponData = this.getResolvedWeapon(weaponIndex);
+      if (!weaponData) continue;
 
-          firedAnyWeapon = true;
+      for (let shot = 0; shot < weaponSlot.count; shot++) {
+        const attackOrigin = {
+          x: this.simPosition.x + Math.sin(this.simRotationY) * 2,
+          y: this.simPosition.y + 1,
+          z: this.simPosition.z + Math.cos(this.simRotationY) * 2,
+        };
 
-          if (attackResult.impact.damageResult.damage > 0) {
-            this.addWeaponDamage(weaponIndex, attackResult.impact.damageResult.damage);
-            target.takeDamage(attackResult.impact.damageResult.damage);
-          }
+        const attackResult = resolveCombatAttack({
+          attackOrigin,
+          targetPosition: target.simPosition,
+          targetFacingY: target.simRotationY,
+          targetArmor: {
+            front: target.getArmor('front'),
+            side: target.getArmor('side'),
+            rear: target.getArmor('rear'),
+          },
+          weapon: weaponData,
+          attackerMorale: this._morale,
+          targetCoverValue: this.getTargetCover(target),
+          rng: this.context.rng,
+          ...(target.isGarrisoned && target.garrisonedBuilding
+            ? { defenseBonus: target.garrisonedBuilding.defenseBonus ?? 0.5 }
+            : {}),
+        });
 
-          target.suppressMorale(attackResult.impact.damageResult.suppression);
-
-          if (target.health <= 0) {
-            break;
-          }
+        if (target._returnFireOnly && target.resolvedWeapons.some(Boolean) && target.context.canAutoEngage) {
+          target.returnFireTarget = this;
         }
 
-        this.resetWeaponCooldown(weaponIndex, weaponSlot.weaponId);
+        if (attackResult.impact.damageResult.damage > 0) {
+          this.addWeaponDamage(weaponIndex, attackResult.impact.damageResult.damage);
+          target.takeDamage(attackResult.impact.damageResult.damage);
+        }
+
+        target.suppressMorale(attackResult.impact.damageResult.suppression);
 
         if (target.health <= 0) {
           break;
         }
       }
 
-      if (!firedAnyWeapon && weapons.length === 0 && this.context.rng.next() < dt * 2) {
-        target.takeDamage(5);
+      this.resetWeaponCooldown(weaponIndex, weaponSlot.weaponId);
+
+      if (target.health <= 0) {
+        break;
       }
     }
   }
@@ -1321,12 +1293,12 @@ export class SimUnit {
   }
 
   private processMount(dt: number): void {
-    if (!this.targetPosition || !this.currentCommand.targetUnit) {
+    const transport = this.currentCommand.targetUnit;
+    if (!this.targetPosition || !transport || transport.health <= 0 || transport.isMounted) {
       this.completeCommand();
       return;
     }
 
-    const transport = this.currentCommand.targetUnit;
     _moveDir.subVectors(transport.simPosition, this.simPosition);
     _moveDir.y = 0;
     const distance = _moveDir.length();
@@ -1345,6 +1317,7 @@ export class SimUnit {
     const moveSpeed = this.speed * dt;
     this.velocity.copy(_moveDir).multiplyScalar(moveSpeed);
     this.simPosition.add(this.velocity);
+    this.simPosition.y = this.context.getElevationAt(this.simPosition.x, this.simPosition.z);
 
     const targetAngle = Math.atan2(_moveDir.x, _moveDir.z);
     this.simRotationY = targetAngle;
@@ -1509,7 +1482,8 @@ export class SimUnit {
 
     for (const other of nearbyUnits) {
       if (other.id === this.id) continue;
-      if (other.health <= 0) continue;
+      if (other.health <= 0 || other.isMounted) continue;
+      if (other.currentCommand.type === UnitCommand.Mount && other.currentCommand.targetUnit === this) continue;
 
       _toOther.subVectors(this.simPosition, other.simPosition);
       _toOther.y = 0;
@@ -1625,15 +1599,39 @@ export class SimUnit {
 
   // ─── Command Completion ──────────────────────────────────────
 
+  private finishMovementWaypoint(position: THREE.Vector3): void {
+    const next = this.waypoints[this.currentWaypointIndex + 1];
+    if (next) {
+      this.currentWaypointIndex++;
+      this.targetPosition = next.clone();
+      return;
+    }
+
+    this.simPosition.copy(position);
+    this.targetPosition = null;
+    this.waypoints = [];
+    this.currentWaypointIndex = 0;
+    this.completeCommand();
+  }
+
   private completeCommand(): void {
-    if (this.commandQueue.length > 0) {
-      const nextCommand = this.commandQueue.shift()!;
-      this.currentCommand = nextCommand;
-      if (nextCommand.target) {
-        this.targetPosition = nextCommand.target;
-      }
-    } else {
+    const next = this.commandQueue.shift();
+    if (!next) {
       this.currentCommand = { type: UnitCommand.None };
+      return;
+    }
+
+    this.currentCommand = next;
+    if (!next.target) return;
+    switch (next.type) {
+      case UnitCommand.Move:
+      case UnitCommand.FastMove:
+      case UnitCommand.Reverse:
+      case UnitCommand.AttackMove:
+        this.planMovement(next.target);
+        break;
+      default:
+        this.targetPosition = next.target;
     }
   }
 }

@@ -1,6 +1,42 @@
 # Docker Deployment Guide
 
-This guide explains how to deploy Stellar Siege using Docker Compose.
+## Single-container Friend Test
+
+Use `server/Dockerfile` to serve the web client, API, and multiplayer WebSocket from one process and one public origin. Build from the repository root.
+
+```bash
+docker build -f server/Dockerfile -t stellar-siege-friend-test .
+```
+
+Set `PUBLIC_ORIGIN` to the HTTPS origin assigned to the game, with no trailing slash or path. Run one game server behind a TLS reverse proxy that forwards HTTP requests and WebSocket upgrades on that origin to port 3001.
+
+```bash
+PUBLIC_ORIGIN=https://play.example.com
+docker run --rm --name stellar-siege-friend-test \
+  -p 127.0.0.1:3001:3001 \
+  -e SERVER_HOST=0.0.0.0 \
+  -e NODE_ENV=production \
+  -e ALLOWED_ORIGIN="$PUBLIC_ORIGIN" \
+  -e VITE_API_URL="$PUBLIC_ORIGIN" \
+  -e VITE_WS_URL="wss://${PUBLIC_ORIGIN#https://}" \
+  -e DATABASE_URL=postgresql://guest:guest@127.0.0.1:1/guest \
+  -e JWT_SECRET="$(openssl rand -hex 32)" \
+  -e VICTORY_POINTS=240 \
+  -e BATTLE_TIME_LIMIT_SECONDS=600 \
+  stellar-siege-friend-test
+```
+
+The loopback port mapping is for a reverse proxy on the Docker host. On a managed platform, point the HTTPS ingress at the container's port 3001 and set the same environment variables. Use `/health` for readiness. The explicit public URLs keep `/config.js` on HTTPS and WSS when the proxy connects to Bun over HTTP. The hosted guest flow uses built-in starter decks and in-memory lobbies, so the database URL supplies a startup value and the guest test runs without PostgreSQL or Redis. Use real backing services for account and saved-deck features. Keep the server running on a single replica throughout the session.
+
+Run the smoke from a machine that can reach the hosted origin. It checks the built app and runtime URLs, opens two guest WebSocket connections, and verifies the battle clock before leaving the match.
+
+```bash
+bun scripts/smoke-friend-test.ts "$PUBLIC_ORIGIN" 600
+```
+
+For the 10-minute 1v1, have both guests open that same HTTPS URL on separate networks. The host chooses Small and seed `410675` for the known Alpha objective. Join by the lobby code, pick opposite teams and starter decks, ready up, deploy, and start battle. The 240-point target takes eight simulation minutes of steady Alpha control on this seed. The 600-second limit covers active battle time and pauses during a reconnect window. At the limit, the higher score wins and an even score is a draw.
+
+## Docker Compose
 
 ## Prerequisites
 

@@ -16,6 +16,7 @@ describe('GameUIManager', () => {
       <div id="phase-text"></div>
       <button id="start-battle-btn"></button>
       <div id="pause-menu">
+        <h2>GAME PAUSED</h2>
         <div id="pause-team1-players"></div>
         <div id="pause-team2-players"></div>
         <button id="pause-resume-btn"></button>
@@ -29,20 +30,44 @@ describe('GameUIManager', () => {
         <span id="victory-score-blue"></span>
         <span id="victory-score-red"></span>
         <span id="victory-time"></span>
-        <span id="victory-units-deployed"></span>
-        <span id="victory-units-lost"></span>
-        <span id="victory-units-destroyed"></span>
-        <span id="victory-credits-earned"></span>
-        <span id="victory-credits-spent"></span>
-        <span id="hero-unit-name"></span>
-        <span id="hero-kills"></span>
-        <span id="efficient-unit-name"></span>
-        <span id="efficient-ratio"></span>
-        <div id="top-killers-list"></div>
+        <h3 id="victory-details-title">YOUR STATS</h3>
+        <div id="victory-details">
+          <span id="victory-units-deployed"></span>
+          <span id="victory-units-lost"></span>
+          <span id="victory-units-destroyed"></span>
+          <span id="victory-credits-earned"></span>
+          <span id="victory-credits-spent"></span>
+          <div id="top-killers-list"></div>
+        </div>
+        <div id="victory-highlights">
+          <span id="hero-unit-name"></span>
+          <span id="hero-kills"></span>
+          <span id="efficient-unit-name"></span>
+          <span id="efficient-ratio"></span>
+        </div>
         <button id="victory-play-again-btn"></button>
         <button id="victory-main-menu-btn"></button>
       </div>
     `;
+  });
+
+  it('locks pause controls while waiting for the other browser to reconnect', () => {
+    const ui = new GameUIManager();
+    ui.bindPauseMenu({ onResume: vi.fn(), onSettings: vi.fn(), onSurrender: vi.fn(), onQuit: vi.fn() });
+    const resume = document.querySelector<HTMLButtonElement>('#pause-resume-btn');
+    const settings = document.querySelector<HTMLButtonElement>('#pause-settings-btn');
+
+    ui.setReconnectWaiting(true);
+
+    expect(document.querySelector('#pause-menu h2')?.textContent).toBe('WAITING FOR RECONNECT');
+    expect(resume?.disabled).toBe(true);
+    expect(settings?.disabled).toBe(true);
+
+    ui.setReconnectWaiting(false);
+
+    expect(document.querySelector('#pause-menu h2')?.textContent).toBe('GAME PAUSED');
+    expect(resume?.disabled).toBe(false);
+    expect(settings?.disabled).toBe(false);
   });
 
   it('renders pause state and wires pause actions through the adapter', () => {
@@ -111,6 +136,19 @@ describe('GameUIManager', () => {
     expect(document.getElementById('phase-text')?.className).toBe('phase-battle');
     expect(document.getElementById('phase-indicator')?.style.display).toBe('none');
     expect(document.getElementById('start-battle-btn')?.classList.contains('visible')).toBe(false);
+  });
+
+  it('restores the deployment button from server readiness', () => {
+    const ui = new GameUIManager();
+    const button = document.querySelector<HTMLButtonElement>('#start-battle-btn');
+
+    ui.setWaitingForDeployment(true);
+    expect(button?.disabled).toBe(true);
+    expect(button?.textContent).toBe('WAITING FOR OPPONENT');
+
+    ui.setWaitingForDeployment(false);
+    expect(button?.disabled).toBe(false);
+    expect(button?.textContent).toBe('START BATTLE');
   });
 
   it('builds the debug panel controls and forwards toggle state changes', () => {
@@ -211,17 +249,19 @@ describe('GameUIManager', () => {
       blueScore: 42,
       redScore: 17,
       timeString: '12:34',
-      unitsDeployed: 9,
-      unitsLost: 2,
-      unitsDestroyed: 14,
-      creditsEarned: 3000,
-      creditsSpent: 2500,
-      heroOfMatch: { name: 'Alpha Squad', kills: 7 },
-      mostCostEffective: { name: 'Raptor Tank', ratio: 3.5 },
-      topKillers: [
-        { name: 'Alpha Squad', kills: 7 },
-        { name: 'Raptor Tank', kills: 4 },
-      ],
+      details: {
+        unitsDeployed: 9,
+        unitsLost: 2,
+        unitsDestroyed: 14,
+        creditsEarned: 3000,
+        creditsSpent: 2500,
+        heroOfMatch: { name: 'Alpha Squad', kills: 7 },
+        mostCostEffective: { name: 'Raptor Tank', ratio: 3.5 },
+        topKillers: [
+          { name: 'Alpha Squad', kills: 7 },
+          { name: 'Raptor Tank', kills: 4 },
+        ],
+      },
     });
 
     expect(document.getElementById('victory-screen')?.classList.contains('visible')).toBe(true);
@@ -233,6 +273,8 @@ describe('GameUIManager', () => {
     expect(document.getElementById('hero-unit-name')?.textContent).toBe('Alpha Squad');
     expect(document.getElementById('hero-kills')?.textContent).toBe('7 kills');
     expect(document.getElementById('top-killers-list')?.textContent).toContain('Raptor Tank');
+    expect(document.getElementById('victory-details')?.hidden).toBe(false);
+    expect(document.getElementById('victory-highlights')?.hidden).toBe(false);
 
     document.getElementById('victory-play-again-btn')?.dispatchEvent(new MouseEvent('click'));
     document.getElementById('victory-main-menu-btn')?.dispatchEvent(new MouseEvent('click'));
@@ -242,5 +284,39 @@ describe('GameUIManager', () => {
 
     ui.hideVictoryScreen();
     expect(document.getElementById('victory-screen')?.classList.contains('visible')).toBe(false);
+  });
+
+  it('shows the authoritative result with score and time while omitting client stats', () => {
+    const ui = new GameUIManager();
+
+    ui.showVictoryScreen({ winner: 'enemy', blueScore: 9, redScore: 16, timeString: '02:11', canPlayAgain: false });
+
+    expect(document.getElementById('victory-text')?.textContent).toBe('DEFEAT');
+    expect(document.getElementById('victory-score-blue')?.textContent).toBe('9');
+    expect(document.getElementById('victory-score-red')?.textContent).toBe('16');
+    expect(document.getElementById('victory-time')?.textContent).toBe('02:11');
+    expect(document.getElementById('victory-details-title')?.hidden).toBe(true);
+    expect(document.getElementById('victory-details')?.hidden).toBe(true);
+    expect(document.getElementById('victory-highlights')?.hidden).toBe(true);
+    expect(document.getElementById('victory-play-again-btn')?.hidden).toBe(true);
+    expect(document.getElementById('victory-main-menu-btn')?.hidden).toBe(false);
+  });
+
+  it('shows the optional battle clock and displays a timed draw', () => {
+    const ui = new GameUIManager();
+    const clock = document.createElement('div');
+    clock.id = 'battle-clock';
+    document.body.append(clock);
+    ui.updateBattleClock(73);
+    expect(clock.hidden).toBe(false);
+    expect(clock.textContent).toBe('Time left 01:13');
+
+    ui.updatePhaseUI(GamePhase.Victory);
+    expect(clock.hidden).toBe(true);
+    ui.showVictoryScreen({
+      winner: null, reason: 'time_limit', blueScore: 12, redScore: 12, timeString: '10:08', canPlayAgain: false,
+    });
+    expect(document.getElementById('victory-text')?.textContent).toBe('DRAW');
+    expect(document.getElementById('victory-subtitle')?.textContent).toBe('Time expired with the score tied.');
   });
 });

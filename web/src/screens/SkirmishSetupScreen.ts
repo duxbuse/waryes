@@ -49,8 +49,7 @@ export interface SkirmishConfig {
 export interface SkirmishSetupCallbacks {
   onBack: () => void;
   onStartBattle: (config: SkirmishConfig) => void;
-  onHostOnline: (config: SkirmishConfig) => Promise<string | null>;
-  onCancelHosting: () => void;
+  onHostOnline: (config: SkirmishConfig) => Promise<void>;
 }
 
 // Generate a stable guest name for unauthenticated players.
@@ -74,8 +73,6 @@ export function createSkirmishSetupScreen(
   let selectedBiome: BiomeType | undefined = undefined;  // undefined = auto-select from seed
   let generatedMap: GameMap | null = null;
   let isGeneratingMap = false;
-  let isHosting = false;
-  let hostedGameCode: string | null = null;
   let currentGenerationId = 0; // Track generation requests to discard stale results
   let lowTierTextureWarmupState: TextureWarmupState = {
     tier: 'low',
@@ -172,13 +169,17 @@ export function createSkirmishSetupScreen(
     }
 
     .skirmish-header {
-      display: flex;
-      justify-content: space-between;
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
       align-items: center;
       margin-bottom: 12px;
       padding-bottom: 12px;
       border-bottom: 2px solid var(--gold-dim);
       position: relative;
+    }
+
+    .skirmish-header .back-btn {
+      justify-self: start;
     }
 
     .skirmish-header h2 {
@@ -725,66 +726,6 @@ export function createSkirmishSetupScreen(
       cursor: not-allowed;
     }
 
-    .host-online-btn.hosting {
-      background: linear-gradient(180deg, rgba(0, 255, 136, 0.25), rgba(0, 200, 100, 0.12));
-      border: 1px solid var(--cyan);
-      color: var(--cyan);
-      text-shadow: 0 0 8px rgba(0, 255, 204, 0.4);
-      cursor: pointer;
-    }
-
-    .host-cancel-hint {
-      display: block;
-      font-size: 8px;
-      letter-spacing: 1px;
-      opacity: 0.5;
-      margin-top: 2px;
-      text-shadow: none;
-    }
-
-    .game-code-display {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      font-family: var(--font-mono);
-    }
-
-    .game-code-display.hidden {
-      visibility: hidden;
-    }
-
-    .game-code-display .code-label {
-      color: var(--gold-dim);
-      letter-spacing: 2px;
-      font-size: 9px;
-      text-transform: uppercase;
-    }
-
-    .game-code-display .code-value {
-      color: var(--amber);
-      font-size: 14px;
-      letter-spacing: 3px;
-      text-shadow: 0 0 8px rgba(255, 136, 0, 0.4);
-    }
-
-    .game-code-display .code-copy-btn {
-      padding: 3px 8px;
-      font-size: 9px;
-      font-family: var(--font-mono);
-      letter-spacing: 1px;
-      background: rgba(255, 255, 255, 0.05);
-      border: 1px solid var(--steel-highlight);
-      color: var(--steel-bright);
-      cursor: pointer;
-      transition: all 0.2s;
-    }
-
-    .game-code-display .code-copy-btn:hover {
-      background: rgba(255, 255, 255, 0.15);
-      color: var(--gold);
-      border-color: var(--gold-dim);
-    }
-
     .slot-row.open {
       background: rgba(0, 255, 136, 0.08);
       border: 1px dashed rgba(0, 255, 204, 0.3);
@@ -1173,25 +1114,14 @@ export function createSkirmishSetupScreen(
     }
   }
 
-  function setHostButtonState(button: HTMLButtonElement, state: 'idle' | 'connecting' | 'hosting'): void {
-    button.classList.toggle('hosting', state === 'hosting');
-
-    if (state === 'connecting') {
-      button.disabled = true;
+  function setHostButtonConnecting(button: HTMLButtonElement, connecting: boolean): void {
+    button.disabled = connecting;
+    if (connecting) {
       const spinner = createDiv('button-spinner');
       setButtonContent(button, [spinner, 'CONNECTING...']);
-      return;
+    } else {
+      setButtonContent(button, ['\u2694 HOST ONLINE \u2694']);
     }
-
-    if (state === 'hosting') {
-      button.disabled = false;
-      const hint = createSpan('host-cancel-hint', 'press to cancel');
-      setButtonContent(button, ['\u2694 HOSTING \u2694', hint]);
-      return;
-    }
-
-    button.disabled = false;
-    setButtonContent(button, ['\u2694 HOST ONLINE \u2694']);
   }
 
   function buildSkirmishSetupShell(seedValue: number): DocumentFragment {
@@ -1204,15 +1134,7 @@ export function createSkirmishSetupScreen(
     const title = document.createElement('h2');
     title.textContent = 'SKIRMISH SETUP';
 
-    const codeDisplay = createDiv('game-code-display hidden', 'game-code-display');
-    codeDisplay.append(
-      createSpan('code-label', 'CODE:'),
-      createSpan('code-value', '----'),
-      createButton('code-copy-btn', 'code-copy-btn', 'COPY'),
-    );
-    (codeDisplay.querySelector('#code-copy-btn') as HTMLButtonElement).title = 'Copy game code';
-
-    header.append(backButton, title, codeDisplay);
+    header.append(backButton, title);
 
     const topDivider = buildGothicDivider('center');
     topDivider.style.alignSelf = 'center';
@@ -1949,87 +1871,30 @@ export function createSkirmishSetupScreen(
       }
     });
 
-    // Setup copy button (persistent, not re-attached each time)
-    element.querySelector('#code-copy-btn')?.addEventListener('click', () => {
-      if (hostedGameCode) {
-        navigator.clipboard.writeText(hostedGameCode).then(() => {
-          const copyBtn = element.querySelector('#code-copy-btn') as HTMLButtonElement;
-          if (copyBtn) {
-            copyBtn.textContent = 'COPIED!';
-            setTimeout(() => { copyBtn.textContent = 'COPY'; }, 1500);
-          }
-        });
-      }
-    });
-
-    element.querySelector('#skirmish-host-online-btn')?.addEventListener('click', async () => {
-      const hostBtn = element.querySelector('#skirmish-host-online-btn') as HTMLButtonElement;
-
-      if (isHosting) {
-        // Cancel hosting
-        callbacks.onCancelHosting();
-        isHosting = false;
-        hostedGameCode = null;
-
-        // Hide game code
-        const codeDisplay = element.querySelector('#game-code-display');
-        if (codeDisplay) codeDisplay.classList.add('hidden');
-
-        // Reset button
-        setHostButtonState(hostBtn, 'idle');
-        return;
-      }
-
-      if (selectedDeck) {
-        setHostButtonState(hostBtn, 'connecting');
-
-        const gameCode = await callbacks.onHostOnline({
-          deck: selectedDeck,
-          mapSize,
-          mapSeed,
-          ...(selectedBiome !== undefined && { biome: selectedBiome }),
-          team1,
-          team2,
-        });
-
-        if (gameCode) {
-          isHosting = true;
-          hostedGameCode = gameCode;
-
-          // Show game code in header
-          const codeDisplay = element.querySelector('#game-code-display');
-          const codeValue = element.querySelector('#game-code-value');
-          if (codeDisplay && codeValue) {
-            codeValue.textContent = gameCode;
-            codeDisplay.classList.remove('hidden');
-          }
-
-          // Update button to hosting state (clickable to cancel)
-          setHostButtonState(hostBtn, 'hosting');
-        } else {
-          // Failed to create lobby
-          setHostButtonState(hostBtn, 'idle');
+    const hostBtn = element.querySelector<HTMLButtonElement>('#skirmish-host-online-btn');
+    if (hostBtn) {
+      hostBtn.onclick = async () => {
+        setHostButtonConnecting(hostBtn, true);
+        try {
+          await callbacks.onHostOnline({
+            deck: selectedDeck,
+            mapSize,
+            mapSeed,
+            ...(selectedBiome !== undefined && { biome: selectedBiome }),
+            team1,
+            team2,
+          });
+        } finally {
+          setHostButtonConnecting(hostBtn, false);
         }
-      }
-    });
+      };
+    }
   };
 
   const onExit = () => {
     if (escHandler) {
       document.removeEventListener('keydown', escHandler);
       escHandler = null;
-    }
-    // Cancel hosting if active when leaving the screen
-    if (isHosting) {
-      callbacks.onCancelHosting();
-    }
-    isHosting = false;
-    hostedGameCode = null;
-    const codeDisplay = element.querySelector('#game-code-display');
-    if (codeDisplay) codeDisplay.classList.add('hidden');
-    const hostBtn = element.querySelector('#skirmish-host-online-btn') as HTMLButtonElement | null;
-    if (hostBtn) {
-      setHostButtonState(hostBtn, 'idle');
     }
   };
 

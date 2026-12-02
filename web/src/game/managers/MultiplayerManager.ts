@@ -10,6 +10,8 @@
  */
 
 import type { Game } from '../../core/Game';
+import type { AuthoritativeStateSnapshot } from '@shared/multiplayer/AuthoritativeState';
+import type { DeckData } from '../../data/types';
 import { getAccessToken } from '../../api/ApiClient';
 import { WS_URL, API_URL } from '../../config';
 
@@ -34,6 +36,29 @@ export interface MultiplayerLobby {
   status: 'waiting' | 'in_progress' | 'finished';
 }
 
+export interface MultiplayerMatchSetup {
+  lobbyCode: string;
+  mapSeed: number;
+  mapSize: MultiplayerLobby['mapSize'];
+  players: Array<{ id: string; team: 'player' | 'enemy'; deck: DeckData }>;
+}
+
+interface ReconnectAccepted {
+  type: 'reconnect_accepted';
+  playerId: string;
+  lobby: MultiplayerLobby;
+  session?: MultiplayerMatchSetup;
+  snapshot?: AuthoritativeStateSnapshot;
+}
+
+type ReconnectResponse = ReconnectAccepted | { type: 'reconnect_rejected'; error: string; retryable?: boolean };
+
+interface LobbySeat {
+  code: string;
+  playerId: string;
+  resumeToken: string;
+}
+
 export interface LobbyListItem {
   code: string;
   host: string;
@@ -44,7 +69,7 @@ export interface LobbyListItem {
 }
 
 export class MultiplayerManager {
-  private static readonly LAST_LOBBY_CODE_KEY = 'multiplayerLobbyCode';
+  private static readonly ACTIVE_MATCH_KEY = 'multiplayerActiveMatch';
   // Game reference (currently unused but kept for future features)
   // private readonly _game: Game;
   private ws: WebSocket | null = null;
@@ -52,9 +77,19 @@ export class MultiplayerManager {
   private playerId: string;
   private playerName: string;
   private currentLobby: MultiplayerLobby | null = null;
-  private lastLobbyCode: string | null = null;
+  private seat: LobbySeat | null;
   private reconnectAttempts = 0;
   private maxReconnectAttempts = 5;
+  private pendingLobbyCreation: {
+    resolve: (lobby: MultiplayerLobby) => void;
+    reject: (error: Error) => void;
+  } | null = null;
+  private pendingReconnect: {
+    code: string;
+    timeout: ReturnType<typeof setTimeout>;
+    resolve: (response: ReconnectResponse) => void;
+    reject: (error: Error) => void;
+  } | null = null;
   private readonly rng: RandomSource;
 
   // Callbacks
@@ -63,12 +98,12 @@ export class MultiplayerManager {
   private onPlayerJoined: ((player: MultiplayerPlayer) => void) | null = null;
   private onPlayerLeft: ((playerId: string) => void) | null = null;
   private onPlayerUpdated: ((playerId: string, updates: any) => void) | null = null;
-  private onGameStarting: ((mapSeed: number, mapSize: string) => void) | null = null;
+  private onGameStarting: ((match: MultiplayerMatchSetup) => void) | null = null;
   private onGameState: ((state: any) => void) | null = null;
   private onKicked: (() => void) | null = null;
   private onError: ((error: string) => void) | null = null;
   private onTickUpdate: ((tick: number, commands: any[], checksum: number, publicState?: any) => void) | null = null;
-  private onStateSnapshot: ((snapshot: any) => void) | null = null;
+  private onStateSnapshot: ((snapshot: AuthoritativeStateSnapshot) => void) | null = null;
   private onPhaseChange: ((phase: string, data: any) => void) | null = null;
   private onGameEvent: ((eventType: string, data: any) => void) | null = null;
 
@@ -78,7 +113,7 @@ export class MultiplayerManager {
     this.rng = rng;
     this.playerId = this.generatePlayerId();
     this.playerName = this.loadPlayerName();
-    this.lastLobbyCode = this.loadLastLobbyCode();
+    this.seat = this.restoreSavedSeat();
   }
 
   /**
@@ -87,7 +122,9 @@ export class MultiplayerManager {
   private generatePlayerId(): string {
     let id = localStorage.getItem('playerId');
     if (!id) {
-      id = `player_${Date.now()}_${this.rng().toString(36).slice(2, 11)}`;
+      const bytes = crypto.getRandomValues(new Uint8Array(16));
+      const suffix = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+      id = `player_${suffix}`;
       localStorage.setItem('playerId', id);
     }
     return id;
@@ -105,18 +142,28 @@ export class MultiplayerManager {
     return name;
   }
 
-  /**
-   * Load the last lobby code used by this browser.
-   */
-  private loadLastLobbyCode(): string | null {
-    return localStorage.getItem(MultiplayerManager.LAST_LOBBY_CODE_KEY);
+  private restoreSavedSeat(): LobbySeat | null {
+    const saved = sessionStorage.getItem(MultiplayerManager.ACTIVE_MATCH_KEY);
+    if (!saved) return null;
+    try {
+      const seat = JSON.parse(saved) as Partial<LobbySeat> | null;
+      if (typeof seat?.code === 'string' && seat.playerId === this.playerId &&
+          typeof seat.resumeToken === 'string' && seat.resumeToken.length > 0) {
+        return { code: seat.code, playerId: seat.playerId, resumeToken: seat.resumeToken };
+      }
+    } catch {
+      // Previous versions stored a code without a credential.
+    }
+    sessionStorage.removeItem(MultiplayerManager.ACTIVE_MATCH_KEY);
+    return null;
   }
 
-  /**
-   * Persist the current lobby code so reconnect can survive a reload.
-   */
-  private saveLastLobbyCode(code: string): void {
-    localStorage.setItem(MultiplayerManager.LAST_LOBBY_CODE_KEY, code);
+  private persistActiveSeat(): void {
+    if (this.seat && this.currentLobby?.status === 'in_progress' && this.currentLobby.code === this.seat.code) {
+      sessionStorage.setItem(MultiplayerManager.ACTIVE_MATCH_KEY, JSON.stringify(this.seat));
+    } else {
+      sessionStorage.removeItem(MultiplayerManager.ACTIVE_MATCH_KEY);
+    }
   }
 
   /**
@@ -150,15 +197,16 @@ export class MultiplayerManager {
         const wsUrl = token
           ? `${this.serverUrl}?token=${encodeURIComponent(token)}`
           : this.serverUrl;
-        this.ws = new WebSocket(wsUrl);
+        const socket = new WebSocket(wsUrl);
+        this.ws = socket;
 
-        this.ws.onopen = () => {
+        socket.onopen = () => {
           console.log('[Multiplayer] Connected to server');
-          this.reconnectAttempts = 0;
           resolve();
         };
 
-        this.ws.onmessage = (event) => {
+        socket.onmessage = (event) => {
+          if (this.ws !== socket) return;
           try {
             const message = JSON.parse(event.data);
             if (typeof message?.type !== 'string') return;
@@ -168,13 +216,19 @@ export class MultiplayerManager {
           }
         };
 
-        this.ws.onerror = (error) => {
+        socket.onerror = (error) => {
           console.error('[Multiplayer] WebSocket error:', error);
           reject(new Error('Failed to connect to server'));
         };
 
-        this.ws.onclose = () => {
+        socket.onclose = () => {
+          if (this.ws !== socket) return;
+          this.ws = null;
           console.log('[Multiplayer] Disconnected from server');
+          this.rejectLobbyCreation('Disconnected before the lobby was created');
+          const error = new Error('Connection closed before reconnect completed');
+          reject(error);
+          this.takePendingReconnect()?.reject(error);
           this.attemptReconnect();
         };
       } catch (error) {
@@ -183,10 +237,61 @@ export class MultiplayerManager {
     });
   }
 
+  async reconnectSavedMatch(): Promise<ReconnectAccepted | null> {
+    return this.seat && !this.currentLobby ? this.reconnectLobby(this.seat) : null;
+  }
+
+  private async reconnectLobby(seat: LobbySeat): Promise<ReconnectAccepted> {
+    let response = await this.requestReconnect(seat);
+    for (let retry = 0; response.type === 'reconnect_rejected' && response.retryable && retry < 4; retry++) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 400));
+      response = await this.requestReconnect(seat);
+    }
+
+    if (response.type === 'reconnect_rejected') {
+      if (!response.retryable && this.seat === seat) {
+        this.seat = null;
+        this.persistActiveSeat();
+      }
+      throw new Error(response.error);
+    }
+
+    return response;
+  }
+
+  private async requestReconnect(seat: LobbySeat): Promise<ReconnectResponse> {
+    await this.connect();
+    if (this.seat !== seat) throw new Error('The lobby changed');
+    if (this.pendingReconnect) throw new Error('Reconnection is already in progress');
+
+    return new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        this.takePendingReconnect()?.reject(new Error('The server did not respond to the reconnect request'));
+      }, 5000);
+      this.pendingReconnect = { code: seat.code, timeout, resolve, reject };
+      if (!this.send({ type: 'reconnect', ...seat })) {
+        this.takePendingReconnect()?.reject(new Error('Failed to connect to server'));
+      }
+    });
+  }
+
+  private takePendingReconnect() {
+    const pending = this.pendingReconnect;
+    if (pending) {
+      this.pendingReconnect = null;
+      clearTimeout(pending.timeout);
+    }
+    return pending;
+  }
+
   /**
    * Attempt to reconnect to server
    */
   private attemptReconnect(): void {
+    const lobby = this.currentLobby;
+    const seat = this.seat;
+    if (!lobby || lobby.status === 'finished' || !seat || lobby.code !== seat.code) return;
+
     if (this.reconnectAttempts >= this.maxReconnectAttempts) {
       console.error('[Multiplayer] Max reconnect attempts reached');
       if (this.onError) {
@@ -201,18 +306,14 @@ export class MultiplayerManager {
     console.log(`[Multiplayer] Reconnecting in ${delay}ms (attempt ${this.reconnectAttempts}/${this.maxReconnectAttempts})`);
 
     setTimeout(() => {
-      this.connect().then(() => {
-        // Notify server of reconnection
-        const lobbyCode = this.currentLobby?.code ?? this.lastLobbyCode;
-        if (lobbyCode) {
-          this.send({
-            type: 'reconnect',
-            playerId: this.playerId,
-            code: lobbyCode,
-          });
+      if (this.currentLobby !== lobby || lobby.status === 'finished') return;
+
+      this.reconnectLobby(seat).then(({ snapshot }) => {
+        if (snapshot) this.onStateSnapshot?.(snapshot);
+      }).catch((error: unknown) => {
+        if (this.currentLobby === lobby && this.ws?.readyState === WebSocket.OPEN) {
+          this.onError?.(error instanceof Error ? error.message : String(error));
         }
-      }).catch(() => {
-        // Will retry again
       });
     }, delay);
   }
@@ -221,26 +322,53 @@ export class MultiplayerManager {
    * Disconnect from server
    */
   disconnect(): void {
-    if (this.ws) {
-      this.ws.close();
-      this.ws = null;
-    }
+    const socket = this.ws;
+    this.ws = null;
+    socket?.close();
+    this.rejectLobbyCreation('Disconnected');
+    this.takePendingReconnect()?.reject(new Error('Disconnected'));
     this.currentLobby = null;
+    this.seat = null;
+    this.persistActiveSeat();
   }
 
   /**
    * Create a new lobby
    */
-  async createLobby(mapSize: 'small' | 'medium' | 'large', deckId: string | null = null): Promise<void> {
+  async createLobby(
+    mapSize: MultiplayerLobby['mapSize'],
+    deckId: string | null = null,
+    mapSeed?: number,
+  ): Promise<MultiplayerLobby> {
     await this.connect();
 
-    this.send({
-      type: 'create_lobby',
-      playerId: this.playerId,
-      playerName: this.playerName,
-      mapSize,
-      deckId,
+    if (this.pendingLobbyCreation) {
+      throw new Error('A lobby is already being created');
+    }
+    if (this.ws?.readyState !== WebSocket.OPEN) {
+      throw new Error('Failed to connect to server');
+    }
+
+    return new Promise((resolve, reject) => {
+      this.pendingLobbyCreation = { resolve, reject };
+      this.send({
+        type: 'create_lobby',
+        playerId: this.playerId,
+        playerName: this.playerName,
+        mapSize,
+        deckId,
+        mapSeed,
+      });
     });
+  }
+
+  private rejectLobbyCreation(message: string): boolean {
+    const pending = this.pendingLobbyCreation;
+    if (!pending) return false;
+
+    this.pendingLobbyCreation = null;
+    pending.reject(new Error(message));
+    return true;
   }
 
   /**
@@ -270,6 +398,9 @@ export class MultiplayerManager {
     });
 
     this.currentLobby = null;
+    this.seat = null;
+    this.persistActiveSeat();
+    this.takePendingReconnect()?.reject(new Error('Left the lobby'));
   }
 
   /**
@@ -356,17 +487,37 @@ export class MultiplayerManager {
     });
   }
 
+  sendDeploymentReady(): boolean {
+    if (this.currentLobby?.status !== 'in_progress') return false;
+
+    return this.send({
+      type: 'deployment_ready',
+      code: this.currentLobby.code,
+      playerId: this.playerId,
+    });
+  }
+
+  sendForfeit(): boolean {
+    if (this.currentLobby?.status !== 'in_progress') return false;
+    return this.send({ type: 'forfeit_match', code: this.currentLobby.code, playerId: this.playerId });
+  }
+
   /**
    * Handle incoming messages from server
    */
   private handleMessage(message: any): void {
-    console.log('[Multiplayer] Received:', message.type);
+    const lobbyCode = this.currentLobby?.code;
+    if (message.type !== 'state_snapshot' && message.type !== 'tick_update') {
+      console.log('[Multiplayer] Received:', message.type);
+    }
 
     switch (message.type) {
       case 'lobby_created':
         this.currentLobby = message.lobby;
-        this.lastLobbyCode = message.lobby.code;
-        this.saveLastLobbyCode(message.lobby.code);
+        this.reconnectAttempts = 0;
+        this.setLobbySeat(message.lobby, message.resumeToken);
+        this.pendingLobbyCreation?.resolve(message.lobby);
+        this.pendingLobbyCreation = null;
         if (this.onLobbyCreated) {
           this.onLobbyCreated(message.lobby);
         }
@@ -374,40 +525,78 @@ export class MultiplayerManager {
 
       case 'lobby_joined':
         this.currentLobby = message.lobby;
-        this.lastLobbyCode = message.lobby.code;
-        this.saveLastLobbyCode(message.lobby.code);
+        this.reconnectAttempts = 0;
+        this.setLobbySeat(message.lobby, message.resumeToken);
         if (this.onLobbyJoined) {
           this.onLobbyJoined(message.lobby);
         }
         break;
 
       case 'player_joined':
+        if (this.currentLobby && !this.currentLobby.players.some((player) => player.id === message.player.id)) {
+          this.currentLobby.players.push(message.player);
+        }
         if (this.onPlayerJoined) {
           this.onPlayerJoined(message.player);
         }
         break;
 
       case 'player_left':
+        if (this.currentLobby) {
+          this.currentLobby.players = this.currentLobby.players.filter((player) => player.id !== message.playerId);
+          const newHost = this.currentLobby.players[0];
+          if (this.currentLobby.hostId === message.playerId && newHost) {
+            this.currentLobby.hostId = newHost.id;
+            newHost.isHost = true;
+          }
+        }
         if (this.onPlayerLeft) {
           this.onPlayerLeft(message.playerId);
         }
         break;
 
-      case 'player_updated':
+      case 'player_updated': {
+        const player = this.currentLobby?.players.find((entry) => entry.id === message.playerId);
+        if (player) {
+          const { team, deckId, isReady } = message.updates as Partial<MultiplayerPlayer>;
+          if (team !== undefined) player.team = team;
+          if (deckId !== undefined) player.deckId = deckId;
+          if (isReady !== undefined) player.isReady = isReady;
+        }
         if (this.onPlayerUpdated) {
           this.onPlayerUpdated(message.playerId, message.updates);
         }
         break;
+      }
 
-      case 'game_starting':
-        if (this.onGameStarting) {
-          this.onGameStarting(message.mapSeed, message.mapSize);
+      case 'game_starting': {
+        const match = message.session as MultiplayerMatchSetup;
+        if (this.currentLobby && this.currentLobby.code === match?.lobbyCode) {
+          this.currentLobby.status = 'in_progress';
+          this.persistActiveSeat();
+          this.onGameStarting?.(match);
         }
+        break;
+      }
+
+      case 'reconnect_accepted':
+        if (this.pendingReconnect && message.lobby?.code === this.pendingReconnect.code &&
+            message.playerId === this.playerId) {
+          this.currentLobby = message.lobby;
+          this.reconnectAttempts = 0;
+          this.persistActiveSeat();
+          this.takePendingReconnect()?.resolve(message);
+        }
+        break;
+
+      case 'reconnect_rejected':
+        this.takePendingReconnect()?.resolve(message);
         break;
 
       case 'kicked':
         this.currentLobby = null;
-        this.lastLobbyCode = null;
+        this.seat = null;
+        this.persistActiveSeat();
         if (this.onKicked) {
           this.onKicked();
         }
@@ -415,8 +604,19 @@ export class MultiplayerManager {
 
       case 'error':
         console.error('[Multiplayer] Server error:', message.error);
+        if (this.rejectLobbyCreation(message.error || 'Unknown error')) break;
         if (this.onError) {
           this.onError(message.error || 'Unknown error');
+        }
+        break;
+
+      case 'command_rejected':
+        this.onError?.(message.reason || 'The server rejected the order');
+        break;
+
+      case 'rate_limit_exceeded':
+        if (message.messageType === 'create_lobby') {
+          this.rejectLobbyCreation('Too many lobby requests. Try again shortly.');
         }
         break;
 
@@ -434,20 +634,22 @@ export class MultiplayerManager {
         break;
 
       case 'state_snapshot':
-        if (this.onStateSnapshot) {
-          this.onStateSnapshot(message);
+        if (lobbyCode && message.lobbyCode === lobbyCode) {
+          if (message.result || message.publicState?.victory) this.finishCurrentMatch();
+          this.onStateSnapshot?.(message);
         }
         break;
 
       case 'phase_change':
-        if (this.onPhaseChange) {
+        if (this.onPhaseChange && (!message.lobbyCode || message.lobbyCode === lobbyCode)) {
           this.onPhaseChange(message.phase, message);
         }
         break;
 
       case 'game_event':
-        if (this.onGameEvent) {
-          this.onGameEvent(message.eventType, message);
+        if (!message.lobbyCode || message.lobbyCode === lobbyCode) {
+          if (message.eventType === 'victory' || message.eventType === 'game_ended') this.finishCurrentMatch();
+          this.onGameEvent?.(message.eventType, message);
         }
         break;
 
@@ -463,16 +665,32 @@ export class MultiplayerManager {
     }
   }
 
+  private finishCurrentMatch(): void {
+    if (this.currentLobby?.status === 'in_progress') {
+      this.currentLobby.status = 'finished';
+      this.seat = null;
+      this.persistActiveSeat();
+    }
+  }
+
+  private setLobbySeat(lobby: MultiplayerLobby, resumeToken: unknown): void {
+    this.seat = typeof resumeToken === 'string' && resumeToken.length > 0
+      ? { code: lobby.code, playerId: this.playerId, resumeToken }
+      : null;
+    this.persistActiveSeat();
+  }
+
   /**
    * Send message to server
    */
-  private send(data: any): void {
+  private send(data: any): boolean {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
       console.error('[Multiplayer] Cannot send - not connected');
-      return;
+      return false;
     }
 
     this.ws.send(JSON.stringify(data));
+    return true;
   }
 
   /**

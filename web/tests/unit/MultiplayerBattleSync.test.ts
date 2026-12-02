@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Game } from '../../src/core/Game';
 import { MultiplayerBattleSync } from '../../src/game/managers/MultiplayerBattleSync';
+import { CommandType } from '@shared/multiplayer/CommandProtocol';
 
 function createGameStub() {
   const handlers = new Map<string, (...args: any[]) => void>();
@@ -10,19 +11,25 @@ function createGameStub() {
     }),
     sendGameCommand: vi.fn(),
   };
+  const applyAuthoritativeUnits = vi.fn();
+  const applyAuthoritativeMatchState = vi.fn();
 
   return {
     game: {
       multiplayerManager,
       unitManager: {
         getAllUnits: vi.fn(() => []),
+        applyAuthoritativeUnits,
       },
       reinforcementManager: {
         processReinforcementCommand: vi.fn(),
       },
+      applyAuthoritativeMatchState,
     } as unknown as Game,
     handlers,
     multiplayerManager,
+    applyAuthoritativeUnits,
+    applyAuthoritativeMatchState,
   };
 }
 
@@ -32,20 +39,22 @@ describe('MultiplayerBattleSync state snapshots', () => {
   });
 
   it('accepts player-specific snapshots without assuming full omniscient state', () => {
-    const { game, handlers } = createGameStub();
+    const { game, handlers, applyAuthoritativeUnits, applyAuthoritativeMatchState } = createGameStub();
     const sync = new MultiplayerBattleSync(game);
 
     sync.enableAuthoritativeSync('player-1');
 
     const snapshot = {
       type: 'state_snapshot',
+      lobbyCode: 'ABCD-1234',
       playerId: 'player-1',
+      team: 'enemy',
       tick: 42,
       visibleUnits: [
         {
           id: 'ally-1',
           unitType: 'infantry',
-          team: 'player',
+          team: 'enemy',
           ownerId: 'player-1',
           x: 10,
           y: 0,
@@ -67,5 +76,31 @@ describe('MultiplayerBattleSync state snapshots', () => {
 
     expect(sync.getServerTick()).toBe(42);
     expect(sync.getLatestStateSnapshot()).toEqual(snapshot);
+    expect(applyAuthoritativeUnits).toHaveBeenCalledWith(snapshot.visibleUnits, 'enemy', 'player-1');
+    expect(applyAuthoritativeMatchState).toHaveBeenCalledWith(snapshot);
+
+    handlers.get('state_snapshot')?.({ ...snapshot, tick: 41, visibleUnits: [] });
+    handlers.get('state_snapshot')?.({ ...snapshot, tick: 43, playerId: 'opponent', visibleUnits: [] });
+
+    expect(sync.getServerTick()).toBe(42);
+    expect(applyAuthoritativeUnits).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends queued attack-move, fast move, reverse, and the return-fire stance to the server', () => {
+    const { game, multiplayerManager } = createGameStub();
+    const sync = new MultiplayerBattleSync(game);
+    sync.enableAuthoritativeSync('player-1');
+
+    for (const type of [CommandType.AttackMove, CommandType.FastMove, CommandType.Reverse] as const) {
+      sync.sendMoveCommand(['unit-1'], 10, 20, true, type);
+      expect(JSON.parse(multiplayerManager.sendGameCommand.mock.lastCall![0])).toMatchObject({
+        type, playerId: 'player-1', unitIds: ['unit-1'], queue: true, targetX: 10, targetZ: 20,
+      });
+    }
+
+    sync.sendReturnFireOnlyCommand(['unit-1'], true);
+    expect(JSON.parse(multiplayerManager.sendGameCommand.mock.lastCall![0])).toMatchObject({
+      type: CommandType.SetReturnFireOnly, playerId: 'player-1', unitIds: ['unit-1'], value: true,
+    });
   });
 });

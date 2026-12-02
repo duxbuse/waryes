@@ -4365,6 +4365,17 @@ export class MapRenderer {
     this.updateZoneLabelColor(group, colorHex);
   }
 
+  updateAuthoritativeCaptureZone(
+    zoneId: string,
+    owner: CaptureZone['owner'],
+    progress: number,
+    isContested: boolean,
+  ): void {
+    this.updateCaptureZone(zoneId, owner, progress, isContested);
+    const capturedBy = progress >= 1 && owner !== 'neutral' ? owner : null;
+    this.zoneFillRenderer?.applyAuthoritativeCapture(zoneId, capturedBy);
+  }
+
   /**
    * Update zone fill visualization with unit entries
    */

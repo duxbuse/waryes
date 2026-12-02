@@ -40,10 +40,10 @@ export class ReinforcementManager {
   /**
    * Initialize with map entry points
    */
-  initialize(entryPoints: EntryPoint[]): void {
+  initialize(entryPoints: EntryPoint[], localTeam: EntryPoint['team'] = 'player'): void {
     console.log(`[REINFORCE] Initializing with ${entryPoints.length} total entry points`);
-    this.entryPoints = entryPoints.filter(ep => ep.team === 'player');
-    this.enemyEntryPoints = entryPoints.filter(ep => ep.team === 'enemy');
+    this.entryPoints = entryPoints.filter(ep => ep.team === localTeam);
+    this.enemyEntryPoints = entryPoints.filter(ep => ep.team !== localTeam);
     console.log(`[REINFORCE] Filtered to ${this.entryPoints.length} player and ${this.enemyEntryPoints.length} enemy entry points`);
 
     // Initialize spawn timers

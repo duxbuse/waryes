@@ -4,11 +4,14 @@ import { defineConfig, devices } from '@playwright/test';
  * Playwright configuration for Stellar Siege E2E testing.
  *
  * Features:
- * - Auto-starts Vite dev server before tests
+ * - Builds the client and serves it from the game server before tests
  * - Screenshots on failure for debugging
  * - Sensible timeouts for game loading
  * - Chromium-only for game testing (WebGL)
  */
+const port = '5174';
+const origin = `http://127.0.0.1:${port}`;
+
 export default defineConfig({
   // Test directory for E2E tests
   testDir: './tests/e2e',
@@ -42,7 +45,7 @@ export default defineConfig({
   // Shared settings for all projects
   use: {
     // Base URL for navigation
-    baseURL: 'http://localhost:5173',
+    baseURL: origin,
 
     // Capture screenshot on failure
     screenshot: 'only-on-failure',
@@ -66,14 +69,10 @@ export default defineConfig({
       name: 'chromium',
       use: {
         ...devices['Desktop Chrome'],
-        // Enable WebGL for Three.js rendering
+        // Use software WebGL so deployment can render on headless CI workers.
         launchOptions: {
-          args: [
-            '--use-gl=angle',
-            '--use-angle=gl',
-            '--enable-webgl',
-            '--ignore-gpu-blocklist',
-          ],
+          executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
+          args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
         },
       },
     },
@@ -91,12 +90,23 @@ export default defineConfig({
     // },
   ],
 
-  // Web server configuration - auto-starts Vite before tests
   webServer: {
-    command: 'bun run dev',
-    url: 'http://localhost:5173',
-    reuseExistingServer: !process.env.CI,
-    timeout: 120_000, // 2 minutes to start (allows for dependency installation)
+    command: 'bun run build --mode e2e && cd ../server && exec bun start',
+    url: `${origin}/health`,
+    env: {
+      SERVER_HOST: '127.0.0.1',
+      PORT: port,
+      ALLOWED_ORIGIN: origin,
+      VITE_API_URL: origin,
+      VITE_WS_URL: `ws://127.0.0.1:${port}`,
+      // Guest starter decks should work without PostgreSQL or Redis.
+      DATABASE_URL: 'postgres://playwright:playwright@127.0.0.1:1/playwright',
+      JWT_SECRET: 'playwright-local-fixture',
+      REDIS_URL: '',
+      VICTORY_POINTS: '16',
+      BATTLE_TIME_LIMIT_SECONDS: '180',
+    },
+    timeout: 120_000,
     stdout: 'pipe',
     stderr: 'pipe',
   },

@@ -52,7 +52,7 @@ export function computeAvoidanceVelocity(
 
   for (const other of nearbyUnits) {
     if (other.id === unit.id) continue;
-    if (other.health <= 0) continue;
+    if (other.health <= 0 || other.isMounted) continue;
 
     // Relative position: other relative to unit
     _relPos.subVectors(other.simPosition, unit.simPosition);

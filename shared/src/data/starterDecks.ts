@@ -7,6 +7,8 @@
 
 import type { DeckData } from './types';
 
+export const FRIEND_TEST_DEFAULT_DECK_ID = 'default_deck';
+
 export const STARTER_DECKS: DeckData[] = [
   // ============ SDF Starter Decks ============
 
@@ -396,6 +398,42 @@ export function getStarterDecksByFaction(factionId: string): DeckData[] {
  */
 export function getStarterDeckById(deckId: string): DeckData | undefined {
   return STARTER_DECKS.find(deck => deck.id === deckId);
+}
+
+export function createQuickStartDeck(): DeckData {
+  const starterDeck = STARTER_DECKS[0];
+  if (starterDeck) {
+    return {
+      ...starterDeck,
+      id: FRIEND_TEST_DEFAULT_DECK_ID,
+      name: 'Quick Start Deck',
+    };
+  }
+
+  return {
+    id: FRIEND_TEST_DEFAULT_DECK_ID,
+    name: 'Quick Start Deck',
+    divisionId: 'sdf_7th_mechanized',
+    units: [
+      { unitId: 'sdf_trooper', veterancy: 0, quantity: 1 },
+      { unitId: 'sdf_trooper', veterancy: 0, quantity: 1 },
+      { unitId: 'sdf_militia', veterancy: 0, quantity: 1 },
+      { unitId: 'sdf_hwt_heavy_bolter', veterancy: 0, quantity: 1 },
+      { unitId: 'sdf_hwt_missile', veterancy: 0, quantity: 1 },
+      { unitId: 'sdf_bastion_mbt', veterancy: 0, quantity: 1 },
+      { unitId: 'sdf_scout_walker', veterancy: 0, quantity: 1 },
+      { unitId: 'sdf_skysweeper', veterancy: 0, quantity: 1 },
+      { unitId: 'sdf_field_gun_bombast', veterancy: 0, quantity: 1 },
+      { unitId: 'sdf_falcon_gunship_rotary', veterancy: 0, quantity: 1 },
+    ],
+    activationPoints: 24,
+  };
+}
+
+export function getBuiltInFriendTestDeckById(deckId: string): DeckData | undefined {
+  return deckId === FRIEND_TEST_DEFAULT_DECK_ID
+    ? createQuickStartDeck()
+    : getStarterDeckById(deckId);
 }
 
 /**

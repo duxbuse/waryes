@@ -13,10 +13,13 @@ import type { Game } from '../../core/Game';
 import { GamePhase } from '../../core/Game';
 import { Unit, type UnitConfig } from '../units/Unit';
 import type { Building } from '../../data/types';
+import { getUnitById } from '../../data/factions';
+import type { AuthoritativeUnitState } from '@shared/multiplayer/AuthoritativeState';
 import type { SimUnit } from '@shared/simulation/SimUnit';
 import { SimUnitOwnershipManager } from '@shared/simulation/SimUnitOwnershipManager';
 
 export interface SpawnConfig {
+  id?: string;
   position: THREE.Vector3;
   team: 'player' | 'enemy';
   ownerId?: string; // 'player' for human, 'ally1', 'ally2', etc. for CPU allies
@@ -50,7 +53,7 @@ export class UnitManager {
    * Spawn a new unit
    */
   spawnUnit(config: SpawnConfig): Unit {
-    const id = `unit_${this.nextUnitId++}`;
+    const id = config.id ?? `unit_${this.nextUnitId++}`;
 
     const unitConfig: UnitConfig = {
       id,
@@ -100,14 +103,18 @@ export class UnitManager {
     if (killer && this.units.has(killer.id)) {
       killer.addKill();
     }
-    this.lastAttackers.delete(unit.id);
-
     // Track game stats
     if (unit.team === 'player') {
       this.game.incrementUnitsLost();
     } else {
       this.game.incrementUnitsDestroyed();
     }
+
+    this.removeUnit(unit);
+  }
+
+  private removeUnit(unit: Unit): void {
+    this.lastAttackers.delete(unit.id);
 
     // Remove from selection
     this.game.selectionManager.removeFromSelection(unit);
@@ -141,6 +148,42 @@ export class UnitManager {
 
     // Cleanup
     unit.dispose();
+  }
+
+  /** Project the latest player-specific view onto the client scene. */
+  applyAuthoritativeUnits(
+    states: readonly AuthoritativeUnitState[],
+    localTeam: 'player' | 'enemy',
+    localPlayerId: string,
+  ): void {
+    const visibleIds = new Set(states.map((state) => state.id));
+    for (const unit of this.units.values()) {
+      if (!visibleIds.has(unit.id)) {
+        this.removeUnit(unit);
+      }
+    }
+
+    let selectedTransportDetailsChanged = false;
+    for (const state of states) {
+      const team = state.team === localTeam ? 'player' : 'enemy';
+      // The client uses its local owner alias for selection and team colors.
+      const ownerId = state.ownerId === localPlayerId ? 'player' : state.ownerId;
+      const name = getUnitById(state.unitType)?.name;
+      const unit = this.getUnitById(state.id) ?? this.spawnUnit({
+        id: state.id,
+        position: new THREE.Vector3(state.x, state.y, state.z),
+        team,
+        ownerId,
+        unitType: state.unitType,
+        ...(name && { name }),
+      });
+      if (unit.isSelected && unit.authoritativePassengerCount !== state.passengerCount) {
+        selectedTransportDetailsChanged = true;
+      }
+      unit.applyAuthoritativeState(state);
+      this.simUnitOwnership.updateUnit(unit.sim);
+    }
+    if (selectedTransportDetailsChanged) this.game.selectionManager.updateUI();
   }
 
   /**

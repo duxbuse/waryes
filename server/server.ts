@@ -12,13 +12,24 @@
 import { RateLimiter } from './RateLimiter';
 import { GameSessionManager } from './game/GameSessionManager';
 import { loadGameData } from './game/ServerDataLoader';
+import { getBuiltInFriendTestDeckById } from '@shared/data/starterDecks';
 import type { DeckData, GameMap } from '@shared/data/types';
+import type { AuthoritativeStateSnapshot } from '@shared/multiplayer/AuthoritativeState';
 import { logger } from './logger';
 import { RedisCoordinator } from './RedisCoordinator';
 import { verifyToken } from './auth/jwt';
 import { MapGenerator } from '../web/src/game/map/MapGenerator';
 import { deckService } from './services/DeckService';
 import { servePublicAsset } from './webHosting';
+import { randomBytes } from 'node:crypto';
+
+const DATABASE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PLAYER_ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
+
+function canClaimPlayerId(playerId: unknown, authenticatedId: string | null): playerId is string {
+  return typeof playerId === 'string' && PLAYER_ID_PATTERN.test(playerId) &&
+    (!DATABASE_ID_PATTERN.test(playerId) || playerId === authenticatedId);
+}
 
 interface WsData {
   connectionId: string;
@@ -38,7 +49,10 @@ interface Player {
   connectionId: string;
   lastSeen: number;
   connected: boolean;
+  resumeToken: string;
 }
+
+type LobbyPlayerUpdate = Partial<Pick<Player, 'team' | 'deckId' | 'isReady'>>;
 
 interface GameLobby {
   code: string;
@@ -61,6 +75,8 @@ interface StartLobbyPlayer {
 export interface MultiplayerServerOptions {
   startCleanupTask?: boolean;
   reconnectWindowMs?: number;
+  victoryPoints?: number;
+  battleTimeLimitSeconds?: number;
   resolveDeck?: (playerId: string, deckId: string) => Promise<DeckData | null> | DeckData | null;
 }
 
@@ -70,6 +86,8 @@ export class MultiplayerServer {
   private reconnectWindows: Map<string, NodeJS.Timeout> = new Map();
   private cleanupInterval: ReturnType<typeof setInterval> | null = null;
   private readonly reconnectWindowMs: number;
+  private readonly victoryPoints: number | undefined;
+  private readonly battleTimeLimitSeconds: number | undefined;
 
   // Authoritative game sessions
   readonly sessionManager = new GameSessionManager();
@@ -85,6 +103,17 @@ export class MultiplayerServer {
   private rateLimitHostActions: RateLimiter;
 
   constructor(options: MultiplayerServerOptions = {}) {
+    if (options.victoryPoints !== undefined &&
+        (!Number.isSafeInteger(options.victoryPoints) || options.victoryPoints <= 0)) {
+      throw new Error('VICTORY_POINTS must be a positive safe integer');
+    }
+    this.victoryPoints = options.victoryPoints;
+    if (options.battleTimeLimitSeconds !== undefined &&
+        (!Number.isSafeInteger(options.battleTimeLimitSeconds) || options.battleTimeLimitSeconds <= 0)) {
+      throw new Error('BATTLE_TIME_LIMIT_SECONDS must be a positive safe integer');
+    }
+    this.battleTimeLimitSeconds = options.battleTimeLimitSeconds;
+
     // Initialize rate limiters with different limits per message type
     this.rateLimitGameCommand = new RateLimiter(60, 60000); // 60 commands per minute
     this.rateLimitUpdateState = new RateLimiter(30, 60000); // 30 updates per minute
@@ -99,6 +128,10 @@ export class MultiplayerServer {
         const deck = await options.resolveDeck(playerId, deckId);
         return deck ? this.normalizeDeckData(deck) : null;
       }
+
+      const builtInDeck = getBuiltInFriendTestDeckById(deckId);
+      if (builtInDeck) return this.normalizeDeckData(builtInDeck);
+      if (!DATABASE_ID_PATTERN.test(deckId) || !DATABASE_ID_PATTERN.test(playerId)) return null;
 
       const result = await deckService.getDeck(deckId, playerId);
       return result.deck ? this.normalizeDeckData(result.deck) : null;
@@ -141,11 +174,15 @@ export class MultiplayerServer {
     mapSize: 'small' | 'medium' | 'large',
     connectionId?: string,
     deckId?: string | null,
+    mapSeed?: number,
   ): { success: boolean; error?: string; lobby?: GameLobby } {
     // Validate player name
     const validation = this.validatePlayerName(hostName);
     if (!validation.valid) {
       return { success: false, error: `Invalid player name: ${validation.error}` };
+    }
+    if (mapSeed !== undefined && !Number.isSafeInteger(mapSeed)) {
+      return { success: false, error: 'Map seed must be a safe integer' };
     }
 
     const code = this.generateGameCode();
@@ -157,7 +194,7 @@ export class MultiplayerServer {
       players: new Map(),
       maxPlayers: 10, // 5v5
       mapSize,
-      mapSeed: Math.floor(Math.random() * 1000000),
+      mapSeed: mapSeed ?? Math.floor(Math.random() * 1000000),
       status: 'waiting',
       createdAt: Date.now(),
     };
@@ -172,6 +209,7 @@ export class MultiplayerServer {
       connectionId: lobbyConnectionId,
       lastSeen: Date.now(),
       connected: true,
+      resumeToken: randomBytes(32).toString('base64url'),
     };
 
     lobby.players.set(hostId, hostPlayer);
@@ -206,6 +244,9 @@ export class MultiplayerServer {
     }
 
     const lobbyConnectionId = connectionId ?? this.getConnectionIdForPlayer(playerId);
+    if (lobby.players.has(playerId) || Array.from(lobby.players.values()).some((player) => player.connectionId === lobbyConnectionId)) {
+      return { success: false, error: 'A player or connection with this identity already has a seat in the lobby' };
+    }
 
     const player: Player = {
       id: playerId,
@@ -217,6 +258,7 @@ export class MultiplayerServer {
       connectionId: lobbyConnectionId,
       lastSeen: Date.now(),
       connected: true,
+      resumeToken: randomBytes(32).toString('base64url'),
     };
 
     lobby.players.set(playerId, player);
@@ -233,17 +275,18 @@ export class MultiplayerServer {
   /**
    * Leave a lobby
    */
-  leaveLobby(code: string, playerId: string): void {
+  leaveLobby(code: string, playerId: string, connectionId?: string): void {
     const lobby = this.lobbies.get(code);
     if (!lobby) return;
-
     const leavingPlayer = lobby.players.get(playerId);
-    if (leavingPlayer) {
-      this.broadcastToLobby(code, {
-        type: 'player_left',
-        playerId,
-      });
-    }
+    if (!leavingPlayer || (connectionId !== undefined && leavingPlayer.connectionId !== connectionId)) return;
+
+    this.sessionManager.getSession(code)?.forfeit(playerId);
+    this.clearReconnectWindow(code, playerId);
+    this.broadcastToLobby(code, {
+      type: 'player_left',
+      playerId,
+    });
 
     lobby.players.delete(playerId);
 
@@ -270,49 +313,67 @@ export class MultiplayerServer {
     });
   }
 
+  handleForfeitMatch(code: string, playerId: string, connectionId: string): { success: boolean; error?: string } {
+    const lobby = this.lobbies.get(code);
+    const player = lobby?.players.get(playerId);
+    if (!lobby || !player?.connected || player.connectionId !== connectionId) {
+      return { success: false, error: 'Player is not connected on this socket' };
+    }
+    if (lobby.status === 'finished') return { success: true };
+    if (!this.sessionManager.getSession(code)?.forfeit(playerId)) {
+      return { success: false, error: 'No active match to forfeit' };
+    }
+    return { success: true };
+  }
+
   /**
    * Update player state in lobby
    */
-  updatePlayerState(code: string, playerId: string, updates: Partial<Pick<Player, 'team' | 'deckId' | 'isReady'>>): void {
+  updatePlayerState(code: string, playerId: string, updates: LobbyPlayerUpdate, connectionId?: string): boolean {
     const lobby = this.lobbies.get(code);
-    if (!lobby) return;
+    if (!lobby || lobby.status !== 'waiting') return false;
 
     const player = lobby.players.get(playerId);
-    if (!player) return;
+    if (!player || (connectionId !== undefined && (!player.connected || player.connectionId !== connectionId))) return false;
 
-    // Only update allowed fields (prevent prototype pollution / privilege escalation)
-    if (updates.team !== undefined && (updates.team === 'team1' || updates.team === 'team2' || updates.team === 'spectator')) {
-      player.team = updates.team;
+    const confirmedUpdates: LobbyPlayerUpdate = {};
+    if (updates.team === 'team1' || updates.team === 'team2' || updates.team === 'spectator') {
+      confirmedUpdates.team = updates.team;
     }
     if (updates.deckId !== undefined) {
-      player.deckId = typeof updates.deckId === 'string' ? updates.deckId : null;
+      confirmedUpdates.deckId = typeof updates.deckId === 'string' ? updates.deckId : null;
     }
-    if (updates.isReady !== undefined && typeof updates.isReady === 'boolean') {
-      player.isReady = updates.isReady;
+    if (typeof updates.isReady === 'boolean') {
+      confirmedUpdates.isReady = updates.isReady;
     }
-    player.lastSeen = Date.now();
+    Object.assign(player, confirmedUpdates, { lastSeen: Date.now() });
 
     this.broadcastToLobby(code, {
       type: 'player_updated',
       playerId,
-      updates,
+      updates: confirmedUpdates,
     });
+    return true;
   }
 
   /**
    * Kick a player (host only)
    */
-  kickPlayer(code: string, hostId: string, targetPlayerId: string): { success: boolean; error?: string } {
+  kickPlayer(code: string, hostId: string, targetPlayerId: string, connectionId?: string): { success: boolean; error?: string } {
     const lobby = this.lobbies.get(code);
     if (!lobby) return { success: false, error: 'Lobby not found' };
+    if (lobby.status !== 'waiting') return { success: false, error: 'Cannot kick a player after the match starts' };
     if (lobby.hostId !== hostId) return { success: false, error: 'Only host can kick players' };
+    if (connectionId !== undefined && lobby.players.get(hostId)?.connectionId !== connectionId) {
+      return { success: false, error: 'Host is not connected on this socket' };
+    }
     if (targetPlayerId === hostId) return { success: false, error: 'Cannot kick yourself' };
 
+    const target = lobby.players.get(targetPlayerId);
+    if (!target) return { success: false, error: 'Player not found in lobby' };
+    const ws = this.playerConnections.get(target.connectionId);
     this.leaveLobby(code, targetPlayerId);
-
-    // Notify kicked player
-    const ws = this.getConnectionForPlayer(targetPlayerId);
-    if (ws) {
+    if (ws?.readyState === 1) {
       ws.send(JSON.stringify({ type: 'kicked' }));
     }
 
@@ -322,10 +383,14 @@ export class MultiplayerServer {
   /**
    * Start the game (host only)
    */
-  async startGame(code: string, hostId: string, deckId?: string | null): Promise<{ success: boolean; error?: string }> {
+  async startGame(code: string, hostId: string, deckId?: string | null, connectionId?: string): Promise<{ success: boolean; error?: string }> {
     const lobby = this.lobbies.get(code);
     if (!lobby) return { success: false, error: 'Lobby not found' };
     if (lobby.hostId !== hostId) return { success: false, error: 'Only host can start game' };
+    if (connectionId !== undefined && lobby.players.get(hostId)?.connectionId !== connectionId) {
+      return { success: false, error: 'Host is not connected on this socket' };
+    }
+    if (lobby.status !== 'waiting') return { success: false, error: 'Game already in progress' };
 
     if (deckId !== undefined) {
       const hostPlayer = lobby.players.get(hostId);
@@ -351,7 +416,10 @@ export class MultiplayerServer {
         return { error: `Player ${player.name} has no selected deck` } as const;
       }
 
-      const deck = await this.resolveDeck(player.id, player.deckId);
+      const deck = await this.resolveDeck(player.id, player.deckId).catch((error: unknown) => {
+        logger.error({ err: error, lobbyCode: code }, 'Failed to resolve selected deck');
+        return null;
+      });
       if (!deck) {
         return { error: `Failed to load selected deck for ${player.name}` } as const;
       }
@@ -379,6 +447,11 @@ export class MultiplayerServer {
       mapSeed: lobby.mapSeed,
       mapSize: lobby.mapSize,
       players: sessionPlayers,
+      victoryPoints: this.victoryPoints,
+      battleTimeLimitSeconds: this.battleTimeLimitSeconds,
+    }, () => {
+      lobby.status = 'finished';
+      for (const playerId of lobby.players.keys()) this.clearReconnectWindow(code, playerId);
     });
 
     if (!session) {
@@ -420,22 +493,24 @@ export class MultiplayerServer {
   /**
    * Handle player disconnect with reconnection window
    */
-  handleDisconnect(playerId: string): void {
+  handleDisconnect(playerId: string, connectionId?: string): void {
     console.log(`[Disconnect] Player ${playerId}`);
 
     // Find lobbies this player is in
     for (const [code, lobby] of this.lobbies) {
       const player = lobby.players.get(playerId);
-      if (!player) continue;
+      if (!player?.connected || lobby.status === 'finished' ||
+          (connectionId !== undefined && player.connectionId !== connectionId)) continue;
 
-      // Notify game session of disconnect
-      const session = this.sessionManager.getSession(code);
-      if (session) {
-        session.handleDisconnect(playerId, Math.ceil(this.reconnectWindowMs / 1000));
-      }
+      player.connected = false;
+      player.lastSeen = Date.now();
+      const reconnectWindow = Math.ceil(this.reconnectWindowMs / 1000);
+      this.sessionManager.getSession(code)?.handleDisconnect(playerId, reconnectWindow);
 
       // Start reconnection window
+      const key = this.reconnectKey(code, playerId);
       const timeoutId = setTimeout(() => {
+        this.reconnectWindows.delete(key);
         console.log(`[Timeout] Player ${playerId} did not reconnect to ${code}`);
 
         if (lobby.status === 'in_progress') {
@@ -452,16 +527,14 @@ export class MultiplayerServer {
           // Remove from lobby
           this.leaveLobby(code, playerId);
         }
-
-        this.reconnectWindows.delete(playerId);
       }, this.reconnectWindowMs);
 
-      this.reconnectWindows.set(playerId, timeoutId);
+      this.reconnectWindows.set(key, timeoutId);
 
       this.broadcastToLobby(code, {
         type: 'player_disconnected',
         playerId,
-        reconnectWindow: 30,
+        reconnectWindow,
       });
     }
   }
@@ -469,45 +542,65 @@ export class MultiplayerServer {
   /**
    * Handle player reconnection
    */
-  handleReconnect(code: string, connectionId: string, playerId?: string | null): { success: boolean; error?: string } {
+  handleReconnect(
+    code: string,
+    connectionId: string,
+    playerId?: string | null,
+    resumeToken?: string,
+  ): { success: boolean; error?: string; retryable?: boolean } {
     const lobby = this.lobbies.get(code);
     if (!lobby) {
       return { success: false, error: 'Lobby not found for reconnect' };
     }
-
-    const session = this.sessionManager.getSession(code);
-    const resolvedPlayerId = session?.getReconnectablePlayerId(playerId)
-      ?? this.resolveReconnectPlayerId(lobby, playerId);
-    if (!resolvedPlayerId) {
-      return { success: false, error: 'Reconnect window has expired' };
-    }
-
-    const player = lobby.players.get(resolvedPlayerId);
-    if (!player) {
-      return { success: false, error: 'Player not found in lobby' };
-    }
-
-    const timeout = this.reconnectWindows.get(resolvedPlayerId);
-    if (timeout) {
-      clearTimeout(timeout);
-      this.reconnectWindows.delete(resolvedPlayerId);
-      console.log(`[Reconnect] Player ${resolvedPlayerId} reconnected`);
-    } else if (!player.connected) {
+    if (lobby.status === 'finished') {
       return { success: false, error: 'Reconnect window has expired' };
     }
 
     const ws = this.playerConnections.get(connectionId);
-    if (session && ws && !session.handleReconnect(resolvedPlayerId, ws)) {
+    if (!ws || ws.readyState !== 1) return { success: false, error: 'Reconnect connection is no longer open' };
+    const player = typeof playerId === 'string' ? lobby.players.get(playerId) : undefined;
+    if (!player || typeof resumeToken !== 'string' || player.resumeToken !== resumeToken) {
+      return { success: false, error: 'Reconnect credentials do not match this player slot' };
+    }
+    if (player.connected) {
+      return { success: false, error: 'Previous connection is still open', retryable: true };
+    }
+    if (!this.reconnectWindows.has(this.reconnectKey(code, player.id))) {
       return { success: false, error: 'Reconnect window has expired' };
     }
+    if (Array.from(lobby.players.values()).some((member) => member.connectionId === connectionId)) {
+      return { success: false, error: 'This connection already has a seat in the lobby' };
+    }
 
+    const session = this.sessionManager.getSession(code);
+    if (lobby.status === 'in_progress' && !session) {
+      return { success: false, error: 'Match is still starting', retryable: true };
+    }
+
+    const sendAccepted = (snapshot?: AuthoritativeStateSnapshot) => ws.send(JSON.stringify({
+      type: 'reconnect_accepted',
+      playerId: player.id,
+      lobby: this.serializeLobby(lobby),
+      ...(session && snapshot ? { session: session.getMatchSetup(), snapshot } : {}),
+    }));
+
+    if (session) {
+      if (!session.handleReconnect(player.id, ws, sendAccepted)) {
+        return { success: false, error: 'Reconnect window has expired' };
+      }
+    } else {
+      sendAccepted();
+    }
+
+    this.clearReconnectWindow(code, player.id);
+    console.log(`[Reconnect] Player ${player.id} reconnected`);
     player.connectionId = connectionId;
     player.lastSeen = Date.now();
     player.connected = true;
 
     this.broadcastToLobby(code, {
       type: 'player_reconnected',
-      playerId: resolvedPlayerId,
+      playerId: player.id,
     });
 
     return { success: true };
@@ -523,14 +616,20 @@ export class MultiplayerServer {
     });
   }
 
-  /**
-   * Handle incoming game command and broadcast to all players
-   * Returns true if command was valid and broadcast
-   */
-  handleGameCommand(code: string, playerId: string, command: string): { success: boolean; error?: string } {
+  handleDeploymentReady(code: string, playerId: string, connectionId: string): boolean {
+    const lobby = this.lobbies.get(code);
+    if (lobby?.players.get(playerId)?.connectionId !== connectionId) return false;
+    return this.sessionManager.getSession(code)?.markDeploymentReady(playerId) ?? false;
+  }
+
+  /** Submit a connected player's command to the authoritative simulation. */
+  handleGameCommand(code: string, playerId: string, command: string, connectionId?: string): { success: boolean; error?: string } {
     const lobby = this.lobbies.get(code);
     if (!lobby) return { success: false, error: 'Lobby not found' };
     if (lobby.status !== 'in_progress') return { success: false, error: 'Game not in progress' };
+    if (connectionId !== undefined && lobby.players.get(playerId)?.connectionId !== connectionId) {
+      return { success: false, error: 'Player is not connected on this socket' };
+    }
 
     // Parse and validate command
     let cmd: any;
@@ -545,23 +644,11 @@ export class MultiplayerServer {
       return { success: false, error: 'Command validation failed' };
     }
 
-    // Route through authoritative game session if available
     const session = this.sessionManager.getSession(code);
-    if (session) {
-      const accepted = session.handleCommand(playerId, cmd);
-      if (!accepted) {
-        return { success: false, error: 'Command rejected by authoritative server' };
-      }
-      // The AuthoritativeGame broadcasts tick updates itself
-      return { success: true };
+    if (!session) return { success: false, error: 'Authoritative session is unavailable' };
+    if (!session.handleCommand(playerId, cmd)) {
+      return { success: false, error: 'Command rejected by authoritative server' };
     }
-
-    // Fallback: relay mode (no authoritative session)
-    this.broadcastToLobby(code, {
-      type: 'game_command',
-      playerId,
-      command,
-    });
 
     return { success: true };
   }
@@ -671,19 +758,6 @@ export class MultiplayerServer {
   }
 
   /**
-   * Helper to get connection for player
-   */
-  private getConnectionForPlayer(playerId: string): any {
-    for (const lobby of this.lobbies.values()) {
-      const player = lobby.players.get(playerId);
-      if (player) {
-        return this.playerConnections.get(player.connectionId);
-      }
-    }
-    return null;
-  }
-
-  /**
    * Helper to get connection ID for player
    */
   private getConnectionIdForPlayer(playerId: string): string {
@@ -693,9 +767,16 @@ export class MultiplayerServer {
   }
 
   /**
-   * Serialize player for sending over network
+   * Serialize a lobby and its players for the browser.
    */
-  private serializePlayer(player: Player): any {
+  serializeLobby(lobby: GameLobby) {
+    return {
+      ...lobby,
+      players: Array.from(lobby.players.values(), (player) => this.serializePlayer(player)),
+    };
+  }
+
+  private serializePlayer(player: Player) {
     return {
       id: player.id,
       name: player.name,
@@ -715,7 +796,7 @@ export class MultiplayerServer {
       const staleThreshold = 3600000; // 1 hour
 
       for (const [code, lobby] of this.lobbies) {
-        if (lobby.status === 'waiting' && now - lobby.createdAt > staleThreshold) {
+        if (lobby.status !== 'in_progress' && now - lobby.createdAt > staleThreshold) {
           console.log(`[Cleanup] Removing stale lobby ${code}`);
           this.lobbies.delete(code);
           this.sessionManager.destroySession(code);
@@ -772,22 +853,15 @@ export class MultiplayerServer {
     return new MapGenerator(mapSeed, mapSize).generate();
   }
 
-  private resolveReconnectPlayerId(lobby: GameLobby, requestedPlayerId?: string | null): string | null {
-    if (typeof requestedPlayerId === 'string' && requestedPlayerId.length > 0) {
-      const player = lobby.players.get(requestedPlayerId);
-      if (player && !player.connected && this.reconnectWindows.has(requestedPlayerId)) {
-        return requestedPlayerId;
-      }
-      return null;
-    }
+  private reconnectKey(code: string, playerId: string): string {
+    return `${code}:${playerId}`;
+  }
 
-    for (const player of lobby.players.values()) {
-      if (!player.connected && this.reconnectWindows.has(player.id)) {
-        return player.id;
-      }
-    }
-
-    return null;
+  private clearReconnectWindow(code: string, playerId: string): void {
+    const key = this.reconnectKey(code, playerId);
+    const timeout = this.reconnectWindows.get(key);
+    if (timeout) clearTimeout(timeout);
+    this.reconnectWindows.delete(key);
   }
 
   private normalizeDeckData(deck: {
@@ -822,11 +896,13 @@ export class MultiplayerServer {
 
       case 'update_state':
       case 'game_state_update':
+      case 'deployment_ready':
         return this.rateLimitUpdateState.tryConsume(connectionId);
 
       case 'create_lobby':
       case 'join_lobby':
       case 'leave_lobby':
+      case 'forfeit_match':
         return this.rateLimitLobbyActions.tryConsume(connectionId);
 
       case 'kick_player':
@@ -854,11 +930,13 @@ export class MultiplayerServer {
 
       case 'update_state':
       case 'game_state_update':
+      case 'deployment_ready':
         return this.rateLimitUpdateState.getRetryAfter(connectionId);
 
       case 'create_lobby':
       case 'join_lobby':
       case 'leave_lobby':
+      case 'forfeit_match':
         return this.rateLimitLobbyActions.getRetryAfter(connectionId);
 
       case 'kick_player':
@@ -920,7 +998,12 @@ const corsHeaders = getCorsHeaders;
 const ALLOWED_ORIGINS = getAllowedOrigins();
 
 if (import.meta.main) {
-  const mpServer = new MultiplayerServer();
+  const victoryPoints = process.env.VICTORY_POINTS;
+  const battleTimeLimitSeconds = process.env.BATTLE_TIME_LIMIT_SECONDS;
+  const mpServer = new MultiplayerServer({
+    victoryPoints: victoryPoints === undefined ? undefined : Number(victoryPoints),
+    battleTimeLimitSeconds: battleTimeLimitSeconds === undefined ? undefined : Number(battleTimeLimitSeconds),
+  });
 
   await loadGameData();
 
@@ -938,6 +1021,7 @@ if (import.meta.main) {
   const PORT = process.env.PORT || 3001;
 
   Bun.serve<WsData>({
+    hostname: process.env.SERVER_HOST,
     port: PORT,
     async fetch(req, server) {
       const url = new URL(req.url);
@@ -1038,7 +1122,7 @@ if (import.meta.main) {
       message(ws, message) {
         try {
           const data = JSON.parse(message as string);
-          const { connectionId } = ws.data;
+          const { connectionId, playerId: authenticatedId } = ws.data;
 
           if (!mpServer.checkRateLimit(connectionId, data.type)) {
             const retryAfter = mpServer.getRetryAfter(connectionId, data.type);
@@ -1052,15 +1136,17 @@ if (import.meta.main) {
 
           switch (data.type) {
             case 'create_lobby': {
-              const result = mpServer.createLobby(data.playerId, data.playerName, data.mapSize, connectionId, data.deckId);
+              if (!canClaimPlayerId(data.playerId, authenticatedId)) {
+                ws.send(JSON.stringify({ type: 'error', error: 'Invalid player identity' }));
+                break;
+              }
+              const result = mpServer.createLobby(data.playerId, data.playerName, data.mapSize, connectionId, data.deckId, data.mapSeed);
               if (result.success && result.lobby) {
                 ws.send(JSON.stringify({
                   type: 'lobby_created',
                   code: result.lobby.code,
-                  lobby: {
-                    ...result.lobby,
-                    players: Array.from(result.lobby.players.values()),
-                  },
+                  lobby: mpServer.serializeLobby(result.lobby),
+                  resumeToken: result.lobby.players.get(data.playerId)!.resumeToken,
                 }));
               } else {
                 ws.send(JSON.stringify({
@@ -1072,24 +1158,39 @@ if (import.meta.main) {
             }
 
             case 'join_lobby': {
+              if (!canClaimPlayerId(data.playerId, authenticatedId)) {
+                ws.send(JSON.stringify({ type: 'error', error: 'Invalid player identity' }));
+                break;
+              }
               const result = mpServer.joinLobby(data.code, data.playerId, data.playerName, connectionId);
-              ws.send(JSON.stringify({
-                type: result.success ? 'lobby_joined' : 'error',
-                ...result,
-              }));
+              const response = result.success && result.lobby
+                ? {
+                    type: 'lobby_joined', success: true, lobby: mpServer.serializeLobby(result.lobby),
+                    resumeToken: result.lobby.players.get(data.playerId)!.resumeToken,
+                  }
+                : { type: 'error', success: false, error: result.error };
+              ws.send(JSON.stringify(response));
               break;
             }
 
             case 'leave_lobby':
-              mpServer.leaveLobby(data.code, data.playerId);
+              mpServer.leaveLobby(data.code, data.playerId, connectionId);
               break;
 
+            case 'forfeit_match': {
+              const result = mpServer.handleForfeitMatch(data.code, data.playerId, connectionId);
+              if (!result.success) ws.send(JSON.stringify({ type: 'error', ...result }));
+              break;
+            }
+
             case 'update_state':
-              mpServer.updatePlayerState(data.code, data.playerId, data.updates);
+              if (!mpServer.updatePlayerState(data.code, data.playerId, data.updates, connectionId)) {
+                ws.send(JSON.stringify({ type: 'error', error: 'Lobby state cannot be updated by this connection' }));
+              }
               break;
 
             case 'kick_player': {
-              const result = mpServer.kickPlayer(data.code, data.hostId, data.targetPlayerId);
+              const result = mpServer.kickPlayer(data.code, data.hostId, data.targetPlayerId, connectionId);
               ws.send(JSON.stringify({
                 type: result.success ? 'kick_success' : 'error',
                 ...result,
@@ -1099,7 +1200,7 @@ if (import.meta.main) {
 
             case 'start_game': {
               void (async () => {
-                const result = await mpServer.startGame(data.code, data.hostId, data.deckId);
+                const result = await mpServer.startGame(data.code, data.hostId, data.deckId, connectionId);
                 ws.send(JSON.stringify({
                   type: result.success ? 'start_success' : 'error',
                   ...result,
@@ -1108,8 +1209,14 @@ if (import.meta.main) {
               break;
             }
 
+            case 'deployment_ready':
+              if (!mpServer.handleDeploymentReady(data.code, data.playerId, connectionId)) {
+                ws.send(JSON.stringify({ type: 'error', error: 'Deployment is not active for this player' }));
+              }
+              break;
+
             case 'game_command': {
-              const result = mpServer.handleGameCommand(data.code, data.playerId, data.command);
+              const result = mpServer.handleGameCommand(data.code, data.playerId, data.command, connectionId);
               if (!result.success) {
                 ws.send(JSON.stringify({
                   type: 'command_rejected',
@@ -1119,17 +1226,19 @@ if (import.meta.main) {
               break;
             }
 
-            case 'reconnect':
-              {
-                const result = mpServer.handleReconnect(data.code, connectionId, data.playerId);
-                if (!result.success) {
-                  ws.send(JSON.stringify({
-                    type: 'error',
-                    error: result.error,
-                  }));
-                }
+            case 'reconnect': {
+              const result = canClaimPlayerId(data.playerId, authenticatedId)
+                ? mpServer.handleReconnect(data.code, connectionId, data.playerId, data.resumeToken)
+                : { success: false, error: 'Invalid player identity', retryable: false };
+              if (!result.success) {
+                ws.send(JSON.stringify({
+                  type: 'reconnect_rejected',
+                  error: result.error,
+                  retryable: result.retryable,
+                }));
               }
               break;
+            }
           }
         } catch (error) {
           logger.error({ err: error }, 'WebSocket message handling error');
@@ -1144,7 +1253,7 @@ if (import.meta.main) {
         for (const lobby of mpServer.lobbies.values()) {
           for (const player of lobby.players.values()) {
             if (player.connectionId === connectionId) {
-              mpServer.handleDisconnect(player.id);
+              mpServer.handleDisconnect(player.id, connectionId);
               break;
             }
           }

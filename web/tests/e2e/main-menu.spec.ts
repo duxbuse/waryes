@@ -8,12 +8,8 @@ import { test, expect } from '@playwright/test';
  */
 
 test.describe('Main Menu', () => {
-  test.beforeEach(async ({ page }) => {
-    // Navigate to the game
-    await page.goto('/');
-  });
-
   test('should load and display main menu', async ({ page }) => {
+    await page.goto('/');
     // Wait for the page to fully load
     await page.waitForLoadState('networkidle');
 
@@ -21,12 +17,12 @@ test.describe('Main Menu', () => {
     const title = await page.title();
     expect(title.toLowerCase()).toContain('stellar');
 
-    // Verify the page has loaded (canvas should exist for Three.js)
-    const canvas = page.locator('canvas');
-    await expect(canvas).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('#game-canvas')).toHaveAttribute('data-engine', /three\.js/);
+    await expect(page.locator('#main-menu-screen')).toBeVisible();
   });
 
   test('should display menu options', async ({ page }) => {
+    await page.goto('/');
     // Wait for the page to fully load
     await page.waitForLoadState('networkidle');
 
@@ -51,15 +47,16 @@ test.describe('Main Menu', () => {
     }
   });
 
-  test('should have no console errors on load', async ({ page }) => {
+  test('should have no console errors on load', async ({ page, baseURL }) => {
     const consoleErrors: string[] = [];
+    const loopbackConfigWarning = `[Security] VITE_API_URL must use HTTPS in production. Current: ${baseURL}`;
 
     // Listen for console errors
     page.on('console', (msg) => {
       if (msg.type() === 'error') {
-        // Ignore known acceptable errors (e.g., WebGL warnings on some systems)
         const text = msg.text();
-        if (!text.includes('WebGL') && !text.includes('GPU')) {
+        // The production build uses HTTP for this loopback-only test server.
+        if (text !== loopbackConfigWarning && !text.includes('WebGL') && !text.includes('GPU')) {
           consoleErrors.push(text);
         }
       }

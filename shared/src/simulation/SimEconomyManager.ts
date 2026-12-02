@@ -62,7 +62,6 @@ export class SimEconomyManager {
 
   // Scoring
   private score: TeamScore = { player: 0, enemy: 0 };
-  private readonly victoryThreshold: number = GAME_CONSTANTS.VICTORY_THRESHOLD;
 
   // Pending events for rendering layer
   private pendingCaptureEvents: ZoneCaptureEvent[] = [];
@@ -72,6 +71,8 @@ export class SimEconomyManager {
 
   // Callback to find units in zones (injected by caller)
   private getUnitsInZone: GetUnitsInZoneFn = () => [];
+
+  constructor(private readonly victoryThreshold: number = GAME_CONSTANTS.VICTORY_THRESHOLD) {}
 
   initialize(captureZones: CaptureZone[], getUnitsInZone: GetUnitsInZoneFn): void {
     this.captureZones = captureZones;

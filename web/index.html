@@ -428,7 +428,16 @@
         clip-path: polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%);
       }
 
-      .pause-btn:hover {
+      .pause-btn[hidden] {
+        display: none;
+      }
+
+      .pause-btn:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+
+      .pause-btn:enabled:hover {
         background: linear-gradient(135deg, var(--steel-light), var(--steel-highlight));
         color: var(--blue-glow);
         text-shadow: 0 0 16px rgba(0, 204, 255, 0.5);
@@ -645,6 +654,10 @@
         display: flex;
         gap: 15px;
         margin: 15px 0;
+      }
+
+      .victory-highlights[hidden] {
+        display: none;
       }
 
       .highlight-card {
@@ -1122,6 +1135,7 @@
             <span class="team-blue">Blue: <span id="score-blue">0</span></span>
             <span class="score-divider">|</span>
             <span class="team-red">Red: <span id="score-red">0</span></span>
+            <span id="battle-clock" hidden></span>
           </span>
         </div>
         <div id="battle-unit-bar">
@@ -1234,35 +1248,37 @@
               </div>
             </div>
 
-            <h3>YOUR STATS</h3>
+            <h3 id="victory-details-title">YOUR STATS</h3>
             <div class="stat-row">
               <span class="stat-label">Time:</span>
               <span class="stat-value" id="victory-time">00:00</span>
             </div>
-            <div class="stat-row">
-              <span class="stat-label">Units Deployed:</span>
-              <span class="stat-value" id="victory-units-deployed">0</span>
-            </div>
-            <div class="stat-row">
-              <span class="stat-label">Units Lost:</span>
-              <span class="stat-value" id="victory-units-lost">0</span>
-            </div>
-            <div class="stat-row">
-              <span class="stat-label">Enemy Units Destroyed:</span>
-              <span class="stat-value" id="victory-units-destroyed">0</span>
-            </div>
-            <div class="stat-row">
-              <span class="stat-label">Credits Earned:</span>
-              <span class="stat-value" id="victory-credits-earned">0</span>
-            </div>
-            <div class="stat-row">
-              <span class="stat-label">Credits Spent:</span>
-              <span class="stat-value" id="victory-credits-spent">0</span>
-            </div>
+            <div id="victory-details">
+              <div class="stat-row">
+                <span class="stat-label">Units Deployed:</span>
+                <span class="stat-value" id="victory-units-deployed">0</span>
+              </div>
+              <div class="stat-row">
+                <span class="stat-label">Units Lost:</span>
+                <span class="stat-value" id="victory-units-lost">0</span>
+              </div>
+              <div class="stat-row">
+                <span class="stat-label">Enemy Units Destroyed:</span>
+                <span class="stat-value" id="victory-units-destroyed">0</span>
+              </div>
+              <div class="stat-row">
+                <span class="stat-label">Credits Earned:</span>
+                <span class="stat-value" id="victory-credits-earned">0</span>
+              </div>
+              <div class="stat-row">
+                <span class="stat-label">Credits Spent:</span>
+                <span class="stat-value" id="victory-credits-spent">0</span>
+              </div>
 
-            <div id="top-killers-section" style="margin-top: 15px;">
-              <h3>TOP PERFORMERS</h3>
-              <div id="top-killers-list" class="top-killers-list"></div>
+              <div id="top-killers-section" style="margin-top: 15px;">
+                <h3>TOP PERFORMERS</h3>
+                <div id="top-killers-list" class="top-killers-list"></div>
+              </div>
             </div>
           </div>
 

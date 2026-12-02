@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MapGenerator } from '../../src/game/map/MapGenerator';
 import { MAP_SIZES, type BiomeType, type GameMap, type MapSize } from '../../src/data/types';
+import { getTerrainElevation } from '@shared/simulation/TerrainElevation';
 
 type MapSummary = ReturnType<typeof summarizeMap>;
 
@@ -125,6 +126,53 @@ describe('MapGenerator characterization', () => {
     const second = summarizeMap(new MapGenerator(101112, 'medium').generate());
 
     expect(first).toEqual(second);
+  });
+
+  it('places a neutral scoring objective when small seed 43092 exhausts normal placement', () => {
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    const map = new MapGenerator(43092, 'small').generate();
+    expect(map.seed).toBe(43092);
+    const objective = map.captureZones.find(zone => zone.pointsPerTick > 0);
+    expect(objective).toMatchObject({ owner: 'neutral', captureProgress: 0 });
+    const { x, z, width, height } = objective!;
+    expect(Math.abs(x) + width / 2).toBeLessThan(map.width / 2);
+    expect(Math.abs(z) + height / 2).toBeLessThan(map.height / 2);
+    const tile = map.terrain[Math.floor((z + map.height / 2) / map.cellSize)]!
+      [Math.floor((x + map.width / 2) / map.cellSize)]!;
+    expect(['river', 'water', 'building']).not.toContain(tile.type);
+
+    const reachableTeams = new Set(map.deploymentZones.filter(deployment => {
+      const startX = (deployment.minX + deployment.maxX) / 2;
+      const startZ = (deployment.minZ + deployment.maxZ) / 2;
+      const distance = Math.hypot(x - startX, z - startZ);
+      const steps = Math.ceil(distance * 2);
+      let previous = getTerrainElevation(map, startX, startZ);
+      for (let i = 1; i <= steps; i++) {
+        const ratio = i / steps;
+        const elevation = getTerrainElevation(map, startX + (x - startX) * ratio, startZ + (z - startZ) * ratio);
+        if (Math.abs(elevation - previous) > distance / steps) return false;
+        previous = elevation;
+      }
+      return true;
+    }).map(deployment => deployment.team));
+    expect(reachableTeams).toEqual(new Set(['player', 'enemy']));
+    expect(new MapGenerator(map.seed, 'small').generate().captureZones).toEqual(map.captureZones);
+  });
+
+  it('keeps the existing objective on the multiplayer regression map', () => {
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    const map = new MapGenerator(410675, 'small').generate();
+    expect(map.captureZones).toEqual([expect.objectContaining({
+      id: 'zone_A',
+      name: 'ALPHA',
+      x: -118.42479833777972,
+      z: -93.77445614313545,
+      pointsPerTick: 2,
+    })]);
   });
 
   it.each(cases)('$label', ({ seed, size, biome, expected }) => {

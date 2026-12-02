@@ -14,7 +14,7 @@ A browser-local multiplayer deck used for the first friend test. Players can bui
 
 ## Friend Test Reconnection
 
-A first-pass reconnection model where a disconnected slot can be reclaimed by the first browser that reconnects with the match code during the reconnection window. Account-bound reconnect identity is deferred until permanent player auth exists.
+A disconnected slot can be reclaimed within the reconnection window using the lobby code, player ID, and private credential issued when that seat joined the lobby. The active browser tab keeps the credential through a page reload.
 
 ## JSON Mode
 

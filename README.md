@@ -254,7 +254,18 @@ bun run test:json-mode
 
 JSON Mode lets agents run real gameplay from a terminal with newline-delimited JSON actions and observations, which makes it the preferred smoke-test surface for command protocol, agent-vs-AI, two-agent, reinforcement, movement, attack, capture, and victory-condition changes. Keep browser, rendering, screen-flow, and input-device checks in `web/` UI tests. See [docs/agents/json-mode.md](./docs/agents/json-mode.md).
 
-The multiplayer JSON Mode coverage lives in `server/tests/JsonModeMultiplayer*.test.ts`. `MultiplayerServer.test.ts` stays focused on server-only lobby validation and connection bookkeeping.
+The multiplayer JSON Mode coverage lives in `server/tests/JsonModeMultiplayer*.test.ts`. `MultiplayerServer.test.ts` covers lobby validation, reconnect handling, and final result delivery.
+
+The browser suite builds the web client and runs it against the real server on `127.0.0.1:5174`. Run these commands from `web/` after installing the locked dependencies in `shared/`, `server/`, and `web/`.
+
+```bash
+bunx playwright install chromium
+bun run test:e2e
+```
+
+The Friend Test uses two separate guest browser sessions, a fixed small-map seed, and a 16-point victory limit. It checks deployment, movement, transport boarding and unloading, combat, reinforcements, capture, the battle clock, reload, and the final result for both teams. A second scenario checks quitting, surrendering, and starting another match from the same browsers. It runs without PostgreSQL or Redis. Run it by itself with `bun run test:e2e tests/e2e/friend-test.spec.ts`.
+
+For a hosted guest match, see the [single-container Friend Test setup](./DOCKER.md#single-container-friend-test) and its HTTPS smoke command.
 
 All relevant tests should pass. Use focused tests while iterating, then broaden to the affected package's full test command before handing off.
 

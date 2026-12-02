@@ -590,6 +590,8 @@ export class FogOfWarManager {
   }
 
   isUnitVisible(unit: Unit): boolean {
+    // Multiplayer replicas already represent the server's player-specific view.
+    if (this.game.multiplayerBattleSync?.isUsingAuthoritativeSync()) return true;
     return this.isUnitVisibleToTeam(unit, 'player');
   }
 

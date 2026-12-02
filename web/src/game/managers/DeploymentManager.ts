@@ -3,6 +3,7 @@
  */
 
 import * as THREE from 'three';
+import { CommandType } from '../multiplayer/CommandProtocol';
 import type { Game } from '../../core/Game';
 import type { DeckData, DeckUnit, UnitData, DeploymentZone, UnitCategory } from '../../data/types';
 import { getUnitById } from '../../data/factions';
@@ -44,6 +45,7 @@ export class DeploymentManager {
   // Ghost preview mesh
   private ghostMesh: THREE.Mesh | null = null;
   private isPlacingUnit = false;
+  private placementInputBound = false;
 
   // Battle phase reinforcement waiting state
   private waitingForReinforcementDestination = false;
@@ -290,14 +292,14 @@ export class DeploymentManager {
       }
     });
 
-    // Setup mouse events for placement
-    const canvas = this.game.renderer.domElement;
-    canvas.addEventListener('mousemove', this.onMouseMove.bind(this));
-    canvas.addEventListener('click', this.onClick.bind(this));
-    canvas.addEventListener('contextmenu', this.onRightClick.bind(this));
-
-    // Setup keyboard hotkeys for unit bar
-    document.addEventListener('keydown', this.onKeyDown.bind(this));
+    if (!this.placementInputBound) {
+      const canvas = this.game.renderer.domElement;
+      canvas.addEventListener('mousemove', this.onMouseMove.bind(this));
+      canvas.addEventListener('click', this.onClick.bind(this));
+      canvas.addEventListener('contextmenu', this.onRightClick.bind(this));
+      document.addEventListener('keydown', this.onKeyDown.bind(this));
+      this.placementInputBound = true;
+    }
   }
 
   private renderUI(): void {
@@ -615,6 +617,21 @@ export class DeploymentManager {
 
     const unitTypeId = du.unitData.id;
 
+    const sync = this.game.multiplayerBattleSync;
+    if (sync.isUsingAuthoritativeSync()) {
+      sync.sendCommandToAuthServer({
+        type: CommandType.SpawnUnit,
+        tick: sync.getServerTick() + 2,
+        playerId: this.game.getLocalPlayerId(),
+        unitIds: [],
+        unitType: unitTypeId,
+        targetX: position.x,
+        targetZ: position.z,
+      });
+      if (!continueAfter) this.cancelPlacement();
+      return;
+    }
+
     // Spawn the unit
     const unit = this.game.unitManager.spawnUnit({
       position,
@@ -657,6 +674,44 @@ export class DeploymentManager {
     this.cancelPlacement();
 
     // Re-render UI (both right panel and battle unit bar)
+    this.renderUI();
+    this.renderBattleUnitBar();
+    this.updateCreditsDisplay();
+  }
+
+  applyAuthoritativeInventory(credits: number, remainingByUnitType: Record<string, number>): void {
+    let changed = this.credits !== credits;
+    this.credits = credits;
+    const remaining = new Map(Object.entries(remainingByUnitType));
+
+    // Keep unused copies on later cards, matching the order used when selecting a unit.
+    for (let index = this.deployableUnits.length - 1; index >= 0; index--) {
+      const card = this.deployableUnits[index]!;
+      const id = card.unitData.id;
+      const remainingCopies = remaining.get(id) ?? 0;
+      const available = Math.min(card.totalQuantity, remainingCopies);
+      const deployed = card.totalQuantity - available;
+      remaining.set(id, remainingCopies - available);
+      changed = changed || card.deployedCount !== deployed;
+      card.deployedCount = deployed;
+    }
+
+    if (!changed) return;
+
+    const canOrder = (card: DeployableUnit, unitType: string | null | undefined) =>
+      card.unitData.id === unitType && card.deployedCount < card.totalQuantity && card.unitData.cost <= credits;
+
+    if (this.isPlacingUnit) {
+      this.selectedUnitIndex = this.deployableUnits.findIndex((card) => canOrder(card, this.selectedUnitTypeId));
+      if (this.selectedUnitIndex === -1) this.cancelPlacement();
+    }
+
+    if (this.waitingForReinforcementDestination) {
+      const unitType = this.deployableUnits[this.pendingReinforcementUnitIndex]?.unitData.id;
+      this.pendingReinforcementUnitIndex = this.deployableUnits.findIndex((card) => canOrder(card, unitType));
+      if (this.pendingReinforcementUnitIndex === -1) this.cancelReinforcementWait();
+    }
+
     this.renderUI();
     this.renderBattleUnitBar();
     this.updateCreditsDisplay();
@@ -858,6 +913,7 @@ export class DeploymentManager {
     // Battle phase: Enter waiting mode for destination click
     this.waitingForReinforcementDestination = true;
     this.pendingReinforcementUnitIndex = duIndex;
+    this.renderBattleUnitBar();
   }
 
   /**
@@ -924,13 +980,7 @@ export class DeploymentManager {
     }
 
     const du = this.deployableUnits[this.pendingReinforcementUnitIndex];
-    if (!du) {
-      this.cancelReinforcementWait();
-      return;
-    }
-
-    // Check credits one more time
-    if (du.unitData.cost > this.credits) {
+    if (!du || du.deployedCount >= du.totalQuantity || du.unitData.cost > this.credits) {
       this.cancelReinforcementWait();
       return;
     }
@@ -953,21 +1003,19 @@ export class DeploymentManager {
       moveType = 'fast';
     }
 
-    // Send multiplayer command if in command sync mode
-    if (this.game.multiplayerBattleSync?.isUsingCommandSync()) {
-      // MP mode: send command, don't update local state (will be updated when command is processed)
-      this.game.multiplayerBattleSync.sendQueueReinforcementCommand(
+    const sync = this.game.multiplayerBattleSync;
+    const authoritative = sync.isUsingAuthoritativeSync();
+    if (authoritative || sync.isUsingCommandSync()) {
+      sync.sendQueueReinforcementCommand(
         closestResupplyPoint.id,
         du.unitData.id,
         worldPos.x,
         worldPos.z,
         moveType
       );
-      console.log(`[DEPLOY] Sent MP command to queue ${du.unitData.name} at ${closestResupplyPoint.type} entry point`);
-
-      // Update local state - credit deduction and tracking
-      // Note: In MP mode, state is updated locally but will be validated when command is processed
-      this.processQueueReinforcementLocal(du, closestResupplyPoint.id);
+      if (!authoritative) {
+        this.processQueueReinforcementLocal(du, closestResupplyPoint.id);
+      }
     } else {
       // Local mode: queue directly and update state
       const success = this.game.reinforcementManager.queueUnitAtResupplyPoint(
@@ -994,22 +1042,11 @@ export class DeploymentManager {
       if (nextUnitIndex !== -1) {
         // Found another unit of same type, keep waiting for next placement
         this.pendingReinforcementUnitIndex = nextUnitIndex;
-        // Re-render to update unit count but keep selection
         this.renderBattleUnitBar();
-      } else {
-        // No more units of this type available
-        this.waitingForReinforcementDestination = false;
-        this.pendingReinforcementUnitIndex = -1;
-        this.game.reinforcementManager.clearPreviewPath();
-        this.renderBattleUnitBar();
+        return;
       }
-    } else {
-      // Clear waiting state
-      this.waitingForReinforcementDestination = false;
-      this.pendingReinforcementUnitIndex = -1;
-      this.game.reinforcementManager.clearPreviewPath();
-      this.renderBattleUnitBar();
     }
+    this.cancelReinforcementWait();
   }
 
   /**

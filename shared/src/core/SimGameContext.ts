@@ -11,6 +11,8 @@ import type { GamePhase } from './GamePhase';
 import type { GameMap, TerrainCell, Building, WeaponData, UnitData } from '../data/types';
 import type { SimUnit } from '../simulation/SimUnit';
 
+export type AttackVisibility = 'hidden' | 'blocked' | 'clear';
+
 export interface SimGameContext {
   readonly currentMap: GameMap | null;
   phase: GamePhase;
@@ -52,4 +54,6 @@ export interface SimGameContext {
   // Fog of war
   isFogOfWarEnabled(): boolean;
   isPositionVisible(x: number, z: number): boolean;
+  canAutoEngage?(attacker: SimUnit, target: SimUnit): boolean;
+  getAttackVisibility?(attacker: SimUnit, target: SimUnit): AttackVisibility;
 }

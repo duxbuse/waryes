@@ -15,7 +15,7 @@ export class GameSessionManager {
   private readonly sessions: Map<string, GameSession> = new Map(); // lobbyCode -> session
 
   /** Create a new game session for a lobby */
-  createSession(config: GameSessionConfig): GameSession | null {
+  createSession(config: GameSessionConfig, onGameEnd?: GameSession['onGameEnd']): GameSession | null {
     if (this.sessions.size >= MAX_CONCURRENT_GAMES) {
       console.warn(`[SessionManager] Max concurrent games reached (${MAX_CONCURRENT_GAMES})`);
       return null;
@@ -29,11 +29,17 @@ export class GameSessionManager {
     const session = new GameSession(config);
 
     // Register cleanup on game end
-    session.onGameEnd = (sess, _winner) => {
-      // Delay cleanup to allow final messages
-      setTimeout(() => {
+    session.onGameEnd = (sess, result) => {
+      onGameEnd?.(sess, result);
+      if (result.reason === 'forfeit') {
         this.destroySession(sess.lobbyCode);
+        return;
+      }
+      // Delay cleanup to allow final messages
+      const cleanup = setTimeout(() => {
+        if (this.sessions.get(sess.lobbyCode) === sess) this.destroySession(sess.lobbyCode);
       }, 5000);
+      cleanup.unref();
     };
 
     this.sessions.set(config.lobbyCode, session);

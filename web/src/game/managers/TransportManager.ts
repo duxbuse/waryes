@@ -35,6 +35,10 @@ export class TransportManager {
     return this.sim.getAvailableCapacity(transport.sim);
   }
 
+  getPassengerCount(transport: Unit): number {
+    return transport.authoritativePassengerCount ?? this.getPassengers(transport).length;
+  }
+
   /** Get passengers of a transport */
   getPassengers(transport: Unit): Unit[] {
     // Map SimUnits back to Units through the injected lookup capability.

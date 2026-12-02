@@ -980,8 +980,7 @@ export class UnitUI {
 
     // Update passenger count indicator (for transports)
     if (this.passengerCountIndicator && this.unit.transportCapacity > 0) {
-      const passengers = this.game.transportManager.getPassengers(this.unit);
-      const passengerCount = passengers.length;
+      const passengerCount = this.game.transportManager.getPassengerCount(this.unit);
 
       if (passengerCount > 0) {
         this.updatePassengerCountText(passengerCount, this.unit.transportCapacity);
