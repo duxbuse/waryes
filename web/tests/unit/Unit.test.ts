@@ -4,7 +4,7 @@
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import * as THREE from 'three';
-import { Unit, UnitCommand, type UnitConfig } from '../../src/game/units/Unit';
+import { Unit, type UnitConfig } from '../../src/game/units/Unit';
 import type { Game } from '../../src/core/Game';
 
 // Minimal SimGameContext mock for SimUnit construction and updates
@@ -53,8 +53,8 @@ const createMockGame = () => {
       remove: vi.fn(),
     },
     pathfindingManager: {
-      findPath: vi.fn((from: THREE.Vector3, to: THREE.Vector3) => [to.clone()]),
-      findNearestReachablePosition: vi.fn((from: THREE.Vector3, to: THREE.Vector3) => to.clone()),
+      findPath: vi.fn((_from: THREE.Vector3, to: THREE.Vector3) => [to.clone()]),
+      findNearestReachablePosition: vi.fn((_from: THREE.Vector3, to: THREE.Vector3) => to.clone()),
     },
     getElevationAt: vi.fn().mockReturnValue(0),
     getSimContext: () => currentSimContext,
@@ -142,6 +142,8 @@ describe('Unit', () => {
       const unit = createTestUnit({ maxHealth: 100 });
       unit.takeDamage(30);
       expect(unit.health).toBe(70);
+      unit.takeDamage(20);
+      expect(unit.health).toBe(50);
     });
 
     it('should not go below 0 health', () => {
@@ -159,6 +161,9 @@ describe('Unit', () => {
 
     it('should not heal above max health', () => {
       const unit = createTestUnit({ maxHealth: 100 });
+      unit.takeDamage(80);
+      unit.heal(50);
+      expect(unit.health).toBe(70);
       unit.heal(50);
       expect(unit.health).toBe(100);
     });
@@ -241,28 +246,6 @@ describe('Unit', () => {
       // Should have moved towards target
       expect(unit.position.x).toBeGreaterThan(0);
     });
-
-    it('should queue multiple move commands', () => {
-      const unit = createTestUnit();
-      unit.setFrozen(false);
-
-      unit.setMoveCommand(new THREE.Vector3(10, 0, 0));
-      unit.queueMoveCommand(new THREE.Vector3(20, 0, 0));
-      unit.queueMoveCommand(new THREE.Vector3(30, 0, 0));
-
-      // Simulate reaching first destination
-      // Unit should automatically proceed to next command
-      // This would require more complex testing with time simulation
-    });
-
-    it('should clear commands', () => {
-      const unit = createTestUnit();
-      unit.setMoveCommand(new THREE.Vector3(100, 0, 0));
-      unit.clearCommands();
-
-      // After clearing, unit should have no target
-      // This is internal state, but we can verify behavior
-    });
   });
 
   describe('position', () => {
@@ -274,6 +257,49 @@ describe('Unit', () => {
       expect(unit.position.x).toBe(10);
       expect(unit.position.y).toBe(0);
       expect(unit.position.z).toBe(20);
+      expect(unit.mesh).toBeInstanceOf(THREE.Group);
+      expect(unit.mesh.position).toEqual(unit.position);
     });
+  });
+
+  it('starts at the veterancy assigned during deployment', () => {
+    const unit = createTestUnit({ veterancy: 1 });
+
+    expect(unit.veterancy).toBe(1);
+  });
+
+  it('provides fallback armor when the unit has no catalog data', () => {
+    const unit = createTestUnit();
+
+    expect(unit.getArmor('front')).toBe(1);
+    expect(unit.getArmor('side')).toBe(1);
+    expect(unit.getArmor('rear')).toBe(1);
+    expect(unit.getArmor('top')).toBe(0);
+  });
+
+  it('keeps units without weapons unable to fire', () => {
+    const unit = createTestUnit();
+
+    expect(unit.getWeapons()).toEqual([]);
+    expect(unit.getMaxWeaponRange()).toBe(20);
+    expect(unit.canFire()).toBe(false);
+  });
+
+  it('distinguishes player, allied, and enemy ownership and colors', () => {
+    const player = createTestUnit({ id: 'player-unit' });
+    const ally = createTestUnit({ id: 'ally-unit', ownerId: 'ally1' });
+    const enemy = createTestUnit({ id: 'enemy-unit', team: 'enemy' });
+
+    expect(player.isPlayerOwned()).toBe(true);
+    expect(player.isAllied()).toBe(false);
+    expect(player.getUnitColor()).toBe(0x4a9eff);
+
+    expect(ally.isPlayerOwned()).toBe(false);
+    expect(ally.isAllied()).toBe(true);
+    expect(ally.getUnitColor()).toBe(0x4aff4a);
+
+    expect(enemy.isPlayerOwned()).toBe(false);
+    expect(enemy.isAllied()).toBe(false);
+    expect(enemy.getUnitColor()).toBe(0xff4a4a);
   });
 });

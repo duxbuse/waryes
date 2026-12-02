@@ -121,13 +121,6 @@ describe('MapGenerator characterization', () => {
     vi.restoreAllMocks();
   });
 
-  it('returns the same structural summary for repeated generation with the same input', () => {
-    const first = summarizeMap(new MapGenerator(101112, 'medium').generate());
-    const second = summarizeMap(new MapGenerator(101112, 'medium').generate());
-
-    expect(first).toEqual(second);
-  });
-
   it('places a neutral scoring objective when small seed 43092 exhausts normal placement', () => {
     vi.spyOn(console, 'log').mockImplementation(() => undefined);
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);

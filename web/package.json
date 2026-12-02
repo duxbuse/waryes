@@ -8,8 +8,6 @@
     "preview": "vite preview",
     "test": "node --loader ./scripts/esbuild-loader.mjs ./scripts/run-vitest.mjs",
     "test:quick": "vitest run tests/unit --reporter=verbose",
-    "test:stability": "vitest run tests/stability --reporter=verbose",
-    "test:perf": "vitest run tests/performance --reporter=verbose",
     "test:all": "vitest run && playwright test",
     "test:ui": "vitest --ui",
     "test:e2e": "playwright test",

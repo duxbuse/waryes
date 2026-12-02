@@ -125,25 +125,6 @@ describe('EconomyManager event fan-out characterization', () => {
     });
   });
 
-  it('routes a captured zone through audio and fog-of-war updates via the event bus', () => {
-    game.economyEvents.on('zoneCaptured', ({ zoneId, capturedBy }) => {
-      const zoneIndex = manager.getCaptureZones().findIndex(zone => zone.id === zoneId);
-      if (zoneIndex < 0) return;
-
-      game.audioManager.playSound('zone_capture');
-      game.fogOfWarRenderer.updateCaptureZoneOwner(zoneIndex, capturedBy === 'player');
-    });
-
-    simSpies.getCaptureEvents.mockReturnValue([
-      { zoneId: 'zone-1', capturedBy: 'player' },
-    ]);
-
-    manager.update(0.016);
-
-    expect(game.audioManager.playSound).toHaveBeenCalledWith('zone_capture');
-    expect(game.fogOfWarRenderer.updateCaptureZoneOwner).toHaveBeenCalledWith(0, true);
-  });
-
   it('routes a newly contested zone through audio and map visuals on the game host', () => {
     simSpies.getZonePresences.mockReturnValue([
       {

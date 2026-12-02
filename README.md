@@ -263,7 +263,7 @@ bunx playwright install chromium
 bun run test:e2e
 ```
 
-The Friend Test uses two separate guest browser sessions, a fixed small-map seed, and a 16-point victory limit. It checks deployment, movement, transport boarding and unloading, combat, reinforcements, capture, the battle clock, reload, and the final result for both teams. A second scenario checks quitting, surrendering, and starting another match from the same browsers. It runs without PostgreSQL or Redis. Run it by itself with `bun run test:e2e tests/e2e/friend-test.spec.ts`.
+The Friend Test uses two separate guest browser sessions, a fixed small-map seed, and a 12-point victory limit. It checks deployment, movement, transport boarding and unloading, combat, reinforcements, capture, the battle clock, reload, and the final result for both teams. A second scenario checks quitting, surrendering, and starting another match from the same browsers. It runs without PostgreSQL or Redis. Run it by itself with `bun run test:e2e tests/e2e/friend-test.spec.ts`.
 
 For a hosted guest match, see the [single-container Friend Test setup](./DOCKER.md#single-container-friend-test) and its HTTPS smoke command.
 

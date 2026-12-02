@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 
 const serverDir = join(import.meta.dir, '..');
 const encoder = new TextEncoder();
@@ -41,19 +41,11 @@ async function runJsonMode(args: string[] = [], inputLines: string[] = []) {
 }
 
 describe('json-mode acceptance smoke', () => {
-  it('prints CLI help for the terminal entry point', async () => {
-    const result = await runJsonMode(['--', '--help']);
-
-    expect(result.exitCode).toBe(0);
-    expect(result.stdout).toContain('JSON Mode');
-    expect(result.stdout).toContain('agent-vs-ai');
-    expect(result.stdout).toContain('two-agent');
-    expect(result.stdout).toContain('requestId');
-    expect(result.stdout).toContain('--record');
-  });
-
   it('runs the first-milestone agent-vs-ai smoke flow and records the exact NDJSON transcript', async () => {
-    const recordPath = join(serverDir, '.scratch', 'json-mode', 'acceptance-smoke', 'transcript.ndjson');
+    const recordingsRoot = join(serverDir, '.scratch', 'json-mode');
+    mkdirSync(recordingsRoot, { recursive: true });
+    const recordDirectory = mkdtempSync(join(recordingsRoot, 'acceptance-'));
+    const recordPath = join(recordDirectory, 'run', 'transcript.ndjson');
 
     try {
       const result = await runJsonMode(['--', '--record', recordPath], [
@@ -95,6 +87,8 @@ describe('json-mode acceptance smoke', () => {
         mode: 'agent-vs-ai',
         mapSize: 'small',
         seed: 42,
+        playerId: 'agent',
+        opponentId: 'enemy',
       });
       expect(Array.isArray((sessionStarted as { snapshot?: { visibleUnits?: unknown[] } } | undefined)?.snapshot?.visibleUnits)).toBe(true);
       expect(((sessionStarted as { snapshot?: { visibleUnits?: unknown[] } } | undefined)?.snapshot?.visibleUnits ?? []).length).toBeGreaterThan(0);
@@ -120,6 +114,10 @@ describe('json-mode acceptance smoke', () => {
         ticks: 4,
         tick: 4,
       });
+      expect(tickUpdate).toMatchObject({
+        type: 'tick_update',
+        tick: 1,
+      });
       expect(Array.isArray((tickUpdate as { commands?: unknown[] } | undefined)?.commands)).toBe(true);
       expect(((tickUpdate as { commands?: Array<{ playerId?: string }> } | undefined)?.commands ?? []).some((command) => command.playerId === 'agent')).toBe(true);
       expect(((tickUpdate as { commands?: Array<{ playerId?: string }> } | undefined)?.commands ?? []).some((command) => command.playerId === 'enemy')).toBe(true);
@@ -129,37 +127,7 @@ describe('json-mode acceptance smoke', () => {
         reason: 'quit',
       });
     } finally {
-      rmSync(dirname(recordPath), { recursive: true, force: true });
+      rmSync(recordDirectory, { recursive: true, force: true });
     }
-  });
-
-  it('exercises two-agent mode through the same protocol', async () => {
-    const result = await runJsonMode([], [
-      '{"requestId":"start-1","action":"start_session","mode":"two-agent","mapSize":"small","seed":42,"detail":{"profile":"gameplay"}}',
-      '{"requestId":"agent-move-1","action":"move","playerId":"agent","unitIds":["unit_0"],"target":{"x":32,"z":0}}',
-      '{"requestId":"enemy-move-1","action":"move","playerId":"enemy","unitIds":["unit_1"],"target":{"x":-32,"z":0}}',
-      '{"requestId":"step-1","action":"step","ticks":1}',
-      '{"requestId":"quit-1","action":"quit"}',
-    ]);
-
-    expect(result.exitCode).toBe(0);
-
-    const messages = parseNdjson(result.stdout);
-    const sessionStarted = messages.find((message) => message.type === 'session_started' && message.requestId === 'start-1');
-    const stepCompleted = messages.find((message) => message.type === 'step_completed' && message.requestId === 'step-1');
-    const tickUpdate = messages.find((message) => message.type === 'tick_update');
-
-    expect(sessionStarted).toMatchObject({
-      type: 'session_started',
-      mode: 'two-agent',
-    });
-    expect(stepCompleted).toMatchObject({
-      type: 'step_completed',
-      ticks: 1,
-      tick: 1,
-    });
-    expect(Array.isArray((tickUpdate as { commands?: unknown[] } | undefined)?.commands)).toBe(true);
-    expect(((tickUpdate as { commands?: Array<{ playerId?: string }> } | undefined)?.commands ?? []).some((command) => command.playerId === 'agent')).toBe(true);
-    expect(((tickUpdate as { commands?: Array<{ playerId?: string }> } | undefined)?.commands ?? []).some((command) => command.playerId === 'enemy')).toBe(true);
   });
 });

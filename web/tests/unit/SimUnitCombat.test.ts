@@ -200,4 +200,74 @@ describe('SimUnit combat resolution', () => {
     expect(attacker.health).toBeLessThan(100);
     expect(defender.getCurrentCommand().type).toBe('move');
   });
+
+  it('ignores damage until spawn protection expires', () => {
+    const unit = createCombatant('player', 0, createContext({ next: () => 0.5 }));
+    unit.setSpawnProtection(5);
+    unit.decrementSpawnProtection(4);
+    unit.takeDamage(50);
+    expect(unit.hasSpawnProtection).toBe(true);
+    expect(unit.health).toBe(100);
+
+    unit.decrementSpawnProtection(1);
+    unit.takeDamage(50);
+    expect(unit.hasSpawnProtection).toBe(false);
+    expect(unit.health).toBe(50);
+  });
+
+  it('routes the unit and clears its move when accumulated morale loss reaches zero', () => {
+    const unit = createCombatant('player', 0, createContext({ next: () => 0.5 }));
+    unit.setMoveCommand(new THREE.Vector3(30, 0, 0));
+
+    unit.suppressMorale(60);
+    expect(unit.morale).toBe(40);
+    expect(unit.isRouting).toBe(false);
+    expect(unit.getCurrentCommand().type).toBe('move');
+
+    unit.suppressMorale(50);
+    expect(unit.morale).toBe(0);
+    expect(unit.isRouting).toBe(true);
+    expect(unit.getCurrentCommand().type).toBe('none');
+  });
+
+  it('caps suppression, then restores firing as suppression falls', () => {
+    const unit = createCombatant('player', 0, createContext({ next: () => 0.5 }));
+    expect(unit.suppression).toBe(0);
+    unit.addSuppression(30);
+    expect(unit.suppression).toBe(30);
+
+    unit.addSuppression(100);
+    expect(unit.suppression).toBe(100);
+    expect(unit.canFire()).toBe(false);
+
+    unit.recoverSuppression(30);
+    expect(unit.suppression).toBe(70);
+    expect(unit.canFire()).toBe(true);
+
+    unit.recoverSuppression(100);
+    expect(unit.suppression).toBe(0);
+  });
+
+  it('tracks kills and promotes the unit at each veterancy threshold', () => {
+    const unit = createCombatant('player', 0, createContext({ next: () => 0.5 }));
+    expect(unit.kills).toBe(0);
+    expect(unit.veterancy).toBe(0);
+
+    unit.addKill();
+    unit.addKill();
+    expect(unit.kills).toBe(2);
+    expect(unit.veterancy).toBe(0);
+
+    unit.addKill();
+    expect(unit.kills).toBe(3);
+    expect(unit.veterancy).toBe(1);
+
+    for (let kills = 3; kills < 6; kills++) unit.addKill();
+    expect(unit.kills).toBe(6);
+    expect(unit.veterancy).toBe(1);
+
+    unit.addKill();
+    expect(unit.kills).toBe(7);
+    expect(unit.veterancy).toBe(2);
+  });
 });

@@ -49,31 +49,10 @@ async function runJsonMode(inputLines: string[]) {
 }
 
 describe('json-mode observations', () => {
-  it('defaults snapshot requests to the player-limited view', async () => {
+  it('defaults to a player-limited snapshot and exposes the full state to an explicit observer', async () => {
     const result = await runJsonMode([
       '{"requestId":"start-1","action":"start_session","mode":"agent-vs-ai","mapSize":"small","seed":42}',
       '{"requestId":"snapshot-default","action":"snapshot"}',
-      '{"requestId":"quit-1","action":"quit"}',
-    ]);
-
-    expect(result.exitCode).toBe(0);
-
-    const messages = parseNdjson(result.stdout);
-    const snapshot = findMessage(messages, 'snapshot-default');
-
-    expect(snapshot).toMatchObject({
-      type: 'state_snapshot',
-      requestId: 'snapshot-default',
-      view: 'player',
-      tick: 0,
-    });
-    expect((snapshot as any)?.units).toBeUndefined();
-    expect((snapshot as any)?.visibleEnemyUnits?.some((unit: { id?: string }) => unit.id === 'unit_hidden')).toBe(false);
-  });
-
-  it('keeps player snapshots limited while observer snapshots expose the full state', async () => {
-    const result = await runJsonMode([
-      '{"requestId":"start-1","action":"start_session","mode":"agent-vs-ai","mapSize":"small","seed":42}',
       '{"requestId":"player-1","action":"snapshot","view":"player"}',
       '{"requestId":"observer-1","action":"snapshot","view":"observer"}',
       '{"requestId":"quit-1","action":"quit"}',
@@ -82,7 +61,9 @@ describe('json-mode observations', () => {
     expect(result.exitCode).toBe(0);
 
     const messages = parseNdjson(result.stdout);
+    expect(messages.some((message) => message.type === 'transcript_started')).toBe(false);
     const sessionStarted = findMessage(messages, 'start-1');
+    const defaultSnapshot = findMessage(messages, 'snapshot-default');
     const playerSnapshot = findMessage(messages, 'player-1');
     const observerSnapshot = findMessage(messages, 'observer-1');
 
@@ -119,6 +100,10 @@ describe('json-mode observations', () => {
     expect((playerSnapshot as any)?.visibleUnits?.some((unit: { id?: string }) => unit.id === 'unit_hidden')).toBe(false);
     expect((playerSnapshot as any)?.units).toBeUndefined();
     expect(Array.isArray((playerSnapshot as any)?.publicState?.captureZones)).toBe(true);
+    expect(defaultSnapshot).toEqual({
+      ...playerSnapshot,
+      requestId: 'snapshot-default',
+    });
 
     expect(observerSnapshot).toMatchObject({
       type: 'state_snapshot',
@@ -131,6 +116,7 @@ describe('json-mode observations', () => {
     expect(Array.isArray((observerSnapshot as any)?.units)).toBe(true);
     expect((observerSnapshot as any)?.units?.some((unit: { id?: string }) => unit.id === 'unit_1')).toBe(true);
     expect((observerSnapshot as any)?.units?.some((unit: { id?: string }) => unit.id === 'unit_hidden')).toBe(true);
+    expect(Array.isArray((observerSnapshot as any)?.publicState?.captureZones)).toBe(true);
     expect((observerSnapshot as any)?.ownedUnits).toBeUndefined();
     expect((observerSnapshot as any)?.visibleEnemyUnits).toBeUndefined();
   });

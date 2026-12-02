@@ -53,42 +53,7 @@ async function runJsonMode(inputLines: string[]) {
 }
 
 describe('json-mode multiplayer scenario fixtures', () => {
-  it('starts a movement_ready session with no resupply point and no visible enemy units', async () => {
-    const result = await runJsonMode([
-      '{"requestId":"create-1","action":"create_lobby","lobbyCode":"LIFE-0003","playerId":"host","playerName":"Host","mapSize":"small","seed":126,"deckId":"host-deck"}',
-      '{"requestId":"join-1","action":"join_lobby","lobbyCode":"LIFE-0003","playerId":"guest","playerName":"Guest","deckId":"guest-deck"}',
-      '{"requestId":"ready-host-1","action":"set_player_ready","lobbyCode":"LIFE-0003","playerId":"host","ready":true}',
-      '{"requestId":"ready-guest-1","action":"set_player_ready","lobbyCode":"LIFE-0003","playerId":"guest","ready":true}',
-      '{"requestId":"start-1","action":"start_multiplayer_session","lobbyCode":"LIFE-0003","detail":{"profile":"gameplay","scenario":"movement_ready"}}',
-      '{"requestId":"quit-1","action":"quit"}',
-    ]);
-
-    expect(result.exitCode).toBe(0);
-
-    const messages = parseNdjson(result.stdout);
-    const sessionStarted = findMessageByType(messages, 'session_started', 'start-1');
-    expect(sessionStarted).toMatchObject({
-      type: 'session_started',
-      requestId: 'start-1',
-      mode: 'two-agent',
-      detail: {
-        profile: 'gameplay',
-        scenario: 'movement_ready',
-      },
-    });
-    expect((sessionStarted as { resupplyPointIds?: unknown[] }).resupplyPointIds).toEqual([]);
-
-    const playerSnapshots = (sessionStarted as {
-      playerSnapshots?: Array<{ playerId?: string; visibleEnemyUnits?: unknown[]; suggestedActions?: string[] }>;
-    }).playerSnapshots;
-    expect(Array.isArray(playerSnapshots)).toBe(true);
-    expect(playerSnapshots).toHaveLength(2);
-    expect(playerSnapshots?.[0]?.visibleEnemyUnits).toHaveLength(0);
-    expect(playerSnapshots?.[0]?.suggestedActions).toContain('move');
-    expect(playerSnapshots?.[0]?.suggestedActions).not.toContain('queue_reinforcement');
-  });
-
-  it('moves a host unit through a movement_ready transcript', async () => {
+  it('starts movement_ready without resupply or visible enemies and moves a host unit', async () => {
     const result = await runJsonMode([
       '{"requestId":"create-1","action":"create_lobby","lobbyCode":"LIFE-0004","playerId":"host","playerName":"Host","mapSize":"small","seed":127,"deckId":"host-deck"}',
       '{"requestId":"join-1","action":"join_lobby","lobbyCode":"LIFE-0004","playerId":"guest","playerName":"Guest","deckId":"guest-deck"}',
@@ -117,6 +82,8 @@ describe('json-mode multiplayer scenario fixtures', () => {
       playerSnapshots?: Array<{
         playerId?: string;
         ownedUnits?: Array<{ id?: string; x?: number; y?: number; z?: number }>;
+        visibleEnemyUnits?: unknown[];
+        suggestedActions?: string[];
       }>;
     }).playerSnapshots ?? [];
     const hostStartSnapshot = startSnapshots.find((snapshot) => snapshot.playerId === 'host');
@@ -137,6 +104,11 @@ describe('json-mode multiplayer scenario fixtures', () => {
         scenario: 'movement_ready',
       },
     });
+    expect(sessionStarted.resupplyPointIds).toEqual([]);
+    expect(startSnapshots).toHaveLength(2);
+    expect(hostStartSnapshot?.visibleEnemyUnits).toHaveLength(0);
+    expect(hostStartSnapshot?.suggestedActions).toContain('move');
+    expect(hostStartSnapshot?.suggestedActions).not.toContain('queue_reinforcement');
     expect(moveAccepted).toMatchObject({
       type: 'action_accepted',
       requestId: 'move-1',

@@ -586,7 +586,7 @@ test('two guests see the same transport, combat, capture, and reconnect outcomes
 
     const result = () => hostEvents.find((event) => event.eventType === 'victory' && event.lobbyCode === lobbyCode);
     await expect.poll(result, { message: 'The captured zone earns a server victory for Team 2', timeout: 45_000 })
-      .toMatchObject({ winner: 'enemy', score: { player: 0, enemy: 16 }, duration: expect.any(Number) });
+      .toMatchObject({ winner: 'enemy', score: { player: 0, enemy: 12 }, duration: expect.any(Number) });
     const final = result()!;
     await expect.poll(() => guestEvents.find((event) => event.eventType === 'victory' && event.lobbyCode === lobbyCode))
       .toMatchObject({ winner: final.winner, score: final.score, duration: final.duration });

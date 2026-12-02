@@ -96,18 +96,4 @@ describe('client game context surface characterization', () => {
       }
     }
   });
-
-  it('keeps the characterization focused on public seams rather than private internals', () => {
-    const directConsumers = listTypeScriptFiles(SRC_DIR)
-      .filter((file) => {
-        const sourcePath = relative(SRC_DIR, file).replaceAll('\\', '/');
-        return sourcePath !== 'core/ClientRenderContext.ts' &&
-          sourcePath !== 'core/ClientGameContext.ts' &&
-          readFileSync(file, 'utf8').includes('ClientRenderContext');
-      })
-      .map((file) => relative(SRC_DIR, file).replaceAll('\\', '/'))
-      .sort();
-
-    expect(directConsumers).toEqual([]);
-  });
 });

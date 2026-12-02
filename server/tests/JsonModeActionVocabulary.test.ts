@@ -49,6 +49,12 @@ describe('json-mode action vocabulary', () => {
       '{"requestId":"attack-1","action":"attack","unitIds":["unit_0"],"targetUnitId":"unit_1"}',
       '{"requestId":"raw-1","action":"raw_command","command":{"type":6,"tick":1,"playerId":"agent","unitIds":["unit_0"]}}',
       '{"requestId":"step-1","action":"step","ticks":1}',
+      '{"requestId":"observer-1","action":"snapshot","view":"observer"}',
+      '{"requestId":"raw-move-1","action":"raw_command","command":{"type":1,"tick":1,"playerId":"agent","unitIds":["unit_0"],"targetX":14,"targetZ":0}}',
+      '{"requestId":"reinforce-default-1","action":"queue_reinforcement","entryPointId":"test-resupply-point","unitType":"sdf_trooper","target":{"x":0,"z":0}}',
+      '{"requestId":"step-2","action":"step","ticks":2}',
+      '{"requestId":"wait-1","action":"wait","ticks":1}',
+      '{"requestId":"snapshot-2","action":"snapshot","view":"player"}',
       '{"requestId":"quit-1","action":"quit"}',
     ]);
 
@@ -100,6 +106,8 @@ describe('json-mode action vocabulary', () => {
     expect(stepCompleted).toMatchObject({
       type: 'step_completed',
       requestId: 'step-1',
+      ticks: 1,
+      tick: 1,
     });
     expect(rawAccepted).toMatchObject({
       type: 'action_accepted',
@@ -109,6 +117,7 @@ describe('json-mode action vocabulary', () => {
 
     expect(tickUpdate).toMatchObject({
       type: 'tick_update',
+      tick: 1,
     });
     const commandTypes = ((tickUpdate as any)?.commands as Array<{ type: number }> | undefined)?.map((command) => command.type) ?? [];
     expect(commandTypes.slice(0, 4)).toEqual([1, 14, 4, 6]);
@@ -138,6 +147,35 @@ describe('json-mode action vocabulary', () => {
       unitIds: ['unit_0'],
       type: 6,
     });
+
+    expect(messages.find((message) => message.requestId === 'observer-1')).toMatchObject({
+      type: 'state_snapshot',
+      view: 'observer',
+      tick: 1,
+    });
+    expect(messages.find((message) => message.requestId === 'raw-move-1')).toMatchObject({
+      type: 'action_accepted',
+      action: 'raw_command',
+    });
+    expect(messages.find((message) => message.requestId === 'reinforce-default-1')).toMatchObject({
+      type: 'action_accepted',
+      action: 'queue_reinforcement',
+    });
+    expect(messages.find((message) => message.type === 'step_completed' && message.requestId === 'step-2')).toMatchObject({
+      ticks: 2,
+      tick: 3,
+    });
+    expect(messages.find((message) => message.type === 'wait_completed' && message.requestId === 'wait-1')).toMatchObject({
+      ticks: 1,
+      tick: 4,
+    });
+    expect(messages.find((message) => message.requestId === 'snapshot-2')).toMatchObject({
+      type: 'state_snapshot',
+      view: 'player',
+      tick: 4,
+      team: 'player',
+      playerId: 'agent',
+    });
   });
 
   it('rejects malformed, missing, and unauthorized actions with stable codes', async () => {
@@ -147,6 +185,8 @@ describe('json-mode action vocabulary', () => {
       '{"requestId":"unknown-unit-1","action":"attack","unitIds":["missing-unit"],"targetUnitId":"unit_0"}',
       '{"requestId":"missing-target-1","action":"attack","unitIds":["unit_0"]}',
       '{"requestId":"shape-1","action":"move","unitIds":"oops","target":{"x":20,"z":10}}',
+      '{"requestId":"unknown-reinforcement-1","action":"queue_reinforcement","entryPointId":"test-resupply-point","unitType":"not_a_unit","target":{"x":0,"z":0}}',
+      '{"requestId":"bad-raw-1","action":"raw_command","command":{}}',
       '{"requestId":"bad-1","action":"fly_to_moon"}',
       '{"requestId":"quit-1","action":"quit"}',
     ]);
@@ -173,6 +213,14 @@ describe('json-mode action vocabulary', () => {
       code: 'missing_target',
     });
     expect(shapeRejected).toMatchObject({
+      type: 'action_rejected',
+      code: 'invalid_payload',
+    });
+    expect(messages.find((message) => message.requestId === 'unknown-reinforcement-1')).toMatchObject({
+      type: 'action_rejected',
+      code: 'unknown_unit',
+    });
+    expect(messages.find((message) => message.requestId === 'bad-raw-1')).toMatchObject({
       type: 'action_rejected',
       code: 'invalid_payload',
     });
