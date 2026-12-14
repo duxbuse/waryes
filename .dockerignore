@@ -8,12 +8,7 @@ server/dist
 *.md
 *.png
 *.jpg
-docs/
-armoury-fixed.png
-armoury-scroll-fixed.png
-web/skirmish-footer-zoom.png
-web/UI_STYLE_EXAMPLE.html
-web/UI_STYLE_GUIDE.md
+.scratch/
 **/.env
 **/.env.*
 *.env.local
