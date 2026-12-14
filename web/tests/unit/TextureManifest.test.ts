@@ -1,10 +1,39 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, URL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   REQUIRED_TEXTURE_IDS,
+  TEXTURE_MANIFEST,
   TEXTURE_MANIFEST_FIXTURE,
+  TEXTURE_TIERS,
   resolveTextureEntry,
   validateTextureManifest,
 } from '../../src/game/textures/textureManifest';
+
+describe('Production texture manifest', () => {
+  it('publishes only Low and High texture packs', () => {
+    expect(TEXTURE_TIERS).toEqual(['low', 'high']);
+    expect(Object.keys(TEXTURE_MANIFEST.tiers)).toEqual(['low', 'high']);
+  });
+
+  it('maps each tier to its own water texture with an exact size and content-versioned URL', () => {
+    const publicDirectory = join(dirname(fileURLToPath(import.meta.url)), '../../public');
+    expect(() => validateTextureManifest(TEXTURE_MANIFEST)).not.toThrow();
+    for (const tier of TEXTURE_TIERS) {
+      const water = resolveTextureEntry(TEXTURE_MANIFEST, 'terrain.water.albedo', tier);
+      expect(water?.resolvedTier).toBe(tier);
+      const assetUrl = new URL(water!.entry.url, 'https://textures.test');
+      expect(assetUrl.pathname).toContain(`/assets/textures/${tier}/terrain/water-albedo.`);
+      const contents = readFileSync(join(publicDirectory, decodeURIComponent(assetUrl.pathname)));
+      const hash = createHash('sha256').update(contents).digest('hex');
+      expect(water?.entry.bytes).toBe(contents.byteLength);
+      expect(water?.entry.sha256).toBe(hash);
+      expect(assetUrl.searchParams.get('v')).toBe(hash);
+    }
+  });
+});
 
 describe('Texture manifest contract', () => {
   it('accepts the sample manifest fixture when every required tier entry is present', () => {
@@ -36,6 +65,6 @@ describe('Texture manifest contract', () => {
   });
 
   it('returns undefined for an unknown logical texture id', () => {
-    expect(resolveTextureEntry(TEXTURE_MANIFEST_FIXTURE, 'terrain.does-not-exist', 'medium')).toBeUndefined();
+    expect(resolveTextureEntry(TEXTURE_MANIFEST_FIXTURE, 'terrain.does-not-exist', 'high')).toBeUndefined();
   });
 });

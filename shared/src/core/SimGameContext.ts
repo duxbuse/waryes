@@ -32,8 +32,10 @@ export interface SimGameContext {
   getUnitsInRadius(position: THREE.Vector3, radius: number, team?: 'player' | 'enemy'): SimUnit[];
   getAllUnits(team: 'player' | 'enemy'): SimUnit[];
   destroyUnit(unit: SimUnit): void;
+  recordImpact?(source: SimUnit, target: SimUnit, damage: number): void;
 
   // Pathfinding
+  readonly followExactWaypoints?: boolean;
   findPath(from: THREE.Vector3, to: THREE.Vector3): THREE.Vector3[] | null;
   findNearestReachablePosition(from: THREE.Vector3, to: THREE.Vector3, maxRadius: number): THREE.Vector3 | null;
 
@@ -42,6 +44,7 @@ export interface SimGameContext {
   hasBuildingCapacity(building: Building): boolean;
   tryGarrison(unit: SimUnit, building: Building): boolean;
   ungarrison(unit: SimUnit, building: Building): THREE.Vector3 | null;
+  damageBuilding?(building: Building, damage: number): void;
   spawnDefensiveStructure(unit: SimUnit): Building | null;
 
   // Transport management

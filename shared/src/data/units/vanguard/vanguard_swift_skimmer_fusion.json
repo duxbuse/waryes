@@ -28,7 +28,7 @@
       "weaponId": "vanguard_heavy_fusion_cannon",
       "count": 1,
       "maxAmmo": 10,
-      "turretMounted": false
+      "turretMounted": true
     }
   ],
   "category": "INF",

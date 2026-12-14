@@ -71,11 +71,12 @@ export type DebugPanelConfig = DebugPanelState & DebugPanelHandlers;
 
 export interface FpsOverlayState {
   currentFps: number;
+  p95FrameMs?: number;
   drawCalls: number;
   triangleCount: number;
   showPoolStats: boolean;
   vectorPoolStats: { active: number; total: number } | undefined;
-  projectilePoolStats: { active: number; total: number } | undefined;
+  particlePoolStats: { active: number; total: number } | undefined;
 }
 
 export class GameUIManager {
@@ -90,16 +91,12 @@ export class GameUIManager {
   public updatePhaseUI(phase: GamePhase): void {
     const phaseText = document.getElementById('phase-text');
     const startButton = document.querySelector<HTMLButtonElement>('#start-battle-btn');
-    const topBar = document.getElementById('top-bar');
-    const scoreDisplay = document.getElementById('score-display');
     const phaseIndicator = document.getElementById('phase-indicator');
     const minimap = document.getElementById('minimap');
 
     const inBattle = phase === GamePhase.Setup || phase === GamePhase.Battle;
     if (phase !== GamePhase.Battle) this.updateBattleClock();
 
-    if (topBar) topBar.style.display = 'none';
-    if (scoreDisplay) scoreDisplay.style.display = inBattle ? 'block' : 'none';
     if (phaseIndicator) phaseIndicator.style.display = phase === GamePhase.Setup ? 'block' : 'none';
     if (minimap) minimap.style.display = inBattle ? 'block' : 'none';
 
@@ -120,7 +117,7 @@ export class GameUIManager {
     }
   }
 
-  public updateBattleClock(secondsRemaining?: number): void {
+  public updateBattleClock(secondsRemaining?: number, overtime = false): void {
     const clock = document.getElementById('battle-clock');
     if (!clock) return;
 
@@ -128,7 +125,7 @@ export class GameUIManager {
     if (secondsRemaining !== undefined) {
       const minutes = String(Math.floor(secondsRemaining / 60)).padStart(2, '0');
       const seconds = String(secondsRemaining % 60).padStart(2, '0');
-      const label = `Time left ${minutes}:${seconds}`;
+      const label = `${overtime ? 'Overtime' : 'Time left'} ${minutes}:${seconds}`;
       if (clock.textContent !== label) clock.textContent = label;
     }
   }
@@ -163,8 +160,8 @@ export class GameUIManager {
     this.fpsOverlay.id = 'fps-overlay';
     this.fpsOverlay.style.cssText = `
       position: fixed;
-      top: 5px;
-      right: 220px;
+      top: 150px;
+      left: 16px;
       background: rgba(0, 0, 0, 0.7);
       color: #0f0;
       font-family: monospace;
@@ -181,53 +178,22 @@ export class GameUIManager {
     if (this.fpsOverlay && this.showFpsOverlay) {
       let html = `
         FPS: ${state.currentFps}<br>
+        ${state.p95FrameMs !== undefined ? 'P95 ' + state.p95FrameMs.toFixed(1) + ' ms<br>' : ''}
         Draw calls: ${state.drawCalls}<br>
         Triangles: ${state.triangleCount.toLocaleString()}
       `;
 
-      if (state.showPoolStats && state.vectorPoolStats && state.projectilePoolStats) {
+      if (state.showPoolStats && state.vectorPoolStats && state.particlePoolStats) {
         html += `<br>
         <br>
         <strong>Pool Stats:</strong><br>
         VectorPool: ${state.vectorPoolStats.active}/${state.vectorPoolStats.total}<br>
-        ProjectilePool: ${state.projectilePoolStats.active}/${state.projectilePoolStats.total}
+        Impact particles: ${state.particlePoolStats.active}/${state.particlePoolStats.total}
         `;
       }
 
       this.fpsOverlay.innerHTML = html;
     }
-  }
-
-  public updateLoadingScreen(progress: number, text: string): void {
-    const loadingScreen = document.getElementById('loading-screen');
-    const loadingProgress = document.getElementById('loading-progress');
-    const loadingText = document.getElementById('loading-text');
-
-    if (!loadingScreen || !loadingProgress || !loadingText) {
-      return;
-    }
-
-    loadingScreen.classList.remove('hidden');
-    loadingProgress.style.width = `${progress}%`;
-    loadingText.textContent = text;
-    loadingText.style.color = '';
-  }
-
-  public showLoadingError(message: string): void {
-    const loadingScreen = document.getElementById('loading-screen');
-    const loadingText = document.getElementById('loading-text');
-
-    if (!loadingScreen || !loadingText) {
-      return;
-    }
-
-    loadingScreen.classList.remove('hidden');
-    loadingText.textContent = `Error: ${message}`;
-    loadingText.style.color = 'var(--red-glow, #ff4444)';
-  }
-
-  public hideLoadingScreen(): void {
-    document.getElementById('loading-screen')?.classList.add('hidden');
   }
 
   public setFpsOverlayVisible(visible: boolean): void {
@@ -391,6 +357,16 @@ export class GameUIManager {
   }
 
   private renderVictoryStats(state: VictoryScreenStats): void {
+    const highlights = document.getElementById('victory-highlights');
+    if (highlights) {
+      highlights.hidden = !state.heroOfMatch && !state.mostCostEffective;
+      const hero = highlights.querySelector<HTMLElement>('.hero-card');
+      const efficient = highlights.querySelector<HTMLElement>('.efficient-card');
+      if (hero) hero.hidden = !state.heroOfMatch;
+      if (efficient) efficient.hidden = !state.mostCostEffective;
+    }
+    const topPerformers = document.getElementById('top-killers-section');
+    if (topPerformers) topPerformers.hidden = state.topKillers.length === 0;
     this.setTextContent('victory-units-deployed', state.unitsDeployed.toString());
     this.setTextContent('victory-units-lost', state.unitsLost.toString());
     this.setTextContent('victory-units-destroyed', state.unitsDestroyed.toString());

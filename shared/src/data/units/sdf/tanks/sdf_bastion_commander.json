@@ -3,7 +3,7 @@
   "name": "Bastion Command Tank",
   "cost": 300,
   "icon": "assets/icons/units/sdf/sdf_bastion_commander.png",
-  "health": 12,
+  "health": 24,
   "speed": {
     "road": 60,
     "offRoad": 40,
@@ -29,7 +29,7 @@
       "weaponId": "sdf_cannon_120mm",
       "count": 1,
       "maxAmmo": 10,
-      "turretMounted": false
+      "turretMounted": true
     }
   ],
   "category": "LOG",

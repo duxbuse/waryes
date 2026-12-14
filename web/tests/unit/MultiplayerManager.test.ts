@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Game } from '../../src/core/Game';
 import { MultiplayerManager } from '../../src/game/managers/MultiplayerManager';
 
 function createLocalStorage(initialValues: Record<string, string> = {}) {
@@ -40,11 +39,11 @@ describe('MultiplayerManager identity defaults', () => {
 
     vi.stubGlobal('localStorage', firstStorage);
     const firstRng = vi.fn(() => 0.4321);
-    const firstManager = new MultiplayerManager({} as Game, firstRng);
+    const firstManager = new MultiplayerManager(firstRng);
 
     vi.stubGlobal('localStorage', secondStorage);
     const secondRng = vi.fn(() => 0.4321);
-    const secondManager = new MultiplayerManager({} as Game, secondRng);
+    const secondManager = new MultiplayerManager(secondRng);
 
     expect(randomSpy).not.toHaveBeenCalled();
     expect(firstRng).toHaveBeenCalledTimes(1);
@@ -67,7 +66,7 @@ describe('MultiplayerManager identity defaults', () => {
     vi.stubGlobal('localStorage', localStorageMock);
     vi.stubGlobal('WebSocket', class WebSocketStub {});
 
-    const manager = new MultiplayerManager({} as Game, rng);
+    const manager = new MultiplayerManager(rng);
 
     expect(manager.getPlayerId()).toBe('player_existing_123');
     expect(manager.getPlayerName()).toBe('Player Existing');
@@ -75,7 +74,7 @@ describe('MultiplayerManager identity defaults', () => {
     expect(localStorageMock.setItem).not.toHaveBeenCalled();
   });
 
-  it('includes the selected deck and map seed when creating a lobby', async () => {
+  it.each([{}, { urbanCity: 'tokyo' as const }, { biome: 'cities' as const }])('includes the selected deck, seed, and optional Urban choice %o when creating a lobby', async selection => {
     const localStorageMock = createLocalStorage({
       playerId: 'player_existing_123',
       playerName: 'Player Existing',
@@ -107,9 +106,9 @@ describe('MultiplayerManager identity defaults', () => {
       }
     });
 
-    const manager = new MultiplayerManager({} as Game, rng);
+    const manager = new MultiplayerManager(rng);
     await manager.connect();
-    const creation = manager.createLobby('small', 'deck-2', 42);
+    const creation = manager.createLobby('small', 'deck-2', 42, selection);
     await Promise.resolve();
 
     const ws = (manager as any).ws as {
@@ -121,6 +120,8 @@ describe('MultiplayerManager identity defaults', () => {
     expect(message.type).toBe('create_lobby');
     expect(message.deckId).toBe('deck-2');
     expect(message.mapSeed).toBe(42);
+    expect(message.urbanCity).toBe('urbanCity' in selection ? selection.urbanCity : undefined);
+    expect(message.biome).toBe('biome' in selection ? selection.biome : undefined);
     expect(message.playerId).toBe('player_existing_123');
 
     const lobby = { code: 'ABCD-1234', players: [] };
@@ -169,7 +170,7 @@ describe('MultiplayerManager identity defaults', () => {
       }
     });
 
-    const manager = new MultiplayerManager({} as Game, rng);
+    const manager = new MultiplayerManager(rng);
     await manager.connect();
 
     const reconnect = manager.reconnectSavedMatch();
@@ -199,6 +200,6 @@ describe('MultiplayerManager identity defaults', () => {
     }) });
     expect(manager.getCurrentLobby()?.status).toBe('finished');
     expect(matchStorage.getItem('multiplayerActiveMatch')).toBeNull();
-    await expect(new MultiplayerManager({} as Game, rng).reconnectSavedMatch()).resolves.toBeNull();
+    await expect(new MultiplayerManager(rng).reconnectSavedMatch()).resolves.toBeNull();
   });
 });

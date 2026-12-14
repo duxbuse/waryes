@@ -32,6 +32,7 @@ export function hasTerrainLineOfSight(map: GameMap | null, from: Position, to: P
   }
 
   for (const building of map.buildings) {
+    if (building.destroyed) continue;
     const halfWidth = building.width / 2;
     const halfDepth = building.depth / 2;
     const reach = halfWidth + halfDepth;

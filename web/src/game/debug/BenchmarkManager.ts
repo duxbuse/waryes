@@ -1,6 +1,6 @@
-import { Game } from '../../core/Game';
+import type { Game } from '../../core/Game';
 import * as THREE from 'three';
-import { GamePhase } from '../../core/Game';
+import { FrameTimings } from './FrameTimings';
 import { ScreenType } from '../../core/ScreenManager';
 
 export interface BenchmarkStats {
@@ -10,6 +10,7 @@ export interface BenchmarkStats {
     totalFrames: number;
     duration: number;
     samples: number[];
+    p95FrameMs: number;
 }
 
 export interface BenchmarkResults extends BenchmarkStats {
@@ -32,12 +33,15 @@ export class BenchmarkManager {
         avgFps: 0,
         totalFrames: 0,
         duration: 0,
+        p95FrameMs: 0,
         samples: []
     };
 
     // FPS sampling
     private lastFpsSampleTime = 0;
     private frameCount = 0;
+    private timings = new FrameTimings(7200);
+    private loading = false;
 
     constructor(game: Game, rng: RandomSource) {
         this.game = game;
@@ -48,10 +52,11 @@ export class BenchmarkManager {
      * Start the benchmark scenario
      */
     public async startBenchmark(): Promise<void> {
-        if (this.running) return;
+        if (this.running || this.loading) return;
 
         console.log('BENCHMARK: Starting performance benchmark...');
-        this.running = true;
+        this.loading = true;
+        this.timings = new FrameTimings(7200);
         this.hasCompleted = false;
         this.timeElapsed = 0;
         this.frameCount = 0;
@@ -62,45 +67,28 @@ export class BenchmarkManager {
             avgFps: 0,
             totalFrames: 0,
             duration: 0,
+            p95FrameMs: 0,
             samples: []
         };
 
-        // 1. Setup map
-        // Use a fixed seed for reproducibility
-        const seed = 67890;
-        const size = 'medium';
-
-        // Start skirmish (this generates map and switches screens)
-        await this.game.startSkirmish(
-            { id: 'benchmark', name: 'Benchmark', divisionId: 'test', units: [], activationPoints: 0 }, // Dummy deck
-            size,
-            seed,
-            [{ type: 'YOU', difficulty: 'Medium' }],
-            [{ type: 'CPU', difficulty: 'Medium' }]
-        );
-
-        // Wait for scene setup
-        await new Promise(resolve => setTimeout(resolve, 500));
-
-        // 2. Setup camera
-        // Position camera to see the action
-        if (this.game.currentMap) {
-            this.game.cameraController.setPosition(0, 0); // Center
-            this.game.camera.position.y = 100;
-            this.game.camera.lookAt(0, 0, 0);
+        try {
+            await this.game.startSkirmish(
+                { id: 'benchmark', name: 'Benchmark', divisionId: 'test', units: [], activationPoints: 0 },
+                'medium', 67890,
+                [{ type: 'YOU', difficulty: 'Medium' }],
+                [{ type: 'CPU', difficulty: 'Medium' }]
+            );
+            this.game.cameraController.setHeight(185);
+            this.game.cameraController.setPosition(0, 0, true);
+            this.game.unitManager.destroyAllUnits();
+            this.spawnBenchmarkUnits();
+            this.game.screenManager.switchTo(ScreenType.Battle);
+            this.game.startBattle();
+            this.engageArmies();
+            this.running = true;
+        } finally {
+            this.loading = false;
         }
-
-        // 3. Spawn Units
-        this.spawnBenchmarkUnits();
-
-        // 4. Force Battle Phase
-        this.game.setPhase(GamePhase.Battle);
-        this.game.screenManager.switchTo(ScreenType.Battle);
-        this.game.deploymentManager.hide();
-        this.game.unitManager.unfreezeAll();
-
-        // 5. Issue Attack Commands
-        this.engageArmies();
 
         console.log('BENCHMARK: Scenario loaded. Measuring...');
     }
@@ -109,9 +97,11 @@ export class BenchmarkManager {
      * Update benchmark logic (called from Game loop)
      */
     public update(dt: number): void {
-        if (!this.running) return;
-
+        if (!this.running || !this.game.multiplayerBattleSync.getServerTick() || dt <= 0) return;
+        this.timings.record(dt * 1000);
+        this.stats.totalFrames++;
         this.timeElapsed += dt;
+        this.stats.avgFps = this.stats.totalFrames / this.timeElapsed;
         this.frameCount++;
 
         // Sample FPS every 0.5s
@@ -141,8 +131,8 @@ export class BenchmarkManager {
         this.hasCompleted = true;
 
         // Calculate average
-        const sum = this.stats.samples.reduce((a, b) => a + b, 0);
-        this.stats.avgFps = sum / this.stats.samples.length;
+        if (!this.stats.samples.length) this.stats.minFps = this.stats.maxFps = this.stats.avgFps;
+        this.stats.p95FrameMs = this.timings.p95();
         this.stats.duration = this.timeElapsed;
 
         console.log('----------------------------------------');
@@ -177,7 +167,8 @@ export class BenchmarkManager {
             maxFps: this.stats.maxFps,
             avgFps: this.stats.avgFps,
             totalFrames: this.stats.totalFrames,
-            duration: this.stats.duration,
+            duration: this.timeElapsed,
+            p95FrameMs: this.timings.p95(),
             samples: [...this.stats.samples],
             isComplete: this.hasCompleted,
             isRunning: this.running
@@ -200,7 +191,7 @@ export class BenchmarkManager {
                 position: new THREE.Vector3(x, terrainHeight, z),
                 team: 'player',
                 ownerId: 'player',
-                unitType: type === 'tank' ? 'vanguard_tank' : 'vanguard_infantry',
+                unitType: type === 'tank' ? 'vanguard_hunter_tank' : 'vanguard_infantry',
             });
         }
 
@@ -215,23 +206,21 @@ export class BenchmarkManager {
             this.game.unitManager.spawnUnit({
                 position: new THREE.Vector3(x, terrainHeight, z),
                 team: 'enemy',
-                ownerId: 'enemy',
-                unitType: type === 'tank' ? 'vanguard_tank' : 'vanguard_infantry',
+                ownerId: 'enemy1',
+                unitType: type === 'tank' ? 'vanguard_hunter_tank' : 'vanguard_infantry',
             });
         }
     }
 
     private engageArmies(): void {
         const playerUnits = this.game.unitManager.getAllUnits('player');
-        const enemyUnits = this.game.unitManager.getAllUnits('enemy');
+
 
         // All player units attack move to center right
         const playerTargetHeight = this.game.getElevationAt(100, 0);
         this.game.unitManager.issueAttackMoveCommand(playerUnits, new THREE.Vector3(100, playerTargetHeight, 0), false);
 
-        // All enemy units attack move to center left
-        const enemyTargetHeight = this.game.getElevationAt(-100, 0);
-        this.game.unitManager.issueAttackMoveCommand(enemyUnits, new THREE.Vector3(-100, enemyTargetHeight, 0), false);
+        // The simulated CPU directs its own fifty units.
     }
 
     private showResults(): void {
@@ -252,10 +241,12 @@ export class BenchmarkManager {
       <h1>BENCHMARK RESULTS</h1>
       <p>Min FPS: ${this.stats.minFps.toFixed(1)}</p>
       <p>Avg FPS: ${this.stats.avgFps.toFixed(1)}</p>
+      <p>95th percentile frame time ${this.stats.p95FrameMs.toFixed(1)} ms</p>
       <p>Max FPS: ${this.stats.maxFps.toFixed(1)}</p>
-      <button onclick="this.parentElement.remove()">Close</button>
+      <button type="button">Close</button>
     `;
 
+        div.querySelector('button')!.addEventListener('click', () => div.remove(), {once:true});
         document.body.appendChild(div);
     }
 }

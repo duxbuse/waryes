@@ -3,7 +3,8 @@
   "name": "Scout Walker",
   "cost": 30,
   "icon": "assets/icons/units/sdf/sdf_scout_walker.png",
-  "health": 5,
+  "modelCount": 3,
+  "health": 15,
   "speed": {
     "road": 65,
     "offRoad": 55,
@@ -28,7 +29,7 @@
       "weaponId": "sdf_rapid_laser_cannon",
       "count": 1,
       "maxAmmo": 10,
-      "turretMounted": false
+      "turretMounted": true
     }
   ],
   "category": "REC",

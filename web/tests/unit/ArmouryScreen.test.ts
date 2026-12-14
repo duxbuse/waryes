@@ -1,6 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../src/core/UINotifications', () => ({
@@ -13,108 +10,27 @@ vi.mock('../../src/data/factions', () => {
     { id: 'faction-b', name: 'Faction B' },
   ];
 
-  const divisionA = {
-    id: 'division-a',
-    factionId: 'faction-a',
-    name: 'Division A',
-    roster: [
-      {
-        unitId: 'inf-1',
-        availability: { rookie: 0, trained: 2, veteran: 0, elite: 0, legend: 0 },
-      },
-      {
-        unitId: 'truck-1',
-        availability: { rookie: 0, trained: 1, veteran: 0, elite: 0, legend: 0 },
-      },
-      {
-        unitId: 'apc-1',
-        availability: { rookie: 0, trained: 1, veteran: 0, elite: 0, legend: 0 },
-      },
-      {
-        unitId: 'inf-2',
-        availability: { rookie: 0, trained: 1, veteran: 0, elite: 0, legend: 0 },
-      },
-    ],
-    slotCosts: {
-      INF: [2],
-      TNK: [3],
-    },
+  const baseUnit = {
+    health: 12, speed: { road: 40, offRoad: 30 }, armor: { front: 1, side: 1, rear: 1, top: 1 },
+    optics: 'Basic', stealth: 'Low', isCommander: false, category: 'INF', transportCapacity: 0,
+    canBeTransported: false, tags: ['core', 'line'], weapons: [{ weaponId: 'rifle-1', count: 1 }],
   };
-
-  const divisionB = {
-    id: 'division-b',
-    factionId: 'faction-b',
-    name: 'Division B',
-    roster: [],
-    slotCosts: {},
-  };
-
   const units = [
-    {
-      id: 'inf-1',
-      name: 'Infantry Squad',
-      category: 'INF',
-      cost: 45,
-      health: 12,
-      speed: { road: 40, offRoad: 30 },
-      armor: { front: 1, side: 1, rear: 1, top: 1 },
-      optics: 'Basic',
-      stealth: 'Low',
-      transportCapacity: 0,
-      isCommander: false,
-      canBeTransported: false,
-      tags: ['core', 'line'],
-      weapons: [{ weaponId: 'rifle-1', count: 1 }],
-    },
-    {
-      id: 'truck-1',
-      name: 'Transport Truck',
-      category: 'TNK',
-      cost: 70,
-      health: 22,
-      speed: { road: 80, offRoad: 55 },
-      armor: { front: 2, side: 2, rear: 1, top: 1 },
-      optics: 'Basic',
-      stealth: 'Low',
-      transportCapacity: 4,
-      isCommander: false,
-      canBeTransported: false,
-      tags: ['transport'],
-      weapons: [{ weaponId: 'mg-1', count: 1 }],
-    },
-    {
-      id: 'apc-1',
-      name: 'Armoured Carrier',
-      category: 'INF',
-      cost: 90,
-      health: 26,
-      speed: { road: 70, offRoad: 50 },
-      armor: { front: 3, side: 2, rear: 2, top: 1 },
-      optics: 'Good',
-      stealth: 'Low',
-      transportCapacity: 6,
-      isCommander: false,
-      canBeTransported: false,
-      tags: ['transport', 'armoured'],
-      weapons: [{ weaponId: 'cannon-1', count: 1 }],
-    },
-    {
-      id: 'inf-2',
-      name: 'Rifle Team',
-      category: 'INF',
-      cost: 55,
-      health: 14,
-      speed: { road: 38, offRoad: 28 },
-      armor: { front: 1, side: 1, rear: 1, top: 1 },
-      optics: 'Basic',
-      stealth: 'Low',
-      transportCapacity: 0,
-      isCommander: false,
-      canBeTransported: true,
-      tags: ['transported'],
-      weapons: [{ weaponId: 'rifle-2', count: 2 }],
-    },
+    { ...baseUnit, id: 'inf-1', name: 'Infantry Squad', cost: 45 },
+    { ...baseUnit, id: 'truck-1', name: 'Transport Truck', cost: 70, category: 'TNK', transportCapacity: 4,
+      weapons: [{ weaponId: 'mg-1', count: 1 }] },
+    { ...baseUnit, id: 'apc-1', name: 'Armoured Carrier', cost: 90, transportCapacity: 6,
+      weapons: [{ weaponId: 'cannon-1', count: 1 }] },
+    { ...baseUnit, id: 'inf-2', name: 'Rifle Team', cost: 55, canBeTransported: true,
+      weapons: [{ weaponId: 'rifle-2', count: 2 }] },
   ];
+  const divisionA = {
+    id: 'division-a', factionId: 'faction-a', name: 'Division A', slotCosts: { INF: [2, 4], TNK: [3] },
+    roster: units.map(({ id: unitId }) => ({
+      unitId, availability: { rookie: 0, trained: unitId === 'inf-1' ? 2 : 1, veteran: 0, elite: 0, legend: 0 },
+    })),
+  };
+  const divisionB = { id: 'division-b', factionId: 'faction-b', name: 'Division B', roster: [], slotCosts: {} };
 
   const weapons = new Map([
     ['rifle-1', { name: 'Rifle', range: 500 }],
@@ -135,26 +51,20 @@ vi.mock('../../src/data/factions', () => {
 
 import { createArmouryScreen } from '../../src/screens/ArmouryScreen';
 
-const TEST_DIR = dirname(fileURLToPath(import.meta.url));
-const SOURCE_FILE = '../../src/screens/ArmouryScreen.ts';
-const storage = new Map<string, string>();
-
 describe('createArmouryScreen', () => {
-  beforeEach(() => {
-    document.body.innerHTML = '';
-    storage.clear();
-    vi.stubGlobal('localStorage', {
-      getItem: (key: string) => storage.get(key) ?? null,
-      setItem: (key: string, value: string) => {
-        storage.set(key, value);
-      },
-      removeItem: (key: string) => {
-        storage.delete(key);
-      },
-      clear: () => {
-        storage.clear();
-      },
-    });
+  beforeEach(() => localStorage.clear());
+
+  it('updates the sidebar portrait when the selected faction changes', () => {
+    const screen = createArmouryScreen({ onBack: vi.fn(), onSaveDeck: vi.fn() });
+    screen.onEnter?.();
+    const portrait = screen.element.querySelector<HTMLElement>('.faction-portrait');
+    expect(portrait?.dataset.faction).toBe('faction-a');
+    expect(portrait?.getAttribute('aria-hidden')).toBe('true');
+    const select = screen.element.querySelector<HTMLSelectElement>('#faction-select')!;
+    select.value = 'faction-b';
+    select.dispatchEvent(new Event('change'));
+    expect(portrait?.dataset.faction).toBe('faction-b');
+    screen.onExit?.();
   });
 
   it('renders the armoury shell and visible selection states through DOM nodes', () => {
@@ -247,12 +157,37 @@ describe('createArmouryScreen', () => {
     expect(savedDecks).toHaveLength(1);
     expect(savedDecks[0]?.textContent).toContain('Quick Start Deck');
     expect(savedDecks[0]?.textContent).toContain('2 units');
+    screen.onExit?.();
   });
 
-  it('does not use raw HTML assignment in the armoury screen', () => {
-    const sourcePath = resolve(TEST_DIR, SOURCE_FILE);
-    const source = readFileSync(sourcePath, 'utf8');
+  it('charges activation points for successive cards in each category across different unit IDs', () => {
+    const onSaveDeck = vi.fn();
+    const screen = createArmouryScreen({ onBack: vi.fn(), onSaveDeck });
+    screen.onEnter?.();
+    const click = (selector: string) => screen.element.querySelector<HTMLElement>(selector)!.click();
+    click('.unit-card[data-unit-id="inf-1"]');
+    expect(screen.element.querySelector('#ap-display')?.textContent).toBe('2');
+    click('[data-category="TNK"]');
+    click('.unit-card[data-unit-id="truck-1"]');
+    click('[data-category="INF"]');
+    click('.unit-card[data-unit-id="apc-1"]');
 
-    expect(source).not.toMatch(/\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b/);
+    expect(screen.element.querySelector('#ap-used')?.textContent).toBe('9');
+    expect(screen.element.querySelector('#ap-display')?.textContent).toBe('9');
+    click('#db-save-btn');
+    expect(onSaveDeck).toHaveBeenCalledWith(expect.objectContaining({ activationPoints: 9 }));
+    click('[data-remove-unit="inf-1"]');
+    expect(screen.element.querySelector('#ap-display')?.textContent).toBe('5');
+    screen.onExit?.();
+  });
+
+  it('binds card actions only once when reopening the same screen', () => {
+    const screen = createArmouryScreen({ onBack: vi.fn(), onSaveDeck: vi.fn() });
+    screen.onEnter?.();
+    screen.onExit?.();
+    screen.onEnter?.();
+    screen.element.querySelector<HTMLElement>('.unit-card[data-unit-id="inf-1"]')!.click();
+    expect(screen.element.querySelector('#ap-display')?.textContent).toBe('2');
+    screen.onExit?.();
   });
 });

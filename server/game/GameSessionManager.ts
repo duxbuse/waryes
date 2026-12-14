@@ -7,7 +7,6 @@
 
 import { GameSession } from './GameSession';
 import type { GameSessionConfig } from './GameSession';
-import type { GameMap } from '@shared/data/types';
 
 const MAX_CONCURRENT_GAMES = parseInt(process.env['MAX_CONCURRENT_GAMES'] ?? '20', 10);
 
@@ -48,15 +47,6 @@ export class GameSessionManager {
     return session;
   }
 
-  /** Start a session with a generated map */
-  startSession(lobbyCode: string, map: GameMap): boolean {
-    const session = this.sessions.get(lobbyCode);
-    if (!session) return false;
-
-    session.startGame(map);
-    return true;
-  }
-
   /** Get an active session by lobby code */
   getSession(lobbyCode: string): GameSession | undefined {
     return this.sessions.get(lobbyCode);
@@ -89,21 +79,6 @@ export class GameSessionManager {
   /** Check if server has capacity for a new game */
   hasCapacity(): boolean {
     return this.sessions.size < MAX_CONCURRENT_GAMES;
-  }
-
-  /** Get all active sessions (for debugging/admin) */
-  getActiveSessions(): Array<{
-    lobbyCode: string;
-    playerCount: number;
-    tick: number;
-    phase: string;
-  }> {
-    return Array.from(this.sessions.values()).map(s => ({
-      lobbyCode: s.lobbyCode,
-      playerCount: s.getPlayers().length,
-      tick: s.game.getTick(),
-      phase: s.game.getPhase(),
-    }));
   }
 
   /** Clean up all sessions */

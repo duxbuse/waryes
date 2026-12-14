@@ -3,7 +3,8 @@
   "name": "Sniper Team",
   "cost": 45,
   "icon": "assets/icons/units/sdf/sdf_sniper_team.png",
-  "health": 3,
+  "modelCount": 2,
+  "health": 6,
   "speed": {
     "road": 10,
     "offRoad": 8,

@@ -3,7 +3,7 @@ import { Vector3 } from 'three';
 import { GamePhase } from '@shared/core/GamePhase';
 import { createQuickStartDeck } from '@shared/data/starterDecks';
 import type { AuthoritativeMatchResult } from '@shared/multiplayer/AuthoritativeState';
-import { MapGenerator } from '../../web/src/game/map/MapGenerator';
+import { MapGenerator } from '@shared/maps/generation/MapGenerator';
 import { AuthoritativeGame, type AuthoritativeGameMessage } from '../game/AuthoritativeGame';
 import { GameSession } from '../game/GameSession';
 
@@ -17,7 +17,7 @@ function createGame(seconds: number, victoryPoints: number) {
     victoryPoints,
     broadcast: (event) => events.push(event),
   });
-  game.initialize(map, { liveMatch: true });
+  game.initialize(map);
   return { game, map, results: () => events.filter((event) => event.type === 'game_event') };
 }
 
@@ -102,6 +102,35 @@ describe('authoritative battle clock', () => {
       expect(seen[0]!.at(-1)).toEqual(seen[1]!.at(-1));
     } finally {
       session.dispose();
+    }
+  });
+});
+
+describe('shared capture and overtime', () => {
+  it('shows a three-second capture in progress and grants one bounded overtime for a live contest', () => {
+    const { game, map, results } = createGame(1, 2000);
+    try {
+      const { x, z } = map.captureZones[0]!;
+      game.spawnUnit({
+        id: 'runner', name: 'Runner', unitType: 'sdf_trooper', team: 'player', ownerId: 'host',
+        position: new Vector3(x, game.getElevationAt(x, z), z), maxHealth: 10, speed: 4, rotationSpeed: 6,
+      });
+      game.finishDeployment();
+      game.advanceTicks(61);
+      const state = game.getPublicMatchState();
+      expect(state.captureZones[0]?.owner).toBe('neutral');
+      expect(state.captureZones[0]?.capturingTeam).toBe('player');
+      expect(state.captureZones[0]?.captureProgress).toBeCloseTo(100 / 3);
+      expect(state.overtime).toBe(true);
+      expect(state.battleSecondsRemaining).toBe(30);
+      game.advanceTicks(120);
+      expect(game.getPublicMatchState().captureZones[0]?.owner).toBe('player');
+      game.advanceTicks(1680);
+      expect(results()).toHaveLength(1);
+      expect(results()[0]).toMatchObject({ eventType: 'time_limit', winner: 'player' });
+      expect(game.getBattleSecondsElapsed()).toBe(31);
+    } finally {
+      game.dispose();
     }
   });
 });

@@ -1,3 +1,4 @@
+import { LoadingScreen } from '../../src/core/LoadingScreen';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { GamePhase } from '@shared/core/GamePhase';
 import { GameUIManager } from '../../src/core/GameUIManager';
@@ -9,8 +10,6 @@ describe('GameUIManager', () => {
         <div id="loading-progress"></div>
         <div id="loading-text"></div>
       </div>
-      <div id="top-bar"></div>
-      <div id="score-display"></div>
       <div id="phase-indicator"></div>
       <div id="minimap"></div>
       <div id="phase-text"></div>
@@ -120,8 +119,6 @@ describe('GameUIManager', () => {
     ui.bindStartBattleButton(onStartBattle);
     ui.updatePhaseUI(GamePhase.Setup);
 
-    expect(document.getElementById('top-bar')?.style.display).toBe('none');
-    expect(document.getElementById('score-display')?.style.display).toBe('block');
     expect(document.getElementById('phase-indicator')?.style.display).toBe('block');
     expect(document.getElementById('minimap')?.style.display).toBe('block');
     expect(document.getElementById('phase-text')?.textContent).toBe('DEPLOYMENT');
@@ -205,7 +202,7 @@ describe('GameUIManager', () => {
       triangleCount: 3456,
       showPoolStats: true,
       vectorPoolStats: { active: 2, total: 5 },
-      projectilePoolStats: { active: 1, total: 4 },
+      particlePoolStats: { active: 1, total: 4 },
     });
 
     expect(document.getElementById('fps-overlay')?.textContent).toContain('FPS: 60');
@@ -216,7 +213,7 @@ describe('GameUIManager', () => {
   });
 
   it('updates loading state and hides the loading screen through the adapter', () => {
-    const ui = new GameUIManager();
+    const ui = new LoadingScreen();
 
     ui.updateLoadingScreen(70, 'Initializing systems...');
 
@@ -284,6 +281,20 @@ describe('GameUIManager', () => {
 
     ui.hideVictoryScreen();
     expect(document.getElementById('victory-screen')?.classList.contains('visible')).toBe(false);
+  });
+
+  it('omits empty commendations from the report while keeping the match totals', () => {
+    const ui = new GameUIManager();
+    ui.showVictoryScreen({
+      winner: 'enemy', blueScore: 0, redScore: 7, timeString: '00:10', canPlayAgain: true,
+      details: {
+        unitsDeployed: 8, unitsLost: 0, unitsDestroyed: 0, creditsEarned: 20, creditsSpent: 480,
+        heroOfMatch: null, mostCostEffective: null, topKillers: [],
+      },
+    });
+    expect(document.getElementById('victory-highlights')?.hidden).toBe(true);
+    expect(document.getElementById('victory-details')?.hidden).toBe(false);
+    expect(document.getElementById('victory-units-deployed')?.textContent).toBe('8');
   });
 
   it('shows the authoritative result with score and time while omitting client stats', () => {

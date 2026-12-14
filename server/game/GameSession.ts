@@ -1,3 +1,4 @@
+import { playerSnapshot } from '@shared/simulation/playerSnapshot';
 /**
  * GameSession - Manages the lifecycle of a single multiplayer game.
  *
@@ -5,9 +6,10 @@
  * and handles the full game lifecycle from deployment to victory.
  */
 
-import { AuthoritativeGame, serializeUnitState, type AuthoritativeGameMessage } from './AuthoritativeGame';
+import { AuthoritativeGame, type AuthoritativeGameMessage } from './AuthoritativeGame';
 import { GamePhase } from '@shared/core/GamePhase';
 import type { DeckData, GameMap } from '@shared/data/types';
+import type { UrbanCityId } from '@shared/maps/urban/urbanCityProfiles';
 import { CommandType, type GameCommand } from '@shared/multiplayer/CommandProtocol';
 import type {
   AuthoritativeMatchResult,
@@ -33,6 +35,8 @@ export interface GameSessionConfig {
   lobbyCode: string;
   mapSeed: number;
   mapSize: 'small' | 'medium' | 'large';
+  biome?: 'cities';
+  urbanCity?: UrbanCityId;
   players: SessionPlayer[];
   victoryPoints?: number;
   battleTimeLimitSeconds?: number;
@@ -42,12 +46,12 @@ export class GameSession {
   readonly lobbyCode: string;
   readonly mapSeed: number;
   readonly mapSize: 'small' | 'medium' | 'large';
+  private readonly biome: GameSessionConfig['biome'];
+  private readonly urbanCity: UrbanCityId | undefined;
   readonly game: AuthoritativeGame;
   private readonly players: Map<string, SessionPlayer> = new Map();
   private readonly disconnectedPlayers: Set<string> = new Set();
   private readonly deploymentReadyPlayers = new Set<string>();
-  private readonly startedAt: number;
-  private endedAt: number | null = null;
   private result: AuthoritativeMatchResult | null = null;
   private _isActive = true;
   private live = false;
@@ -59,7 +63,8 @@ export class GameSession {
     this.lobbyCode = config.lobbyCode;
     this.mapSeed = config.mapSeed;
     this.mapSize = config.mapSize;
-    this.startedAt = Date.now();
+    this.biome = config.biome;
+    this.urbanCity = config.urbanCity;
 
     // Register players
     for (const player of config.players) {
@@ -88,7 +93,7 @@ export class GameSession {
   /** Initialize with a generated map and start the game */
   startGame(map: GameMap): void {
     this.live = true;
-    this.game.initialize(map, { liveMatch: true });
+    this.game.initialize(map);
     this.broadcastPlayerSnapshots();
     this.game.start();
     console.log(`[GameSession] Game started for lobby ${this.lobbyCode}`);
@@ -214,7 +219,6 @@ export class GameSession {
     if (!this._isActive) return;
 
     this._isActive = false;
-    this.endedAt = Date.now();
     this.game.finishMatch(winner);
 
     const result: AuthoritativeMatchResult = {
@@ -237,8 +241,7 @@ export class GameSession {
 
   /** Get game duration in seconds */
   getDuration(): number {
-    const end = this.endedAt ?? Date.now();
-    return Math.round((end - this.startedAt) / 1000);
+    return Math.round(this.game.getBattleSecondsElapsed());
   }
 
   /** Check if the session is still active */
@@ -252,49 +255,22 @@ export class GameSession {
   }
 
   /** Get the validated match setup used to start this session */
-  getMatchSetup(): {
-    lobbyCode: string;
-    mapSeed: number;
-    mapSize: 'small' | 'medium' | 'large';
-    players: Array<{
-      id: string;
-      name: string;
-      team: 'player' | 'enemy';
-      deckId: string | null;
-      deck: DeckData;
-    }>;
-  } {
+  getMatchSetup() {
     return {
       lobbyCode: this.lobbyCode,
       mapSeed: this.mapSeed,
       mapSize: this.mapSize,
-      players: this.getPlayers().map((player) => ({
-        id: player.id,
-        name: player.name,
-        team: player.team,
-        deckId: player.deckId,
-        deck: player.deck,
-      })),
+      ...(this.biome && { biome: this.biome }),
+      ...(this.urbanCity && { urbanCity: this.urbanCity }),
+      players: this.getPlayers().map(({ id, name, team, deckId, deck }) => ({ id, name, team, deckId, deck })),
     };
   }
 
   /** Derive deployment and reinforcement unit availability from the selected decks */
-  getDeckLoadouts(): Array<{
-    playerId: string;
-    deploymentUnits: Array<{ unitId: string; quantity: number }>;
-    reinforcementUnits: Array<{ unitId: string; quantity: number }>;
-  }> {
-    return this.getPlayers().map((player) => {
-      const deploymentUnits = player.deck.units.map((unit) => ({
-        unitId: unit.unitId,
-        quantity: unit.quantity,
-      }));
-
-      return {
-        playerId: player.id,
-        deploymentUnits,
-        reinforcementUnits: [...deploymentUnits],
-      };
+  getDeckLoadouts() {
+    return this.getPlayers().map(({ id, deck }) => {
+      const deploymentUnits = deck.units.map(({ unitId, quantity }) => ({ unitId, quantity }));
+      return { playerId: id, deploymentUnits, reinforcementUnits: [...deploymentUnits] };
     });
   }
 
@@ -308,35 +284,9 @@ export class GameSession {
     playerId: string,
     publicState: AuthoritativePublicState = this.game.getPublicMatchState(),
   ): AuthoritativeStateSnapshot {
-    const player = this.players.get(playerId);
-    const team = player?.team ?? 'player';
-    const friendlyUnits = player ? this.game.getAllUnits(team).filter((unit) => unit.health > 0 && !unit.isMounted) : [];
-    const visibleUnits = friendlyUnits.map((unit) => {
-      const state = serializeUnitState(unit);
-      if (unit.transportCapacity > 0) state.passengerCount = this.game.getPassengerCount(unit);
-      if (unit.returnFireOnly) state.returnFireOnly = true;
-      return state;
-    });
-
-    if (player && publicState.phase !== GamePhase.Setup) {
-      for (const unit of this.game.getVisibleEnemyUnits(team)) visibleUnits.push(serializeUnitState(unit));
-    }
-
-    const snapshot: AuthoritativeStateSnapshot = {
-      type: 'state_snapshot',
-      lobbyCode: this.lobbyCode,
-      playerId,
-      team,
-      tick: publicState.tick,
-      publicState,
-      visibleUnits,
-      pausedForReconnect: this._isActive && this.disconnectedPlayers.size > 0,
-    };
-    if (publicState.phase === GamePhase.Setup) {
-      snapshot.deployment = this.game.getPlayerInventory(playerId);
-      snapshot.deploymentReady = this.deploymentReadyPlayers.has(playerId);
-    }
-    if (publicState.phase === GamePhase.Battle) snapshot.reinforcement = this.game.getPlayerInventory(playerId);
+    const snapshot = playerSnapshot(this.game, this.lobbyCode, playerId, this.players.get(playerId)?.team, publicState);
+    snapshot.pausedForReconnect = this._isActive && this.disconnectedPlayers.size > 0;
+    if (publicState.phase === GamePhase.Setup) snapshot.deploymentReady = this.deploymentReadyPlayers.has(playerId);
     if (this.result) snapshot.result = this.result;
     return snapshot;
   }
@@ -389,27 +339,17 @@ export class GameSession {
 
   private broadcastToAll(message: object): void {
     const data = JSON.stringify(this.live ? { ...message, lobbyCode: this.lobbyCode } : message);
-    for (const player of this.players.values()) {
-      if (player.connected && player.ws) {
-        try {
-          player.ws.send(data);
-        } catch (e) {
-          console.warn(`[GameSession] Failed to send to ${player.name}:`, e);
-          player.connected = false;
-        }
-      }
-    }
+    for (const player of this.players.values()) this.sendToPlayer(player.id, data);
   }
 
-  private sendToPlayer(playerId: string, message: object): void {
+  private sendToPlayer(playerId: string, message: object | string): void {
     const player = this.players.get(playerId);
-    if (player?.connected && player.ws) {
-      try {
-        player.ws.send(JSON.stringify(message));
-      } catch (e) {
-        console.warn(`[GameSession] Failed to send to ${player.name}:`, e);
-        player.connected = false;
-      }
+    if (!player?.connected || !player.ws) return;
+    try {
+      player.ws.send(typeof message === 'string' ? message : JSON.stringify(message));
+    } catch (e) {
+      console.warn(`[GameSession] Failed to send to ${player.name}:`, e);
+      player.connected = false;
     }
   }
 

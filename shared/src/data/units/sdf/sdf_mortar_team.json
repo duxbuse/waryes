@@ -3,7 +3,8 @@
   "name": "Mortar Team",
   "cost": 30,
   "icon": "assets/icons/units/sdf/sdf_mortar_team.png",
-  "health": 5,
+  "modelCount": 2,
+  "health": 8,
   "speed": {
     "road": 10,
     "offRoad": 8,

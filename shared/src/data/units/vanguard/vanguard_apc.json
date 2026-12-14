@@ -3,10 +3,10 @@
   "name": "APC Mk.II",
   "cost": 30,
   "icon": "assets/icons/units/vanguard/vanguard_apc.png",
-  "health": 8,
+  "health": 12,
   "speed": {
-    "road": 70,
-    "offRoad": 55,
+    "road": 95,
+    "offRoad": 75,
     "rotation": 8
   },
   "armor": {
@@ -28,7 +28,7 @@
       "weaponId": "vanguard_twin_kinetic_rifle",
       "count": 1,
       "maxAmmo": 20,
-      "turretMounted": false
+      "turretMounted": true
     }
   ],
   "category": "INF",

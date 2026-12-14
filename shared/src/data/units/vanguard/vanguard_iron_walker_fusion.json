@@ -3,10 +3,10 @@
   "name": "Iron Walker Fusion",
   "cost": 110,
   "icon": "assets/icons/units/vanguard/vanguard_iron_walker_fusion.png",
-  "health": 5,
+  "health": 16,
   "speed": {
-    "road": 70,
-    "offRoad": 50,
+    "road": 80,
+    "offRoad": 57,
     "rotation": 8
   },
   "armor": {
@@ -28,7 +28,7 @@
       "weaponId": "vanguard_heavy_fusion_cannon",
       "count": 1,
       "maxAmmo": 10,
-      "turretMounted": false
+      "turretMounted": true
     },
     {
       "weaponId": "vanguard_walker_fist",

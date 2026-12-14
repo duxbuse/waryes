@@ -1,5 +1,53 @@
 import * as THREE from 'three';
+import { TEXTURE_CACHE_NAME } from '../../pwa/pwa';
 import type { MapTextureBinding } from './mapTextureBindings';
+
+async function getCachedImageUrl(url: string): Promise<string | undefined> {
+  try {
+    const response = await globalThis.caches.match(url, { cacheName: TEXTURE_CACHE_NAME });
+    if (response?.ok) return URL.createObjectURL(await response.blob());
+  } catch {
+    // Direct network loading is still available when browser storage is blocked.
+  }
+}
+
+function loadTextureImage(url: string, loader: THREE.TextureLoader): THREE.Texture {
+  if (!url.startsWith('/assets/textures/') || !globalThis.caches ||
+      typeof URL.createObjectURL !== 'function' || globalThis.navigator?.serviceWorker?.controller) {
+    return loader.load(url);
+  }
+
+  // A new page can read the pack even before the service worker takes control.
+  const texture = new THREE.Texture();
+  let disposed = false;
+  texture.addEventListener('dispose', () => { disposed = true; });
+  void getCachedImageUrl(url).then((cachedUrl) => {
+    const release = () => {
+      if (cachedUrl) URL.revokeObjectURL(cachedUrl);
+    };
+    const onLoad = (loadedTexture: THREE.Texture) => {
+      if (!disposed) {
+        texture.image = loadedTexture.image;
+        texture.needsUpdate = true;
+      }
+    };
+
+    if (disposed) {
+      release();
+    } else if (cachedUrl) {
+      loader.load(cachedUrl, (loadedTexture) => {
+        release();
+        onLoad(loadedTexture);
+      }, undefined, () => {
+        release();
+        if (!disposed) loader.load(url, onLoad);
+      });
+    } else {
+      loader.load(url, onLoad);
+    }
+  });
+  return texture;
+}
 
 function setMaterialMap(material: THREE.Material, texture: THREE.Texture): void {
   if (!('map' in material)) {
@@ -44,13 +92,8 @@ export function loadTextureForBinding(
     return cachedTexture;
   }
 
-  const texture = textureLoader.load(binding.entry.url, (loadedTexture) => {
-    annotateTexture(loadedTexture, binding);
-    loadedTexture.needsUpdate = true;
-  });
-
+  const texture = loadTextureImage(binding.entry.url, textureLoader);
   annotateTexture(texture, binding);
-  texture.needsUpdate = true;
   textureCache.set(binding.entry.url, texture);
 
   return texture;

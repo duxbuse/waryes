@@ -3,7 +3,8 @@
   "name": "SDF Command Squad",
   "cost": 120,
   "icon": "assets/icons/units/sdf/sdf_command_squad.png",
-  "health": 10,
+  "modelCount": 8,
+  "health": 16,
   "speed": {
     "road": 30,
     "offRoad": 25,

@@ -3,7 +3,8 @@
   "name": "Jetpack Assault Squad",
   "cost": 50,
   "icon": "assets/icons/units/vanguard/vanguard_jetpack_squad.png",
-  "health": 5,
+  "modelCount": 2,
+  "health": 10,
   "speed": {
     "road": 70,
     "offRoad": 50,

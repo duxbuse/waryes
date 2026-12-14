@@ -3,7 +3,8 @@
   "name": "Mechanized Engineer",
   "cost": 35,
   "icon": "assets/icons/units/sdf/sdf_engineer.png",
-  "health": 8,
+  "modelCount": 8,
+  "health": 16,
   "speed": {
     "road": 12,
     "offRoad": 10,

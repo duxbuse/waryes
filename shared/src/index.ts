@@ -45,7 +45,6 @@ export {
   isValidCommand,
 } from './multiplayer/CommandProtocol';
 export type { GameCommand } from './multiplayer/CommandProtocol';
-export { TickManager } from './multiplayer/TickManager';
 export {
   computeGameStateChecksum,
   computePositionChecksum,
@@ -55,11 +54,20 @@ export {
 export type { ChecksumUnit } from './multiplayer/StateChecksum';
 
 // Simulation
+export { AuthoritativeGame } from './simulation/AuthoritativeGame';
+export type {
+  AuthoritativeGameConfig, AuthoritativeGameMessage, SimulationData, SimulationEvent, SimulationImpact,
+} from './simulation/AuthoritativeGame';
+export { SkirmishSimulation } from './simulation/SkirmishSimulation';
+export type { BattleEvent, BattleFrame, Commander, SkirmishSetup } from './simulation/SkirmishSimulation';
+export { playerSnapshot } from './simulation/playerSnapshot';
+export { getMatchRules, MatchClock, MATCH_MODES, objectiveReward, paysOut, reinforcementCost } from './simulation/MatchRules';
+export type { MatchRules } from './simulation/MatchRules';
 export { SimUnit, UnitCommand } from './simulation/SimUnit';
 export type { SimUnitConfig, SimCommandData, SimUnitEvent } from './simulation/SimUnit';
 export { SimUnitOwnershipManager } from './simulation/SimUnitOwnershipManager';
-export { SimEconomyManager } from './simulation/SimEconomyManager';
-export type { TeamScore, ZoneCaptureEvent, ZonePresence, ZoneUnitEntry, GetUnitsInZoneFn } from './simulation/SimEconomyManager';
+export { SimEconomyManager, countUnitsInZone } from './simulation/SimEconomyManager';
+export type { TeamScore, ZoneCaptureEvent, ZonePresence, CountUnitsInZoneFn } from './simulation/SimEconomyManager';
 export { SimSmokeManager } from './simulation/SimSmokeManager';
 export type { SimSmokeCloud, SmokeEvent, SmokeType } from './simulation/SimSmokeManager';
 export { SimTransportManager } from './simulation/SimTransportManager';
@@ -86,8 +94,6 @@ export type {
 } from './simulation/CombatResolution';
 export { findGridPath, gridToWorld, worldToGrid } from './simulation/GridPathfinding';
 export type { GridCoordinate, GridPathSearchOptions } from './simulation/GridPathfinding';
-export { analyzeGroupComposition } from './simulation/AIGroupAnalysis';
-export type { AIUnitView, GroupComposition } from './simulation/AIGroupAnalysis';
 
 // Utils
 export {
@@ -98,6 +104,4 @@ export {
 } from './utils/DeterministicRNG';
 export { VectorPool } from './utils/VectorPool';
 export { SpatialHashGrid } from './utils/SpatialHashGrid';
-export { ObjectPool } from './utils/ObjectPool';
-export type { IPoolable } from './utils/ObjectPool';
 export { QuaternionPool } from './utils/QuaternionPool';

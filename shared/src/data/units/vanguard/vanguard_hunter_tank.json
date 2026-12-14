@@ -3,10 +3,10 @@
   "name": "Hunter Tank",
   "cost": 90,
   "icon": "assets/icons/units/vanguard/vanguard_hunter_tank.png",
-  "health": 8,
+  "health": 14,
   "speed": {
-    "road": 80,
-    "offRoad": 60,
+    "road": 100,
+    "offRoad": 75,
     "rotation": 6
   },
   "armor": {

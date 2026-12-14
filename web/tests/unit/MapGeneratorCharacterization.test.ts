@@ -1,37 +1,7 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MapGenerator } from '../../src/game/map/MapGenerator';
-import { MAP_SIZES, type BiomeType, type GameMap, type MapSize } from '../../src/data/types';
+import { describe, expect, it } from 'vitest';
+import { MapGenerator } from '@shared/maps/generation/MapGenerator';
+import { MAP_SIZES, type GameMap } from '../../src/data/types';
 import { getTerrainElevation } from '@shared/simulation/TerrainElevation';
-
-type MapSummary = ReturnType<typeof summarizeMap>;
-
-type CharacterizedCase = {
-  label: string;
-  seed: number;
-  size: MapSize;
-  biome?: BiomeType;
-  expected: MapSummary;
-};
-
-function summarizeMap(map: GameMap) {
-  return {
-    biome: map.biome,
-    size: map.size,
-    width: map.width,
-    height: map.height,
-    cellSize: map.cellSize,
-    terrainRows: map.terrain.length,
-    terrainCols: map.terrain[0]?.length ?? 0,
-    deploymentZones: map.deploymentZones.length,
-    captureZones: map.captureZones.length,
-    roads: map.roads.length,
-    settlements: map.settlements.length,
-    waterBodies: map.waterBodies.length,
-    bridges: map.bridges.length,
-    entryPoints: map.entryPoints.length,
-    resupplyPoints: map.resupplyPoints.length,
-  } as const;
-}
 
 function expectCoreGeometry(map: GameMap) {
   const terrainWidth = map.terrain[0]?.length ?? 0;
@@ -45,86 +15,30 @@ function expectCoreGeometry(map: GameMap) {
   expect(map.height).toBe(MAP_SIZES[map.size].height);
 }
 
-const cases: readonly CharacterizedCase[] = [
-  {
-    label: 'small cities seed 7',
-    seed: 7,
-    size: 'small',
-    biome: 'cities',
-    expected: {
-      biome: 'cities',
-      size: 'small',
-      width: 300,
-      height: 300,
-      cellSize: 4,
-      terrainRows: 75,
-      terrainCols: 75,
-      deploymentZones: 4,
-      captureZones: 2,
-      roads: 35,
-      settlements: 1,
-      waterBodies: 2,
-      bridges: 6,
-      entryPoints: 10,
-      resupplyPoints: 6,
-    },
-  },
-  {
-    label: 'medium default biome seed 101112',
-    seed: 101112,
-    size: 'medium',
-    expected: {
-      biome: 'rainforest',
-      size: 'medium',
-      width: 1000,
-      height: 1000,
-      cellSize: 4,
-      terrainRows: 250,
-      terrainCols: 250,
-      deploymentZones: 5,
-      captureZones: 9,
-      roads: 5,
-      settlements: 1,
-      waterBodies: 4,
-      bridges: 10,
-      entryPoints: 10,
-      resupplyPoints: 10,
-    },
-  },
-  {
-    label: 'medium plains override seed 4',
-    seed: 4,
-    size: 'medium',
-    biome: 'plains',
-    expected: {
-      biome: 'plains',
-      size: 'medium',
-      width: 1000,
-      height: 1000,
-      cellSize: 4,
-      terrainRows: 250,
-      terrainCols: 250,
-      deploymentZones: 3,
-      captureZones: 9,
-      roads: 12,
-      settlements: 1,
-      waterBodies: 4,
-      bridges: 7,
-      entryPoints: 9,
-      resupplyPoints: 10,
-    },
-  },
-];
-
 describe('MapGenerator characterization', () => {
-  afterEach(() => {
-    vi.restoreAllMocks();
+  it('uses the playable Urban street layout for the explicit and seed-selected biome', () => {
+    const seed = 9500;
+    const map = new MapGenerator(seed, 'small', 'cities').generate();
+    expectCoreGeometry(map);
+    expect(map.biome).toBe('cities');
+    expect(map.urban?.blocks.some(block => block.kind === 'plaza')).toBe(true);
+    expect(map.buildings.length).toBeGreaterThan(45);
+    expect(map.deploymentZones.map(zone => zone.team)).toEqual(['player', 'enemy']);
+    expect(map.captureZones.every(zone => zone.owner === 'neutral' && zone.pointsPerTick > 0)).toBe(true);
+    expect(new MapGenerator(seed, 'small').generate()).toEqual(map);
+  });
+
+  it('generates the countryside battlefield for the standard 10 km preset', () => {
+    const map = new MapGenerator(46, 'large').generate();
+
+    expectCoreGeometry(map);
+    expect(map).toMatchObject({ seed: 46, biome: 'plains', countryside: expect.any(Object) });
+    expect(map.bridges.map(bridge => bridge.id)).toEqual(['main', 'farm']);
+    expect(map.captureZones.some(zone => zone.name === 'Valley crossroads')).toBe(true);
+    expect(new MapGenerator(46, 'large', 'plains').generate()).toEqual(map);
   });
 
   it('places a neutral scoring objective when small seed 43092 exhausts normal placement', () => {
-    vi.spyOn(console, 'log').mockImplementation(() => undefined);
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-
     const map = new MapGenerator(43092, 'small').generate();
     expect(map.seed).toBe(43092);
     const objective = map.captureZones.find(zone => zone.pointsPerTick > 0);
@@ -154,38 +68,31 @@ describe('MapGenerator characterization', () => {
     expect(new MapGenerator(map.seed, 'small').generate().captureZones).toEqual(map.captureZones);
   });
 
-  it('keeps the existing objective on the multiplayer regression map', () => {
-    vi.spyOn(console, 'log').mockImplementation(() => undefined);
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-
+  it('reproduces the three scoring sites on the multiplayer regression map', () => {
     const map = new MapGenerator(410675, 'small').generate();
-    expect(map.captureZones).toEqual([expect.objectContaining({
-      id: 'zone_A',
-      name: 'ALPHA',
-      x: -118.42479833777972,
-      z: -93.77445614313545,
-      pointsPerTick: 2,
-    })]);
+    expect(map.captureZones).toMatchObject([
+      { id: 'zone_A', name: 'ALPHA', x: -86, z: 2, pointsPerTick: 2 },
+      { id: 'zone_B', name: 'BRAVO', x: -2, z: -2, pointsPerTick: 3 },
+      { id: 'zone_C', name: 'CHARLIE', x: 54, z: 10, pointsPerTick: 2 },
+    ]);
   });
 
-  it.each(cases)('$label', ({ seed, size, biome, expected }) => {
-    vi.spyOn(console, 'log').mockImplementation(() => undefined);
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-
-    const first = new MapGenerator(seed, size, biome).generate();
-    const second = new MapGenerator(seed, size, biome).generate();
-
-    expectCoreGeometry(first);
-    expectCoreGeometry(second);
-
-    expect(first.settlements.length).toBeGreaterThan(0);
-    expect(first.waterBodies.length).toBeGreaterThan(0);
-    expect(first.bridges.length).toBeGreaterThan(0);
-    expect(first.entryPoints.length).toBeGreaterThan(0);
-    expect(first.resupplyPoints.length).toBeGreaterThan(0);
-
-    expect(summarizeMap(first)).toEqual(expected);
-    expect(summarizeMap(second)).toEqual(expected);
-    expect(summarizeMap(first)).toEqual(summarizeMap(second));
+  it.each([
+    { seed: 101112, override: undefined, biome: 'rainforest', deploymentZones: 5, roads: 13, settlements: 5, bridges: 9 },
+    { seed: 4, override: 'plains', biome: 'plains', deploymentZones: 3, roads: 24, settlements: 6, bridges: 7 },
+  ] as const)('reproduces the final medium $biome layout for seed $seed', ({
+    seed, override, biome, deploymentZones, roads, settlements, bridges,
+  }) => {
+    const generate = () => new MapGenerator(seed, 'medium', override).generate();
+    const map = generate();
+    expectCoreGeometry(map);
+    expect(map).toMatchObject({ seed, biome, size: 'medium', width: 1000, height: 1000, cellSize: 4 });
+    const counts = { deploymentZones, roads, settlements, bridges, captureZones: 9, waterBodies: 8,
+      entryPoints: 10, resupplyPoints: 10 };
+    for (const [key, count] of Object.entries(counts)) {
+      expect(map[key as keyof typeof counts], key).toHaveLength(count);
+    }
+    expect(map.buildings).toEqual(expect.arrayContaining(map.settlements.flatMap(town => town.buildings)));
+    expect(JSON.stringify(generate())).toBe(JSON.stringify(map));
   });
 });

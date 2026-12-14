@@ -25,7 +25,7 @@
       "weaponId": "vanguard_ion_cannon_heavy",
       "count": 1,
       "maxAmmo": 8,
-      "turretMounted": false
+      "turretMounted": true
     }
   ],
   "category": "ART",

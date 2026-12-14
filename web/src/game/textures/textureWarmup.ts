@@ -1,10 +1,13 @@
 import { TEXTURE_CACHE_NAME } from '../../pwa/pwa';
+import { withTextureWarmupLock } from './textureCacheLocks';
 import {
   planTextureCache,
-  type TextureCacheSnapshotEntry,
+  readBrowserTextureCacheEntries,
+  type TextureCachePlanEntry,
 } from './textureCachePlanner';
 import {
-  TEXTURE_MANIFEST_FIXTURE,
+  TEXTURE_MANIFEST,
+  getTextureTierEntries,
   type TextureManifest,
   type TextureTier,
 } from './textureManifest';
@@ -28,16 +31,19 @@ export interface TextureWarmupViewModel {
   stateClass: string;
 }
 
+type ProgressListener = (state: TextureWarmupState) => void;
+
 export interface TextureWarmupService {
+  warmupTextureTier(tier: TextureTier, onProgress?: ProgressListener): Promise<TextureWarmupState>;
   warmupLowTierTextures(): Promise<TextureWarmupState>;
 }
 
 interface BrowserTextureWarmupEnvironment {
   caches?: CacheStorage;
   fetch?: typeof fetch;
-  storage?: {
-    estimate(): Promise<{ usage?: number; quota?: number } | undefined>;
-  };
+  crypto?: Pick<Crypto, 'subtle'>;
+  navigator?: Pick<Navigator, 'storage'>;
+  storage?: Pick<StorageManager, 'estimate'>;
 }
 
 interface BrowserTextureWarmupOptions {
@@ -46,47 +52,22 @@ interface BrowserTextureWarmupOptions {
   environment?: BrowserTextureWarmupEnvironment;
 }
 
+interface PendingWarmup {
+  promise: Promise<TextureWarmupState>;
+  listeners: Set<ProgressListener>;
+  latest: TextureWarmupState | undefined;
+}
+
 function formatBytes(bytes: number): string {
   return `${bytes.toLocaleString('en-US')} bytes`;
 }
 
-function buildStateFromPlan(plan: ReturnType<typeof planTextureCache>, manifestVersion: string): TextureWarmupState {
-  const state: TextureWarmupStatus =
-    plan.status === 'ready'
-      ? 'ready'
-      : plan.status === 'warming'
-        ? 'warming'
-        : plan.status === 'failed'
-          ? 'failed'
-          : 'missing';
-
-  let message = 'Low-tier textures are warming in the background.';
-  if (state === 'ready') {
-    message = 'Low-tier textures are ready for battle start.';
-  } else if (state === 'missing') {
-    message = 'Low-tier textures are missing from cache.';
-  } else if (state === 'failed') {
-    message = plan.errorMessage ?? 'Texture warmup failed.';
-  } else if (state === 'warming' && plan.downloadBytes === 0) {
-    message = 'Low-tier textures are already cached and warming has completed.';
-  }
-
-  return {
-    tier: plan.tier,
-    status: state,
-    manifestVersion,
-    requiredBytes: plan.requiredBytes,
-    cachedBytes: plan.cachedBytes,
-    downloadBytes: plan.downloadBytes,
-    message,
-  };
-}
-
-function buildViewModel(state: TextureWarmupState): TextureWarmupViewModel {
+export function describeTextureWarmupState(state: TextureWarmupState): TextureWarmupViewModel {
+  const tier = state.tier.toUpperCase();
   if (state.status === 'ready') {
     return {
-      headline: 'LOW-TIER TEXTURES ARE READY',
-      detail: `Manifest ${state.manifestVersion} is fully cached. ${formatBytes(state.cachedBytes)} cached, match can start now.`,
+      headline: `${tier}-TIER TEXTURES ARE READY`,
+      detail: `${formatBytes(state.cachedBytes)} cached, match can start now.`,
       canStartMatch: true,
       stateClass: 'ready',
     };
@@ -94,8 +75,8 @@ function buildViewModel(state: TextureWarmupState): TextureWarmupViewModel {
 
   if (state.status === 'warming') {
     return {
-      headline: 'WARMING LOW-TIER TEXTURES',
-      detail: `Manifest ${state.manifestVersion} is warming in the background. ${formatBytes(state.cachedBytes)} cached so far and ${formatBytes(state.downloadBytes)} still queued.`,
+      headline: `WARMING ${tier}-TIER TEXTURES`,
+      detail: `Textures are warming in the background. ${formatBytes(state.cachedBytes)} cached so far and ${formatBytes(state.downloadBytes)} still queued.`,
       canStartMatch: false,
       stateClass: 'warming',
     };
@@ -103,7 +84,7 @@ function buildViewModel(state: TextureWarmupState): TextureWarmupViewModel {
 
   if (state.status === 'failed') {
     return {
-      headline: 'LOW-TIER TEXTURE WARMUP FAILED',
+      headline: `${tier}-TIER TEXTURE WARMUP FAILED`,
       detail: state.message,
       canStartMatch: false,
       stateClass: 'failed',
@@ -111,170 +92,178 @@ function buildViewModel(state: TextureWarmupState): TextureWarmupViewModel {
   }
 
   return {
-    headline: 'LOW-TIER TEXTURES ARE MISSING',
+    headline: `${tier}-TIER TEXTURES ARE MISSING`,
     detail: `${state.message} ${formatBytes(state.downloadBytes)} remain before match start stays blocked.`,
     canStartMatch: false,
     stateClass: 'missing',
   };
 }
 
-async function readCachedEntriesFromBrowserCache(cache: Cache): Promise<readonly TextureCacheSnapshotEntry[]> {
-  const entries: TextureCacheSnapshotEntry[] = [];
-  const requests = await cache.keys();
+export const describeLowTierTextureWarmupState = describeTextureWarmupState;
 
-  for (const request of requests) {
-    const response = await cache.match(request);
-    if (!response) {
-      continue;
+async function getAvailableBytes(environment: BrowserTextureWarmupEnvironment): Promise<number | undefined> {
+  try {
+    const storage = environment.storage ?? environment.navigator?.storage;
+    const estimate = await storage?.estimate();
+    if (typeof estimate?.quota === 'number' && typeof estimate.usage === 'number') {
+      return Math.max(0, estimate.quota - estimate.usage);
     }
+  } catch {
+    // Storage estimates may be unavailable even when Cache Storage works.
+  }
+}
 
-    const bytesHeader = response.headers.get('x-texture-bytes');
-    let bytes = Number(bytesHeader);
-    if (!Number.isFinite(bytes) || bytes < 0) {
-      const clone = response.clone();
-      bytes = (await clone.arrayBuffer()).byteLength;
-    }
+async function downloadTexture(
+  cache: Cache,
+  entry: TextureCachePlanEntry,
+  environment: BrowserTextureWarmupEnvironment,
+): Promise<void> {
+  if (!environment.fetch || !environment.crypto?.subtle) {
+    throw new Error('Texture downloads and verification are unavailable in this browser.');
+  }
 
-    const sha256 = response.headers.get('x-texture-sha256') ?? undefined;
-    entries.push({
-      url: new URL(request.url).pathname,
-      bytes,
-      ...(sha256 ? { sha256 } : {}),
+  const response = await environment.fetch(entry.url, { cache: 'no-store' });
+  if (!response.ok) {
+    throw new Error(`Could not download texture ${entry.logicalTextureId} (HTTP ${response.status}).`);
+  }
+
+  // Verify and store one file at a time so large packs are never buffered as a whole.
+  const body = await response.arrayBuffer();
+  const digest = await environment.crypto.subtle.digest('SHA-256', body);
+  const sha256 = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+  if (body.byteLength !== entry.bytes || sha256 !== entry.manifestSha256) {
+    throw new Error(`Texture ${entry.logicalTextureId} failed its integrity check.`);
+  }
+
+  const headers = new Headers(response.headers);
+  // The body is decoded and this URL identifies one verified variant.
+  headers.delete('content-encoding');
+  headers.delete('transfer-encoding');
+  headers.delete('vary');
+  headers.set('content-length', String(body.byteLength));
+  headers.set('x-texture-bytes', String(body.byteLength));
+  headers.set('x-texture-sha256', sha256);
+  await cache.put(entry.url, new Response(body, { headers }));
+}
+
+async function warmupTier(
+  tier: TextureTier,
+  manifest: TextureManifest,
+  cacheName: string,
+  environment: BrowserTextureWarmupEnvironment,
+  onProgress: ProgressListener,
+): Promise<TextureWarmupState> {
+  const label = tier.charAt(0).toUpperCase() + tier.slice(1);
+  const requiredBytes = getTextureTierEntries(manifest, tier).reduce((total, entry) => total + entry.bytes, 0);
+  let state: TextureWarmupState = {
+    tier,
+    status: 'warming',
+    manifestVersion: manifest.version,
+    requiredBytes,
+    cachedBytes: 0,
+    downloadBytes: requiredBytes,
+    message: `Downloading ${tier}-tier textures.`,
+  };
+
+  function publish(update: Partial<TextureWarmupState>): TextureWarmupState {
+    state = { ...state, ...update };
+    onProgress(state);
+    return state;
+  }
+
+  function ready(): TextureWarmupState {
+    return publish({
+      status: 'ready',
+      cachedBytes: requiredBytes,
+      downloadBytes: 0,
+      message: `${label}-tier textures are ready for battle start.`,
     });
   }
 
-  return entries;
-}
-
-async function getAvailableBytes(environment: BrowserTextureWarmupEnvironment): Promise<number | undefined> {
-  if (!environment.storage?.estimate) {
-    return undefined;
-  }
-
   try {
-    const estimate = await environment.storage.estimate();
-    if (!estimate) {
-      return undefined;
+    const cache = await environment.caches?.open(cacheName);
+    if (!cache) {
+      throw new Error('Texture cache storage is unavailable in this browser.');
     }
 
-    if (typeof estimate.quota !== 'number' || typeof estimate.usage !== 'number') {
-      return undefined;
+    const cachedEntries = await readBrowserTextureCacheEntries(cache);
+    const plan = planTextureCache(manifest, tier, cachedEntries);
+    if (plan.status === 'ready') {
+      return ready();
     }
 
-    return Math.max(0, estimate.quota - estimate.usage);
-  } catch {
-    return undefined;
-  }
-}
+    state = { ...state, cachedBytes: plan.cachedBytes, downloadBytes: plan.downloadBytes };
+    const available = await getAvailableBytes(environment);
+    if (available !== undefined && available < plan.downloadBytes) {
+      throw new Error(`Browser storage needs ${formatBytes(plan.downloadBytes)} free for ${tier}-tier textures.`);
+    }
 
-async function buildStateFromBrowserEnvironment(
-  manifest: TextureManifest,
-  cacheName: string,
-  environment: BrowserTextureWarmupEnvironment,
-): Promise<TextureWarmupState> {
-  if (!environment.caches) {
-    return {
-      tier: 'low',
-      status: 'missing',
-      manifestVersion: manifest.version,
-      requiredBytes: 0,
-      cachedBytes: 0,
-      downloadBytes: 0,
-      message: 'Texture cache storage is unavailable in this browser.',
-    };
-  }
+    publish({});
+    for (const entry of plan.entries) {
+      if (entry.state !== 'missing' && entry.state !== 'changed') {
+        continue;
+      }
 
-  try {
-    const cache = await environment.caches.open(cacheName);
-    const cachedEntries = await readCachedEntriesFromBrowserCache(cache);
-    const availableBytes = await getAvailableBytes(environment);
-    return buildStateFromPlan(planTextureCache(manifest, 'low', cachedEntries, availableBytes), manifest.version);
+      await downloadTexture(cache, entry, environment);
+      const downloadBytes = state.downloadBytes - entry.bytes;
+      if (downloadBytes === 0) {
+        return ready();
+      }
+      publish({ cachedBytes: state.cachedBytes + entry.bytes, downloadBytes });
+    }
+
+    return ready();
   } catch (error) {
-    return {
-      tier: 'low',
+    const message = error instanceof Error ? error.message : 'Unknown texture warmup failure.';
+    return publish({
       status: 'failed',
-      manifestVersion: manifest.version,
-      requiredBytes: 0,
-      cachedBytes: 0,
-      downloadBytes: 0,
-      message: error instanceof Error ? error.message : 'Unknown texture warmup failure.',
-    };
+      message: error instanceof Error && error.name === 'QuotaExceededError'
+        ? 'The browser ran out of storage for textures.'
+        : message,
+    });
   }
-}
-
-async function cacheTextureEntries(
-  manifest: TextureManifest,
-  cacheName: string,
-  environment: BrowserTextureWarmupEnvironment,
-): Promise<void> {
-  const cache = await environment.caches?.open(cacheName);
-  if (!cache || !environment.fetch) {
-    return;
-  }
-
-  const currentState = await buildStateFromBrowserEnvironment(manifest, cacheName, environment);
-  const currentPlan = planTextureCache(
-    manifest,
-    'low',
-    currentState.status === 'ready' || currentState.status === 'warming' || currentState.status === 'missing'
-      ? await readCachedEntriesFromBrowserCache(cache)
-      : [],
-  );
-
-  const entriesToWarm = currentPlan.entries.filter((entry) => entry.state === 'missing' || entry.state === 'changed');
-
-  for (const entry of entriesToWarm) {
-    const response = await environment.fetch(entry.url);
-    if (!response.ok) {
-      throw new Error(`Failed to warm texture ${entry.url}: ${response.status} ${response.statusText}`.trim());
-    }
-
-    const headers = new Headers(response.headers);
-    headers.set('x-texture-bytes', String(entry.bytes));
-    if (entry.manifestSha256) {
-      headers.set('x-texture-sha256', entry.manifestSha256);
-    }
-
-    const body = await response.clone().arrayBuffer();
-    await cache.put(entry.url, new Response(body, {
-      status: response.status,
-      statusText: response.statusText,
-      headers,
-    }));
-  }
-}
-
-export function describeLowTierTextureWarmupState(state: TextureWarmupState): TextureWarmupViewModel {
-  return buildViewModel(state);
 }
 
 export function createBrowserTextureWarmupService(options: BrowserTextureWarmupOptions = {}): TextureWarmupService {
-  const manifest = options.manifest ?? TEXTURE_MANIFEST_FIXTURE;
+  const manifest = options.manifest ?? TEXTURE_MANIFEST;
   const cacheName = options.cacheName ?? TEXTURE_CACHE_NAME;
-  const environment: BrowserTextureWarmupEnvironment = options.environment ?? (globalThis as BrowserTextureWarmupEnvironment);
+  const environment: BrowserTextureWarmupEnvironment = options.environment ?? globalThis;
+  const pending = new Map<TextureTier, PendingWarmup>();
+
+  function warmupTextureTier(tier: TextureTier, onProgress?: ProgressListener): Promise<TextureWarmupState> {
+    const existing = pending.get(tier);
+    if (existing) {
+      if (onProgress) {
+        existing.listeners.add(onProgress);
+        if (existing.latest) {
+          onProgress(existing.latest);
+        }
+      }
+      return existing.promise;
+    }
+
+    const task: PendingWarmup = {
+      listeners: new Set(onProgress ? [onProgress] : []),
+      latest: undefined,
+      promise: withTextureWarmupLock(cacheName, tier, async () => {
+        try {
+          return await warmupTier(tier, manifest, cacheName, environment, (state) => {
+            task.latest = state;
+            for (const listener of task.listeners) {
+              listener(state);
+            }
+          });
+        } finally {
+          pending.delete(tier);
+        }
+      }),
+    };
+    pending.set(tier, task);
+    return task.promise;
+  }
 
   return {
-    async warmupLowTierTextures(): Promise<TextureWarmupState> {
-      const initialState = await buildStateFromBrowserEnvironment(manifest, cacheName, environment);
-
-      if (initialState.status === 'ready' || initialState.status === 'failed') {
-        return initialState;
-      }
-
-      try {
-        await cacheTextureEntries(manifest, cacheName, environment);
-        return await buildStateFromBrowserEnvironment(manifest, cacheName, environment);
-      } catch (error) {
-        return {
-          tier: 'low',
-          status: 'failed',
-          manifestVersion: manifest.version,
-          requiredBytes: initialState.requiredBytes,
-          cachedBytes: initialState.cachedBytes,
-          downloadBytes: initialState.downloadBytes,
-          message: error instanceof Error ? error.message : 'Unknown texture warmup failure.',
-        };
-      }
-    },
+    warmupTextureTier,
+    warmupLowTierTextures: () => warmupTextureTier('low'),
   };
 }

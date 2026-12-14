@@ -7,9 +7,10 @@ import { MinimapRenderer } from '../game/ui/MinimapRenderer';
 import { LOSPreviewRenderer } from '../game/map/LOSPreviewRenderer';
 import { FogOfWarRenderer } from '../game/rendering/FogOfWarRenderer';
 import { TraversabilityDebugRenderer } from '../game/debug/TraversabilityDebugRenderer';
+import { TEXTURE_MANIFEST, type TextureTier } from '../game/textures/textureManifest';
 
 export interface ClientVisualLifecycleFactories {
-  createMapRenderer(scene: THREE.Scene, biome: GameMap['biome']): MapRenderer;
+  createMapRenderer(scene: THREE.Scene, biome: GameMap['biome'], textureTier: TextureTier): MapRenderer;
   createMinimapRenderer(game: ClientGameContext): MinimapRenderer;
   createLOSPreviewRenderer(game: ClientGameContext): LOSPreviewRenderer;
   createFogOfWarRenderer(game: ClientGameContext, scene: THREE.Scene): FogOfWarRenderer;
@@ -17,7 +18,7 @@ export interface ClientVisualLifecycleFactories {
 }
 
 const defaultFactories: ClientVisualLifecycleFactories = {
-  createMapRenderer: (scene, biome) => new MapRenderer(scene, biome),
+  createMapRenderer: (scene, biome, textureTier) => new MapRenderer(scene, biome, TEXTURE_MANIFEST, textureTier),
   createMinimapRenderer: (game) => new MinimapRenderer(game),
   createLOSPreviewRenderer: (game) => new LOSPreviewRenderer(game),
   createFogOfWarRenderer: (game, scene) => new FogOfWarRenderer(game, scene),
@@ -63,14 +64,13 @@ export class ClientVisualLifecycle {
     return this.traversabilityRenderer;
   }
 
-  loadMap(map: GameMap): void {
+  loadMap(map: GameMap, textureTier: TextureTier = 'low'): void {
     if (this.mapRenderer) {
       this.mapRenderer.dispose();
     }
 
-    this.mapRenderer = this.factories.createMapRenderer(this.scene, map.biome);
+    this.mapRenderer = this.factories.createMapRenderer(this.scene, map.biome, textureTier);
     this.mapRenderer.render(map);
-    this.game.navMeshManager.generateFromScene();
 
     this.losPreviewRenderer?.setTerrainZoneShader(this.mapRenderer.getTerrainZoneShader());
     this.minimapRenderer?.setMap(map);

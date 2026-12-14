@@ -1,3 +1,4 @@
+import { gameRNG } from '@shared/utils/DeterministicRNG';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Game, GamePhase } from '../../src/core/Game';
 
@@ -7,35 +8,28 @@ describe('Game performance diagnostics', () => {
     vi.unstubAllGlobals();
   });
 
-  it('uses the shared simulation RNG for slow-frame diagnostics', () => {
-    const diagnosticsRng = {
-      next: vi.fn()
-        .mockReturnValueOnce(0.04)
-        .mockReturnValueOnce(0.04),
-    };
+  it.each([GamePhase.MainMenu, GamePhase.Victory])('skips WebGL when the %s covers the battlefield', phase => {
+    const game = Object.create(Game.prototype);
+    game._phase = phase;
+    game.renderer = { render: vi.fn() };
+    game.clientVisualLifecycle = { render: vi.fn() };
+    game.render();
+    expect(game.renderer.render).not.toHaveBeenCalled();
+  });
+
+  it('isolates slow-frame diagnostics from simulation randomness', () => {
+    const diagnosticsRng = vi.spyOn(gameRNG, 'next');
     const game = Object.create(Game.prototype) as Game;
     const randomSpy = vi.spyOn(Math, 'random').mockReturnValue(0.99);
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
-    const nowSpy = vi.spyOn(performance, 'now')
-      .mockReturnValueOnce(100)
-      .mockReturnValueOnce(101)
-      .mockReturnValueOnce(102)
-      .mockReturnValueOnce(103)
-      .mockReturnValueOnce(128)
-      .mockReturnValueOnce(129)
-      .mockReturnValueOnce(130)
-      .mockReturnValueOnce(131);
+    const nowSpy = vi.spyOn(performance, 'now');
 
     vi.stubGlobal('requestAnimationFrame', vi.fn());
 
     (game as any)._isRunning = true;
     (game as any)._lastTime = 970;
-    (game as any)._lastFrameTime = 970;
-    (game as any)._accumulator = 0;
     (game as any)._phase = GamePhase.Battle;
-    (game as any).getSimContext = () => ({ rng: diagnosticsRng });
-    (game as any).fixedUpdate = vi.fn();
     (game as any).update = Game.prototype.update;
     (game as any).render = vi.fn();
     (game as any).updateFps = vi.fn();
@@ -45,22 +39,19 @@ describe('Game performance diagnostics', () => {
     (game as any).instancedUnitRenderer = { update: vi.fn() };
     (game as any).batchedUIRenderer = { update: vi.fn() };
     (game as any).tacticalIconRenderer = { update: vi.fn() };
-    (game as any).inputManager = { isLOSPreviewActive: false, mousePosition: { x: 0, y: 0 } };
+    (game as any).inputManager = { update: vi.fn(), isLOSPreviewActive: false, mousePosition: { x: 0, y: 0 } };
     (game as any).clientVisualLifecycle = { update: vi.fn(), render: vi.fn() };
-    (game as any).battleRuntime = {
-      fixedUpdateManagers: vi.fn(),
-      updateManagers: vi.fn(),
-    };
-    (game as any).battleRuntimeGraph = {};
+    for (const name of ['selectionManager', 'unitManager', 'fogOfWarManager', 'visualEffectsManager',
+      'spatialAudioManager', 'damageNumberManager']) Object.assign(game, { [name]: { update: vi.fn() } });
     (game as any).screenManager = { update: vi.fn() };
     (game as any).benchmarkManager = { update: vi.fn() };
 
     (game as any).gameLoop(1000);
 
-    expect(diagnosticsRng.next).toHaveBeenCalledTimes(2);
+    expect(diagnosticsRng).not.toHaveBeenCalled();
     expect(randomSpy).not.toHaveBeenCalled();
-    expect(warnSpy).toHaveBeenCalledTimes(2);
-    expect(logSpy).toHaveBeenCalled();
-    expect(nowSpy).toHaveBeenCalled();
+    expect(warnSpy).not.toHaveBeenCalled();
+    expect(logSpy).not.toHaveBeenCalled();
+    expect(nowSpy).not.toHaveBeenCalled();
   });
 });

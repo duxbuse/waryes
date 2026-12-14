@@ -3,7 +3,8 @@
   "name": "Nova Fighter Bomber",
   "cost": 135,
   "icon": "assets/icons/units/sdf/sdf_nova_fighter_bomber.png",
-  "health": 5,
+  "modelCount": 2,
+  "health": 10,
   "speed": {
     "road": 700,
     "offRoad": 700,

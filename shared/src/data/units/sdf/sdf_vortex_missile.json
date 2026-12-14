@@ -28,7 +28,7 @@
       "weaponId": "sdf_vortex_missile_launcher",
       "count": 1,
       "maxAmmo": 4,
-      "turretMounted": false
+      "turretMounted": true
     }
   ],
   "category": "ART",

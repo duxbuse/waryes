@@ -8,9 +8,9 @@
     "start": "bun server.ts",
     "dev": "bun --watch server.ts",
     "test": "bun test",
-    "test:json-mode": "bun test tests/JsonMode*.test.ts",
+    "test:headless": "bun test tests/Headless.test.ts tests/Tournament.test.ts tests/MapValidation.test.ts",
     "test:ui": "echo \"Server has no UI tests; keep UI, rendering, and browser flows in ../web.\"",
-    "json-mode": "bun json-mode.ts",
+    "headless": "bun headless.ts",
     "migrate": "bun drizzle-kit push",
     "migrate:generate": "bun drizzle-kit generate",
     "db:studio": "bun drizzle-kit studio"

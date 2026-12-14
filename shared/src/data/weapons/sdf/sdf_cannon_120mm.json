@@ -2,7 +2,7 @@
   "name": "Battle Cannon",
   "range": 2000,
   "penetration": 150,
-  "damage": 40,
+  "damage": 68,
   "suppression": 300,
   "rateOfFire": 8,
   "accuracy": 0.5,

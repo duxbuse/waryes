@@ -15,15 +15,8 @@ import { GamePhase } from '@shared/core/GamePhase';
 import type { GameMap } from '../../data/types';
 import { BIOME_CONFIGS } from '../../data/biomeConfigs';
 import type { ClientGameContext } from '../../core/ClientGameContext';
-
-interface CombatIndicator {
-  id: string;
-  x: number;
-  z: number;
-  timeAlive: number;
-  duration: number;
-  team: 'player' | 'enemy';
-}
+import { traceUrbanRiver } from '../map/urban/traceUrbanRiver';
+import { tacticalInks } from '../rendering/tacticalPalette';
 
 export class MinimapRenderer {
   private readonly game: ClientGameContext;
@@ -35,12 +28,6 @@ export class MinimapRenderer {
   private offsetX = 0;
   private offsetY = 0;
 
-  // Combat indicators
-  private combatIndicators: Map<string, CombatIndicator> = new Map();
-  private nextIndicatorId = 0;
-  private lastRenderTime = 0;
-  private readonly MAX_INDICATORS = 50;
-
   // Cached terrain canvas (static - only redrawn on map change)
   private terrainCache: HTMLCanvasElement | null = null;
   private terrainCacheDirty = true;
@@ -50,19 +37,20 @@ export class MinimapRenderer {
     background: '#0a0a0a',
     field: '#2d4a3e',
     forest: '#1a2d1a',
-    road: '#444444',
-    building: '#666666',
+    road: '#8c785e',
+    building: '#ac9e83',
     water: '#1a3a5a',
     hill: '#4a5a3a',
 
     // Teams
-    friendly: '#00aaff',
-    enemy: '#ff4444',
-    neutral: '#888888',
+    friendly: tacticalInks.player,
+    ally: tacticalInks.ally,
+    enemy: tacticalInks.enemy,
+    neutral: tacticalInks.neutral,
 
     // UI
-    camera: '#ffffff',
-    cameraFill: 'rgba(255, 255, 255, 0.1)',
+    camera: '#fff2d4',
+    cameraFill: 'rgba(255, 239, 206, 0.06)',
   };
 
   constructor(game: ClientGameContext) {
@@ -95,12 +83,17 @@ export class MinimapRenderer {
     });
   }
 
+  private canvasCoordinates(e: MouseEvent) {
+    const rect = this.canvas.getBoundingClientRect();
+    return {
+      x: (e.clientX - rect.left) * this.canvas.width / (rect.width || this.canvas.width),
+      y: (e.clientY - rect.top) * this.canvas.height / (rect.height || this.canvas.height),
+    };
+  }
+
   private handleClick(e: MouseEvent): void {
     if (!this.map) return;
-
-    const rect = this.canvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
+    const {x, y} = this.canvasCoordinates(e);
 
     // Convert minimap coordinates to world coordinates
     // Minimap pixel -> map local coords -> world coords (centered at 0,0)
@@ -116,9 +109,7 @@ export class MinimapRenderer {
   private handleRightClick(e: MouseEvent): void {
     if (!this.map) return;
 
-    const rect = this.canvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
+    const {x, y} = this.canvasCoordinates(e);
 
     // Convert minimap coordinates to world coordinates
     // Minimap pixel -> map local coords -> world coords (centered at 0,0)
@@ -131,9 +122,7 @@ export class MinimapRenderer {
     const selectedUnits = this.game.selectionManager.getSelectedUnits();
     if (selectedUnits.length > 0) {
       const target = new THREE.Vector3(worldX, 0, worldZ);
-      selectedUnits.forEach(unit => {
-        unit.setMoveCommand(target);
-      });
+      this.game.unitManager.issueMoveCommand(selectedUnits, target, e.shiftKey);
     }
   }
 
@@ -147,52 +136,6 @@ export class MinimapRenderer {
   clearMap(): void {
     this.map = null;
     this.terrainCacheDirty = true;
-    this.lastRenderTime = 0;
-    this.combatIndicators.clear();
-    this.nextIndicatorId = 0;
-  }
-
-  /**
-   * Create a combat indicator at a world position
-   */
-  createCombatIndicator(position: THREE.Vector3, team: 'player' | 'enemy'): void {
-    // Enforce max limit to prevent performance degradation
-    if (this.combatIndicators.size >= this.MAX_INDICATORS) {
-      return; // Skip creation if at maximum capacity
-    }
-
-    const id = `combat_${this.nextIndicatorId++}`;
-
-    const indicator: CombatIndicator = {
-      id,
-      x: position.x,
-      z: position.z,
-      timeAlive: 0,
-      duration: 1.0, // 1 second fade out
-      team,
-    };
-
-    this.combatIndicators.set(id, indicator);
-  }
-
-  /**
-   * Update combat indicators
-   */
-  update(dt: number): void {
-    const toRemove: string[] = [];
-
-    for (const [id, indicator] of this.combatIndicators.entries()) {
-      indicator.timeAlive += dt;
-
-      if (indicator.timeAlive >= indicator.duration) {
-        toRemove.push(id);
-      }
-    }
-
-    // Remove expired indicators
-    for (const id of toRemove) {
-      this.combatIndicators.delete(id);
-    }
   }
 
   /**
@@ -210,24 +153,13 @@ export class MinimapRenderer {
       return;
     }
 
-    try {
-      // Convert hex color to CSS string
-      const hexToCSS = (hex: number) => '#' + hex.toString(16).padStart(6, '0');
-
-      // Update colors based on biome
-      this.COLORS.field = hexToCSS(biomeConfig.groundColor);
-      this.COLORS.forest = hexToCSS(biomeConfig.forestColor);
-      this.COLORS.water = hexToCSS(biomeConfig.waterColor ?? 0x1a3a5a);
-
-      // Darken ground color slightly for hills
-      const hillColor = biomeConfig.groundColor;
-      const r = Math.floor(((hillColor >> 16) & 0xFF) * 0.75);
-      const g = Math.floor(((hillColor >> 8) & 0xFF) * 0.75);
-      const b = Math.floor((hillColor & 0xFF) * 0.75);
-      this.COLORS.hill = `rgb(${r},${g},${b})`;
-    } catch (error) {
-      console.error('MinimapRenderer: Error applying biome colors:', error);
-    }
+    // Muted terrain inks keep the unit markers legible in every biome.
+    const ink = (base: number, biome: number) =>
+      '#' + new THREE.Color(base).lerp(new THREE.Color(biome), 0.12).getHexString();
+    this.COLORS.field = ink(0x514b3e, biomeConfig.groundColor);
+    this.COLORS.forest = ink(0x252921, biomeConfig.forestColor);
+    this.COLORS.water = ink(0x1d2c30, biomeConfig.waterColor ?? 0x1a3a5a);
+    this.COLORS.hill = ink(0x373128, biomeConfig.groundColor);
   }
 
   private calculateScale(): void {
@@ -250,14 +182,6 @@ export class MinimapRenderer {
     if (!this.map) return;
 
     try {
-      // Calculate delta time
-      const now = performance.now();
-      const dt = this.lastRenderTime === 0 ? 0.016 : (now - this.lastRenderTime) / 1000;
-      this.lastRenderTime = now;
-
-      // Update combat indicators (fade out and cleanup)
-      this.update(dt);
-
       const ctx = this.ctx;
       const canvas = this.canvas;
 
@@ -286,9 +210,6 @@ export class MinimapRenderer {
 
       // Render units
       this.renderUnits();
-
-      // Render combat indicators
-      this.renderCombatIndicators();
 
       // Render camera viewport
       this.renderCameraViewport();
@@ -323,6 +244,8 @@ export class MinimapRenderer {
 
     const terrain = this.map.terrain;
     const cellSize = this.map.cellSize;
+    const urban = this.map.urban;
+    const urbanRiver = urban?.river;
 
     // Create offscreen canvas matching the terrain area dimensions
     const cacheWidth = Math.ceil(this.map.width * this.pixelsPerMeter);
@@ -343,17 +266,63 @@ export class MinimapRenderer {
 
         let color = this.COLORS.field;
         if (cell.type === 'forest') color = this.COLORS.forest;
-        else if (cell.type === 'road') color = this.COLORS.road;
-        else if (cell.type === 'water' || cell.type === 'river') color = this.COLORS.water;
+        else if (cell.type === 'road' && !urban) color = this.COLORS.road;
+        else if ((cell.type === 'water' && urbanRiver?.kind !== 'coast') || (cell.type === 'river' && !urbanRiver)) color = this.COLORS.water;
         else if (cell.type === 'hill') color = this.COLORS.hill;
 
-        const pixelX = x * cellSize * this.pixelsPerMeter;
-        const pixelY = z * cellSize * this.pixelsPerMeter;
         const pixelSize = cellSize * this.pixelsPerMeter;
+        const pixelX = Math.round(x * pixelSize);
+        const pixelY = Math.round(z * pixelSize);
+        const nextX = Math.round((x + 1) * pixelSize);
+        const nextY = Math.round((z + 1) * pixelSize);
 
         cacheCtx.fillStyle = color;
-        cacheCtx.fillRect(pixelX, pixelY, pixelSize, pixelSize);
+        cacheCtx.fillRect(pixelX, pixelY, nextX - pixelX, nextY - pixelY);
       }
+    }
+
+    if (urban) {
+      const { width, height, roads, bridges } = this.map;
+      const screenX = (x: number) => (x + width / 2) * this.pixelsPerMeter;
+      const screenZ = (z: number) => (z + height / 2) * this.pixelsPerMeter;
+      if (urbanRiver) {
+        cacheCtx.fillStyle = this.COLORS.water;
+        traceUrbanRiver(cacheCtx, urbanRiver, screenX, screenZ);
+        cacheCtx.fill();
+      }
+
+      cacheCtx.strokeStyle = this.COLORS.road;
+      cacheCtx.lineJoin = 'round';
+      for (const road of roads) {
+        const first = road.points[0];
+        if (!first) continue;
+        cacheCtx.lineWidth = Math.max(0.7, road.width * this.pixelsPerMeter);
+        cacheCtx.beginPath();
+        cacheCtx.moveTo(screenX(first.x), screenZ(first.z));
+        for (let index = 1; index < road.points.length; index++) {
+          const { x, z } = road.points[index]!;
+          cacheCtx.lineTo(screenX(x), screenZ(z));
+        }
+        cacheCtx.stroke();
+      }
+
+      cacheCtx.strokeStyle = '#d6cbb8';
+      for (const { x, z, angle, length, width } of bridges) {
+        const dx = Math.cos(angle) * length / 2;
+        const dz = Math.sin(angle) * length / 2;
+        cacheCtx.lineWidth = Math.max(1.3, width * this.pixelsPerMeter);
+        cacheCtx.beginPath();
+        cacheCtx.moveTo(screenX(x - dx), screenZ(z - dz));
+        cacheCtx.lineTo(screenX(x + dx), screenZ(z + dz));
+        cacheCtx.stroke();
+      }
+    }
+
+    // Print a faint survey grid once onto the static terrain.
+    cacheCtx.fillStyle = '#efd7a514';
+    for (let i = 1; i < 6; i++) {
+      cacheCtx.fillRect(Math.round(cacheWidth * i / 6), 0, 1, cacheHeight);
+      cacheCtx.fillRect(0, Math.round(cacheHeight * i / 6), cacheWidth, 1);
     }
   }
 
@@ -437,9 +406,8 @@ export class MinimapRenderer {
       ctx.fillStyle = color + '40'; // Semi-transparent fill
       ctx.fillRect(x - w / 2, z - h / 2, w, h);
 
-      // Neutral zones use a bright white border for visibility on all biomes
-      ctx.strokeStyle = zone.owner === 'neutral' ? '#ffffff' : color;
-      ctx.lineWidth = zone.owner === 'neutral' ? 3 : 2;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2;
       ctx.strokeRect(x - w / 2, z - h / 2, w, h);
     }
   }
@@ -538,57 +506,17 @@ export class MinimapRenderer {
       const x = (unit.position.x + mapCenterX) * this.pixelsPerMeter;
       const z = (unit.position.z + mapCenterZ) * this.pixelsPerMeter;
 
-      // Use unit's color (blue for player, green for ally, red for enemy)
-      const colorHex = unit.getUnitColor();
-      const color = '#' + colorHex.toString(16).padStart(6, '0');
+      const color = unit.team === 'enemy' ? this.COLORS.enemy :
+        unit.ownerId === 'player' ? this.COLORS.friendly : this.COLORS.ally;
 
       // Draw unit as small circle
       ctx.beginPath();
       ctx.arc(x, z, 3, 0, Math.PI * 2);
       ctx.fillStyle = color;
       ctx.fill();
-    }
-  }
-
-  private renderCombatIndicators(): void {
-    if (!this.map) return;
-
-    const ctx = this.ctx;
-    const mapCenterX = this.map.width / 2;
-    const mapCenterZ = this.map.height / 2;
-
-    for (const indicator of this.combatIndicators.values()) {
-      // Convert world coordinates to minimap coordinates
-      const x = (indicator.x + mapCenterX) * this.pixelsPerMeter;
-      const z = (indicator.z + mapCenterZ) * this.pixelsPerMeter;
-
-      // Calculate fade progress (0 = just created, 1 = about to expire)
-      const progress = indicator.timeAlive / indicator.duration;
-
-      // Flash effect: brightest at start, fade out over time
-      const opacity = Math.max(0, 1 - progress);
-
-      // Determine color based on team
-      const color = indicator.team === 'player' ? this.COLORS.friendly : this.COLORS.enemy;
-
-      // Draw flashing circle
-      ctx.beginPath();
-      ctx.arc(x, z, 5, 0, Math.PI * 2);
-      ctx.fillStyle = color;
-      ctx.globalAlpha = opacity;
-      ctx.fill();
-
-      // Draw outer glow ring that expands
-      const ringRadius = 5 + (progress * 8); // Expands from 5 to 13 pixels
-      ctx.beginPath();
-      ctx.arc(x, z, ringRadius, 0, Math.PI * 2);
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 2;
-      ctx.globalAlpha = opacity * 0.5; // Dimmer ring
+      ctx.strokeStyle = '#0a0907';
+      ctx.lineWidth = 1;
       ctx.stroke();
-
-      // Reset alpha
-      ctx.globalAlpha = 1.0;
     }
   }
 

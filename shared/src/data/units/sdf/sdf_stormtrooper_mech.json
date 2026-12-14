@@ -3,7 +3,8 @@
   "name": "Mechanized Stormtrooper",
   "cost": 35,
   "icon": "assets/icons/units/sdf/sdf_stormtrooper.png",
-  "health": 10,
+  "modelCount": 8,
+  "health": 24,
   "speed": {
     "road": 15,
     "offRoad": 12,
@@ -23,7 +24,7 @@
   "weapons": [
     {
       "weaponId": "sdf_heavy_laser_rifle",
-      "count": 10,
+      "count": 8,
       "maxAmmo": 20,
       "turretMounted": false
     }

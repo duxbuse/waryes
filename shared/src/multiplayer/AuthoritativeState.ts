@@ -4,6 +4,7 @@ export interface AuthoritativeCaptureZoneState {
   id: string;
   owner: 'neutral' | 'player' | 'enemy';
   captureProgress: number;
+  capturingTeam?: 'player' | 'enemy';
   pointsPerTick: number;
   objectiveType?: string;
   isContested: boolean;
@@ -16,6 +17,23 @@ export interface AuthoritativePublicState {
   captureZones: AuthoritativeCaptureZoneState[];
   victory: 'player' | 'enemy' | null;
   battleSecondsRemaining?: number;
+  overtime?: boolean;
+  incomeProgress?: number;
+}
+
+// Visible pose only. Never send target identities or positions through fog of war.
+export interface AimPose {
+  yaw: number;
+  from: number;
+  pitch: number;
+  elapsed: number;
+}
+
+export interface ShotPose {
+  tick: number;
+  slot: number;
+  yaw: number;
+  pitch: number;
 }
 
 export interface AuthoritativeUnitState {
@@ -27,15 +45,22 @@ export interface AuthoritativeUnitState {
   y: number;
   z: number;
   rotationY: number;
+  aim?: AimPose;
+  shots?: ShotPose[];
+  fireTick?: number;
   health: number;
   morale: number;
+  isRouting?: boolean;
   returnFireOnly?: boolean;
   passengerCount?: number;
+  resupplying?: boolean;
+  garrisonedBuildingId?: string;
 }
 
 export interface AuthoritativePlayerInventory {
   credits: number;
   remainingByUnitType: Record<string, number>;
+  reinforcementDiscount?: number;
 }
 
 export interface AuthoritativeUnitDestroyed {
@@ -64,6 +89,7 @@ export interface AuthoritativeStateSnapshot {
   tick: number;
   publicState: AuthoritativePublicState;
   visibleUnits: AuthoritativeUnitState[];
+  destroyedBuildingIds?: string[];
   deployment?: AuthoritativePlayerInventory;
   reinforcement?: AuthoritativePlayerInventory;
   pausedForReconnect?: boolean;

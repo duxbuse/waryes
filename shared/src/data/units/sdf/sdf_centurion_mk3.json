@@ -3,7 +3,8 @@
   "name": "Centurion Mk.III",
   "cost": 70,
   "icon": "assets/icons/units/sdf/sdf_centurion_apc.png",
-  "health": 8,
+  "modelCount": 2,
+  "health": 16,
   "speed": {
     "road": 50,
     "offRoad": 38,
@@ -28,19 +29,19 @@
       "weaponId": "sdf_rapid_laser_cannon",
       "count": 1,
       "maxAmmo": 10,
-      "turretMounted": false
+      "turretMounted": true
     },
     {
       "weaponId": "sdf_heavy_auto_cannon_hull",
       "count": 1,
       "maxAmmo": 10,
-      "turretMounted": false
+      "turretMounted": true
     },
     {
       "weaponId": "sdf_at_launcher",
       "count": 1,
       "maxAmmo": 3,
-      "turretMounted": false
+      "turretMounted": true
     }
   ],
   "category": "INF",

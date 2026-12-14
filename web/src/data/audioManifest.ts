@@ -4,14 +4,7 @@
  * Organized by category: weapons, impacts, voices, ambient
  */
 
-import type {
-  SoundEffect,
-  AudioConfig,
-  WeaponFireSound,
-  ImpactSound,
-  UnitVoiceSound,
-  AmbientSound,
-} from './types';
+import type { SoundEffect, AudioConfig } from './types';
 
 // Default audio configurations for different sound categories
 const DEFAULT_WEAPON_CONFIG: AudioConfig = {
@@ -234,76 +227,4 @@ export const AUDIO_MANIFEST: SoundEffect[] = [
  */
 export function getSoundById(id: string): SoundEffect | undefined {
   return AUDIO_MANIFEST.find((sound) => sound.id === id);
-}
-
-/**
- * Get all sounds in a specific category
- */
-export function getSoundsByCategory(category: string): SoundEffect[] {
-  return AUDIO_MANIFEST.filter((sound) => sound.category === category);
-}
-
-/**
- * Get all weapon fire sounds
- */
-export function getWeaponFireSounds(): SoundEffect[] {
-  return WEAPON_FIRE_SOUNDS;
-}
-
-/**
- * Get a specific weapon fire sound by type
- */
-export function getWeaponFireSound(type: WeaponFireSound): SoundEffect | undefined {
-  return WEAPON_FIRE_SOUNDS.find((sound) => sound.id === type);
-}
-
-/**
- * Get all impact sounds
- */
-export function getImpactSounds(): SoundEffect[] {
-  return IMPACT_SOUNDS;
-}
-
-/**
- * Get a specific impact sound by type
- */
-export function getImpactSound(type: ImpactSound): SoundEffect | undefined {
-  return IMPACT_SOUNDS.find((sound) => sound.id === type);
-}
-
-/**
- * Get all unit voice sounds
- */
-export function getUnitVoiceSounds(): SoundEffect[] {
-  return UNIT_VOICE_SOUNDS;
-}
-
-/**
- * Get a specific unit voice sound by type
- */
-export function getUnitVoiceSound(type: UnitVoiceSound): SoundEffect | undefined {
-  return UNIT_VOICE_SOUNDS.find((sound) => sound.id === type);
-}
-
-/**
- * Get all ambient sounds
- */
-export function getAmbientSounds(): SoundEffect[] {
-  return AMBIENT_SOUNDS;
-}
-
-/**
- * Get a specific ambient sound by type
- */
-export function getAmbientSound(type: AmbientSound): SoundEffect | undefined {
-  return AMBIENT_SOUNDS.find((sound) => sound.id === type);
-}
-
-/**
- * Get all file paths for preloading
- */
-export function getAllSoundPaths(): string[] {
-  return AUDIO_MANIFEST.map((sound) => sound.filePath).filter(
-    (path): path is string => path !== undefined
-  );
 }

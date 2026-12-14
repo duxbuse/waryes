@@ -3,7 +3,8 @@
   "name": "Recon",
   "cost": 30,
   "icon": "assets/icons/units/vanguard/vanguard_recon.png",
-  "health": 5,
+  "modelCount": 2,
+  "health": 10,
   "speed": {
     "road": 18,
     "offRoad": 15,

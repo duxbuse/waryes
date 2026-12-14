@@ -3,10 +3,10 @@
   "name": "Hunter Tank Laser",
   "cost": 140,
   "icon": "assets/icons/units/vanguard/vanguard_hunter_tank_laser.png",
-  "health": 10,
+  "health": 16,
   "speed": {
-    "road": 70,
-    "offRoad": 50,
+    "road": 95,
+    "offRoad": 68,
     "rotation": 8
   },
   "armor": {
@@ -28,7 +28,7 @@
       "weaponId": "vanguard_hunter_laser_cannon",
       "count": 1,
       "maxAmmo": 10,
-      "turretMounted": false
+      "turretMounted": true
     }
   ],
   "category": "TNK",

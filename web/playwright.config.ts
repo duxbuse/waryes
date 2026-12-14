@@ -103,7 +103,8 @@ export default defineConfig({
       DATABASE_URL: 'postgres://playwright:playwright@127.0.0.1:1/playwright',
       JWT_SECRET: 'playwright-local-fixture',
       REDIS_URL: '',
-      VICTORY_POINTS: '12',
+      // Give the reloaded software-rendered guest time to resume and issue a move.
+      VICTORY_POINTS: '20',
       BATTLE_TIME_LIMIT_SECONDS: '180',
     },
     timeout: 120_000,

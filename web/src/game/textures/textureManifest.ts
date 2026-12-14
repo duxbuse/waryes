@@ -1,6 +1,8 @@
-export type TextureTier = 'low' | 'medium' | 'high';
+import generatedManifest from './textureManifest.generated';
 
-export const TEXTURE_TIERS: readonly TextureTier[] = ['low', 'medium', 'high'];
+export type TextureTier = 'low' | 'high';
+
+export const TEXTURE_TIERS: readonly TextureTier[] = ['low', 'high'];
 
 export interface TextureManifestEntry {
   id: string;
@@ -14,6 +16,8 @@ export interface TextureManifest {
   tiers: Record<TextureTier, TextureManifestEntry[]>;
 }
 
+export const TEXTURE_MANIFEST: TextureManifest = generatedManifest;
+
 export interface ResolvedTextureEntry {
   requestedTier: TextureTier;
   resolvedTier: TextureTier;
@@ -24,8 +28,7 @@ export const REQUIRED_TEXTURE_IDS = ['terrain.grass.albedo', 'terrain.rock.albed
 
 const fallbackTierOrder: Record<TextureTier, readonly TextureTier[]> = {
   low: ['low'],
-  medium: ['medium', 'low'],
-  high: ['high', 'medium', 'low'],
+  high: ['high', 'low'],
 };
 
 function isNonEmptyString(value: unknown): value is string {
@@ -111,6 +114,16 @@ export function resolveTextureEntry(
   }
 
   return undefined;
+}
+
+export function getTextureTierEntries(manifest: TextureManifest, tier: TextureTier): TextureManifestEntry[] {
+  const entries = new Map<string, TextureManifestEntry>();
+  for (const candidate of fallbackTierOrder[tier]) {
+    for (const entry of manifest.tiers[candidate]) {
+      if (!entries.has(entry.id)) entries.set(entry.id, entry);
+    }
+  }
+  return [...entries.values()];
 }
 
 export const TEXTURE_MANIFEST_FIXTURE: TextureManifest = {
@@ -212,98 +225,6 @@ export const TEXTURE_MANIFEST_FIXTURE: TextureManifest = {
         url: '/assets/textures/low/units/anti-air-albedo.webp',
         bytes: 9_150,
         sha256: 'low-anti-air-sha256',
-      },
-    ],
-    medium: [
-      {
-        id: 'terrain.grass.albedo',
-        url: '/assets/textures/medium/terrain/grass-albedo.webp',
-        bytes: 22_345,
-        sha256: 'medium-grass-sha256',
-      },
-      {
-        id: 'terrain.rock.albedo',
-        url: '/assets/textures/medium/terrain/rock-albedo.webp',
-        bytes: 20_111,
-        sha256: 'medium-rock-sha256',
-      },
-      {
-        id: 'unit.infantry.albedo',
-        url: '/assets/textures/medium/units/infantry-albedo.webp',
-        bytes: 18_765,
-        sha256: 'medium-infantry-sha256',
-      },
-      {
-        id: 'unit.tank.albedo',
-        url: '/assets/textures/medium/units/tank-albedo.webp',
-        bytes: 19_265,
-        sha256: 'medium-tank-sha256',
-      },
-      {
-        id: 'unit.apc.albedo',
-        url: '/assets/textures/medium/units/apc-albedo.webp',
-        bytes: 19_115,
-        sha256: 'medium-apc-sha256',
-      },
-      {
-        id: 'unit.artillery.albedo',
-        url: '/assets/textures/medium/units/artillery-albedo.webp',
-        bytes: 19_440,
-        sha256: 'medium-artillery-sha256',
-      },
-      {
-        id: 'unit.aircraft.albedo',
-        url: '/assets/textures/medium/units/aircraft-albedo.webp',
-        bytes: 19_780,
-        sha256: 'medium-aircraft-sha256',
-      },
-      {
-        id: 'unit.recon.albedo',
-        url: '/assets/textures/medium/units/recon-albedo.webp',
-        bytes: 18_940,
-        sha256: 'medium-recon-sha256',
-      },
-      {
-        id: 'unit.transport.albedo',
-        url: '/assets/textures/medium/units/transport-albedo.webp',
-        bytes: 19_120,
-        sha256: 'medium-transport-sha256',
-      },
-      {
-        id: 'unit.support.albedo',
-        url: '/assets/textures/medium/units/support-albedo.webp',
-        bytes: 18_990,
-        sha256: 'medium-support-sha256',
-      },
-      {
-        id: 'unit.anti-air.albedo',
-        url: '/assets/textures/medium/units/anti-air-albedo.webp',
-        bytes: 19_150,
-        sha256: 'medium-anti-air-sha256',
-      },
-      {
-        id: 'surface.road.albedo',
-        url: '/assets/textures/medium/surfaces/road-albedo.webp',
-        bytes: 21_250,
-        sha256: 'medium-road-sha256',
-      },
-      {
-        id: 'surface.bridge.albedo',
-        url: '/assets/textures/medium/surfaces/bridge-albedo.webp',
-        bytes: 21_875,
-        sha256: 'medium-bridge-sha256',
-      },
-      {
-        id: 'building.wall.albedo',
-        url: '/assets/textures/medium/buildings/wall-albedo.webp',
-        bytes: 23_500,
-        sha256: 'medium-building-wall-sha256',
-      },
-      {
-        id: 'building.roof.albedo',
-        url: '/assets/textures/medium/buildings/roof-albedo.webp',
-        bytes: 22_925,
-        sha256: 'medium-building-roof-sha256',
       },
     ],
     high: [

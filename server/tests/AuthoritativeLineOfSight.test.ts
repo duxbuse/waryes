@@ -20,7 +20,7 @@ function flatMap(): GameMap {
 
 function setup(map: GameMap) {
   const game = new AuthoritativeGame({ mapSeed: map.seed, mapSize: map.size, broadcast: () => {} });
-  game.initialize(map, { liveMatch: true });
+  game.initialize(map);
   game.setPlayerTeam('host', 'player');
   game.setPlayerTeam('guest', 'enemy');
   return game;
@@ -50,7 +50,7 @@ describe('live line of sight', () => {
       const attacker = spawn(game, 'attacker', 'player', -12, 0, 'sdf_hwt_heavy_bolter');
       const target = spawn(game, 'target', 'enemy', 12, 0);
       const attack = () => createAttackCommand(game.getTick(), 'host', [attacker.id], target.id);
-      const move = (z: number) => createMoveCommand(game.getTick(), 'host', [attacker.id], -12, z);
+      const move = (z: number) => createMoveCommand(game.getTick(), 'host', [attacker.id], -3, z);
       const visibleEnemyIds = () => game.getVisibleEnemyUnits('player').map(unit => unit.id);
       startBattle(game);
 
@@ -59,7 +59,8 @@ describe('live line of sight', () => {
       expect(game.receiveCommand(attack())).toBe(false);
 
       expect(game.receiveCommand(move(20))).toBe(true);
-      game.advanceTicks(240);
+      // Advance to first sight so the check is independent of the board travel speed.
+      for (let i = 0; i < 900 && !visibleEnemyIds().includes(target.id); i++) game.advanceTicks(1);
       expect(visibleEnemyIds()).toContain(target.id);
       expect(game.canAutoEngage(attacker, target)).toBe(true);
       expect(game.receiveCommand(attack())).toBe(true);
@@ -84,8 +85,10 @@ describe('live line of sight', () => {
     const game = setup(map);
     try {
       const attacker = spawn(game, 'attacker', 'player', -12, 0);
-      spawn(game, 'spotter', 'player', -12, 18);
+      // Isolate the sight check from automatic actions by the observer.
+      spawn(game, 'spotter', 'player', -12, 18).setReturnFireOnly(true);
       const target = spawn(game, 'target', 'enemy', 12, 0);
+      target.setReturnFireOnly(true);
       startBattle(game);
 
       expect(game.getVisibleEnemyUnits('player').map(unit => unit.id)).toContain(target.id);
@@ -100,6 +103,40 @@ describe('live line of sight', () => {
       expect(game.canAutoEngage(attacker, target)).toBe(true);
       game.advanceTicks(120);
       expect(target.health).toBeLessThan(target.maxHealth);
+    } finally {
+      game.dispose();
+    }
+  });
+});
+
+describe('local match feedback', () => {
+  it('emits health actually lost once, including the last point, for an idle unit in a local match', async () => {
+    await loadGameData();
+    const map = flatMap();
+    const impacts: import('@shared/simulation/AuthoritativeGame').SimulationImpact[] = [];
+    const game = new AuthoritativeGame({
+      mapSeed: map.seed,
+      mapSize: map.size,
+      emitImpacts: true,
+      broadcast: message => {
+        if (message.type === 'tick_update' && message.impacts) impacts.push(...message.impacts);
+      },
+    });
+    game.initialize(map);
+    try {
+      const source = spawn(game, 'a', 'player', -6, 0);
+      const target = spawn(game, 'b', 'enemy', 6, 0);
+      target.applyAuthoritativeVitals(1, 100);
+      source.setReturnFireOnly(true);
+      target.setReturnFireOnly(true);
+      startBattle(game);
+      game.advanceTicks(120);
+      expect(impacts).toHaveLength(0);
+      source.setReturnFireOnly(false);
+      game.rng.next = () => 0.01;
+      game.advanceTicks(300);
+      expect(impacts).toEqual([{ sourceId: 'a', targetId: 'b', x: 6, y: 0, z: 0, damage: 1, destroyed: true }]);
+      expect(source.kills).toBe(1);
     } finally {
       game.dispose();
     }

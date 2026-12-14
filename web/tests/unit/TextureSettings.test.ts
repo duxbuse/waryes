@@ -1,82 +1,85 @@
 import { describe, expect, it, vi } from 'vitest';
 import { TEXTURE_CACHE_NAME } from '../../src/pwa/pwa';
+import { TEXTURE_MANIFEST } from '../../src/game/textures/textureManifest';
 import {
   clearDownloadedTextureCache,
+  getPreferredTextureTier,
   loadTextureQualitySelection,
-  resolveRecommendedTextureTier,
+  readTextureStorageSummary,
   saveTextureQualitySelection,
 } from '../../src/game/textures/textureSettings';
 
+function createStorageAdapter(selection?: string) {
+  const store = new Map<string, string>();
+  if (selection) store.set('stellarSiegeTextureSettings', JSON.stringify({ selection }));
+  return {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => { store.set(key, value); },
+    removeItem: (key: string) => { store.delete(key); },
+  };
+}
+
 describe('texture settings helpers', () => {
-  it('keeps an explicit texture preference even when automatic recommendation would be lower', () => {
-    const recommendedTier = resolveRecommendedTextureTier({
-      preference: 'high',
-      connection: {
-        saveData: true,
-        effectiveType: '2g',
+  it('defaults to High for a fresh profile', async () => {
+    vi.stubGlobal('localStorage', createStorageAdapter());
+    try {
+      expect(await getPreferredTextureTier()).toBe('high');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each(['medium', 'recommended'])('migrates a saved %s preference to High', (selection) => {
+    const storage = createStorageAdapter(selection);
+    expect(loadTextureQualitySelection(storage)).toBe('high');
+    expect(storage.getItem('stellarSiegeTextureSettings')).toBe(JSON.stringify({ selection: 'high' }));
+  });
+
+  it('shows actual downloaded bytes for the selected High pack', async () => {
+    const textures = TEXTURE_MANIFEST.tiers.high;
+    const responses = new Map(textures.map(({ url, bytes, sha256 }) => [
+      new Request(new URL(url, 'https://game.example')),
+      new Response(null, { headers: { 'x-texture-bytes': String(bytes), 'x-texture-sha256': sha256 } }),
+    ]));
+
+    const summary = await readTextureStorageSummary({
+      selection: 'high',
+      storage: { estimate: async () => ({ quota: 10_000_000, usage: 3_000_000 }) },
+      caches: {
+        open: vi.fn().mockResolvedValue({
+          keys: async () => [...responses.keys()],
+          match: async (request: Request) => responses.get(request),
+        }),
       },
-      deviceMemory: 1,
-      storage: {
-        usage: 0,
-        quota: 10,
-      },
-      cachedTiers: ['low'],
     });
 
-    expect(recommendedTier).toBe('high');
-  });
-
-  it('falls back conservatively to low when signals are missing', () => {
-    expect(resolveRecommendedTextureTier({})).toBe('low');
-  });
-
-  it('recommends low when storage is too small for higher tiers', () => {
-    const recommendedTier = resolveRecommendedTextureTier({
-      connection: {
-        effectiveType: '4g',
-      },
-      deviceMemory: 8,
-      storage: {
-        usage: 10_000,
-        quota: 60_000,
-      },
-      cachedTiers: [],
+    expect(summary).toMatchObject({
+      activeTier: 'high',
+      cacheHealth: 'ready',
+      approxDownloadedBytes: textures.reduce((total, { bytes }) => total + bytes, 0),
     });
-
-    expect(recommendedTier).toBe('low');
   });
 
-  it('uses cached lower tiers instead of recommending an uncached upgrade', () => {
-    const recommendedTier = resolveRecommendedTextureTier({
-      connection: {
-        effectiveType: '4g',
-      },
-      deviceMemory: 8,
-      storage: {
-        usage: 10_000,
-        quota: 200_000,
-      },
-      cachedTiers: ['medium'],
+  it('persists an explicit Low selection', () => {
+    const storage = createStorageAdapter();
+    saveTextureQualitySelection('low', storage);
+    expect(loadTextureQualitySelection(storage)).toBe('low');
+  });
+
+  it.each([undefined, 'high'])('honors Low when preference storage is read-only (old value %s)', async (previous) => {
+    const storage = createStorageAdapter(previous);
+    const write = vi.spyOn(storage, 'setItem').mockImplementation(() => {
+      throw new Error('Storage is read-only');
     });
-
-    expect(recommendedTier).toBe('medium');
-  });
-
-  it('persists the explicit texture selection locally', () => {
-    const storage = new Map<string, string>();
-    const storageAdapter = {
-      getItem: (key: string) => storage.get(key) ?? null,
-      setItem: (key: string, value: string) => {
-        storage.set(key, value);
-      },
-      removeItem: (key: string) => {
-        storage.delete(key);
-      },
-    };
-
-    saveTextureQualitySelection('medium', storageAdapter);
-
-    expect(loadTextureQualitySelection(storageAdapter)).toBe('medium');
+    vi.stubGlobal('localStorage', storage);
+    try {
+      saveTextureQualitySelection('low');
+      expect(await getPreferredTextureTier()).toBe('low');
+    } finally {
+      write.mockRestore();
+      saveTextureQualitySelection('high');
+      vi.unstubAllGlobals();
+    }
   });
 
   it('clears the texture cache and reports the deleted cache name', async () => {

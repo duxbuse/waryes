@@ -3,7 +3,8 @@
   "name": "Recon Infantry",
   "cost": 35,
   "icon": "assets/icons/units/vanguard/vanguard_infantry.png",
-  "health": 7,
+  "modelCount": 2,
+  "health": 10,
   "speed": {
     "road": 70,
     "offRoad": 50,
@@ -23,7 +24,7 @@
   "weapons": [
     {
       "weaponId": "vanguard_kinetic_rifle",
-      "count": 6,
+      "count": 2,
       "maxAmmo": 20,
       "turretMounted": false
     },

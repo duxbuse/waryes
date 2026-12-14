@@ -34,6 +34,25 @@ function createGameStub() {
 }
 
 describe('MultiplayerBattleSync state snapshots', () => {
+  it('sends orders to only the current authority and drops them during pause or teardown', () => {
+    const { game, multiplayerManager } = createGameStub();
+    const sync = new MultiplayerBattleSync(game);
+    const local = vi.fn();
+    sync.enableLocalAuthority(local);
+    const order = () => sync.sendQueueReinforcementCommand('west', 'scout', 1, 2, 'fast');
+    order();
+    expect(local).toHaveBeenCalledWith(expect.objectContaining({ playerId: 'player', tick: 2, moveType: 'fast' }));
+    Object.assign(game, { isPaused: true });
+    order();
+    sync.disableMultiplayer();
+    Object.assign(game, { isPaused: false });
+    order();
+    expect(local).toHaveBeenCalledOnce();
+    expect(multiplayerManager.sendGameCommand).not.toHaveBeenCalled();
+    sync.enableAuthoritativeSync('guest');
+    order();
+    expect(multiplayerManager.sendGameCommand).toHaveBeenCalledOnce();
+  });
   beforeEach(() => {
     vi.restoreAllMocks();
   });

@@ -3,17 +3,28 @@
  *
  * Performance optimizations:
  * - Merged geometries for terrain overlays (forest floor, water)
- * - Instanced meshes for trees
- * - Adaptive terrain resolution based on map size
+ * - Spatially culled terrain and instanced vegetation
  */
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { GameMap, Building, Road, RoadType, CaptureZone, DeploymentZone, ResupplyPoint, EntryPoint, Bridge, Intersection, WaterBody, BiomeType, ObjectiveType } from '../../data/types';
+import { buildCountrysideRiverMesh } from '@shared/maps/countryside/countrysideRiverMesh';
+import { TacticalZoneLabel } from '../rendering/TacticalZoneLabel';
+import { getTerrainElevation } from '@shared/simulation/TerrainElevation';
+import type { GameMap, Building, Road, RoadType, CaptureZone, Bridge, WaterBody, BiomeType, ObjectiveType, UrbanRiver } from '../../data/types';
 import { BIOME_CONFIGS } from '../../data/biomeConfigs';
 import { DeterministicRNG } from '../utils/DeterministicRNG';
-import { ZoneFillRenderer, type FillEntry } from './ZoneFillRenderer';
+import { ZoneFillRenderer } from './ZoneFillRenderer';
 import { TerrainZoneShader } from './TerrainZoneShader';
+import { tacticalInks } from '../rendering/tacticalPalette';
+import { addBuildingChunks, prepareObjective, ruralTower } from './StaticScenery';
+import { renderReinforcementMarkers } from './reinforcementMarkers';
+import { findRoadJunctions, markingRuns, type Junction } from './roadJunctions';
+import { MAX_STRIP_STEP, stripNormal, stripPath } from './stripPath';
+import { StaticMapGroup } from './StaticMapGroup';
+import { applyBiomeGroundGrain, createBiomeGroundNormal, createBiomeGroundPalette, sampleBiomeMeshElevation } from './biomes/biomeGround';
+import { BIOME_DETAIL } from './biomes/profiles';
+import { renderBiomePlanting } from './biomes/renderBiomePlanting';
 import {
   getBiomeSurfaceTextureId,
   getBridgeSurfaceTextureId,
@@ -26,22 +37,143 @@ import {
 import { applyTextureBindingToMaterial, loadTextureForBinding } from '../textures/mapTextureResolver';
 import { TEXTURE_MANIFEST_FIXTURE, type TextureManifest, type TextureTier } from '../textures/textureManifest';
 import { appendMultiRowStripUvs, appendWorldSpaceUvs, SURFACE_TEXTURE_TILE_SIZE } from './surfaceUvs';
+import { createCountrysideBarnRenderer } from './countryside/barn';
+import { cutDitches } from './countryside/ditchSurfaceCut';
+import { renderFarmyards } from './countryside/farmyards';
+import { planFieldDitches, renderFieldDitches, type FieldDitchPlan } from './countryside/fieldDitches';
+import { renderFieldEdgePlanting } from './countryside/fieldEdgePlanting';
+import { createCountrysideGroundPalette, createCountrysideGroundTexture, terrainGridNormal } from './countryside/landscape';
+import { renderPaddocks } from './countryside/paddocks';
+import { renderLandscapePlanting } from './countryside/renderLandscapePlanting';
+import { renderCountrysideRoads } from './countryside/renderRoads';
+import { COUNTRYSIDE_TEXTURE_SIZES } from './countryside/textureSizes';
+import type { SurfaceResources } from './countryside/types';
+import { renderVillagePlots } from './countryside/villagePlots';
+import { createUrbanRiverTerrainCut } from './urban/cutUrbanRiverTerrain';
+import {
+  renderUrbanBuildings,
+  settlementGable,
+  URBAN_BUILDING_OVERVIEW_HEIGHT,
+  URBAN_BUILDING_OVERVIEW_HYSTERESIS,
+} from './urban/renderUrbanBuildings';
+import { renderUrbanFurniture } from './urban/renderUrbanFurniture';
+import { renderUrbanRiver } from './urban/renderUrbanRiver';
+import { renderUrbanSurfaces } from './urban/renderUrbanSurfaces';
+import { createUrbanBridgeRailings } from './urban/urbanBridgeRailings';
+import { weatherLandscape } from './siegeLandscape';
+import { addBridgeSpires } from './ironBridgeSpires';
+import { addAbbey } from './abbey';
+
+const ROAD_HEIGHT_OFFSET = 0.45;
+
+const waterNoise = `
+float hash(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+float valueNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
+    mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
+    u.y
+  );
+}
+`;
+
+/** The render grid spans the entire map, including partially filled edge cells. */
+function terrainSampler(map: GameMap) {
+  if (map.countryside) return (x: number, z: number) => getTerrainElevation(map, x, z);
+  const rows = map.terrain.length;
+  const cols = map.terrain[0]?.length ?? 0;
+  const stepX = map.width / cols;
+  const stepZ = map.height / rows;
+  return (x: number, z: number) => {
+    const gx = (x + map.width / 2) / stepX;
+    const gz = (z + map.height / 2) / stepZ;
+    const x0 = Math.floor(gx);
+    const z0 = Math.floor(gz);
+    const left = THREE.MathUtils.clamp(x0, 0, cols - 1);
+    const right = THREE.MathUtils.clamp(x0 + 1, 0, cols - 1);
+    const sample = (row: number) => {
+      const cells = map.terrain[THREE.MathUtils.clamp(row, 0, rows - 1)];
+      const start = cells?.[left]?.elevation ?? 0;
+      return start + ((cells?.[right]?.elevation ?? 0) - start) * (gx - x0);
+    };
+    const near = sample(z0);
+    return near + (sample(z0 + 1) - near) * (gz - z0);
+  };
+}
+
+function findLegacyBridgeRoad(bridge: Bridge, roads: readonly Road[]): Road | undefined {
+  const axisX = Math.cos(bridge.angle);
+  const axisZ = Math.sin(bridge.angle);
+  let match: Road | undefined;
+  let nearest = Math.min(2.5, bridge.width / 4);
+  for (const road of roads) {
+    for (let i = 1; i < road.points.length; i++) {
+      const a = road.points[i - 1]!;
+      const b = road.points[i]!;
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const length = Math.hypot(dx, dz);
+      if (length < 0.001 || Math.abs(dx * axisX + dz * axisZ) / length < 0.94) continue;
+      const offsetX = bridge.x - a.x;
+      const offsetZ = bridge.z - a.z;
+      const t = THREE.MathUtils.clamp((offsetX * dx + offsetZ * dz) / (length * length), 0, 1);
+      const distance = Math.hypot(offsetX - dx * t, offsetZ - dz * t);
+      if (distance < nearest) {
+        nearest = distance;
+        match = road;
+      }
+    }
+  }
+  return match;
+}
+
+function getBridgeDeckElevations(bridge: Bridge, map: GameMap): readonly [number, number] {
+  if (bridge.deckElevations) return bridge.deckElevations;
+  const dx = Math.cos(bridge.angle);
+  const dz = Math.sin(bridge.angle);
+  const sections = Math.max(2, Math.ceil(2 * bridge.width / map.cellSize));
+  const endpoint = (direction: number) => {
+    // Sample the rendered bank across the full landing, including the first two rows inland.
+    let bank = -Infinity;
+    for (let row = 0; row <= 2; row++) {
+      const along = direction * (bridge.length / 2 - row * Math.min(map.cellSize, bridge.length / 4));
+      for (let i = 0; i <= sections; i++) {
+        const across = bridge.width * (i / sections - 0.5);
+        bank = Math.max(bank, sampleBiomeMeshElevation(map,
+          bridge.x + dx * along - dz * across, bridge.z + dz * along + dx * across));
+      }
+    }
+    return bank + ROAD_HEIGHT_OFFSET;
+  };
+  return [endpoint(-1), endpoint(1)];
+}
 
 export class MapRenderer {
   private scene: THREE.Scene;
-  private mapGroup: THREE.Group;
+  private mapGroup: StaticMapGroup;
   private captureZoneMeshes: Map<string, THREE.Group> = new Map();
   private captureZoneIds: string[] = []; // Ordered list for shader index lookup
   private animationTime: number = 0; // For pulsing animations
 
   // Shader-based terrain zone tinting
   private terrainZoneShader: TerrainZoneShader | null = null;
-  private biomeGroundColor: number; // Store biome ground color for terrain rendering
   private biome: BiomeType;
   private textureManifest: TextureManifest;
   private textureTier: TextureTier;
   private textureLoader: THREE.TextureLoader;
   private loadedTextures: Map<string, THREE.Texture>;
+  private surfaceResources: SurfaceResources = { materials: new Set(), textures: new Set() };
+  private showDestroyedUrbanBuilding: ((building: Building) => void) | undefined;
+  private readonly pendingUrbanRubble: Array<() => void> = [];
+  private urbanOverview = false;
 
   // Zone fill renderer for territorial capture visualization
   private zoneFillRenderer: ZoneFillRenderer | null = null;
@@ -49,13 +181,13 @@ export class MapRenderer {
   // Materials
   private materials: {
     ground: THREE.MeshStandardMaterial;
-    forest: THREE.MeshStandardMaterial;
-    hill: THREE.MeshStandardMaterial;
     water: THREE.ShaderMaterial;
     building: THREE.MeshStandardMaterial;
     church: THREE.MeshStandardMaterial;
     factory: THREE.MeshStandardMaterial;
     roof: THREE.MeshStandardMaterial;
+    gable: THREE.MeshStandardMaterial;
+    tower: THREE.MeshStandardMaterial;
   };
 
   // Road materials by type
@@ -83,7 +215,7 @@ export class MapRenderer {
     textureTier: TextureTier = 'low'
   ) {
     this.scene = scene;
-    this.mapGroup = new THREE.Group();
+    this.mapGroup = new StaticMapGroup();
     this.mapGroup.name = 'map';
     this.biome = biome;
     this.textureManifest = textureManifest;
@@ -93,61 +225,20 @@ export class MapRenderer {
 
     // Get biome configuration for colors
     const biomeConfig = BIOME_CONFIGS[biome];
-    this.biomeGroundColor = biomeConfig.groundColor;
 
-    // Base properties for road materials
-    // Enable depth testing so buildings properly occlude roads
-    // Use polygon offset to prevent z-fighting with terrain
-    const baseRoadProps = {
-      depthTest: true,
-      depthWrite: true,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-    };
-
-    // Initialize road materials by type
+    const road = (color: number, roughness: number, metalness: number, bridge = false) =>
+      new THREE.MeshStandardMaterial({
+        color, roughness, metalness, side: THREE.DoubleSide,
+        polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+        // The water pass rejects the stencil value of visible bridge pixels.
+        ...(bridge && { stencilWrite: true, stencilRef: 1, stencilZPass: THREE.ReplaceStencilOp }),
+      });
     this.roadMaterials = {
-      // Dirt road - brown/tan color, rougher surface
-      dirt: new THREE.MeshStandardMaterial({
-        color: 0x8b7355, // Brown/tan
-        roughness: 0.95,
-        metalness: 0.0,
-        side: THREE.DoubleSide,
-        ...baseRoadProps,
-      }),
-      // Town road - lighter gray, 2 lane
-      town: new THREE.MeshStandardMaterial({
-        color: 0x6a6a6a, // Medium gray
-        roughness: 0.85,
-        metalness: 0.1,
-        side: THREE.DoubleSide,
-        ...baseRoadProps,
-      }),
-      // Highway - dark gray, 4 lane
-      highway: new THREE.MeshStandardMaterial({
-        color: 0x4a4a4a, // Darker gray
-        roughness: 0.8,
-        metalness: 0.15,
-        side: THREE.DoubleSide,
-        ...baseRoadProps,
-      }),
-      // Interstate - dark asphalt with slight shine, 6 lane
-      interstate: new THREE.MeshStandardMaterial({
-        color: 0x3a3a3a, // Dark asphalt
-        roughness: 0.75,
-        metalness: 0.2,
-        side: THREE.DoubleSide,
-        ...baseRoadProps,
-      }),
-      // Bridge - warm stone/tan color (distinct from gray roads)
-      bridge: new THREE.MeshStandardMaterial({
-        color: 0xa89078, // Warm tan/stone color
-        roughness: 0.85,
-        metalness: 0.05,
-        side: THREE.DoubleSide,
-        ...baseRoadProps,
-      }),
+      dirt: road(0x8b7355, 0.95, 0),
+      town: road(0x6a6a6a, 0.85, 0.1),
+      highway: road(0x4a4a4a, 0.8, 0.15),
+      interstate: road(0x3a3a3a, 0.75, 0.2),
+      bridge: road(0xa89078, 0.85, 0.05, true),
     };
 
     // Initialize materials with biome colors
@@ -155,21 +246,6 @@ export class MapRenderer {
       ground: new THREE.MeshStandardMaterial({
         color: 0xffffff, // White base color to allow vertex colors to show through
         vertexColors: true, // Enable vertex colors for cliff/grass blending
-        roughness: 0.9,
-        metalness: 0.0,
-        normalMap: this.createProceduralNormalMap(),
-        normalScale: new THREE.Vector2(0.3, 0.3), // Subtle normal mapping for depth
-      }),
-      forest: new THREE.MeshStandardMaterial({
-        color: biomeConfig.forestColor, // Apply biome forest color
-        roughness: 0.95,
-        metalness: 0.0,
-        polygonOffset: true,
-        polygonOffsetFactor: -1,
-        polygonOffsetUnits: -1,
-      }),
-      hill: new THREE.MeshStandardMaterial({
-        color: biomeConfig.groundColor, // Apply biome ground color to hills
         roughness: 0.9,
         metalness: 0.0,
       }),
@@ -183,37 +259,25 @@ export class MapRenderer {
           waveSpeed: { value: 0.3 },
           waterMap: { value: new THREE.Texture() },
           waterMapTileSize: { value: SURFACE_TEXTURE_TILE_SIZE },
+          showShallows: { value: false },
+          naturalBanks: { value: false },
         },
         vertexShader: `
           varying vec3 vWorldPos;
           varying vec3 vNormal;
-          varying vec3 vViewPosition;
+          attribute float shoreDistance;
+          varying float vShoreDistance;
           uniform float time;
           uniform float waveScale;
           uniform float waveSpeed;
 
-          // Hash-based noise for vertex displacement (no periodic stripes)
-          float hash(vec2 p) {
-            vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-            p3 += dot(p3, p3.yzx + 33.33);
-            return fract((p3.x + p3.y) * p3.z);
-          }
-
-          float valueNoise(vec2 p) {
-            vec2 i = floor(p);
-            vec2 f = fract(p);
-            vec2 u = f * f * (3.0 - 2.0 * f);
-            return mix(
-              mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
-              mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
-              u.y
-            );
-          }
+          ${waterNoise}
 
           void main() {
             vec3 pos = position;
             vec4 worldPosition = modelMatrix * vec4(pos, 1.0);
             vWorldPos = worldPosition.xyz;
+            vShoreDistance = shoreDistance;
 
             // Wave displacement using hash noise instead of sin/cos
             float wave = (valueNoise(pos.xz * 0.08 + time * waveSpeed * 0.5) - 0.5) * waveScale * 2.0;
@@ -228,38 +292,23 @@ export class MapRenderer {
             vNormal = normalize(vec3(wL - wR, 2.0 * eps, wD - wU));
 
             vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
-            vViewPosition = -mvPosition.xyz;
             gl_Position = projectionMatrix * mvPosition;
           }
         `,
         fragmentShader: `
           varying vec3 vWorldPos;
           varying vec3 vNormal;
-          varying vec3 vViewPosition;
+          varying float vShoreDistance;
           uniform vec3 waterColor;
           uniform vec3 deepWaterColor;
           uniform float opacity;
           uniform float time;
           uniform sampler2D waterMap;
           uniform float waterMapTileSize;
+          uniform bool showShallows;
+          uniform bool naturalBanks;
 
-          // Hash-based noise (no periodic grid artifacts)
-          float hash(vec2 p) {
-            vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-            p3 += dot(p3, p3.yzx + 33.33);
-            return fract((p3.x + p3.y) * p3.z);
-          }
-
-          float valueNoise(vec2 p) {
-            vec2 i = floor(p);
-            vec2 f = fract(p);
-            vec2 u = f * f * (3.0 - 2.0 * f);
-            return mix(
-              mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
-              mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
-              u.y
-            );
-          }
+          ${waterNoise}
 
           float fbm(vec2 p) {
             float v = 0.0;
@@ -274,7 +323,7 @@ export class MapRenderer {
             vec2 wp = vWorldPos.xz * 0.05;
 
             // Calculate view direction for Fresnel effect
-            vec3 viewDir = normalize(vViewPosition);
+            vec3 viewDir = normalize(cameraPosition - vWorldPos);
             float fresnel = pow(1.0 - abs(dot(viewDir, vNormal)), 2.5);
 
             // Animated distortion using world-space hash noise
@@ -289,16 +338,41 @@ export class MapRenderer {
             // Sample water albedo texture using world-space tiling
             vec2 waterUv = vWorldPos.xz / waterMapTileSize;
             vec3 waterTex = texture2D(waterMap, waterUv).rgb;
-            finalColor *= mix(vec3(1.0), waterTex, 0.85);
+            finalColor *= mix(vec3(1.0), waterTex, naturalBanks ? 0.42 : 0.85);
 
             // Subtle shimmer using layered noise
             float shimmer = fbm(distorted * 2.4 + time * 0.4) * 0.15 + 0.925;
             finalColor *= shimmer;
 
+            if (showShallows) {
+              float bankVariation = valueNoise(wp * 1.7);
+              float shelf = naturalBanks ? 1.1 + bankVariation : 7.0 + bankVariation * 9.0;
+              float shallows = 1.0 - smoothstep(0.0, shelf, vShoreDistance);
+              vec3 silt = mix(vec3(0.23, 0.29, 0.25), vec3(0.42, 0.45, 0.32), bankVariation);
+              finalColor = mix(finalColor, silt, 0.76 * shallows);
+            }
+
             // Add reflection highlights
             float specular = pow(max(dot(vNormal, normalize(vec3(0.5, 1.0, 0.3))), 0.0), 32.0);
             finalColor += vec3(specular * 0.5);
 
+            // Broken bands of low sunlight, glints and soot gather on the lee side of the bank.
+            vec2 ripplePos = vWorldPos.xz * vec2(0.71, 3.3) + vec2(time * 0.37, -time * 0.35);
+            float ripple = valueNoise(ripplePos + distorted * 8.0);
+            float wind = valueNoise(wp * 2.0 + vec2(0.0, time * 0.12));
+            float glitter = smoothstep(0.48, 0.94, ripple * 0.74 + wind * 0.26);
+            // Narrow channels use linear biome colors. Surveyed waterways have display-space palettes.
+            if (naturalBanks) {
+              float edge = 1.0 - smoothstep(0.0, 1.1 + wind * 1.25, vShoreDistance);
+              vec3 sky = vec3(0.23, 0.25, 0.27);
+              finalColor = mix(finalColor * 0.36, sky, 0.10 + fresnel * 0.26);
+              finalColor *= 0.55 + 0.70 * ripple;
+              finalColor += vec3(0.49, 0.32, 0.18) * edge * ripple * wind;
+              finalColor = linearToOutputTexel(vec4(finalColor, 1.0)).rgb;
+            } else {
+              finalColor = mix(finalColor, vec3(0.39, 0.32, 0.26), 0.17 + 0.24 * wind);
+            }
+            finalColor += vec3(0.44, 0.31, 0.17) * glitter * (0.06 + wind * wind);
             gl_FragColor = vec4(finalColor, opacity);
           }
         `,
@@ -314,27 +388,37 @@ export class MapRenderer {
         stencilZPass: THREE.ReplaceStencilOp,
       }),
       building: new THREE.MeshStandardMaterial({
-        color: 0xd4c4a8,
+        color: 0x877a6b,
         roughness: 0.8,
         metalness: 0.1,
       }),
       church: new THREE.MeshStandardMaterial({
-        color: 0xc9b896,
+        color: 0x51463e,
         roughness: 0.7,
         metalness: 0.1,
       }),
       factory: new THREE.MeshStandardMaterial({
-        color: 0x8a7a6a,
+        color: 0x665951,
         roughness: 0.9,
         metalness: 0.2,
       }),
       roof: new THREE.MeshStandardMaterial({
-        color: 0x8b4513,
+        color: 0x503b35,
         roughness: 0.8,
         metalness: 0.0,
       }),
+      gable: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 }),
+      tower: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }),
     };
 
+    // Use the tile pattern as grain, preserving the vertex colours of the slate and windows.
+    this.materials.gable.onBeforeCompile = shader => {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `
+        #ifdef USE_MAP
+          diffuseColor.rgb *= 0.60 + 1.95 * texture2D(map, vMapUv).r;
+        #endif
+      `);
+    };
     this.applyWaterTexture();
   }
 
@@ -352,65 +436,6 @@ export class MapRenderer {
     }
   }
 
-  /**
-   * Create a procedural normal map for terrain detail.
-   * Uses canvas-based noise to generate a tileable normal map texture
-   * for subtle surface detail without additional geometry.
-   *
-   * Performance: Created once and shared across all terrain chunks.
-   */
-  /**
-   * Hash-based pseudo-random for value noise (no periodic artifacts like sin/cos).
-   * Returns value in [0, 1].
-   */
-  private static hashNoise(ix: number, iy: number): number {
-    // Fast integer hash (adapted from xxHash-style mixing)
-    let h = (ix * 374761393 + iy * 668265263 + 1013904223) | 0;
-    h = (h ^ (h >> 13)) * 1274126177;
-    h = h ^ (h >> 16);
-    return (h & 0x7fffffff) / 0x7fffffff;
-  }
-
-  /**
-   * Smooth value noise with bilinear interpolation.
-   * Uses hash-based randomness so it tiles without visible grid artifacts.
-   */
-  private static valueNoise(x: number, y: number): number {
-    const ix = Math.floor(x);
-    const iy = Math.floor(y);
-    const fx = x - ix;
-    const fy = y - iy;
-
-    // Smoothstep for C1 continuity (no visible seams at cell boundaries)
-    const sx = fx * fx * (3 - 2 * fx);
-    const sy = fy * fy * (3 - 2 * fy);
-
-    const n00 = MapRenderer.hashNoise(ix, iy);
-    const n10 = MapRenderer.hashNoise(ix + 1, iy);
-    const n01 = MapRenderer.hashNoise(ix, iy + 1);
-    const n11 = MapRenderer.hashNoise(ix + 1, iy + 1);
-
-    const nx0 = n00 + sx * (n10 - n00);
-    const nx1 = n01 + sx * (n11 - n01);
-    return nx0 + sy * (nx1 - nx0);
-  }
-
-  /**
-   * Fractal Brownian Motion: layer multiple octaves of value noise
-   * for natural-looking terrain detail.
-   */
-  private static fbm(x: number, y: number, octaves: number): number {
-    let value = 0;
-    let amplitude = 0.5;
-    let frequency = 1;
-    for (let i = 0; i < octaves; i++) {
-      value += amplitude * MapRenderer.valueNoise(x * frequency, y * frequency);
-      amplitude *= 0.5;
-      frequency *= 2;
-    }
-    return value;
-  }
-
   private attachTextureBinding(object: THREE.Object3D, logicalTextureId: string): void {
     const binding = resolveMapTextureBinding(this.textureManifest, logicalTextureId, this.textureTier);
     object.userData['textureBinding'] = binding;
@@ -424,6 +449,10 @@ export class MapRenderer {
         if (isRoadTexture) {
           texture.repeat.set(1.25, 1.25);
           texture.offset.set(0.1, 0.05);
+        } else if (logicalTextureId === 'building.roof.albedo' && object.material !== this.materials.gable) {
+          object.material.color.setHex(0x70818c);
+        } else if (logicalTextureId === 'building.wall.albedo') {
+          object.material.color.setHex(0x867e73);
         } else if (isTerrainTexture) {
           texture.repeat.set(2.4, 2.4);
           texture.offset.set(0.15, 0.1);
@@ -432,341 +461,262 @@ export class MapRenderer {
     }
   }
 
-  private createProceduralNormalMap(): THREE.Texture {
-    const size = 256;
-    const canvas = document.createElement('canvas');
-    canvas.width = size;
-    canvas.height = size;
-    const ctx = canvas.getContext('2d');
-
-    if (!ctx) {
-      return new THREE.Texture();
-    }
-
-    const imageData = ctx.createImageData(size, size);
-    const data = imageData.data;
-
-    // Pre-compute height field using hash-based FBM noise
-    const noiseScale = 0.04; // Controls feature size
-    const heights = new Float32Array((size + 2) * (size + 2));
-    for (let y = 0; y < size + 2; y++) {
-      for (let x = 0; x < size + 2; x++) {
-        heights[y * (size + 2) + x] = MapRenderer.fbm(x * noiseScale, y * noiseScale, 4);
-      }
-    }
-
-    // Derive normals from height gradient (central differences)
-    for (let y = 0; y < size; y++) {
-      for (let x = 0; x < size; x++) {
-        const i = (y * size + x) * 4;
-        const stride = size + 2;
-        // Sample with +1 offset since heights array has 1px border
-        const hL = heights[(y + 1) * stride + x]!;
-        const hR = heights[(y + 1) * stride + (x + 2)]!;
-        const hD = heights[y * stride + (x + 1)]!;
-        const hU = heights[(y + 2) * stride + (x + 1)]!;
-
-        const dx = (hR - hL) * 0.5;
-        const dy = (hU - hD) * 0.5;
-
-        const nx = -dx;
-        const ny = -dy;
-        const nz = 0.15; // Controls perturbation strength (smaller = stronger, larger = subtler)
-        const len = Math.sqrt(nx * nx + ny * ny + nz * nz);
-
-        data[i]     = ((nx / len) * 0.5 + 0.5) * 255; // R: X
-        data[i + 1] = ((ny / len) * 0.5 + 0.5) * 255; // G: Y
-        data[i + 2] = ((nz / len) * 0.5 + 0.5) * 255; // B: Z
-        data[i + 3] = 255;
-      }
-    }
-
-    ctx.putImageData(imageData, 0, 0);
-
-    const texture = new THREE.CanvasTexture(canvas);
-    texture.wrapS = THREE.RepeatWrapping;
-    texture.wrapT = THREE.RepeatWrapping;
-    texture.repeat.set(16, 16);
-    texture.needsUpdate = true;
-
-    return texture;
-  }
-
   render(map: GameMap): void {
     // Clear existing map
     this.clear();
 
     // Create terrain zone shader and apply to ground material before rendering terrain
-    this.terrainZoneShader = new TerrainZoneShader();
-    this.terrainZoneShader.applyToMaterial(this.materials.ground);
+    const countrysideTextures = COUNTRYSIDE_TEXTURE_SIZES[this.textureTier];
+    const groundMaterial = this.materials.ground.clone();
+    this.surfaceResources.materials.add(groundMaterial);
+    if (map.countryside) {
+      const detail = createCountrysideGroundTexture(map.seed, countrysideTextures.ground);
+      groundMaterial.map = detail;
+      groundMaterial.bumpMap = detail;
+      groundMaterial.bumpScale = 0.24;
+      this.surfaceResources.textures.add(detail);
+    } else {
+      const { surface } = BIOME_DETAIL[map.biome];
+      const normal = createBiomeGroundNormal(map.seed, surface.grain, this.textureTier);
+      groundMaterial.normalMap = normal;
+      groundMaterial.roughness = surface.roughness;
+      if (map.urban) groundMaterial.normalScale.setScalar(0.16);
+      this.surfaceResources.textures.add(normal);
+    }
+    this.terrainZoneShader = new TerrainZoneShader(map.captureZones.length);
+    this.terrainZoneShader.applyToMaterial(groundMaterial);
+    if (!map.countryside) applyBiomeGroundGrain(groundMaterial);
+    weatherLandscape(this.mapGroup, map, groundMaterial, this.surfaceResources,
+      this.materials.water.uniforms['time']!, Object.values(this.roadMaterials));
+    const groundAt = (x: number, z: number) => getTerrainElevation(map, x, z);
+    const cityGroundAt = (x: number, z: number) => sampleBiomeMeshElevation(map,
+      Math.min(x, map.width / 2 - 0.001), Math.min(z, map.height / 2 - 0.001));
+    const ditches = map.countryside ? planFieldDitches(map, map.countryside, groundAt) : undefined;
 
     // Render terrain
-    this.renderTerrain(map);
+    this.renderTerrain(map, groundMaterial, ditches);
 
-    // Render water bodies (rivers, lakes) as smooth geometry
-    this.renderWaterBodies(map);
-
-    // Render roads (pass full map for terrain elevation sampling)
-    this.renderRoads(map.roads, map);
+    const urbanRiver = map.urban?.river;
+    this.setWaterAppearance(Boolean(map.countryside), urbanRiver);
+    if (map.countryside) {
+      this.renderCountrysideRiver(map);
+      renderCountrysideRoads(this.mapGroup, map, map.countryside, groundAt, this.roadMaterials,
+        (mesh, type) => this.attachTextureBinding(mesh, getRoadSurfaceTextureId(type)), this.surfaceResources);
+      const terrainGrid = {
+        x: -map.width / 2, z: -map.height / 2, stepX: map.cellSize, stepZ: map.cellSize,
+      };
+      renderPaddocks(this.mapGroup, map.countryside, terrainGrid, groundAt, groundMaterial.map, this.surfaceResources, ditches);
+      if (ditches) renderFieldDitches(this.mapGroup, ditches, terrainGrid, groundAt, this.surfaceResources);
+      renderFieldEdgePlanting(this.mapGroup, map, map.countryside, groundAt, this.surfaceResources,
+        countrysideTextures.hedge, ditches?.contains.bind(ditches));
+      renderFarmyards(this.mapGroup, map, groundAt, this.surfaceResources);
+      renderVillagePlots(this.mapGroup, map, map.countryside, groundAt, this.surfaceResources);
+      renderLandscapePlanting(this.mapGroup, map, map.countryside, groundAt, this.surfaceResources, countrysideTextures.canopy);
+    } else {
+      this.renderWaterBodies(map, Boolean(urbanRiver));
+      if (map.urban) {
+        renderUrbanRiver(this.mapGroup, map, cityGroundAt, this.textureTier, this.surfaceResources, this.materials.water);
+        renderUrbanSurfaces(this.mapGroup, map, cityGroundAt, this.textureTier, this.surfaceResources,
+          material => this.terrainZoneShader?.applyToMaterial(material));
+      } else {
+        this.renderRoads(map.roads, map);
+      }
+    }
 
     // Render bridges over rivers
     this.renderBridges(map.bridges, map);
+    addBridgeSpires(this.mapGroup, map.bridges, bridge => getBridgeDeckElevations(bridge, map), this.surfaceResources);
 
     // Render buildings (pass map for terrain elevation)
-    this.renderBuildings(map.buildings, map);
+    if (map.urban) {
+      const scheduleRubble = map.size === 'large' ? (paint: () => void) => {
+        if (this.urbanOverview) this.pendingUrbanRubble.push(paint);
+        else paint();
+      } : undefined;
+      this.showDestroyedUrbanBuilding = renderUrbanBuildings(
+        this.mapGroup, map, cityGroundAt, this.textureTier, this.surfaceResources, scheduleRubble,
+      );
+      renderUrbanFurniture(this.mapGroup, map, cityGroundAt, this.surfaceResources, this.textureTier);
+    } else this.renderBuildings(map.buildings, map);
 
     // Render deployment zones
-    this.renderDeploymentZones(map.deploymentZones, map);
+    this.terrainZoneShader.setDeploymentZones(map.deploymentZones);
 
     // Render capture zones
     this.renderCaptureZones(map.captureZones, map);
 
-    // Render resupply points
-    this.renderResupplyPoints(map.resupplyPoints, map);
+    renderReinforcementMarkers(this.mapGroup, map, groundAt, this.surfaceResources);
 
-    // Render entry points for reinforcements
-    this.renderEntryPoints(map.entryPoints, map);
-
-    // Add trees to forests
-    this.renderForestTrees(map);
+    if (!map.countryside && !map.urban) {
+      renderBiomePlanting(this.mapGroup, map, BIOME_DETAIL[map.biome].planting,
+        (x, z) => sampleBiomeMeshElevation(map, x, z), this.surfaceResources, countrysideTextures.canopy);
+    }
 
     // Add to scene
     this.scene.add(this.mapGroup);
+    if (map.urban && map.size === 'large') this.mapGroup.cacheStaticTransforms();
+  }
+
+  showDestroyedBuilding(building: Building): void {
+    this.showDestroyedUrbanBuilding?.(building);
+  }
+
+  prepareFrame(camera: THREE.Camera): void {
+    const threshold = this.urbanOverview
+      ? URBAN_BUILDING_OVERVIEW_HEIGHT * (1 - URBAN_BUILDING_OVERVIEW_HYSTERESIS)
+      : URBAN_BUILDING_OVERVIEW_HEIGHT;
+    this.urbanOverview = camera.position.y >= threshold;
+    if (this.pendingUrbanRubble.length === 0) return;
+    // Limit distant debris work while applying all visible close-range detail in the same frame.
+    const batch = this.urbanOverview ? 4 : this.pendingUrbanRubble.length;
+    for (const paint of this.pendingUrbanRubble.splice(0, batch)) paint();
   }
 
   clear(): void {
+    this.mapGroup.releaseTransformCache();
     if (this.mapGroup.parent) {
       this.scene.remove(this.mapGroup);
     }
 
-    // Dispose geometries
+    // Fence and tree instances can share geometry.
+    const geometries = new Set<THREE.BufferGeometry>();
     this.mapGroup.traverse((obj) => {
-      if (obj instanceof THREE.Mesh) {
-        obj.geometry.dispose();
-      }
+      if (obj instanceof THREE.Mesh) geometries.add(obj.geometry);
+      if (obj instanceof THREE.InstancedMesh) obj.dispose();
     });
+    geometries.forEach(geometry => geometry.dispose());
+    this.surfaceResources.materials.forEach(material => material.dispose());
+    this.surfaceResources.textures.forEach(texture => texture.dispose());
+    this.surfaceResources.materials.clear();
+    this.surfaceResources.textures.clear();
 
     this.mapGroup.clear();
+    this.showDestroyedUrbanBuilding = undefined;
+    this.pendingUrbanRubble.length = 0;
+    this.urbanOverview = false;
     this.captureZoneMeshes.clear();
     this.captureZoneIds = [];
 
-    // Clear zone fill renderer
-    if (this.zoneFillRenderer) {
-      this.zoneFillRenderer.dispose();
-      this.zoneFillRenderer = null;
-    }
-
-    // Clear terrain zone shader
-    if (this.terrainZoneShader) {
-      this.terrainZoneShader.dispose();
-      this.terrainZoneShader = null;
-    }
+    this.zoneFillRenderer?.dispose();
+    this.zoneFillRenderer = null;
+    this.terrainZoneShader?.dispose();
+    this.terrainZoneShader = null;
   }
 
-  private renderTerrain(map: GameMap): void {
-    const cols = map.terrain[0]?.length ?? 0;
+  private renderTerrain(map: GameMap, material: THREE.MeshStandardMaterial, ditches?: FieldDitchPlan): void {
     const rows = map.terrain.length;
+    const cols = map.terrain[0]?.length ?? 0;
+    if (cols === 0) return;
 
-    // Chunked terrain for frustum culling
-    // Divide terrain into tiles so off-screen chunks can be culled
-    const CHUNK_SIZE = 64; // Segments per chunk (64x64 = 8k triangles per chunk)
-    // Limit to 150 segments total (150/64 ≈ 2-3 chunks per side = ~73k triangles vs 500k)
-    const numChunksX = Math.ceil(Math.min(cols, 150) / CHUNK_SIZE);
-    const numChunksZ = Math.ceil(Math.min(rows, 150) / CHUNK_SIZE);
+    const chunkSize = 64;
+    const countryside = map.countryside;
+    const cutUrbanRiver = map.urban?.river && createUrbanRiverTerrainCut(map.urban.river);
+    const palette = countryside
+      ? createCountrysideGroundPalette(map, countryside)
+      : createBiomeGroundPalette(map, BIOME_DETAIL[map.biome].surface);
+    const color = new THREE.Color();
+    const normal = new THREE.Vector3();
 
-    const chunkWidth = map.width / numChunksX;
-    const chunkHeight = map.height / numChunksZ;
+    for (let row = 0; row < rows; row += chunkSize) {
+      for (let column = 0; column < cols; column += chunkSize) {
+        const segmentsX = Math.min(chunkSize, cols - column);
+        const segmentsZ = Math.min(chunkSize, rows - row);
+        const width = Math.min(segmentsX * map.cellSize, map.width - column * map.cellSize);
+        const depth = Math.min(segmentsZ * map.cellSize, map.height - row * map.cellSize);
+        const x = -map.width / 2 + column * map.cellSize + width / 2;
+        const z = -map.height / 2 + row * map.cellSize + depth / 2;
+        const geometry = new THREE.PlaneGeometry(width, depth, segmentsX, segmentsZ);
+        geometry.rotateX(-Math.PI / 2);
 
-    // Create each terrain chunk as a separate mesh for culling
-    for (let chunkZ = 0; chunkZ < numChunksZ; chunkZ++) {
-      for (let chunkX = 0; chunkX < numChunksX; chunkX++) {
-        const segmentsX = CHUNK_SIZE;
-        const segmentsZ = CHUNK_SIZE;
-
-        const groundGeometry = new THREE.PlaneGeometry(
-          chunkWidth,
-          chunkHeight,
-          segmentsX,
-          segmentsZ
-        );
-        groundGeometry.rotateX(-Math.PI / 2);
-
-        // Calculate chunk position offset
-        const chunkOffsetX = (chunkX - numChunksX / 2 + 0.5) * chunkWidth;
-        const chunkOffsetZ = (chunkZ - numChunksZ / 2 + 0.5) * chunkHeight;
-
-        // Apply elevation to vertices (sample from terrain grid)
-        const positionAttr = groundGeometry.attributes['position']!;
-        for (let i = 0; i < positionAttr.count; i++) {
-          // Account for chunk offset when sampling terrain
-          const worldX = positionAttr.getX(i) + chunkOffsetX;
-          const worldZ = positionAttr.getZ(i) + chunkOffsetZ;
-          const x = Math.floor(((worldX + map.width / 2) / map.width) * cols);
-          const z = Math.floor(((worldZ + map.height / 2) / map.height) * rows);
-
-          const cell = map.terrain[Math.min(z, rows - 1)]?.[Math.min(x, cols - 1)];
-          if (cell) {
-            positionAttr.setY(i, cell.elevation);
-          }
+        const positions = geometry.getAttribute('position');
+        const normals = geometry.getAttribute('normal');
+        const colors = new Float32Array(positions.count * 3);
+        for (let i = 0; i < positions.count; i++) {
+          const gridX = column + i % (segmentsX + 1);
+          const gridZ = row + Math.floor(i / (segmentsX + 1));
+          const elevation = map.terrain[Math.min(gridZ, rows - 1)]![Math.min(gridX, cols - 1)]!.elevation;
+          const worldX = Math.min(gridX * map.cellSize, map.width) - map.width / 2;
+          const worldZ = Math.min(gridZ * map.cellSize, map.height) - map.height / 2;
+          positions.setXYZ(i, worldX - x, elevation, worldZ - z);
+          terrainGridNormal(map, gridX, gridZ, normal);
+          normals.setXYZ(i, normal.x, normal.y, normal.z);
+          palette(color, worldX, worldZ, elevation, normal);
+          color.toArray(colors, i * 3);
         }
+        geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+        appendWorldSpaceUvs(geometry, SURFACE_TEXTURE_TILE_SIZE, x, z);
+        if (ditches) cutDitches(geometry, ditches, x, z);
+        if (cutUrbanRiver) cutUrbanRiver(geometry, x, z, width, depth);
 
-        groundGeometry.computeVertexNormals();
-        appendWorldSpaceUvs(groundGeometry, SURFACE_TEXTURE_TILE_SIZE, chunkOffsetX, chunkOffsetZ);
-
-        // Apply vertex colors based on slope (cliffs = rock color, flat = grass color)
-        const normalAttr = groundGeometry.attributes['normal']!;
-        const colors = new Float32Array(positionAttr.count * 3);
-
-        // Color definitions - use biome ground color for grass
-        const grassColor = new THREE.Color(this.biomeGroundColor); // Biome-specific ground color
-        const cliffColor = new THREE.Color(0x6b6355); // Gray-brown rock
-        const snowColor = new THREE.Color(0xf0f0f0); // Snow white
-        const tempColor = new THREE.Color();
-
-        // Field variant colors (Green, Wheat, Pasture, Dirt)
-        const fieldColors = [
-          new THREE.Color(0x4a6b3e), // Dark Green (Crops)
-          new THREE.Color(this.biome === 'tundra' ? 0x8c7c4e : 0xdec98a), // Wheat/Straw (adjust for biome)
-          new THREE.Color(0x7a8c5e), // Light Green (Pasture)
-          new THREE.Color(0x6b5c45), // Dirt (Plowed)
-        ];
-
-        // Calculate snow line - snow appears on upper 30% of elevation range
-        const elevationRange = map.maxElevation - map.baseElevation;
-        const snowLineStart = map.baseElevation + elevationRange * 0.70; // Start snow transition
-        const snowLineFull = map.baseElevation + elevationRange * 0.85; // Full snow coverage
-
-        for (let i = 0; i < positionAttr.count; i++) {
-          // Get normal Y component (1.0 = flat, 0.0 = vertical)
-          const normalY = normalAttr.getY(i);
-          const elevation = positionAttr.getY(i);
-
-          // Determine base ground color (grass or field variant)
-          let baseColor = grassColor;
-
-          // Account for chunk offset when sampling terrain cell
-          const worldX = positionAttr.getX(i) + chunkOffsetX;
-          const worldZ = positionAttr.getZ(i) + chunkOffsetZ;
-          const x = Math.floor(((worldX + map.width / 2) / map.width) * cols);
-          const z = Math.floor(((worldZ + map.height / 2) / map.height) * rows);
-          const cell = map.terrain[Math.min(z, rows - 1)]?.[Math.min(x, cols - 1)];
-
-          if (cell && cell.type === 'field' && cell.variant !== undefined) {
-            baseColor = fieldColors[cell.variant] || grassColor;
-          }
-
-          // Apply subtle slope darkening for depth perception
-          // Darken as slope increases (normalY decreases)
-          // Range: 1.0 at flat (normalY=1) down to ~0.7 at steep
-          const slopeDarkening = 0.7 + (0.3 * normalY);
-
-          // Clone base color to avoid mutating shared instances (like grassColor)
-          // and apply the darkening
-          const darkenedBase = baseColor.clone().multiplyScalar(slopeDarkening);
-
-          // Calculate slope factor: 0 = vertical cliff, 1 = flat ground
-          // Cliffs start appearing at ~18 degree slopes (normalY < 0.95) to make hills visible
-          // Full cliff color at ~50+ degree slopes (normalY < 0.643)
-          const cliffThresholdStart = 0.95; // ~18 degrees (makes gentle slopes visible)
-          const cliffThresholdFull = 0.643;  // ~50 degrees
-
-          let slopeFactor: number;
-          if (normalY >= cliffThresholdStart) {
-            slopeFactor = 1.0; // Full base color
-          } else if (normalY <= cliffThresholdFull) {
-            slopeFactor = 0.0; // Full cliff
-          } else {
-            // Blend between base color and cliff
-            slopeFactor = (normalY - cliffThresholdFull) / (cliffThresholdStart - cliffThresholdFull);
-          }
-
-          // Interpolate between cliff and base color
-          tempColor.copy(cliffColor).lerp(darkenedBase, slopeFactor);
-
-          // Apply snow cap for high elevations
-          if (elevation > snowLineStart) {
-            let snowFactor: number;
-            if (elevation >= snowLineFull) {
-              snowFactor = 1.0; // Full snow
-            } else {
-              // Gradual transition from terrain to snow
-              snowFactor = (elevation - snowLineStart) / (snowLineFull - snowLineStart);
-            }
-            // Blend current color with snow
-            tempColor.lerp(snowColor, snowFactor);
-          }
-
-          // Set vertex color
-          colors[i * 3] = tempColor.r;
-          colors[i * 3 + 1] = tempColor.g;
-          colors[i * 3 + 2] = tempColor.b;
-        }
-
-        groundGeometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-
-        // Create mesh for this chunk
-        const groundMesh = new THREE.Mesh(groundGeometry, this.materials.ground);
-        groundMesh.receiveShadow = true;
-        groundMesh.position.set(chunkOffsetX, 0, chunkOffsetZ);
-        groundMesh.name = `terrain-chunk-${chunkX}-${chunkZ}`;
-        groundMesh.frustumCulled = true; // Enable frustum culling (default, but explicit)
-        this.attachTextureBinding(groundMesh, getBiomeSurfaceTextureId(this.biome));
-        this.mapGroup.add(groundMesh);
+        const ground = new THREE.Mesh(geometry, material);
+        ground.castShadow = Boolean(countryside);
+        ground.receiveShadow = true;
+        ground.position.set(x, 0, z);
+        ground.name = `terrain-chunk-${column / chunkSize}-${row / chunkSize}`;
+        if (!countryside) this.attachTextureBinding(ground, getBiomeSurfaceTextureId(map.biome));
+        this.mapGroup.add(ground);
       }
     }
-
-    // Render terrain overlays for different types
-    this.renderTerrainOverlays(map);
   }
 
-  private renderTerrainOverlays(_map: GameMap): void {
-    // Water is now rendered entirely by renderWaterBodies() as smooth geometry.
-    // The old cell-based water overlay created blocky grid artifacts.
+  private setWaterAppearance(countryside: boolean, urbanRiver?: UrbanRiver): void {
+    const { water } = this.materials;
+    const { uniforms } = water;
+    // Surveyed water already sits over the channel. A screen-space bias can put it over the bridge at long zoom.
+    water.polygonOffset = !countryside && !urbanRiver;
+    const color = new THREE.Color(BIOME_CONFIGS[this.biome].waterColor ?? 0x3a6a8a);
+    uniforms['waterColor']!.value.copy(color);
+    uniforms['deepWaterColor']!.value.copy(color).multiplyScalar(0.7);
+    uniforms['opacity']!.value = countryside || urbanRiver ? 0.96 : 0.8;
+    uniforms['waveScale']!.value = countryside || urbanRiver ? 0.05 : 0.16;
+    uniforms['showShallows']!.value = !urbanRiver || urbanRiver.kind === 'coast';
+    uniforms['naturalBanks']!.value = !countryside && !urbanRiver;
+    if (countryside) {
+      uniforms['waterColor']!.value.setRGB(0.46, 0.55, 0.55);
+      uniforms['deepWaterColor']!.value.setRGB(0.28, 0.37, 0.37);
+    } else if (urbanRiver?.kind === 'coast') {
+      uniforms['waterColor']!.value.setRGB(0.44, 0.52, 0.56);
+      uniforms['deepWaterColor']!.value.setRGB(0.23, 0.33, 0.41);
+    } else if (urbanRiver) {
+      uniforms['waterColor']!.value.setRGB(0.41, 0.46, 0.48);
+      uniforms['deepWaterColor']!.value.setRGB(0.26, 0.33, 0.35);
+    }
+  }
+
+  private renderCountrysideRiver(map: GameMap): void {
+    const sections = map.countryside!.river;
+    const { positions, indices } = buildCountrysideRiverMesh(map);
+    if (indices.length === 0) return;
+    const columns = positions.length / 3 / sections.length;
+    const shoreDistances = new Float32Array(positions.length / 3);
+    for (const [row, { east, west }] of sections.entries()) {
+      for (let column = 0; column < columns; column++) {
+        const fraction = column / (columns - 1);
+        shoreDistances[row * columns + column] = (east - west) * Math.min(fraction, 1 - fraction);
+      }
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute('shoreDistance', new THREE.BufferAttribute(shoreDistances, 1));
+    geometry.setIndex(indices);
+    geometry.computeVertexNormals();
+    const mesh = new THREE.Mesh(geometry, this.materials.water);
+    mesh.name = `river-${map.waterBodies.find(water => water.type === 'river')?.id ?? 'countryside'}`;
+    mesh.renderOrder = 2;
+    mesh.receiveShadow = true;
+    this.mapGroup.add(mesh);
   }
 
   /**
    * Render water bodies (rivers, lakes) as smooth geometry
    * Rivers are rendered as flowing strips, lakes are already rendered from terrain cells
    */
-  private renderWaterBodies(map: GameMap): void {
-    const cols = map.terrain[0]?.length ?? 0;
-    const rows = map.terrain.length;
-    const cellSizeX = map.width / cols;
-    const cellSizeZ = map.height / rows;
-
-    // Helper to get terrain elevation at world position using bilinear interpolation
-    const getElevationAt = (worldX: number, worldZ: number): number => {
-      const gx = (worldX + map.width / 2) / cellSizeX;
-      const gz = (worldZ + map.height / 2) / cellSizeZ;
-
-      const x0 = Math.floor(gx);
-      const z0 = Math.floor(gz);
-      const x1 = Math.min(x0 + 1, cols - 1);
-      const z1 = Math.min(z0 + 1, rows - 1);
-
-      const cx0 = Math.max(0, Math.min(x0, cols - 1));
-      const cz0 = Math.max(0, Math.min(z0, rows - 1));
-      const cx1 = Math.max(0, Math.min(x1, cols - 1));
-      const cz1 = Math.max(0, Math.min(z1, rows - 1));
-
-      const e00 = map.terrain[cz0]?.[cx0]?.elevation ?? 0;
-      const e10 = map.terrain[cz0]?.[cx1]?.elevation ?? 0;
-      const e01 = map.terrain[cz1]?.[cx0]?.elevation ?? 0;
-      const e11 = map.terrain[cz1]?.[cx1]?.elevation ?? 0;
-
-      const fx = gx - x0;
-      const fz = gz - z0;
-
-      const e0 = e00 + (e10 - e00) * fx;
-      const e1 = e01 + (e11 - e01) * fx;
-      return e0 + (e1 - e0) * fz;
-    };
-
-    // Debug: log water bodies
-    console.log(`Total water bodies: ${map.waterBodies.length}`);
-    const rivers = map.waterBodies.filter(w => w.type === 'river');
+  private renderWaterBodies(map: GameMap, skipRivers: boolean): void {
+    if (skipRivers && !map.waterBodies.some(water => water.type === 'lake')) return;
+    const getElevationAt = terrainSampler(map);
+    const rivers = skipRivers ? [] : map.waterBodies.filter(w => w.type === 'river');
     const lakes = map.waterBodies.filter(w => w.type === 'lake');
-    console.log(`Rivers to render: ${rivers.length}, Lakes to render: ${lakes.length}`);
+
 
     // Render lakes first as smooth polygons (instead of coarse grid cells)
     for (const lake of lakes) {
@@ -777,14 +727,12 @@ export class MapRenderer {
         lakeMesh.renderOrder = 1; // Render after terrain, before rivers
         lakeMesh.receiveShadow = true;
         this.mapGroup.add(lakeMesh);
-        console.log(`Rendering lake ${lake.id}: ${lake.points.length} boundary points`);
+
       }
     }
 
     // Render each river as a smooth flowing strip
-    for (const water of map.waterBodies) {
-      if (water.type !== 'river') continue;
-
+    for (const water of rivers) {
       const riverGeometry = this.createRiverStripGeometry(water, getElevationAt, map.waterBodies);
       if (riverGeometry) {
         const riverMesh = new THREE.Mesh(riverGeometry, this.materials.water);
@@ -794,7 +742,7 @@ export class MapRenderer {
         this.mapGroup.add(riverMesh);
 
         // Debug: log river info
-        console.log(`Rendering river ${water.id}: ${water.points.length} points, ${riverGeometry.attributes.position?.count} vertices`);
+
       }
     }
   }
@@ -833,154 +781,20 @@ export class MapRenderer {
       return false;
     };
 
-    // Helper to safely calculate perpendicular direction
-    const getPerp = (dx: number, dz: number): { x: number; z: number } => {
-      const len = Math.sqrt(dx * dx + dz * dz);
-      if (len < 0.001) {
-        return { x: 1, z: 0 };
-      }
-      return { x: -dz / len, z: dx / len };
-    };
-
-    // Helper to calculate angle between two vectors
-    const angleBetween = (dx1: number, dz1: number, dx2: number, dz2: number): number => {
-      const len1 = Math.sqrt(dx1 * dx1 + dz1 * dz1);
-      const len2 = Math.sqrt(dx2 * dx2 + dz2 * dz2);
-      if (len1 < 0.001 || len2 < 0.001) return 0;
-      const dot = (dx1 * dx2 + dz1 * dz2) / (len1 * len2);
-      return Math.acos(Math.max(-1, Math.min(1, dot)));
-    };
-
-    // 1. Smooth sharp corners using arc insertion (same as roads)
-    const smoothedPoints: { x: number; z: number }[] = [];
-    const cornerThreshold = Math.PI / 12; // 15 degrees
-    const maxTurnAngle = Math.PI / 2; // 90 degrees
-    const baseCornerRadius = Math.max(width * 2, 10);
-
-    for (let i = 0; i < points.length; i++) {
-      const curr = points[i]!;
-
-      if (i === 0 || i === points.length - 1) {
-        smoothedPoints.push({ x: curr.x, z: curr.z });
-        continue;
-      }
-
-      const prev = points[i - 1]!;
-      const next = points[i + 1]!;
-
-      const dx1 = curr.x - prev.x;
-      const dz1 = curr.z - prev.z;
-      const dx2 = next.x - curr.x;
-      const dz2 = next.z - curr.z;
-
-      const angle = angleBetween(dx1, dz1, dx2, dz2);
-      const effectiveAngle = Math.min(angle, maxTurnAngle);
-
-      if (effectiveAngle > cornerThreshold) {
-        // Insert arc
-        const len1 = Math.sqrt(dx1 * dx1 + dz1 * dz1);
-        const len2 = Math.sqrt(dx2 * dx2 + dz2 * dz2);
-        const ndx1 = dx1 / len1;
-        const ndz1 = dz1 / len1;
-        const ndx2 = dx2 / len2;
-        const ndz2 = dz2 / len2;
-
-        const sharpnessFactor = effectiveAngle / maxTurnAngle;
-        const cornerRadius = baseCornerRadius * (1 + sharpnessFactor);
-        const arcDist = Math.min(cornerRadius, len1 * 0.45, len2 * 0.45);
-
-        const arcStart = { x: curr.x - ndx1 * arcDist, z: curr.z - ndz1 * arcDist };
-        const arcEnd = { x: curr.x + ndx2 * arcDist, z: curr.z + ndz2 * arcDist };
-
-        // Control point for Bezier
-        const controlPullback = 0.3 + 0.4 * (1 - sharpnessFactor);
-        const controlX = curr.x - ndx1 * arcDist * controlPullback + ndx2 * arcDist * controlPullback;
-        const controlZ = curr.z - ndz1 * arcDist * controlPullback + ndz2 * arcDist * controlPullback;
-
-        smoothedPoints.push(arcStart);
-
-        const numArcPoints = Math.max(5, Math.ceil(effectiveAngle / (Math.PI / 16)));
-        for (let j = 1; j < numArcPoints; j++) {
-          const t = j / numArcPoints;
-          const oneMinusT = 1 - t;
-          const x = oneMinusT * oneMinusT * arcStart.x +
-            2 * oneMinusT * t * controlX +
-            t * t * arcEnd.x;
-          const z = oneMinusT * oneMinusT * arcStart.z +
-            2 * oneMinusT * t * controlZ +
-            t * t * arcEnd.z;
-          smoothedPoints.push({ x, z });
-        }
-        smoothedPoints.push(arcEnd);
-      } else {
-        smoothedPoints.push({ x: curr.x, z: curr.z });
-      }
-    }
-
-    // 2. Subdivide long segments
-    const densePoints: { x: number; z: number }[] = [];
-    const maxSegmentLength = 10; // Increased from 5 to reduce triangle count (50% fewer triangles)
-
-    for (let i = 0; i < smoothedPoints.length - 1; i++) {
-      const p1 = smoothedPoints[i]!;
-      const p2 = smoothedPoints[i + 1]!;
-      const dx = p2.x - p1.x;
-      const dz = p2.z - p1.z;
-      const segmentLength = Math.sqrt(dx * dx + dz * dz);
-
-      densePoints.push({ x: p1.x, z: p1.z });
-
-      if (segmentLength > maxSegmentLength) {
-        const numSubdivisions = Math.ceil(segmentLength / maxSegmentLength);
-        for (let j = 1; j < numSubdivisions; j++) {
-          const t = j / numSubdivisions;
-          densePoints.push({ x: p1.x + dx * t, z: p1.z + dz * t });
-        }
-      }
-    }
-    // Add final point
-    const last = smoothedPoints[smoothedPoints.length - 1]!;
-    densePoints.push({ x: last.x, z: last.z });
+    const densePoints = stripPath(points, width, 'river');
 
     // 3. Generate geometry with averaged normals and width subdivisions
     //    Multiple vertices across the width prevent visible segment boundaries.
     const WIDTH_SEGMENTS = 4; // Subdivisions across width (creates WIDTH_SEGMENTS+1 verts per row)
     const vertsPerRow = WIDTH_SEGMENTS + 1;
     const vertices: number[] = [];
+    const shores: number[] = [];
     const indices: number[] = [];
 
     for (let i = 0; i < densePoints.length; i++) {
       const p = densePoints[i]!;
 
-      // Calculate averaged perpendicular
-      let perpX: number, perpZ: number;
-      if (i === 0) {
-        const next = densePoints[1]!;
-        const perp = getPerp(next.x - p.x, next.z - p.z);
-        perpX = perp.x;
-        perpZ = perp.z;
-      } else if (i === densePoints.length - 1) {
-        const prev = densePoints[i - 1]!;
-        const perp = getPerp(p.x - prev.x, p.z - prev.z);
-        perpX = perp.x;
-        perpZ = perp.z;
-      } else {
-        const prev = densePoints[i - 1]!;
-        const next = densePoints[i + 1]!;
-        const perp1 = getPerp(p.x - prev.x, p.z - prev.z);
-        const perp2 = getPerp(next.x - p.x, next.z - p.z);
-        // Average the normals
-        perpX = (perp1.x + perp2.x) / 2;
-        perpZ = (perp1.z + perp2.z) / 2;
-        const normLen = Math.sqrt(perpX * perpX + perpZ * perpZ);
-        if (normLen > 0.001) {
-          perpX /= normLen;
-          perpZ /= normLen;
-        } else {
-          perpX = perp1.x;
-          perpZ = perp1.z;
-        }
-      }
+      const { x: perpX, z: perpZ } = stripNormal(densePoints, i);
 
       // Generate vertices across the width with widening for lake connections
       let effectiveHalfWidth = halfWidth;
@@ -991,7 +805,7 @@ export class MapRenderer {
         const totalPoints = densePoints.length;
         const pointsFromEnd = totalPoints - 1 - i;
         const widenDistance = 40;
-        const widenPoints = Math.ceil(widenDistance / maxSegmentLength);
+        const widenPoints = Math.ceil(widenDistance / MAX_STRIP_STEP);
 
         if (pointsFromEnd < widenPoints) {
           const t = 1 - (pointsFromEnd / widenPoints); // 0 at start of widening, 1 at lake
@@ -1016,6 +830,7 @@ export class MapRenderer {
         // Use the higher of center or local elevation so water always sits above terrain
         const waterY = Math.max(centerElev, vertexElev) + waterHeight + heightBoost;
         vertices.push(vx, waterY, vz);
+        shores.push(effectiveHalfWidth - Math.abs(offset));
       }
 
       // Build triangle strip indices between this row and the next
@@ -1033,6 +848,7 @@ export class MapRenderer {
 
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+    geometry.setAttribute('shoreDistance', new THREE.Float32BufferAttribute(shores, 1));
     geometry.setIndex(indices);
     geometry.computeVertexNormals();
     appendMultiRowStripUvs(geometry, WIDTH_SEGMENTS + 1);
@@ -1104,6 +920,9 @@ export class MapRenderer {
 
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+    const shores = new Float32Array(smoothPoints.length + 1);
+    shores[0] = lake.radius ?? lake.points.reduce((sum, p) => sum + Math.hypot(p.x - centerX, p.z - centerZ), 0) / lake.points.length;
+    geometry.setAttribute('shoreDistance', new THREE.BufferAttribute(shores, 1));
     geometry.setIndex(indices);
     geometry.computeVertexNormals();
     appendWorldSpaceUvs(geometry);
@@ -1120,118 +939,37 @@ export class MapRenderer {
     const cellSizeX = map.width / cols;
     const cellSizeZ = map.height / rows;
 
-    // Helper to get terrain elevation at world position using bilinear interpolation
-    const getTerrainElevationAt = (worldX: number, worldZ: number): number => {
-      // Convert to grid coordinates (floating point)
-      const gx = (worldX + map.width / 2) / cellSizeX;
-      const gz = (worldZ + map.height / 2) / cellSizeZ;
+    const getTerrainElevationAt = terrainSampler(map);
+    const roadsById = new Map(roads.map(road => [road.id, road]));
+    const roadBridges = new Map<Road, { bridge: Bridge; elevations: readonly [number, number]; dx: number; dz: number }[]>();
+    for (const bridge of map.bridges) {
+      if (bridge.length <= 0) continue;
+      const road = bridge.roadId === undefined ? findLegacyBridgeRoad(bridge, roads) : roadsById.get(bridge.roadId);
+      if (!road) continue;
+      const spans = roadBridges.get(road) ?? [];
+      spans.push({ bridge, elevations: getBridgeDeckElevations(bridge, map), dx: Math.cos(bridge.angle), dz: Math.sin(bridge.angle) });
+      roadBridges.set(road, spans);
+    }
 
-      // Get the four surrounding cell indices
-      const x0 = Math.floor(gx);
-      const z0 = Math.floor(gz);
-      const x1 = x0 + 1;
-      const z1 = z0 + 1;
-
-      // Clamp to grid bounds
-      const cx0 = Math.max(0, Math.min(cols - 1, x0));
-      const cx1 = Math.max(0, Math.min(cols - 1, x1));
-      const cz0 = Math.max(0, Math.min(rows - 1, z0));
-      const cz1 = Math.max(0, Math.min(rows - 1, z1));
-
-      // Get elevations at four corners
-      const e00 = map.terrain[cz0]?.[cx0]?.elevation ?? 0;
-      const e10 = map.terrain[cz0]?.[cx1]?.elevation ?? 0;
-      const e01 = map.terrain[cz1]?.[cx0]?.elevation ?? 0;
-      const e11 = map.terrain[cz1]?.[cx1]?.elevation ?? 0;
-
-      // Interpolation factors (0 to 1 within the cell)
-      const fx = gx - x0;
-      const fz = gz - z0;
-
-      // Bilinear interpolation
-      const e0 = e00 + (e10 - e00) * fx; // Interpolate along x at z0
-      const e1 = e01 + (e11 - e01) * fx; // Interpolate along x at z1
-      return e0 + (e1 - e0) * fz;        // Interpolate along z
+    const getOwnedBridgeElevation = (road: Road, x: number, z: number): number | undefined => {
+      const spans = roadBridges.get(road);
+      if (!spans) return undefined;
+      for (const { bridge, elevations, dx, dz } of spans) {
+        const relativeX = x - bridge.x;
+        const relativeZ = z - bridge.z;
+        const along = relativeX * dx + relativeZ * dz;
+        const across = relativeZ * dx - relativeX * dz;
+        if (Math.abs(along) > bridge.length / 2 || Math.abs(across) > bridge.width / 2) continue;
+        return THREE.MathUtils.lerp(elevations[0], elevations[1], along / bridge.length + 0.5);
+      }
+      return undefined;
     };
 
-    // Helper to get global surface elevation (terrain or bridge)
-    const getSurfaceElevationAt = (worldX: number, worldZ: number): number => {
-      // Check for bridge presence
-      for (const bridge of map.bridges) {
-        const cosA = Math.cos(-bridge.angle);
-        const sinA = Math.sin(-bridge.angle);
-        const dx = worldX - bridge.x;
-        const dz = worldZ - bridge.z;
-        const localX = dx * cosA - dz * sinA;
-        const localZ = dx * sinA + dz * cosA;
-
-        // If within bridge footprint, return bridge elevation
-        if (Math.abs(localX) < bridge.length / 2 + 0.1 && Math.abs(localZ) < bridge.width / 2 + 0.1) {
-          return bridge.elevation ?? getTerrainElevationAt(worldX, worldZ);
-        }
-      }
-      return getTerrainElevationAt(worldX, worldZ);
-    };
-
-    // Helper to check if a point is over water (river) or a bridge segment
-    const isOverBridgeOrWater = (worldX: number, worldZ: number, _roadId?: string): boolean => {
-      const roadElevation = getTerrainElevationAt(worldX, worldZ);
-
-      // Check for bridge presence (overpass or bridge object)
-      for (const bridge of map.bridges) {
-        // Use OBB check for precise alignment
-        const cosA = Math.cos(-bridge.angle);
-        const sinA = Math.sin(-bridge.angle);
-        const dx = worldX - bridge.x;
-        const dz = worldZ - bridge.z;
-        const localX = dx * cosA - dz * sinA;
-        const localZ = dx * sinA + dz * cosA;
-
-        // Only skip if the road is actually ON the bridge (vertically close)
-        // This allows underpasses to render correctly beneath overpasses
-        if (Math.abs(localX) < bridge.length / 2 + 0.5 && Math.abs(localZ) < bridge.width / 2 + 0.5) {
-          if (bridge.elevation !== undefined && Math.abs(roadElevation - bridge.elevation) < 1.0) {
-            return true;
-          }
-        }
-      }
-
-      // Also check terrain-based river/water
-      const gridX = Math.floor((worldX + map.width / 2) / cellSizeX);
-      const gridZ = Math.floor((worldZ + map.height / 2) / cellSizeZ);
-      const clampedX = Math.max(0, Math.min(cols - 1, gridX));
-      const clampedZ = Math.max(0, Math.min(rows - 1, gridZ));
-      const terrainType = map.terrain[clampedZ]?.[clampedX]?.type;
-
-      if (terrainType === 'river' || terrainType === 'water') return true;
-
-      return false;
-    };
-
-    // Special helper for lane markings that only skips segments that are truly "over water" 
-    // without a bridge deck underneath them.
-    const isOverWaterOnly = (worldX: number, worldZ: number): boolean => {
-      // If we are on a bridge, we are NOT "only over water" (we have a surface)
-      for (const bridge of map.bridges) {
-        const cosA = Math.cos(-bridge.angle);
-        const sinA = Math.sin(-bridge.angle);
-        const dx = worldX - bridge.x;
-        const dz = worldZ - bridge.z;
-        const localX = dx * cosA - dz * sinA;
-        const localZ = dx * sinA + dz * cosA;
-
-        if (Math.abs(localX) < bridge.length / 2 + 0.5 && Math.abs(localZ) < bridge.width / 2 + 0.5) {
-          return false; // On a bridge, so not just water
-        }
-      }
-
-      const gridX = Math.floor((worldX + map.width / 2) / cellSizeX);
-      const gridZ = Math.floor((worldZ + map.height / 2) / cellSizeZ);
-      const clampedX = Math.max(0, Math.min(cols - 1, gridX));
-      const clampedZ = Math.max(0, Math.min(rows - 1, gridZ));
-      const terrainType = map.terrain[clampedZ]?.[clampedX]?.type;
-
-      return terrainType === 'river' || terrainType === 'water';
+    const isWater = (worldX: number, worldZ: number): boolean => {
+      const x = Math.floor((worldX + map.width / 2) / cellSizeX);
+      const z = Math.floor((worldZ + map.height / 2) / cellSizeZ);
+      const type = map.terrain[THREE.MathUtils.clamp(z, 0, rows - 1)]?.[THREE.MathUtils.clamp(x, 0, cols - 1)]?.type;
+      return type === 'river' || type === 'water';
     };
 
     // Collect geometries for batch merging (better performance)
@@ -1246,9 +984,11 @@ export class MapRenderer {
     for (const road of roads) {
       if (road.points.length < 2) continue;
 
-      // Create smooth road mesh using continuous strip geometry
-      // Skip segments over water (bridges will be rendered separately)
-      const roadGeometry = this.createRoadStripGeometry(road, getSurfaceElevationAt, (x, z) => isOverBridgeOrWater(x, z, road.id));
+      const roadGeometry = this.createRoadStripGeometry(road, (x, z) => {
+        const deck = getOwnedBridgeElevation(road, x, z);
+        // Let the asphalt meet the deck ends without painting over the bridge.
+        return deck === undefined ? getTerrainElevationAt(x, z) : deck - ROAD_HEIGHT_OFFSET - 0.04;
+      }, (x, z) => isWater(x, z) && getOwnedBridgeElevation(road, x, z) === undefined);
       if (roadGeometry) {
         roadGeometriesByType[road.type].push(roadGeometry);
       }
@@ -1273,229 +1013,50 @@ export class MapRenderer {
 
     this.mapGroup.add(roadGroup);
 
-    // Render intersections (patches where roads meet)
-    this.renderIntersections(map.intersections, roads, getSurfaceElevationAt);
-
-    // Render lane markings for paved roads (pass intersections to stop markings at them)
-    this.renderLaneMarkings(roads, map.intersections, getSurfaceElevationAt, isOverBridgeOrWater, isOverWaterOnly);
+    const junctions = findRoadJunctions(roads, map.intersections,
+      (road, x, z) => isWater(x, z) || getOwnedBridgeElevation(road, x, z) !== undefined);
+    this.renderIntersections(junctions, getTerrainElevationAt);
+    this.renderLaneMarkings(roads, junctions, getTerrainElevationAt, getOwnedBridgeElevation, isWater);
   }
 
   /**
    * Create smooth road strip geometries following the road points
-   * Skips segments over water (bridges render separately)
+   * Skips water where there is no bridge for the road
    * Adds intermediate points for smooth terrain following
    */
   private createRoadStripGeometry(
     road: Road,
     getElevationAt: (x: number, z: number) => number,
-    isOverBridgeOrWater: (x: number, z: number) => boolean
+    isWaterGap: (x: number, z: number) => boolean
   ): THREE.BufferGeometry | null {
     const points = road.points;
     if (points.length < 2) return null;
 
     const halfWidth = road.width / 2;
     const allGeometries: THREE.BufferGeometry[] = [];
-    const roadHeightOffset = 0.45; // Height above terrain to prevent z-fighting
-    const maxSegmentLength = 10; // Increased from 5 to reduce triangle count (50% fewer triangles)
+    const densePoints = stripPath(points, road.width, 'road');
 
-    // Helper to safely calculate perpendicular direction
-    const getPerp = (dx: number, dz: number): { x: number; z: number } => {
-      const len = Math.sqrt(dx * dx + dz * dz);
-      if (len < 0.001) {
-        return { x: 1, z: 0 };
+    let vertices: number[] = [];
+    let indices: number[] = [];
+    const finish = () => {
+      if (indices.length) {
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+        geometry.setIndex(indices);
+        geometry.computeVertexNormals();
+        appendMultiRowStripUvs(geometry, 2);
+        allGeometries.push(geometry);
       }
-      return { x: -dz / len, z: dx / len };
+      vertices = [];
+      indices = [];
     };
 
-    // Helper to calculate angle between two vectors (returns angle in radians)
-    const angleBetween = (dx1: number, dz1: number, dx2: number, dz2: number): number => {
-      const len1 = Math.sqrt(dx1 * dx1 + dz1 * dz1);
-      const len2 = Math.sqrt(dx2 * dx2 + dz2 * dz2);
-      if (len1 < 0.001 || len2 < 0.001) return 0;
-      const dot = (dx1 * dx2 + dz1 * dz2) / (len1 * len2);
-      return Math.acos(Math.max(-1, Math.min(1, dot)));
-    };
-
-    // First, smooth corners in the original points using arc insertion
-    // Roads should never turn sharper than 90 degrees - that would be an intersection
-    const smoothedPoints: { x: number; z: number }[] = [];
-    const cornerThreshold = Math.PI / 12; // 15 degrees - smooth any noticeable turn
-    const maxTurnAngle = Math.PI / 2; // 90 degrees - max allowed turn for a road
-    const baseCornerRadius = Math.max(road.width * 3, 15); // Larger radius for smoother curves
-
-    for (let i = 0; i < points.length; i++) {
-      const curr = points[i]!;
-
-      if (i === 0 || i === points.length - 1) {
-        // Endpoints - just add them
-        smoothedPoints.push({ x: curr.x, z: curr.z });
+    for (const [i, p] of densePoints.entries()) {
+      if (isWaterGap(p.x, p.z)) {
+        if (vertices.length) finish();
         continue;
       }
-
-      const prev = points[i - 1]!;
-      const next = points[i + 1]!;
-
-      // Calculate incoming and outgoing directions
-      const dx1 = curr.x - prev.x;
-      const dz1 = curr.z - prev.z;
-      const dx2 = next.x - curr.x;
-      const dz2 = next.z - curr.z;
-
-      const angle = angleBetween(dx1, dz1, dx2, dz2);
-
-      // Clamp angle to max turn - sharper turns indicate intersections, not road curves
-      const effectiveAngle = Math.min(angle, maxTurnAngle);
-
-      if (effectiveAngle > cornerThreshold) {
-        // Corner detected - insert arc points for smooth curve
-        const len1 = Math.sqrt(dx1 * dx1 + dz1 * dz1);
-        const len2 = Math.sqrt(dx2 * dx2 + dz2 * dz2);
-
-        // Normalize directions
-        const ndx1 = dx1 / len1;
-        const ndz1 = dz1 / len1;
-        const ndx2 = dx2 / len2;
-        const ndz2 = dz2 / len2;
-
-        // Scale arc distance based on turn sharpness - sharper turns need larger arcs
-        const sharpnessFactor = effectiveAngle / maxTurnAngle; // 0 to 1
-        const cornerRadius = baseCornerRadius * (1 + sharpnessFactor * 2); // Up to 3x base radius for sharp turns
-
-        // Calculate how far back/forward to start the arc (limited by segment lengths)
-        const arcDist = Math.min(cornerRadius, len1 * 0.45, len2 * 0.45);
-
-        // Start point of arc (on incoming segment)
-        const arcStart = {
-          x: curr.x - ndx1 * arcDist,
-          z: curr.z - ndz1 * arcDist,
-        };
-
-        // End point of arc (on outgoing segment)
-        const arcEnd = {
-          x: curr.x + ndx2 * arcDist,
-          z: curr.z + ndz2 * arcDist,
-        };
-
-        // Add arc start
-        smoothedPoints.push(arcStart);
-
-        // Add intermediate arc points using quadratic bezier through a control point
-        // For sharper turns, pull the control point closer to create a tighter but still smooth curve
-        const controlPullback = 0.3 + 0.4 * (1 - sharpnessFactor); // Less pullback for sharper turns
-        const controlX = curr.x - ndx1 * arcDist * controlPullback + ndx2 * arcDist * controlPullback;
-        const controlZ = curr.z - ndz1 * arcDist * controlPullback + ndz2 * arcDist * controlPullback;
-
-        // More arc points for sharper turns
-        const numArcPoints = Math.max(5, Math.ceil(effectiveAngle / (Math.PI / 16)));
-        for (let j = 1; j < numArcPoints; j++) {
-          const t = j / numArcPoints;
-          // Quadratic bezier: P = (1-t)²P0 + 2(1-t)tP1 + t²P2
-          const oneMinusT = 1 - t;
-          const x = oneMinusT * oneMinusT * arcStart.x +
-            2 * oneMinusT * t * controlX +
-            t * t * arcEnd.x;
-          const z = oneMinusT * oneMinusT * arcStart.z +
-            2 * oneMinusT * t * controlZ +
-            t * t * arcEnd.z;
-          smoothedPoints.push({ x, z });
-        }
-
-        // Add arc end
-        smoothedPoints.push(arcEnd);
-      } else {
-        // Very gentle corner - just add the point
-        smoothedPoints.push({ x: curr.x, z: curr.z });
-      }
-    }
-
-    // Now create a denser set of points by subdividing long segments
-    const densePoints: { x: number; z: number }[] = [];
-    for (let i = 0; i < smoothedPoints.length - 1; i++) {
-      const p1 = smoothedPoints[i]!;
-      const p2 = smoothedPoints[i + 1]!;
-      const dx = p2.x - p1.x;
-      const dz = p2.z - p1.z;
-      const segmentLength = Math.sqrt(dx * dx + dz * dz);
-
-      // Add start point
-      densePoints.push({ x: p1.x, z: p1.z });
-
-      // Add intermediate points if segment is too long
-      if (segmentLength > maxSegmentLength) {
-        const numSubdivisions = Math.ceil(segmentLength / maxSegmentLength);
-        for (let j = 1; j < numSubdivisions; j++) {
-          const t = j / numSubdivisions;
-          densePoints.push({
-            x: p1.x + dx * t,
-            z: p1.z + dz * t,
-          });
-        }
-      }
-    }
-    // Add final point
-    const lastPoint = smoothedPoints[smoothedPoints.length - 1]!;
-    densePoints.push({ x: lastPoint.x, z: lastPoint.z });
-
-    // Build continuous segments, breaking when over water
-    let currentSegmentPoints: number[] = [];
-    let currentSegmentIndices: number[] = [];
-    let vertexCount = 0;
-
-    for (let i = 0; i < densePoints.length; i++) {
-      const p = densePoints[i]!;
-
-      // Check if this point is over bridge or water
-      const overWater = isOverBridgeOrWater(p.x, p.z);
-
-      if (overWater) {
-        // End current segment if it has valid geometry
-        if (currentSegmentPoints.length >= 12 && currentSegmentIndices.length >= 6) {
-          const geometry = new THREE.BufferGeometry();
-          geometry.setAttribute('position', new THREE.Float32BufferAttribute(currentSegmentPoints, 3));
-          geometry.setIndex(currentSegmentIndices);
-          geometry.computeVertexNormals();
-          appendMultiRowStripUvs(geometry, 2);
-          allGeometries.push(geometry);
-        }
-        currentSegmentPoints = [];
-        currentSegmentIndices = [];
-        vertexCount = 0;
-        continue;
-      }
-
-      // Calculate perpendicular direction from neighbors
-      let perpX: number, perpZ: number;
-      if (i === 0) {
-        const next = densePoints[1]!;
-        const perp = getPerp(next.x - p.x, next.z - p.z);
-        perpX = perp.x;
-        perpZ = perp.z;
-      } else if (i === densePoints.length - 1) {
-        const prev = densePoints[i - 1]!;
-        const perp = getPerp(p.x - prev.x, p.z - prev.z);
-        perpX = perp.x;
-        perpZ = perp.z;
-      } else {
-        const prev = densePoints[i - 1]!;
-        const next = densePoints[i + 1]!;
-        const perp1 = getPerp(p.x - prev.x, p.z - prev.z);
-        const perp2 = getPerp(next.x - p.x, next.z - p.z);
-        perpX = (perp1.x + perp2.x) / 2;
-        perpZ = (perp1.z + perp2.z) / 2;
-        const perpLen = Math.sqrt(perpX * perpX + perpZ * perpZ);
-        if (perpLen > 0.001) {
-          perpX /= perpLen;
-          perpZ /= perpLen;
-        } else {
-          perpX = perp1.x;
-          perpZ = perp1.z;
-        }
-      }
-
-      if (isNaN(perpX) || isNaN(perpZ)) {
-        perpX = 1;
-        perpZ = 0;
-      }
+      const { x: perpX, z: perpZ } = stripNormal(densePoints, i);
 
       // Calculate left and right edge positions
       const leftX = p.x - perpX * halfWidth;
@@ -1511,32 +1072,14 @@ export class MapRenderer {
 
       // For each edge, use the higher of its own elevation or center elevation
       // This prevents the road from dipping below terrain on slopes
-      const leftElevation = Math.max(leftElev, centerElev) + roadHeightOffset;
-      const rightElevation = Math.max(rightElev, centerElev) + roadHeightOffset;
+      const leftElevation = Math.max(leftElev, centerElev) + ROAD_HEIGHT_OFFSET;
+      const rightElevation = Math.max(rightElev, centerElev) + ROAD_HEIGHT_OFFSET;
 
-      // Left vertex
-      currentSegmentPoints.push(leftX, leftElevation, leftZ);
-      // Right vertex
-      currentSegmentPoints.push(rightX, rightElevation, rightZ);
-
-      // Create triangle indices
-      if (vertexCount > 0) {
-        const baseIdx = (vertexCount - 1) * 2;
-        currentSegmentIndices.push(baseIdx, baseIdx + 2, baseIdx + 1);
-        currentSegmentIndices.push(baseIdx + 1, baseIdx + 2, baseIdx + 3);
-      }
-      vertexCount++;
+      const row = vertices.length / 3;
+      vertices.push(leftX, leftElevation, leftZ, rightX, rightElevation, rightZ);
+      if (row > 0) indices.push(row - 2, row, row - 1, row - 1, row, row + 1);
     }
-
-    // Don't forget the last segment
-    if (currentSegmentPoints.length >= 12 && currentSegmentIndices.length >= 6) {
-      const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute('position', new THREE.Float32BufferAttribute(currentSegmentPoints, 3));
-      geometry.setIndex(currentSegmentIndices);
-      geometry.computeVertexNormals();
-      appendMultiRowStripUvs(geometry, 2);
-      allGeometries.push(geometry);
-    }
+    finish();
 
     // Merge all segment geometries into one
     if (allGeometries.length === 0) {
@@ -1551,132 +1094,43 @@ export class MapRenderer {
     }
   }
 
-  /**
-   * Render intersection patches where roads meet
-   * Creates square/rectangular filled areas at intersections
-   */
+  /** Join crossings with a continuous surface, in one draw per road material. */
   private renderIntersections(
-    intersections: Intersection[],
-    roads: Road[],
+    junctions: Junction[],
     getElevationAt: (x: number, z: number) => number
   ): void {
-    if (!intersections || intersections.length === 0) return;
-
-    const intersectionGroup = new THREE.Group();
-    intersectionGroup.name = 'intersections';
-    const intersectionHeightOffset = 0.48; // Slightly above roads (0.45)
-
-    // Create a map of road IDs to roads for quick lookup
-    const roadMap = new Map<string, Road>();
-    for (const road of roads) {
-      if (road.id) {
-        roadMap.set(road.id, road);
-      }
-    }
-
-    for (const intersection of intersections) {
-      // Collect all road widths and directions at this intersection
-      const roadWidths: number[] = [];
-      const roadDirections: { dx: number; dz: number }[] = [];
-      let bestType: RoadType = 'town';
-      const typePriority: Record<RoadType, number> = {
-        interstate: 4,
-        highway: 3,
-        bridge: 2,
-        town: 1,
-        dirt: 0,
-      };
-
-      for (const roadId of intersection.roadIds) {
-        const road = roadMap.get(roadId);
-        if (road) {
-          roadWidths.push(road.width);
-          if (typePriority[road.type] > typePriority[bestType]) {
-            bestType = road.type;
-          }
-
-          // Find the direction of the road at this intersection
-          let nearestIdx = 0;
-          let nearestDist = Infinity;
-          for (let i = 0; i < road.points.length; i++) {
-            const p = road.points[i]!;
-            const dist = Math.sqrt((p.x - intersection.x) ** 2 + (p.z - intersection.z) ** 2);
-            if (dist < nearestDist) {
-              nearestDist = dist;
-              nearestIdx = i;
-            }
-          }
-
-          // Get direction from nearest point
-          if (road.points.length >= 2) {
-            const p = road.points[nearestIdx]!;
-            const nextIdx = nearestIdx < road.points.length - 1 ? nearestIdx + 1 : nearestIdx - 1;
-            const next = road.points[nextIdx]!;
-            const dx = next.x - p.x;
-            const dz = next.z - p.z;
-            const len = Math.sqrt(dx * dx + dz * dz);
-            if (len > 0.001) {
-              roadDirections.push({ dx: dx / len, dz: dz / len });
-            }
-          }
-        }
-      }
-
-      // Skip dirt-only intersections (no patch needed)
-      if (bestType === 'dirt') continue;
-
-      // Calculate intersection size based on road widths
-      roadWidths.sort((a, b) => b - a);
-      const largestWidth = roadWidths[0] ?? 8;
-      const secondLargestWidth = roadWidths[1] ?? roadWidths[0] ?? 8;
-      // Larger patch to fully cover where roads meet
-      const size = (largestWidth + secondLargestWidth) / 2 + 5;
-
-      // Get elevation at intersection
-      const elevation = getElevationAt(intersection.x, intersection.z) + intersectionHeightOffset;
-
-      // Create a square patch (rotated 45 degrees to align better with diagonal crossings)
-      const halfSize = size / 2;
+    if (!junctions.length) return;
+    const group = new THREE.Group();
+    group.name = 'intersections';
+    const sides = 16;
+    for (const type of new Set(junctions.map(j => j.type))) {
       const vertices: number[] = [];
       const indices: number[] = [];
-
-      // Create square vertices with terrain-following corners
-      const corners = [
-        { x: intersection.x - halfSize, z: intersection.z - halfSize },
-        { x: intersection.x + halfSize, z: intersection.z - halfSize },
-        { x: intersection.x + halfSize, z: intersection.z + halfSize },
-        { x: intersection.x - halfSize, z: intersection.z + halfSize },
-      ];
-
-      // Center vertex
-      vertices.push(intersection.x, elevation, intersection.z);
-
-      // Corner vertices with terrain-following elevation
-      for (const corner of corners) {
-        const cornerElev = Math.max(getElevationAt(corner.x, corner.z), elevation - 0.5) + intersectionHeightOffset;
-        vertices.push(corner.x, cornerElev, corner.z);
+      const add = (x: number, z: number) => {
+        vertices.push(x, getElevationAt(x, z) + ROAD_HEIGHT_OFFSET + 0.03, z);
+      };
+      for (const junction of junctions) {
+        if (junction.type !== type) continue;
+        const { x, z, radius } = junction;
+        const center = vertices.length / 3;
+        add(x, z);
+        for (let i = 0; i < sides; i++) {
+          const angle = i * Math.PI * 2 / sides;
+          add(x + Math.cos(angle) * radius, z + Math.sin(angle) * radius);
+          indices.push(center, center + 1 + (i + 1) % sides, center + 1 + i);
+        }
       }
-
-      // Create triangles from center to each edge
-      indices.push(0, 1, 2); // Center to corners 1,2
-      indices.push(0, 2, 3); // Center to corners 2,3
-      indices.push(0, 3, 4); // Center to corners 3,4
-      indices.push(0, 4, 1); // Center to corners 4,1
-
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
       geometry.setIndex(indices);
       geometry.computeVertexNormals();
       appendWorldSpaceUvs(geometry);
-
-      const material = this.roadMaterials[bestType];
-      const mesh = new THREE.Mesh(geometry, material);
+      const mesh = new THREE.Mesh(geometry, this.roadMaterials[type]);
       mesh.renderOrder = 6;
-      this.attachTextureBinding(mesh, getRoadSurfaceTextureId(bestType));
-      intersectionGroup.add(mesh);
+      this.attachTextureBinding(mesh, getRoadSurfaceTextureId(type));
+      group.add(mesh);
     }
-
-    this.mapGroup.add(intersectionGroup);
+    this.mapGroup.add(group);
   }
 
   /**
@@ -1684,49 +1138,17 @@ export class MapRenderer {
    */
   private renderLaneMarkings(
     roads: Road[],
-    intersections: Intersection[],
+    junctions: Junction[],
     getElevationAt: (x: number, z: number) => number,
-    _isOverBridgeOrWater: (x: number, z: number, roadId?: string) => boolean,
-    isOverWaterOnly: (x: number, z: number) => boolean
+    getBridgeElevationAt: (road: Road, x: number, z: number) => number | undefined,
+    isWater: (x: number, z: number) => boolean
   ): void {
     const markingsGroup = new THREE.Group();
     markingsGroup.name = 'lane-markings';
 
-    // Create a map of road IDs to roads for quick lookup
-    const roadMap = new Map<string, Road>();
-    for (const road of roads) {
-      if (road.id) {
-        roadMap.set(road.id, road);
-      }
-    }
-
-    // Debug: log intersection count
-    console.log(`Rendering lane markings for ${roads.length} roads, avoiding ${intersections.length} intersections`);
-    if (intersections.length > 0) {
-      console.log('First 3 intersections:', intersections.slice(0, 3).map(i => {
-        const roadWidths: number[] = [];
-        for (const roadId of i.roadIds) {
-          const road = roadMap.get(roadId);
-          if (road) roadWidths.push(road.width);
-        }
-        roadWidths.sort((a, b) => b - a);
-        const largestWidth = roadWidths[0] ?? 8;
-        const secondLargestWidth = roadWidths[1] ?? roadWidths[0] ?? 8;
-        const baseSize = (largestWidth + secondLargestWidth) / 2;
-        const radius = baseSize + Math.max(10, baseSize * 0.5);
-
-        return {
-          id: i.id,
-          pos: `(${i.x.toFixed(1)}, ${i.z.toFixed(1)})`,
-          roadCount: i.roadIds.length,
-          radius: radius.toFixed(1) + 'm'
-        };
-      }));
-    }
-
     // Materials for lane markings - render well above roads to ensure visibility
     const centerlineMaterial = new THREE.MeshBasicMaterial({
-      color: 0xaaaaaa, // Very dull gray centerline (subtle and muted)
+      color: 0x967e58,
       depthTest: true,
       depthWrite: false, // Don't write to depth buffer to prevent z-fighting
       side: THREE.DoubleSide, // Render both sides
@@ -1735,7 +1157,7 @@ export class MapRenderer {
     });
 
     const edgeLineMaterial = new THREE.MeshBasicMaterial({
-      color: 0xbbbbbb, // Subtle gray edge lines
+      color: 0x9d9181,
       depthTest: true,
       depthWrite: false, // Don't write to depth buffer to prevent z-fighting
       side: THREE.DoubleSide, // Render both sides
@@ -1743,107 +1165,10 @@ export class MapRenderer {
       transparent: true,
     });
 
-    // Use the passed isOverWaterOnly for markings to ensure they show up on bridges
-    const getSkipperForMarkings = () => (x: number, z: number) => isOverWaterOnly(x, z);
-
     const lineWidth = 0.3; // Width of lane markings in meters (smaller and more subtle)
     const lineHeightOffset = 0.1; // Height above road surface (minimal to avoid visible gap)
 
-    // Helper to calculate intersection radius (must match renderIntersections)
-    const getIntersectionRadius = (intersection: Intersection): number => {
-      const roadWidths: number[] = [];
-      for (const roadId of intersection.roadIds) {
-        const road = roadMap.get(roadId);
-        if (road) {
-          roadWidths.push(road.width);
-        }
-      }
-      roadWidths.sort((a, b) => b - a);
-      const largestWidth = roadWidths[0] ?? 8;
-      const secondLargestWidth = roadWidths[1] ?? roadWidths[0] ?? 8;
-      // Scale buffer with intersection size - larger intersections need larger exclusion zones
-      const baseSize = (largestWidth + secondLargestWidth) / 2;
-      return baseSize + Math.max(10, baseSize * 0.5); // Min 10m buffer, scales 50% with size
-    };
-
-    // Helper to check if a point is near any intersection
-    const isNearIntersection = (
-      point: { x: number; z: number }
-    ): boolean => {
-      for (const intersection of intersections) {
-        const radius = getIntersectionRadius(intersection);
-        const dist = Math.sqrt(
-          (point.x - intersection.x) ** 2 + (point.z - intersection.z) ** 2
-        );
-        // Stop lane markings well before intersection for clean look
-        if (dist < radius) {
-          return true;
-        }
-      }
-      return false;
-    };
-
-    // Helper to check if a line segment passes through any intersection
-    const segmentPassesThroughIntersection = (
-      p1: { x: number; z: number },
-      p2: { x: number; z: number }
-    ): boolean => {
-      // Check multiple points along the segment
-      const steps = 5;
-      for (let i = 0; i <= steps; i++) {
-        const t = i / steps;
-        const testPoint = {
-          x: p1.x + (p2.x - p1.x) * t,
-          z: p1.z + (p2.z - p1.z) * t,
-        };
-        if (isNearIntersection(testPoint)) {
-          return true;
-        }
-      }
-      return false;
-    };
-
-    // Helper to filter road points, creating segments that skip intersections
-    const getSegmentsAvoidingIntersections = (
-      points: { x: number; z: number }[]
-    ): { x: number; z: number }[][] => {
-      const segments: { x: number; z: number }[][] = [];
-      let currentSegment: { x: number; z: number }[] = [];
-
-      for (let i = 0; i < points.length; i++) {
-        const point = points[i]!;
-
-        // Check if this point or the segment to the next point intersects
-        const nearIntersection = isNearIntersection(point);
-        const nextPoint = points[i + 1];
-        const segmentIntersects = nextPoint ? segmentPassesThroughIntersection(point, nextPoint) : false;
-
-        if (nearIntersection || segmentIntersects) {
-          // End current segment if it has enough points
-          if (currentSegment.length >= 2) {
-            segments.push(currentSegment);
-          }
-          currentSegment = [];
-
-          // Skip ahead past ALL points in intersection zone
-          // Don't back up - let the next iteration validate the first safe point
-          while (i < points.length - 1 && isNearIntersection(points[i]!)) {
-            i++;
-          }
-        } else {
-          currentSegment.push(point);
-        }
-      }
-
-      // Add final segment
-      if (currentSegment.length >= 2) {
-        segments.push(currentSegment);
-      }
-
-      return segments;
-    };
-
-    // Phase 4 Optimization: Collect geometries for merging
+    this.surfaceResources.materials.add(centerlineMaterial).add(edgeLineMaterial);
     const centerlineGeometries: THREE.BufferGeometry[] = [];
     const leftEdgeGeometries: THREE.BufferGeometry[] = [];
     const rightEdgeGeometries: THREE.BufferGeometry[] = [];
@@ -1854,29 +1179,19 @@ export class MapRenderer {
 
       const halfWidth = road.width / 2;
 
-      // Get road segments that avoid intersections
-      const segments = getSegmentsAvoidingIntersections(road.points);
-
-      // Debug: log filtering results
-      const originalPoints = road.points.length;
-      const totalFilteredPoints = segments.reduce((sum, seg) => sum + seg.length, 0);
-      const filteredCount = originalPoints - totalFilteredPoints;
-      if (filteredCount > 0) {
-        console.log(`Road ${road.id}: filtered ${filteredCount}/${originalPoints} points, ${segments.length} segments`);
-      } else if (segments.length === 0) {
-        console.warn(`Road ${road.id}: NO segments after filtering (${originalPoints} points)`);
-      }
-
+      const segments = markingRuns(road, junctions);
+      const surfaceAt = (x: number, z: number) => getBridgeElevationAt(road, x, z)
+        ?? this.getRoadSurfaceElevation(x, z, road.width, getElevationAt);
+      const isWaterGap = (x: number, z: number) => isWater(x, z) && getBridgeElevationAt(road, x, z) === undefined;
       for (const segmentPoints of segments) {
         // Create centerline geometry (collect, don't create mesh yet)
         const centerlineGeometry = this.createLineStripGeometry(
           segmentPoints,
           0, // offset = 0 for center
           lineWidth,
-          getElevationAt,
+          surfaceAt,
           lineHeightOffset,
-          road.width, // Pass road width for proper elevation sampling
-          getSkipperForMarkings()
+          isWaterGap
         );
         if (centerlineGeometry) {
           centerlineGeometries.push(centerlineGeometry);
@@ -1887,10 +1202,9 @@ export class MapRenderer {
           segmentPoints,
           -(halfWidth - lineWidth / 2 - 0.1), // offset to left edge
           lineWidth,
-          getElevationAt,
+          surfaceAt,
           lineHeightOffset,
-          road.width, // Pass road width for proper elevation sampling
-          getSkipperForMarkings()
+          isWaterGap
         );
         if (leftEdgeGeometry) {
           leftEdgeGeometries.push(leftEdgeGeometry);
@@ -1901,10 +1215,9 @@ export class MapRenderer {
           segmentPoints,
           halfWidth - lineWidth / 2 - 0.1, // offset to right edge
           lineWidth,
-          getElevationAt,
+          surfaceAt,
           lineHeightOffset,
-          road.width, // Pass road width for proper elevation sampling
-          getSkipperForMarkings()
+          isWaterGap
         );
         if (rightEdgeGeometry) {
           rightEdgeGeometries.push(rightEdgeGeometry);
@@ -1967,8 +1280,6 @@ export class MapRenderer {
     roadWidth: number,
     getElevationAt: (x: number, z: number) => number
   ): number {
-    const roadHeightOffset = 0.45; // Same as road rendering
-
     // Sample at center and edges (same as road rendering does)
     const centerElev = getElevationAt(x, z);
     const halfWidth = roadWidth / 2;
@@ -1980,21 +1291,20 @@ export class MapRenderer {
     // Use the maximum elevation (same logic as road rendering)
     const maxElev = Math.max(centerElev, leftElev, rightElev);
 
-    return maxElev + roadHeightOffset;
+    return maxElev + ROAD_HEIGHT_OFFSET;
   }
 
   /**
    * Create a line strip geometry following road points with lateral offset
-   * Skips segments over water (bridges don't have lane markings)
+   * Breaks the strip wherever the road has no surface.
    */
   private createLineStripGeometry(
     points: { x: number; z: number }[],
     lateralOffset: number,
     lineWidth: number,
-    getElevationAt: (x: number, z: number) => number,
+    surfaceAt: (x: number, z: number) => number,
     heightOffset: number,
-    roadWidth: number = 8, // Default road width for elevation sampling
-    isOverBridgeOrWater?: (x: number, z: number) => boolean // Optional bridge/water detection function
+    isWaterGap: (x: number, z: number) => boolean
   ): THREE.BufferGeometry | null {
     if (points.length < 2) return null;
 
@@ -2002,71 +1312,23 @@ export class MapRenderer {
     const indices: number[] = [];
     const halfLineWidth = lineWidth / 2;
 
-    // Helper to safely calculate perpendicular direction
-    const getPerp = (dx: number, dz: number): { x: number; z: number } => {
-      const len = Math.sqrt(dx * dx + dz * dz);
-      if (len < 0.001) {
-        return { x: 1, z: 0 };
-      }
-      return { x: -dz / len, z: dx / len };
-    };
-
-    let validPointCount = 0;
+    let previousRow: number | undefined;
 
     for (let i = 0; i < points.length; i++) {
       const p = points[i]!;
 
-      // Skip points over bridge or water (bridges don't have lane markings)
-      if (isOverBridgeOrWater && isOverBridgeOrWater(p.x, p.z)) {
-        continue;
-      }
-
-      // Calculate perpendicular direction
-      let perpX: number, perpZ: number;
-
-      if (i === 0) {
-        const next = points[1]!;
-        const perp = getPerp(next.x - p.x, next.z - p.z);
-        perpX = perp.x;
-        perpZ = perp.z;
-      } else if (i === points.length - 1) {
-        const prev = points[i - 1]!;
-        const perp = getPerp(p.x - prev.x, p.z - prev.z);
-        perpX = perp.x;
-        perpZ = perp.z;
-      } else {
-        const prev = points[i - 1]!;
-        const next = points[i + 1]!;
-
-        const perp1 = getPerp(p.x - prev.x, p.z - prev.z);
-        const perp2 = getPerp(next.x - p.x, next.z - p.z);
-
-        perpX = (perp1.x + perp2.x) / 2;
-        perpZ = (perp1.z + perp2.z) / 2;
-
-        const perpLen = Math.sqrt(perpX * perpX + perpZ * perpZ);
-        if (perpLen > 0.001) {
-          perpX /= perpLen;
-          perpZ /= perpLen;
-        } else {
-          perpX = perp1.x;
-          perpZ = perp1.z;
-        }
-      }
-
-      // Guard against NaN
-      if (isNaN(perpX) || isNaN(perpZ)) {
-        perpX = 1;
-        perpZ = 0;
-      }
+      const { x: perpX, z: perpZ } = stripNormal(points, i);
 
       // Apply lateral offset to get the center of the line
       const centerX = p.x + perpX * lateralOffset;
       const centerZ = p.z + perpZ * lateralOffset;
 
-      // Get road surface elevation (matches road rendering on hills/gradients)
-      const roadSurfaceElev = this.getRoadSurfaceElevation(centerX, centerZ, roadWidth, getElevationAt);
-      const elevation = roadSurfaceElev + heightOffset;
+      if (isWaterGap(centerX, centerZ)) {
+        previousRow = undefined;
+        continue;
+      }
+      const elevation = surfaceAt(centerX, centerZ) + heightOffset;
+      const row = vertices.length / 3;
 
       // Create left and right vertices for the line strip
       vertices.push(
@@ -2081,12 +1343,11 @@ export class MapRenderer {
       );
 
       // Create triangle indices
-      if (validPointCount > 0) {
-        const baseIdx = (validPointCount - 1) * 2;
-        indices.push(baseIdx, baseIdx + 2, baseIdx + 1);
-        indices.push(baseIdx + 1, baseIdx + 2, baseIdx + 3);
+      if (previousRow !== undefined) {
+        indices.push(previousRow, row, previousRow + 1);
+        indices.push(previousRow + 1, row, row + 1);
       }
-      validPointCount++;
+      previousRow = row;
     }
 
     if (vertices.length < 6 || indices.length < 3) {
@@ -2112,29 +1373,18 @@ export class MapRenderer {
     bridgeGroup.name = 'bridges';
 
     const bridgeMaterial = this.roadMaterials.bridge;
-
-    const cols = map.terrain[0]?.length ?? 0;
-    const rows = map.terrain.length;
-    const cellSizeX = map.width / cols;
-    const cellSizeZ = map.height / rows;
-
-    // Helper to get terrain elevation
-    const getElevationAt = (worldX: number, worldZ: number): number => {
-      const gridX = Math.floor((worldX + map.width / 2) / cellSizeX);
-      const gridZ = Math.floor((worldZ + map.height / 2) / cellSizeZ);
-      const clampedX = Math.max(0, Math.min(cols - 1, gridX));
-      const clampedZ = Math.max(0, Math.min(rows - 1, gridZ));
-      return map.terrain[clampedZ]?.[clampedX]?.elevation ?? 0;
-    };
+    const urbanRiver = map.urban?.river;
 
     // Phase 4 Optimization: Collect geometries for merging
     const deckGeometries: THREE.BufferGeometry[] = [];
     const railingGeometries: THREE.BufferGeometry[] = [];
     const railingMaterial = new THREE.MeshStandardMaterial({
-      color: 0x7a6858,
+      color: urbanRiver ? 0xffffff : 0x7a6858,
       roughness: 0.9,
       metalness: 0.05,
+      vertexColors: Boolean(urbanRiver),
     });
+    this.surfaceResources.materials.add(railingMaterial);
 
     for (const bridge of bridges) {
       // Calculate bridge endpoints
@@ -2149,8 +1399,7 @@ export class MapRenderer {
       const endZ = bridge.z + sinAngle * halfLength;
 
       // Get elevation at bridge ends (where it meets the road)
-      const startElevation = getElevationAt(startX, startZ) + 0.2;
-      const endElevation = getElevationAt(endX, endZ) + 0.2;
+      const [startElevation, endElevation] = getBridgeDeckElevations(bridge, map);
 
       // Create bridge deck as a series of segments for smooth elevation transition
       const numSegments = 8;
@@ -2190,6 +1439,11 @@ export class MapRenderer {
       deckGeometry.computeVertexNormals();
       appendMultiRowStripUvs(deckGeometry, 2);
       deckGeometries.push(deckGeometry);
+
+      if (urbanRiver) {
+        railingGeometries.push(createUrbanBridgeRailings(bridge, [startElevation, endElevation], urbanRiver));
+        continue;
+      }
 
       // Create railing geometry following bridge curve
       const railingHeight = 0.8;
@@ -2268,6 +1522,7 @@ export class MapRenderer {
         const railingMesh = new THREE.Mesh(mergedRailings, railingMaterial);
         railingMesh.name = 'merged-bridge-railings';
         railingMesh.castShadow = true;
+        railingMesh.receiveShadow = Boolean(urbanRiver);
         bridgeGroup.add(railingMesh);
 
         // Dispose individual geometries after merging
@@ -2281,40 +1536,15 @@ export class MapRenderer {
   private renderBuildings(buildings: Building[], map: GameMap): void {
     const buildingGroup = new THREE.Group();
     buildingGroup.name = 'buildings';
-
-    const cols = map.terrain[0]?.length ?? 0;
-    const rows = map.terrain.length;
-    const cellSizeX = map.width / cols;
-    const cellSizeZ = map.height / rows;
-
-    // Helper to get terrain elevation using bilinear interpolation
-    const getElevationAt = (worldX: number, worldZ: number): number => {
-      const gx = (worldX + map.width / 2) / cellSizeX;
-      const gz = (worldZ + map.height / 2) / cellSizeZ;
-      const x0 = Math.floor(gx);
-      const z0 = Math.floor(gz);
-      const cx0 = Math.max(0, Math.min(cols - 1, x0));
-      const cx1 = Math.max(0, Math.min(cols - 1, x0 + 1));
-      const cz0 = Math.max(0, Math.min(rows - 1, z0));
-      const cz1 = Math.max(0, Math.min(rows - 1, z0 + 1));
-      const e00 = map.terrain[cz0]?.[cx0]?.elevation ?? 0;
-      const e10 = map.terrain[cz0]?.[cx1]?.elevation ?? 0;
-      const e01 = map.terrain[cz1]?.[cx0]?.elevation ?? 0;
-      const e11 = map.terrain[cz1]?.[cx1]?.elevation ?? 0;
-      const fx = gx - x0;
-      const fz = gz - z0;
-      const e0 = e00 + (e10 - e00) * fx;
-      const e1 = e01 + (e11 - e01) * fx;
-      return e0 + (e1 - e0) * fz;
-    };
-
-    console.log(`[MapRenderer] Rendering ${buildings.length} buildings`);
-    for (const building of buildings) {
-      if (buildings.indexOf(building) < 5) console.log(`[MapRenderer] Building at ${building.x}, ${building.z} type ${building.type} W:${building.width} H:${building.height}`);
-      const buildingMesh = this.createBuildingMesh(building, getElevationAt);
-      buildingGroup.add(buildingMesh);
-    }
-
+    const getElevationAt = terrainSampler(map);
+    const renderBarn = map.countryside ? createCountrysideBarnRenderer(this.surfaceResources) : undefined;
+    const visuals = buildings.map(building => ({
+      building,
+      model: renderBarn && building.subtype === 'barn'
+        ? renderBarn(building, getElevationAt)
+        : this.createBuildingMesh(building, getElevationAt),
+    }));
+    addBuildingChunks(buildingGroup, visuals, this.surfaceResources);
     this.mapGroup.add(buildingGroup);
   }
 
@@ -2327,6 +1557,15 @@ export class MapRenderer {
     // Get terrain elevation at building position
     const terrainElevation = getElevationAt(building.x, building.z);
     const buildingSubtype = building.subtype;
+    group.rotation.y = building.rotation ?? 0;
+    group.position.set(building.x, terrainElevation, building.z);
+    group.userData['building'] = building;
+    const tower = ruralTower(building);
+    if (tower) {
+      const mesh = new THREE.Mesh(tower, this.materials.tower);
+      mesh.castShadow = mesh.receiveShadow = true;
+      return group.add(mesh);
+    }
 
     // Select material based on building type/subtype
     let wallMaterial = this.materials.building;
@@ -2351,7 +1590,6 @@ export class MapRenderer {
     this.attachTextureBinding(bodyMesh, wallTextureId);
     group.add(bodyMesh);
 
-    // Style-specific geometry adjustments
     // Style-specific geometry adjustments
     if (buildingSubtype === 'skyscraper') {
       bodyMesh.visible = false;
@@ -2442,29 +1680,10 @@ export class MapRenderer {
       group.add(head);
 
       const clockGeo = new THREE.CylinderGeometry(1.5, 1.5, 0.2, 16);
-      const clock = new THREE.Mesh(clockGeo, new THREE.MeshBasicMaterial({ color: 0xffffff }));
+      const clock = new THREE.Mesh(clockGeo, new THREE.MeshBasicMaterial({ color: 0xdfb376 }));
       clock.rotation.x = Math.PI / 2;
       clock.position.set(0, building.height - 2.5, building.depth * 0.6 + 0.1);
       group.add(clock);
-    } else if (buildingSubtype === 'silo_cluster') {
-      bodyMesh.visible = false;
-      const baseGeo = new THREE.BoxGeometry(building.width, 1, building.depth);
-      const base = new THREE.Mesh(baseGeo, this.materials.factory);
-      base.position.y = 0.5;
-      this.attachTextureBinding(base, wallTextureId);
-      group.add(base);
-      for (let i = 0; i < 4; i++) {
-        const siloGeo = new THREE.CylinderGeometry(building.width * 0.2, building.width * 0.2, building.height, 12);
-        const silo = new THREE.Mesh(siloGeo, wallMaterial);
-        silo.position.set(i < 2 ? -2.5 : 2.5, building.height / 2, i % 2 === 0 ? -2.5 : 2.5);
-        this.attachTextureBinding(silo, wallTextureId);
-        group.add(silo);
-        const topGeo = new THREE.SphereGeometry(building.width * 0.2, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2);
-        const top = new THREE.Mesh(topGeo, this.materials.roof);
-        top.position.set(i < 2 ? -2.5 : 2.5, building.height, i % 2 === 0 ? -2.5 : 2.5);
-        if (roofTextureId) this.attachTextureBinding(top, roofTextureId);
-        group.add(top);
-      }
     } else if (buildingSubtype === 'radio_station') {
       const antennaGeo = new THREE.CylinderGeometry(0.1, 0.5, 15, 4);
       const antenna = new THREE.Mesh(antennaGeo, this.materials.factory);
@@ -2480,27 +1699,12 @@ export class MapRenderer {
     }
 
     // Default roof logic for standard buildings
-    const needsDefaultRoof = !['skyscraper', 'l_building', 'silo_cluster', 'water_tower', 'windmill', 'silo'].includes(buildingSubtype || '');
+    const needsDefaultRoof = buildingSubtype !== 'skyscraper' && buildingSubtype !== 'l_building';
 
     if (needsDefaultRoof) {
       if (building.type === 'church' || buildingSubtype === 'church' || buildingSubtype === 'cathedral' || buildingSubtype === 'chapel') {
-        const spireGeometry = new THREE.ConeGeometry(building.width * 0.3, building.height * 0.8, 8);
-        const spireMesh = new THREE.Mesh(spireGeometry, this.materials.roof);
-        spireMesh.position.y = building.height + building.height * 0.4;
-        spireMesh.castShadow = true;
-        if (roofTextureId) this.attachTextureBinding(spireMesh, roofTextureId);
-        group.add(spireMesh);
-
-        if (buildingSubtype === 'cathedral') {
-          const sideSpireGeometry = new THREE.ConeGeometry(building.width * 0.2, building.height * 0.5, 6);
-          [-1, 1].forEach(side => {
-            const sideSpire = new THREE.Mesh(sideSpireGeometry, this.materials.roof);
-            sideSpire.position.set(building.width * 0.3 * side, building.height + building.height * 0.25, 0);
-            sideSpire.castShadow = true;
-            if (roofTextureId) this.attachTextureBinding(sideSpire, roofTextureId);
-            group.add(sideSpire);
-          });
-        }
+        bodyMesh.scale.set(0.85, 1, 0.96);
+        addAbbey(group, building, this.surfaceResources);
       } else if (building.type === 'factory' || building.category === 'industrial') {
         const numChimneys = (buildingSubtype === 'large_factory' || buildingSubtype === 'power_plant' || buildingSubtype === 'warehouse_complex') ? 2 : 1;
         for (let i = 0; i < numChimneys; i++) {
@@ -2512,94 +1716,27 @@ export class MapRenderer {
           this.attachTextureBinding(chimneyMesh, wallTextureId);
           group.add(chimneyMesh);
         }
-      } else if (building.category === 'agricultural' && buildingSubtype !== 'windmill' && buildingSubtype !== 'silo' && buildingSubtype !== 'silo_cluster') {
-        const roofGeometry = new THREE.ConeGeometry(Math.max(building.width, building.depth) * 0.75, building.height * 0.5, 4);
-        roofGeometry.rotateY(Math.PI / 4);
-        const roofMesh = new THREE.Mesh(roofGeometry, this.materials.roof);
-        roofMesh.position.y = building.height + building.height * 0.25;
+      } else if (!['clock_tower', 'library', 'radio_station', 'government_office'].includes(buildingSubtype ?? '')) {
+        const roofMesh = new THREE.Mesh(settlementGable(building), this.materials.gable);
+        roofMesh.name = 'settlement-gable';
         roofMesh.castShadow = true;
-        if (roofTextureId) this.attachTextureBinding(roofMesh, roofTextureId);
-        group.add(roofMesh);
-      } else if (building.category === 'infrastructure' && buildingSubtype !== 'water_tower' && buildingSubtype !== 'radio_station') {
-        const roofGeometry = new THREE.ConeGeometry(Math.max(building.width, building.depth) * 0.7, building.height * 0.3, 4);
-        roofGeometry.rotateY(Math.PI / 4);
-        const roofMesh = new THREE.Mesh(roofGeometry, this.materials.roof);
-        roofMesh.position.y = building.height + building.height * 0.15;
-        roofMesh.castShadow = true;
-        if (roofTextureId) this.attachTextureBinding(roofMesh, roofTextureId);
-        group.add(roofMesh);
-      } else if (building.type === 'house' || building.type === 'shop' || building.category === 'residential' || building.category === 'commercial') {
-        const roofHeight = (building.floors && building.floors > 2) ? building.height * 0.3 : building.height * 0.4;
-        const roofGeometry = new THREE.ConeGeometry(Math.max(building.width, building.depth) * 0.7, roofHeight, 4);
-        roofGeometry.rotateY(Math.PI / 4);
-        const roofMesh = new THREE.Mesh(roofGeometry, this.materials.roof);
-        roofMesh.position.y = building.height + roofHeight * 0.5;
-        roofMesh.castShadow = true;
-        if (roofTextureId) this.attachTextureBinding(roofMesh, roofTextureId);
-        group.add(roofMesh);
-      } else if (building.category === 'civic' && buildingSubtype !== 'clock_tower' && buildingSubtype !== 'library') {
-        const roofGeometry = new THREE.ConeGeometry(Math.max(building.width, building.depth) * 0.75, building.height * 0.25, 4);
-        roofGeometry.rotateY(Math.PI / 4);
-        const roofMesh = new THREE.Mesh(roofGeometry, this.materials.roof);
-        roofMesh.position.y = building.height + building.height * 0.125;
-        roofMesh.castShadow = true;
+        roofMesh.receiveShadow = true;
         if (roofTextureId) this.attachTextureBinding(roofMesh, roofTextureId);
         group.add(roofMesh);
       }
     }
 
-    // Apply rotation if specified
-    if (building.rotation) {
-      group.rotation.y = building.rotation;
-    }
-
-    group.position.set(building.x, terrainElevation, building.z);
-    group.userData['building'] = building;
-
     return group;
   }
 
-  private renderDeploymentZones(zones: DeploymentZone[], _map: GameMap): void {
-    // Pass deployment zone data to shader for terrain-tinted rendering
-    if (this.terrainZoneShader) {
-      this.terrainZoneShader.setDeploymentZones(zones);
-    }
-  }
-
-  /**
-   * Show or hide deployment zones (hide during battle phase)
-   */
   setDeploymentZonesVisible(visible: boolean): void {
-    if (this.terrainZoneShader) {
-      this.terrainZoneShader.setDeploymentVisible(visible);
-    }
+    this.terrainZoneShader?.setDeploymentVisible(visible);
   }
 
   private renderCaptureZones(zones: CaptureZone[], map: GameMap): void {
     const zoneGroup = new THREE.Group();
     zoneGroup.name = 'capture-zones';
-
-    const getElevationAt = (worldX: number, worldZ: number): number => {
-      const rows = map.terrain.length;
-      const cols = map.terrain[0]?.length ?? 0;
-      const gx = (worldX + map.width / 2) / (map.width / cols);
-      const gz = (worldZ + map.height / 2) / (map.height / rows);
-      const x0 = Math.floor(gx);
-      const z0 = Math.floor(gz);
-      const cx0 = Math.max(0, Math.min(cols - 1, x0));
-      const cx1 = Math.max(0, Math.min(cols - 1, x0 + 1));
-      const cz0 = Math.max(0, Math.min(rows - 1, z0));
-      const cz1 = Math.max(0, Math.min(rows - 1, z0 + 1));
-      const e00 = map.terrain[cz0]?.[cx0]?.elevation ?? 0;
-      const e10 = map.terrain[cz0]?.[cx1]?.elevation ?? 0;
-      const e01 = map.terrain[cz1]?.[cx0]?.elevation ?? 0;
-      const e11 = map.terrain[cz1]?.[cx1]?.elevation ?? 0;
-      const fx = gx - x0;
-      const fz = gz - z0;
-      const e0 = e00 + (e10 - e00) * fx;
-      const e1 = e01 + (e11 - e01) * fx;
-      return e0 + (e1 - e0) * fz;
-    };
+    const getElevationAt = terrainSampler(map);
 
     // Create zone fill renderer with shader-based output
     this.zoneFillRenderer = new ZoneFillRenderer(this.terrainZoneShader);
@@ -2622,29 +1759,35 @@ export class MapRenderer {
 
       // FLAG POLE (always present but small if objective is large)
       const poleGeometry = new THREE.CylinderGeometry(0.15, 0.15, 10, 8);
-      const poleMaterial = new THREE.MeshStandardMaterial({ color: 0x444444 });
+      const poleMaterial = new THREE.MeshStandardMaterial({ color: 0xa67b47 });
       const poleMesh = new THREE.Mesh(poleGeometry, poleMaterial);
       const poleOffsetX = zone.objectiveType ? 4 : 0;
       poleMesh.position.set(objX + poleOffsetX, objElevation + 5, objZ);
       poleMesh.castShadow = true;
       group.add(poleMesh);
+      this.surfaceResources.materials.add(poleMaterial);
 
-      // Flag
-      const flagGeometry = new THREE.PlaneGeometry(4, 2);
+      // Folded swallowtail standard, visible from either side of the objective.
+      const flagGeometry = new THREE.PlaneGeometry(4, 2, 3, 2);
+      const cloth = flagGeometry.getAttribute('position');
+      for (let i = 0; i < cloth.count; i++) cloth.setZ(i, [0, 0.38, -0.26, 0.08][i % 4]!);
+      cloth.setX(7, 0.96);
       const flagMaterial = new THREE.MeshBasicMaterial({
-        color: 0xffffff,
+        color: tacticalInks[zone.owner],
         side: THREE.DoubleSide,
       });
       const flagMesh = new THREE.Mesh(flagGeometry, flagMaterial);
       flagMesh.position.set(objX + poleOffsetX + 2, objElevation + 9, objZ);
       flagMesh.userData.isFlag = true;
       group.add(flagMesh);
+      this.surfaceResources.materials.add(flagMaterial);
 
       // ZONE LABEL SPRITE - shows name and point value
-      const labelSprite = this.createZoneLabelSprite(zone.name, zone.pointsPerTick);
+      const labelSprite = new TacticalZoneLabel(zone);
       labelSprite.position.set(objX + poleOffsetX, objElevation + 20, objZ);
-      labelSprite.userData.isZoneLabel = true;
       group.add(labelSprite);
+      this.surfaceResources.materials.add(labelSprite.material);
+      if (labelSprite.material.map) this.surfaceResources.textures.add(labelSprite.material.map);
 
       // STRATEGIC OBJECTIVE MODEL
       if (zone.objectiveType) {
@@ -2655,8 +1798,19 @@ export class MapRenderer {
           objZ,
           map
         );
-        objectiveModel.position.set(objX, objElevation, objZ);
-        group.add(objectiveModel);
+        const visual = prepareObjective(objectiveModel, this.surfaceResources);
+        if (map.urban) {
+          // Urban plazas can be narrower than the perimeter of the supply props.
+          // Scale both levels together, keeping the flag and objective centred.
+          const { min, max } = new THREE.Box3().setFromObject(visual);
+          visual.scale.setScalar(Math.min(
+            1,
+            zone.width / (2 * Math.max(-min.x, max.x)),
+            zone.height / (2 * Math.max(-min.z, max.z)),
+          ));
+        }
+        visual.position.set(objX, objElevation, objZ);
+        group.add(visual);
       }
 
       this.captureZoneMeshes.set(zone.id, group);
@@ -2667,10 +1821,7 @@ export class MapRenderer {
       this.zoneFillRenderer.initializeZone(zone.id, zone.x, zone.z, zone.width, zone.height);
     }
 
-    // Pass capture zone data to shader
-    if (this.terrainZoneShader) {
-      this.terrainZoneShader.setCaptureZones(zones);
-    }
+    this.terrainZoneShader?.setCaptureZones(zones);
 
     this.mapGroup.add(zoneGroup);
   }
@@ -2690,126 +1841,39 @@ export class MapRenderer {
     const rng = MapRenderer.createSeededRng('objective', map?.seed ?? 0, type, variant, Math.round(worldX * 10), Math.round(worldZ * 10));
 
     switch (type) {
-      case 'radio_tower':
-      case 'communication_tower':
-      case 'comms_array': {
-        // Lattice tower structure
-        const height = type === 'communication_tower' ? 40 : (type === 'comms_array' ? 15 : 25);
-        const towerGeo = new THREE.CylinderGeometry(0.5, 2, height, 4);
-        const towerMat = new THREE.MeshStandardMaterial({ color: 0xcccccc, metalness: 0.8, roughness: 0.2 });
-        const tower = new THREE.Mesh(towerGeo, towerMat);
+      case 'radio_tower': {
+        const height = 25;
+        const steel = new THREE.MeshStandardMaterial({ color: 0x736760, metalness: 0.52, roughness: 0.72 });
+        const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 2, height, 4), steel);
         tower.position.y = height / 2;
         group.add(tower);
 
-        // Cross-bracing for detail
-        const braceGeo = new THREE.BoxGeometry(0.2, height * 1.1, 0.2);
+        const braceGeometry = new THREE.BoxGeometry(0.2, height * 1.1, 0.2);
         for (let i = 0; i < 4; i++) {
-          const brace = new THREE.Mesh(braceGeo, towerMat);
+          const brace = new THREE.Mesh(braceGeometry, steel);
           brace.position.y = height / 2;
           brace.rotation.y = (i * Math.PI) / 2;
           brace.rotation.z = i % 2 === 0 ? 0.05 : -0.05;
           group.add(brace);
         }
 
-        if (type === 'comms_array') {
-          // Multiple dishes on a platform
-          const platformGeo = new THREE.BoxGeometry(10, 1, 10);
-          const platform = new THREE.Mesh(platformGeo, towerMat);
-          platform.position.y = 0.5;
-          group.add(platform);
-          for (let i = 0; i < 4; i++) {
-            const dishGeo = new THREE.SphereGeometry(2, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2);
-            const dishMat = new THREE.MeshStandardMaterial({ color: 0xeeeeee });
-            const dish = new THREE.Mesh(dishGeo, dishMat);
-            dish.position.set(i < 2 ? -3 : 3, 1, i % 2 === 0 ? -3 : 3);
-            dish.rotation.x = -Math.PI / 4;
-            dish.rotation.y = (i * Math.PI) / 2;
-            group.add(dish);
-          }
-        } else {
-          // Antennas/Dishes for towers
-          const dishGeo = new THREE.SphereGeometry(2, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2);
-          const dishMat = new THREE.MeshStandardMaterial({ color: 0xeeeeee });
-          const dish = new THREE.Mesh(dishGeo, dishMat);
-          dish.position.y = height - 2;
-          dish.rotation.x = Math.PI / 4;
-          group.add(dish);
-
-          if (type === 'communication_tower' || variant === 0) {
-            const dish2 = dish.clone();
-            dish2.position.set(1, height - 8, 1);
-            dish2.rotation.y = Math.PI;
-            group.add(dish2);
-          }
-        }
-        break;
-      }
-
-      case 'bunker':
-      case 'hq_bunker':
-      case 'military_base': {
-        const isHQ = type === 'hq_bunker';
-        const scale = isHQ ? 1.5 : 1.0;
-
-        if (type === 'military_base') {
-          // Watchtower for military base
-          const legGeo = new THREE.BoxGeometry(0.5, 12, 0.5);
-          const watchMat = new THREE.MeshStandardMaterial({ color: 0x555555 });
-          for (let i = 0; i < 4; i++) {
-            const leg = new THREE.Mesh(legGeo, watchMat);
-            leg.position.set(i < 2 ? -2 : 2, 6, i % 2 === 0 ? -2 : 2);
-            group.add(leg);
-          }
-          const cabinGeo = new THREE.BoxGeometry(5, 3, 5);
-          const cabin = new THREE.Mesh(cabinGeo, watchMat);
-          cabin.position.y = 13.5;
-          group.add(cabin);
-        } else {
-          // Concrete bunker
-          const bunkerGeo = new THREE.BoxGeometry(10 * scale, 4 * scale, 10 * scale);
-          const bunkerMat = new THREE.MeshStandardMaterial({ color: 0x777777, roughness: 0.9 });
-          const bunker = new THREE.Mesh(bunkerGeo, bunkerMat);
-          bunker.position.y = 2 * scale;
-          group.add(bunker);
-
-          const roofGeo = new THREE.BoxGeometry(12 * scale, 1 * scale, 12 * scale);
-          const roof = new THREE.Mesh(roofGeo, bunkerMat);
-          roof.position.y = 4.5 * scale;
-          group.add(roof);
-
-          // Details: Slit, Vents, Door
-          const detailMat = new THREE.MeshBasicMaterial({ color: 0x111111 });
-          const slitGeo = new THREE.BoxGeometry(6 * scale, 0.5 * scale, 1);
-          const slit = new THREE.Mesh(slitGeo, detailMat);
-          slit.position.set(0, 3 * scale, 5 * scale);
-          group.add(slit);
-
-          const ventGeo = new THREE.BoxGeometry(1, 1, 1);
-          for (let i = 0; i < 2; i++) {
-            const vent = new THREE.Mesh(ventGeo, detailMat);
-            vent.position.set(i === 0 ? -4 * scale : 4 * scale, 4.2 * scale, 0);
-            group.add(vent);
-          }
-
-          if (isHQ) {
-            // Comms on top of HQ
-            const antennaGeo = new THREE.CylinderGeometry(0.2, 0.2, 8, 4);
-            const antenna = new THREE.Mesh(antennaGeo, new THREE.MeshStandardMaterial({ color: 0x444444 }));
-            antenna.position.set(-3, 8 * scale, -3);
-            group.add(antenna);
-
-            const dishGeo = new THREE.SphereGeometry(2, 8, 8, 0, Math.PI * 2, 0, Math.PI / 2);
-            const dish = new THREE.Mesh(dishGeo, new THREE.MeshStandardMaterial({ color: 0xcccccc }));
-            dish.position.set(3, 5 * scale, 3);
-            dish.rotation.x = -0.5;
-            group.add(dish);
-          }
+        const dish = new THREE.Mesh(
+          new THREE.SphereGeometry(2, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2),
+          new THREE.MeshStandardMaterial({ color: 0xc9a66f }),
+        );
+        dish.position.y = height - 2;
+        dish.rotation.x = Math.PI / 4;
+        group.add(dish);
+        if (variant === 0) {
+          const lower = dish.clone();
+          lower.position.set(1, height - 8, 1);
+          lower.rotation.y = Math.PI;
+          group.add(lower);
         }
         break;
       }
 
       case 'supply_cache':
-      case 'fuel_depot':
       case 'supply_depot': {
         const isDepot = type === 'supply_depot';
 
@@ -2817,7 +1881,7 @@ export class MapRenderer {
           // --- MUNITIONS CACHE / SMALL BASE ---
           // 1. Concrete Bollard Perimeter (20x20m ring)
           const bollardGeo = new THREE.CylinderGeometry(0.3, 0.3, 1.2, 8);
-          const bollardMat = new THREE.MeshStandardMaterial({ color: 0x888888 }); // Concrete
+          const bollardMat = new THREE.MeshStandardMaterial({ color: 0x73665a }); // Concrete
           const perimeterSize = 10; // +/- 10m from center
           const spacing = 2; // Every 2m
 
@@ -2832,7 +1896,7 @@ export class MapRenderer {
               });
             }
           }
-          for (let z = -perimeterSize; z <= perimeterSize; z += spacing) {
+          for (let z = -perimeterSize + spacing; z < perimeterSize; z += spacing) {
             // Left/Right cols
             [-perimeterSize, perimeterSize].forEach(x => {
               const b = new THREE.Mesh(bollardGeo, bollardMat);
@@ -2843,19 +1907,19 @@ export class MapRenderer {
 
           // 2. Gate (Barrier Arm)
           const armPillarGeo = new THREE.BoxGeometry(0.5, 1.5, 0.5);
-          const armPillar = new THREE.Mesh(armPillarGeo, new THREE.MeshStandardMaterial({ color: 0xffff00 }));
+          const armPillar = new THREE.Mesh(armPillarGeo, new THREE.MeshStandardMaterial({ color: 0xc79853 }));
           armPillar.position.set(-3, 0.75, perimeterSize);
           group.add(armPillar);
 
           const armGeo = new THREE.BoxGeometry(6, 0.2, 0.2);
-          const arm = new THREE.Mesh(armGeo, new THREE.MeshStandardMaterial({ color: 0xff0000 }));
+          const arm = new THREE.Mesh(armGeo, new THREE.MeshStandardMaterial({ color: 0x992c21 }));
           arm.position.set(0, 1.4, perimeterSize);
           group.add(arm);
 
           // 3. Command Tent (Central)
           // Main tent body
           const tentGeo = new THREE.CylinderGeometry(0.1, 4, 3, 4, 1, false, Math.PI * 0.25); // Pyramid-ish
-          const tentMat = new THREE.MeshStandardMaterial({ color: 0x556b2f, roughness: 0.9 }); // Olive Drab
+          const tentMat = new THREE.MeshStandardMaterial({ color: 0x5c5747, roughness: 0.9 }); // Dusty canvas
           const tent = new THREE.Mesh(tentGeo, tentMat);
           tent.position.y = 1.5;
           tent.rotation.y = Math.PI / 4; // Align with axes
@@ -2865,13 +1929,13 @@ export class MapRenderer {
 
           // Tent entrance
           const tentDoorGeo = new THREE.BoxGeometry(1.5, 2, 2);
-          const tentDoor = new THREE.Mesh(tentDoorGeo, new THREE.MeshStandardMaterial({ color: 0x1a240e })); // Darker inner
+          const tentDoor = new THREE.Mesh(tentDoorGeo, new THREE.MeshStandardMaterial({ color: 0x211b1b })); // Darker inner
           tentDoor.position.set(0, 1, 3); // Front
           group.add(tentDoor);
 
           // 4. Munitions Stacks
           const crateGeo = new THREE.BoxGeometry(1, 1, 1);
-          const crateMat = new THREE.MeshStandardMaterial({ color: 0x3d3d3d }); // Dark grey ammo boxes
+          const crateMat = new THREE.MeshStandardMaterial({ color: 0x413a32 }); // Iron cases
 
           for (let i = 0; i < 3; i++) {
             for (let j = 0; j < 3; j++) {
@@ -2891,7 +1955,7 @@ export class MapRenderer {
 
           // Stack 2 (Fuel drums?)
           const drumGeo = new THREE.CylinderGeometry(0.4, 0.4, 1.2, 8);
-          const drumMat = new THREE.MeshStandardMaterial({ color: 0x8b0000 }); // Red
+          const drumMat = new THREE.MeshStandardMaterial({ color: 0x7b3125 }); // Red
           for (let k = 0; k < 5; k++) {
             const d = new THREE.Mesh(drumGeo, drumMat);
             d.position.set(5 + (rng.next() - 0.5) * 2, 0.6, -3 + (rng.next() - 0.5) * 2);
@@ -2899,12 +1963,12 @@ export class MapRenderer {
           }
 
         } else {
-          // --- OLD CRATE CLUSTER FALLBACK (Fuel/Supply Depot) ---
-          const iterations = isDepot ? 15 : 8;
-          for (let i = 0; i < iterations; i++) {
-            const crateGeo = new THREE.BoxGeometry(2, 2, 2);
-            const crateMat = new THREE.MeshStandardMaterial({ color: i < 4 ? 0x8b4513 : 0x556b2f, roughness: 0.8 });
-            const crate = new THREE.Mesh(crateGeo, crateMat);
+          // Supply depot crate stacks
+          const crateGeo = new THREE.BoxGeometry(2, 2, 2);
+          const wood = new THREE.MeshStandardMaterial({ color: 0x84583c, roughness: 0.8 });
+          const painted = new THREE.MeshStandardMaterial({ color: 0x5c5747, roughness: 0.8 });
+          for (let i = 0; i < 15; i++) {
+            const crate = new THREE.Mesh(crateGeo, i < 4 ? wood : painted);
             crate.position.set(
               (i % 5 - 2) * 2.5 + (rng.next() - 0.5) * 2,
               1,
@@ -2913,7 +1977,7 @@ export class MapRenderer {
             crate.rotation.y = rng.next() * Math.PI;
             group.add(crate);
 
-            if (isDepot && i % 4 === 0) {
+            if (i % 4 === 0) {
               const topCrate = crate.clone();
               topCrate.position.y += 2;
               group.add(topCrate);
@@ -2921,10 +1985,10 @@ export class MapRenderer {
           }
         }
         // Barrels
-        const barrelCount = type === 'fuel_depot' ? 12 : (isDepot ? 8 : 4);
+        const barrelCount = isDepot ? 8 : 4;
+        const barrelGeo = new THREE.CylinderGeometry(0.8, 0.8, 2, 8);
+        const barrelMat = new THREE.MeshStandardMaterial({ color: 0x534a45, metalness: 0.5 });
         for (let i = 0; i < barrelCount; i++) {
-          const barrelGeo = new THREE.CylinderGeometry(0.8, 0.8, 2, 8);
-          const barrelMat = new THREE.MeshStandardMaterial({ color: type === 'fuel_depot' && i % 3 === 0 ? 0xcc3333 : 0x444444, metalness: 0.5 });
           const barrel = new THREE.Mesh(barrelGeo, barrelMat);
           barrel.position.set(
             (rng.next() - 0.5) * 15,
@@ -2937,7 +2001,7 @@ export class MapRenderer {
         if (isDepot) {
           // Add a simple shelter/tent
           const tentGeo = new THREE.BoxGeometry(8, 4, 12);
-          const tentMat = new THREE.MeshStandardMaterial({ color: 0x556b2f });
+          const tentMat = new THREE.MeshStandardMaterial({ color: 0x5c5747 });
           const tent = new THREE.Mesh(tentGeo, tentMat);
           tent.position.set(5, 2, -5);
           group.add(tent);
@@ -2951,724 +2015,10 @@ export class MapRenderer {
         break;
       }
 
-      case 'radar_station': {
-        // Concrete base
-        const baseGeo = new THREE.BoxGeometry(10, 2, 10);
-        const concreteMat = new THREE.MeshStandardMaterial({ color: 0x888888 });
-        const base = new THREE.Mesh(baseGeo, concreteMat);
-        base.position.y = 1;
-        group.add(base);
-
-        // Rotating pillar
-        const pillarGeo = new THREE.CylinderGeometry(1, 1.5, 6, 8);
-        const pillar = new THREE.Mesh(pillarGeo, concreteMat);
-        pillar.position.y = 5;
-        group.add(pillar);
-
-        // Radar dish
-        const dishGeo = new THREE.CylinderGeometry(6, 6, 0.5, 16);
-        const dishMat = new THREE.MeshStandardMaterial({ color: 0xcccccc, metalness: 0.5 });
-        const dish = new THREE.Mesh(dishGeo, dishMat);
-        dish.position.y = 8;
-        dish.rotation.x = Math.PI / 2.5;
-        group.add(dish);
-
-        // Feed horn
-        const hornGeo = new THREE.BoxGeometry(0.5, 4, 0.5);
-        const horn = new THREE.Mesh(hornGeo, new THREE.MeshStandardMaterial({ color: 0x333333 }));
-        horn.position.set(0, 10, 2);
-        horn.rotation.x = -0.5;
-        group.add(horn);
-        break;
-      }
-
-      case 'vehicle_park': {
-        const floorGeo = new THREE.PlaneGeometry(20, 20);
-        const floorMat = new THREE.MeshStandardMaterial({ color: 0x444444 });
-        const floor = new THREE.Mesh(floorGeo, floorMat);
-        floor.rotation.x = -Math.PI / 2;
-        floor.position.y = 0.05;
-        group.add(floor);
-
-        // Parking bays (lines)
-        for (let i = -2; i <= 2; i++) {
-          const lineGeo = new THREE.BoxGeometry(0.2, 0.1, 15);
-          const line = new THREE.Mesh(lineGeo, new THREE.MeshBasicMaterial({ color: 0xffff00 }));
-          line.position.set(i * 4, 0.1, 0);
-          group.add(line);
-
-          // Simple vehicle silhouettes
-          if (i !== 0) {
-            const vBaseGeo = new THREE.BoxGeometry(3, 2, 6);
-            const vMat = new THREE.MeshStandardMaterial({ color: 0x2a3d2a });
-            const vBase = new THREE.Mesh(vBaseGeo, vMat);
-            vBase.position.set(i * 4, 1.1, 0);
-            group.add(vBase);
-            const vCabGeo = new THREE.BoxGeometry(3, 1.5, 2);
-            const vCab = new THREE.Mesh(vCabGeo, vMat);
-            vCab.position.set(i * 4, 2.5, 2);
-            group.add(vCab);
-          }
-        }
-        break;
-      }
-
-      case 'temple_complex': {
-        // Stepped pyramid
-        for (let i = 0; i < 4; i++) {
-          const size = 16 - i * 4;
-          const stepGeo = new THREE.BoxGeometry(size, 3, size);
-          const stepMat = new THREE.MeshStandardMaterial({ color: 0x8b7355, roughness: 1.0 });
-          const step = new THREE.Mesh(stepGeo, stepMat);
-          step.position.y = 1.5 + i * 3;
-          group.add(step);
-
-          if (i === 3) {
-            // Temple shrine on top
-            const shrineGeo = new THREE.BoxGeometry(3, 4, 3);
-            const shrine = new THREE.Mesh(shrineGeo, stepMat);
-            shrine.position.y = 1.5 + i * 3 + 2;
-            group.add(shrine);
-          }
-        }
-        break;
-      }
-
-      case 'bio_dome': {
-        const researchMat = new THREE.MeshStandardMaterial({ color: 0xffffff, transparent: true, opacity: 0.3 });
-        const domeGeo = new THREE.SphereGeometry(10, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2);
-        const dome = new THREE.Mesh(domeGeo, researchMat);
-        dome.position.y = 0;
-        group.add(dome);
-
-        // Wireframe overlay
-        const wireGeo = new THREE.SphereGeometry(10.1, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2);
-        const wireMat = new THREE.MeshBasicMaterial({ color: 0x00ff00, wireframe: true });
-        const wire = new THREE.Mesh(wireGeo, wireMat);
-        group.add(wire);
-
-        // Inner greenery
-        const groundGeo = new THREE.CircleGeometry(9, 16);
-        const groundMat = new THREE.MeshStandardMaterial({ color: 0x2a5a2a });
-        const ground = new THREE.Mesh(groundGeo, groundMat);
-        ground.rotation.x = -Math.PI / 2;
-        ground.position.y = 0.2;
-        group.add(ground);
-        break;
-      }
-
-      case 'harvester_rig': {
-        const oilMat = new THREE.MeshStandardMaterial({ color: 0x333333 });
-        const baseGeo5 = new THREE.BoxGeometry(10, 2, 10);
-        const base5 = new THREE.Mesh(baseGeo5, oilMat);
-        base5.position.y = 1;
-        group.add(base5);
-
-        const towerGeo3 = new THREE.BoxGeometry(2, 20, 2);
-        const tower3 = new THREE.Mesh(towerGeo3, oilMat);
-        tower3.position.set(0, 10, 0);
-        group.add(tower3);
-
-        const beamGeo3 = new THREE.BoxGeometry(1, 15, 1);
-        const beam3 = new THREE.Mesh(beamGeo3, oilMat);
-        beam3.position.set(0, 18, 5);
-        beam3.rotation.x = Math.PI / 2;
-        group.add(beam3);
-
-        const drillGeo = new THREE.CylinderGeometry(0.5, 0.5, 12, 8);
-        const drill = new THREE.Mesh(drillGeo, new THREE.MeshStandardMaterial({ color: 0x777777 }));
-        drill.position.set(0, 10, 10);
-        group.add(drill);
-        break;
-      }
-
-      case 'orbital_uplink': {
-        const height = 60;
-        const towerGeo4 = new THREE.CylinderGeometry(0.5, 4, height, 4);
-        const towerMat4 = new THREE.MeshStandardMaterial({ color: 0x111111, metalness: 0.9, roughness: 0.1 });
-        const tower4 = new THREE.Mesh(towerGeo4, towerMat4);
-        tower4.position.y = height / 2;
-        group.add(tower4);
-
-        const ringGeo = new THREE.TorusGeometry(5, 0.5, 8, 24);
-        for (let i = 0; i < 3; i++) {
-          const ring = new THREE.Mesh(ringGeo, new THREE.MeshStandardMaterial({ color: 0x4a9eff, emissive: 0x4a9eff, emissiveIntensity: 2 }));
-          ring.position.y = 20 + i * 15;
-          ring.rotation.x = Math.PI / 2;
-          group.add(ring);
-        }
-
-        const ballGeo = new THREE.SphereGeometry(3, 16, 16);
-        const ball = new THREE.Mesh(ballGeo, new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 5 }));
-        ball.position.y = height;
-        group.add(ball);
-        break;
-      }
-
-      case 'cooling_tower': {
-        const segments = 12;
-        const towerHeight = 25;
-        const bottomRadius = 10;
-        const midRadius = 6;
-        const topRadius = 8;
-
-        const points = [];
-        for (let i = 0; i <= segments; i++) {
-          const t = i / segments;
-          const y = t * towerHeight;
-          const r = t < 0.5
-            ? bottomRadius + (midRadius - bottomRadius) * (t / 0.5)
-            : midRadius + (topRadius - midRadius) * ((t - 0.5) / 0.5);
-          points.push(new THREE.Vector2(r, y));
-        }
-
-        const towerGeo5 = new THREE.LatheGeometry(points, 24);
-        const towerMat5 = new THREE.MeshStandardMaterial({ color: 0xdddddd, side: THREE.DoubleSide });
-        const tower5 = new THREE.Mesh(towerGeo5, towerMat5);
-        group.add(tower5);
-
-        // Steam/Vapor (simplified as white cone)
-        const steamGeo = new THREE.ConeGeometry(topRadius, 15, 16, 1, true);
-        const steamMat = new THREE.MeshStandardMaterial({ color: 0xffffff, transparent: true, opacity: 0.4 });
-        const steam = new THREE.Mesh(steamGeo, steamMat);
-        steam.position.y = towerHeight + 7.5;
-        group.add(steam);
-        break;
-      }
-
-      case 'grain_silo': {
-        const siloHeight = 15;
-        const siloGeo = new THREE.CylinderGeometry(4, 4, siloHeight, 12);
-        const siloMat = new THREE.MeshStandardMaterial({ color: 0xaaaaaa });
-        const silo = new THREE.Mesh(siloGeo, siloMat);
-        silo.position.y = siloHeight / 2;
-        group.add(silo);
-
-        const siloRoofGeo = new THREE.ConeGeometry(4.5, 3, 12);
-        const siloRoof = new THREE.Mesh(siloRoofGeo, new THREE.MeshStandardMaterial({ color: 0x884444 }));
-        siloRoof.position.y = siloHeight + 1.5;
-        group.add(siloRoof);
-
-        // Ladder
-        const ladderGeo = new THREE.BoxGeometry(0.1, siloHeight, 0.8);
-        const ladder = new THREE.Mesh(ladderGeo, new THREE.MeshStandardMaterial({ color: 0x333333 }));
-        ladder.position.set(4, siloHeight / 2, 0);
-        group.add(ladder);
-        break;
-      }
-
-      case 'windmill':
-      case 'wind_farm': {
-        // Wind Farm: 5-20 mills
-        // const isFarm = type === 'wind_farm'; // Unused
-        // "at least 5 mills up to 20"
-        const millCount = 5 + Math.floor(rng.next() * 16); // 5 to 20
-
-        const towerMat = new THREE.MeshStandardMaterial({ color: 0xdddddd });
-        const bladeMat = new THREE.MeshStandardMaterial({ color: 0xeeeeee });
-
-        // Phase 4 Optimization: Collect geometries for merging
-        const towerGeometries: THREE.BufferGeometry[] = [];
-        const nacelleGeometries: THREE.BufferGeometry[] = [];
-        const bladeGeometries: THREE.BufferGeometry[] = [];
-
-        // Distribute mills with collision avoidance
-        const placedMills: Array<{ x: number, z: number, r: number, scale: number, rotation: number }> = [];
-        const range = 45; // Spread area
-        const buffer = 15; // Minimum distance between mills (prevent blade collision)
-
-        for (let i = 0; i < millCount; i++) {
-          let bestX = 0, bestZ = 0;
-          let valid = false;
-
-          // Try up to 20 times to find a clear spot
-          for (let attempt = 0; attempt < 20; attempt++) {
-            // Random pos in circle
-            const r = rng.next() * range;
-            const theta = rng.next() * Math.PI * 2;
-            const x = r * Math.cos(theta);
-            const z = r * Math.sin(theta);
-
-            // Check distance to all other mills
-            let overlap = false;
-            for (const existing of placedMills) {
-              const dx = existing.x - x;
-              const dz = existing.z - z;
-              const dist = Math.sqrt(dx * dx + dz * dz);
-              if (dist < buffer) {
-                overlap = true;
-                break;
-              }
-            }
-
-            if (!overlap) {
-              bestX = x;
-              bestZ = z;
-              valid = true;
-              break;
-            }
-          }
-
-          // Store placement data
-          if (valid) {
-            const scale = 0.8 + rng.next() * 0.4;
-            const rotation = (rng.next() - 0.5) * 0.5;
-            placedMills.push({ x: bestX, z: bestZ, r: buffer, scale, rotation });
-          }
-        }
-
-        // Phase 4: Create and transform geometries for each mill
-        for (const mill of placedMills) {
-          const h = 20 * mill.scale;
-
-          // Tower geometry (transformed to world position)
-          const towerGeo = new THREE.CylinderGeometry(0.6 * mill.scale, 1.8 * mill.scale, h, 8);
-          towerGeo.translate(0, h / 2, 0); // Position at base
-          towerGeo.rotateY(mill.rotation); // Apply mill rotation
-          towerGeo.translate(mill.x, 0, mill.z); // World position
-          towerGeometries.push(towerGeo);
-
-          // Nacelle geometry (at top of tower)
-          const nacelleGeo = new THREE.BoxGeometry(2 * mill.scale, 1.5 * mill.scale, 3 * mill.scale);
-          nacelleGeo.rotateY(mill.rotation); // Apply mill rotation
-          nacelleGeo.translate(mill.x, h, mill.z); // World position at top
-          nacelleGeometries.push(nacelleGeo);
-
-          // Blade geometries (3 blades per mill with random rotation)
-          const bladeRotation = rng.next() * Math.PI * 2;
-          const bladeX = mill.x;
-          const bladeY = h;
-          const bladeZ = mill.z + 1.5 * mill.scale; // Front of nacelle (local z offset)
-
-          for (let i = 0; i < 3; i++) {
-            const bGeo = new THREE.BoxGeometry(0.5 * mill.scale, 12 * mill.scale, 0.2 * mill.scale);
-            bGeo.translate(0, 6 * mill.scale, 0); // Offset for rotation anchor
-
-            // Apply blade rotation (each blade at 120 degrees)
-            const bladeAngle = bladeRotation + i * (Math.PI * 2 / 3);
-            bGeo.rotateZ(bladeAngle);
-
-            // Transform to world space (mill rotation + position)
-            // First rotate by mill yaw
-            const cosY = Math.cos(mill.rotation);
-            const sinY = Math.sin(mill.rotation);
-            const localZ = 1.5 * mill.scale;
-            const worldOffsetX = -sinY * localZ;
-            const worldOffsetZ = cosY * localZ;
-
-            bGeo.rotateY(mill.rotation); // Apply mill rotation
-            bGeo.translate(bladeX + worldOffsetX, bladeY, bladeZ - localZ + worldOffsetZ); // World position
-            bladeGeometries.push(bGeo);
-          }
-        }
-
-        // Phase 4: Merge all tower geometries into one mesh
-        if (towerGeometries.length > 0) {
-          const mergedTowers = mergeGeometries(towerGeometries, false);
-          if (mergedTowers) {
-            const towerMesh = new THREE.Mesh(mergedTowers, towerMat);
-            towerMesh.name = 'merged-windmill-towers';
-            towerMesh.castShadow = true;
-            group.add(towerMesh);
-            towerGeometries.forEach(g => g.dispose());
-          }
-        }
-
-        // Phase 4: Merge all nacelle geometries into one mesh
-        if (nacelleGeometries.length > 0) {
-          const mergedNacelles = mergeGeometries(nacelleGeometries, false);
-          if (mergedNacelles) {
-            const nacelleMesh = new THREE.Mesh(mergedNacelles, towerMat);
-            nacelleMesh.name = 'merged-windmill-nacelles';
-            nacelleMesh.castShadow = true;
-            group.add(nacelleMesh);
-            nacelleGeometries.forEach(g => g.dispose());
-          }
-        }
-
-        // Phase 4: Merge all blade geometries into one mesh
-        if (bladeGeometries.length > 0) {
-          const mergedBlades = mergeGeometries(bladeGeometries, false);
-          if (mergedBlades) {
-            const bladeMesh = new THREE.Mesh(mergedBlades, bladeMat);
-            bladeMesh.name = 'merged-windmill-blades';
-            bladeMesh.castShadow = true;
-            group.add(bladeMesh);
-            bladeGeometries.forEach(g => g.dispose());
-          }
-        }
-        break;
-      }
-
-      case 'oil_field': {
-        // Pumpjack
-        const baseGeo2 = new THREE.BoxGeometry(4, 1, 12);
-        const oilMat = new THREE.MeshStandardMaterial({ color: 0x333333 });
-        const base2 = new THREE.Mesh(baseGeo2, oilMat);
-        base2.position.y = 0.5;
-        group.add(base2);
-
-        const frameGeo = new THREE.CylinderGeometry(0.2, 0.2, 8, 4);
-        for (let i = 0; i < 2; i++) {
-          const frame = new THREE.Mesh(frameGeo, oilMat);
-          frame.position.set(i === 0 ? -1.5 : 1.5, 4, 0);
-          frame.rotation.z = i === 0 ? -0.2 : 0.2;
-          group.add(frame);
-        }
-
-        const beamGeo = new THREE.BoxGeometry(1, 1, 15);
-        const beam = new THREE.Mesh(beamGeo, oilMat);
-        beam.position.y = 8;
-        beam.rotation.x = -0.1;
-        group.add(beam);
-
-        const headGeo = new THREE.SphereGeometry(2, 8, 8, 0, Math.PI, 0, Math.PI);
-        const head = new THREE.Mesh(headGeo, oilMat);
-        head.position.set(0, 8, 7.5);
-        head.rotation.y = Math.PI / 2;
-        group.add(head);
-
-        // Concrete tank nearby
-        const tankGeo = new THREE.CylinderGeometry(4, 4, 5, 12);
-        const tank = new THREE.Mesh(tankGeo, new THREE.MeshStandardMaterial({ color: 0x777777 }));
-        tank.position.set(8, 2.5, -5);
-        group.add(tank);
-        break;
-      }
-
-      case 'research_station': {
-        // Observatory dome
-        const baseGeo3 = new THREE.CylinderGeometry(6, 6, 4, 16);
-        const researchMat = new THREE.MeshStandardMaterial({ color: 0xffffff });
-        const base3 = new THREE.Mesh(baseGeo3, researchMat);
-        base3.position.y = 2;
-        group.add(base3);
-
-        const domeGeo = new THREE.SphereGeometry(6, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2);
-        const dome = new THREE.Mesh(domeGeo, researchMat);
-        dome.position.y = 4;
-        group.add(dome);
-
-        const slitGeo2 = new THREE.BoxGeometry(1.5, 8, 1);
-        const slitMat2 = new THREE.MeshBasicMaterial({ color: 0x222222 });
-        const slit2 = new THREE.Mesh(slitGeo2, slitMat2);
-        slit2.position.set(0, 7, 5);
-        slit2.rotation.x = -0.5;
-        group.add(slit2);
-
-        // Satellite dish
-        const dishGeo2 = new THREE.SphereGeometry(3, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2);
-        const dish2 = new THREE.Mesh(dishGeo2, researchMat);
-        dish2.position.set(-8, 3, -8);
-        dish2.rotation.x = -0.8;
-        group.add(dish2);
-        break;
-      }
-
-      case 'mine':
-      case 'mining_operation': {
-        // Mine entrance structure
-        const beamMat = new THREE.MeshStandardMaterial({ color: 0x5d4037 });
-        const beamGeo2 = new THREE.BoxGeometry(0.5, 6, 0.5);
-        for (let i = 0; i < 4; i++) {
-          const side = new THREE.Mesh(beamGeo2, beamMat);
-          side.position.set(i < 2 ? -3 : 3, 3, i % 2 === 0 ? -2 : 2);
-          group.add(side);
-        }
-        const crossGeo = new THREE.BoxGeometry(7, 0.5, 0.5);
-        const cross1 = new THREE.Mesh(crossGeo, beamMat);
-        cross1.position.set(0, 6, -2);
-        group.add(cross1);
-        const cross2 = cross1.clone();
-        cross2.position.set(0, 6, 2);
-        group.add(cross2);
-
-        // Entrance plane (darkness)
-        const darkGeo = new THREE.PlaneGeometry(5.5, 5.5);
-        const darkMat = new THREE.MeshBasicMaterial({ color: 0x000000 });
-        const dark = new THREE.Mesh(darkGeo, darkMat);
-        dark.position.set(0, 3, -1.8);
-        group.add(dark);
-
-        // Mining equipment/carts
-        const cartGeo = new THREE.BoxGeometry(2, 1.5, 3);
-        const cartMat = new THREE.MeshStandardMaterial({ color: 0x444444 });
-        const cart = new THREE.Mesh(cartGeo, cartMat);
-        cart.position.set(5, 0.75, 5);
-        group.add(cart);
-        break;
-      }
-
-      case 'logging_camp': {
-        // Stacks of logs
-        const logMat = new THREE.MeshStandardMaterial({ color: 0x5d4037 });
-        const logGeo = new THREE.CylinderGeometry(0.8, 0.8, 8, 8);
-        logGeo.rotateZ(Math.PI / 2);
-
-        for (let stack = 0; stack < 3; stack++) {
-          const stackX = (stack - 1) * 8;
-          for (let i = 0; i < 3; i++) {
-            for (let j = 0; j < 3 - i; j++) {
-              const log = new THREE.Mesh(logGeo, logMat);
-              log.position.set(stackX, 0.8 + i * 1.5, (j - (3 - i) / 2) * 1.6);
-              log.castShadow = true;
-              group.add(log);
-            }
-          }
-        }
-
-        // Sawmill shelter
-        const shelterGeo = new THREE.BoxGeometry(6, 4, 8);
-        const shelterMat = new THREE.MeshStandardMaterial({ color: 0x8d6e63 });
-        const shelter = new THREE.Mesh(shelterGeo, shelterMat);
-        shelter.position.set(0, 2, -8);
-        group.add(shelter);
-        break;
-      }
-
-      case 'indigenous_settlement': {
-        // Cluster of huts
-        const hutMat = new THREE.MeshStandardMaterial({ color: 0xc2b280 });
-        const roofMat = new THREE.MeshStandardMaterial({ color: 0x5d4037 });
-
-        const hutGeo = new THREE.CylinderGeometry(3, 3, 3, 8);
-        const roofGeo = new THREE.ConeGeometry(3.5, 2, 8);
-
-        const positions: [number, number][] = [[0, 0], [6, 4], [-5, 5], [4, -6], [-4, -4]];
-
-        for (const pos of positions) {
-          const x = pos[0];
-          const z = pos[1];
-          const hut = new THREE.Mesh(hutGeo, hutMat);
-          hut.position.set(x, 1.5, z);
-          hut.castShadow = true;
-          group.add(hut);
-
-          const roof = new THREE.Mesh(roofGeo, roofMat);
-          roof.position.set(x, 4, z);
-          roof.castShadow = true;
-          group.add(roof);
-        }
-        break;
-      }
-
-      case 'observation_post': {
-        // Tall wooden tower
-        const woodMat = new THREE.MeshStandardMaterial({ color: 0x8d6e63 });
-
-        // Legs
-        const legGeo = new THREE.BoxGeometry(0.5, 12, 0.5);
-        for (let x of [-2, 2]) {
-          for (let z of [-2, 2]) {
-            const leg = new THREE.Mesh(legGeo, woodMat);
-            leg.position.set(x, 6, z);
-            // Tapering
-            leg.rotation.z = x > 0 ? 0.1 : -0.1;
-            leg.rotation.x = z > 0 ? 0.1 : -0.1;
-            group.add(leg);
-          }
-        }
-
-        // Platform
-        const platGeo = new THREE.BoxGeometry(6, 0.5, 6);
-        const plat = new THREE.Mesh(platGeo, woodMat);
-        plat.position.y = 12;
-        group.add(plat);
-
-        // Roof
-        const roofGeo = new THREE.ConeGeometry(4, 2, 4);
-        roofGeo.rotateY(Math.PI / 4);
-        const roof = new THREE.Mesh(roofGeo, woodMat);
-        roof.position.y = 14;
-        group.add(roof);
-        break;
-      }
-
-      case 'water_well': {
-        // Stone well
-        const wellGeo = new THREE.CylinderGeometry(2, 2, 1.5, 16);
-        const stoneMat = new THREE.MeshStandardMaterial({ color: 0x888888 });
-        const well = new THREE.Mesh(wellGeo, stoneMat);
-        well.position.y = 0.75;
-        group.add(well);
-
-        // Water surface
-        const waterGeo = new THREE.CircleGeometry(1.8, 16);
-        const waterMat = new THREE.MeshBasicMaterial({ color: 0x4444ff });
-        const water = new THREE.Mesh(waterGeo, waterMat);
-        water.rotation.x = -Math.PI / 2;
-        water.position.y = 1;
-        group.add(water);
-
-        // Roof structure
-        const postGeo = new THREE.BoxGeometry(0.3, 4, 0.3);
-        const woodMat = new THREE.MeshStandardMaterial({ color: 0x8d6e63 });
-
-        const leftPost = new THREE.Mesh(postGeo, woodMat);
-        leftPost.position.set(-2, 2, 0);
-        group.add(leftPost);
-
-        const rightPost = new THREE.Mesh(postGeo, woodMat);
-        rightPost.position.set(2, 2, 0);
-        group.add(rightPost);
-
-        const roofGeo = new THREE.ConeGeometry(3, 1.5, 4);
-        roofGeo.rotateY(Math.PI / 4);
-        const roof = new THREE.Mesh(roofGeo, new THREE.MeshStandardMaterial({ color: 0xa52a2a }));
-        roof.position.y = 4.5;
-        group.add(roof);
-        break;
-      }
-
-      case 'ski_resort': {
-        // Large lodge
-        const lodgeGeo = new THREE.BoxGeometry(12, 6, 8);
-        const lodgeMat = new THREE.MeshStandardMaterial({ color: 0x8d6e63 });
-        const lodge = new THREE.Mesh(lodgeGeo, lodgeMat);
-        lodge.position.y = 3;
-        group.add(lodge);
-
-        // Steep roof
-        // Used simpler Cone for now
-        const roofMat = new THREE.MeshStandardMaterial({ color: 0xeeeeee }); // Snowy roof
-
-        const simpleRoofGeo = new THREE.ConeGeometry(9, 6, 4);
-        simpleRoofGeo.rotateY(Math.PI / 4); // Align to box
-        simpleRoofGeo.scale(1.2, 1, 0.8); // Make it oblong
-        const simpleRoof = new THREE.Mesh(simpleRoofGeo, roofMat);
-        simpleRoof.position.y = 9;
-        group.add(simpleRoof);
-        break;
-      }
-
-      case 'rail_junction': {
-        // Tracks
-        const trackGeo = new THREE.BoxGeometry(20, 0.2, 1.5);
-        const tieGeo = new THREE.BoxGeometry(0.8, 0.3, 3);
-        const railMat = new THREE.MeshStandardMaterial({ color: 0x555555 });
-        const tieMat = new THREE.MeshStandardMaterial({ color: 0x5d4037 });
-
-        // Two crossing tracks
-        for (let r = 0; r < 2; r++) {
-          const trackGroup = new THREE.Group();
-          trackGroup.rotation.y = r * Math.PI / 2;
-
-          // Rails
-          const rail1 = new THREE.Mesh(trackGeo, railMat);
-          rail1.position.z = -0.6;
-          trackGroup.add(rail1);
-          const rail2 = new THREE.Mesh(trackGeo, railMat);
-          rail2.position.z = 0.6;
-          trackGroup.add(rail2);
-
-          // Ties
-          for (let i = -8; i <= 8; i++) {
-            const tie = new THREE.Mesh(tieGeo, tieMat);
-            tie.position.x = i * 1.2;
-            trackGroup.add(tie);
-          }
-          group.add(trackGroup);
-        }
-
-        // Signal Box
-        const cabinGeo = new THREE.BoxGeometry(3, 4, 3);
-        const cabinMat = new THREE.MeshStandardMaterial({ color: 0x8d6e63 });
-        const cabin = new THREE.Mesh(cabinGeo, cabinMat);
-        cabin.position.set(4, 2, 4);
-        group.add(cabin);
-        break;
-      }
-
-      case 'processing_plant': {
-        // Factory with tanks
-        const mainGeo = new THREE.BoxGeometry(8, 6, 12);
-        const factoryMat = new THREE.MeshStandardMaterial({ color: 0x707070 });
-        const main = new THREE.Mesh(mainGeo, factoryMat);
-        main.position.y = 3;
-        group.add(main);
-
-        // Smokestack
-        const stackGeo = new THREE.CylinderGeometry(1, 1.5, 12, 8);
-        const stack = new THREE.Mesh(stackGeo, factoryMat);
-        stack.position.set(2, 6, 3);
-        group.add(stack);
-
-        // Large Tanks
-        const tankGeo = new THREE.CylinderGeometry(2.5, 2.5, 5, 12);
-        const tankMat = new THREE.MeshStandardMaterial({ color: 0xaaaaaa });
-        for (let i = 0; i < 2; i++) {
-          const tank = new THREE.Mesh(tankGeo, tankMat);
-          tank.position.set(-6, 2.5, i * 6 - 3);
-          group.add(tank);
-        }
-        break;
-      }
-
-      case 'irrigation_station': {
-        // Pump house
-        const houseGeo = new THREE.BoxGeometry(5, 3, 5);
-        const houseMat = new THREE.MeshStandardMaterial({ color: 0xcccccc });
-        const house = new THREE.Mesh(houseGeo, houseMat);
-        house.position.y = 1.5;
-        group.add(house);
-
-        // Pipes
-        const pipeGeo = new THREE.CylinderGeometry(0.5, 0.5, 10, 8);
-        pipeGeo.rotateZ(Math.PI / 2);
-        const pipeMat = new THREE.MeshStandardMaterial({ color: 0x555555 });
-        const pipe = new THREE.Mesh(pipeGeo, pipeMat);
-        pipe.position.set(5, 0.5, 0);
-        group.add(pipe);
-
-        // Sprinkler/Pivot point
-        const pivotGeo = new THREE.CylinderGeometry(0.8, 0.8, 3, 8);
-        const pivot = new THREE.Mesh(pivotGeo, pipeMat);
-        pivot.position.set(10, 1.5, 0);
-        group.add(pivot);
-        break;
-      }
-
-      case 'market_town': {
-        // Stalls
-        const tableGeo = new THREE.BoxGeometry(3, 1, 2);
-        const tableMat = new THREE.MeshStandardMaterial({ color: 0x8d6e63 });
-        const awningGeo = new THREE.BoxGeometry(3.2, 0.2, 2.2);
-        const awningMat1 = new THREE.MeshStandardMaterial({ color: 0xcc3333 });
-        const awningMat2 = new THREE.MeshStandardMaterial({ color: 0x3333cc });
-
-        for (let i = 0; i < 4; i++) {
-          const stallGroup = new THREE.Group();
-
-          const table = new THREE.Mesh(tableGeo, tableMat);
-          table.position.y = 0.5;
-          stallGroup.add(table);
-
-          // Awning posts
-          const postGeo = new THREE.BoxGeometry(0.1, 2.5, 0.1);
-          for (let x of [-1.4, 1.4]) {
-            for (let z of [-0.9, 0.9]) {
-              const post = new THREE.Mesh(postGeo, tableMat);
-              post.position.set(x, 1.25, z);
-              stallGroup.add(post);
-            }
-          }
-
-          const awning = new THREE.Mesh(awningGeo, i % 2 === 0 ? awningMat1 : awningMat2);
-          awning.position.y = 2.5;
-          stallGroup.add(awning);
-
-          stallGroup.position.set(i < 2 ? -4 : 4, 0, i % 2 === 0 ? -4 : 4);
-          // Random rotation
-          stallGroup.rotation.y = (i * Math.PI) / 4;
-          group.add(stallGroup);
-        }
-        break;
-      }
-
       case 'city_district': {
         // Dense block of tall buildings
-        const buildMat = new THREE.MeshStandardMaterial({ color: 0x555555 });
-        const windowMat = new THREE.MeshBasicMaterial({ color: 0x88ccff });
+        const buildMat = new THREE.MeshStandardMaterial({ color: 0x594b46 });
+        const windowMat = new THREE.MeshBasicMaterial({ color: 0xe0904c });
 
         // Phase 4 Optimization: Collect geometries for merging
         const buildingGeometries: THREE.BufferGeometry[] = [];
@@ -3688,7 +2038,7 @@ export class MapRenderer {
 
             // Window strip geometry (only if visible - randomly lit)
             if (rng.next() > 0.5) {
-              const winGeo = new THREE.BoxGeometry(w + 0.1, h * 0.5, d + 0.1);
+              const winGeo = new THREE.BoxGeometry(w + 0.1, h * 0.095, d + 0.1);
               winGeo.translate((i - 1) * 5, h * 0.6, (j - 1) * 5);
               windowGeometries.push(winGeo);
             }
@@ -3721,182 +2071,11 @@ export class MapRenderer {
         break;
       }
 
-      case 'hamlet':
-      case 'village':
-      case 'town':
-      case 'city': {
-        // --- Configuration based on type ---
-        let minBuildings = 6;
-        let maxBuildings = 8;
-        let radius = 25;
-        let baseScale = 0.5; // Reduced by 50%
-        let buildingColor = 0xc9b896; // Cottage
-        let roofColor = 0x8b4513;     // Thatch/wood
-        let isUrban = false;
-
-        if (type === 'village') {
-          minBuildings = 8;
-          maxBuildings = 12;
-          radius = 35;
-          baseScale = 0.6; // Reduced
-          buildingColor = 0xd4c4a8; // Plaster/Stone
-        } else if (type === 'town') {
-          minBuildings = 12;
-          maxBuildings = 16;
-          radius = 50;
-          baseScale = 0.7; // Reduced
-          buildingColor = 0xd4c4a8; // Stone
-          roofColor = 0x555555;     // Slate
-        } else if (type === 'city') {
-          minBuildings = 16;
-          maxBuildings = 20;
-          radius = 65;
-          baseScale = 0.75; // Reduced
-          buildingColor = 0x888888; // Concrete/Brick
-          isUrban = true;
-        }
-
-        const count = minBuildings + Math.floor(rng.next() * (maxBuildings - minBuildings + 1));
-
-        const wallMat = new THREE.MeshStandardMaterial({ color: buildingColor });
-        const roofMat = new THREE.MeshStandardMaterial({ color: roofColor });
-        const windowMat = new THREE.MeshBasicMaterial({ color: 0xffdd88 }); // Lit windows for city
-
-        const buildings: { x: number, z: number, r: number }[] = [];
-
-        for (let i = 0; i < count; i++) {
-          // Attempt to place building without overlap
-          let bestX = 0, bestZ = 0, bestR = 0;
-          let valid = false;
-
-          // Width/Depth for collision check
-          // Generate dimensions
-          const isTall = isUrban && rng.next() > 0.3;
-          let w = (8 + rng.next() * 6) * baseScale;
-          let d = (8 + rng.next() * 6) * baseScale;
-          let h = (isTall ? 20 + rng.next() * 30 : 8 + rng.next() * 8) * baseScale;
-
-          if (!isUrban && rng.next() < 0.3) {
-            // L-shape or irregular? Simplified as box for now, maybe add wings later
-            // Just make some squat and wide
-            w *= 1.5;
-          }
-
-          // Simple rejection sampling
-          for (let attempt = 0; attempt < 20; attempt++) {
-            const r = rng.next() * radius * Math.sqrt(rng.next()); // Uniform-ish distribution in circle
-            const theta = rng.next() * Math.PI * 2;
-            const x = r * Math.cos(theta);
-            const z = r * Math.sin(theta);
-            const size = Math.max(w, d);
-
-            // Check collision with existing
-            let overlap = false;
-            for (const b of buildings) {
-              const dx = b.x - x;
-              const dz = b.z - z;
-              const dist = Math.sqrt(dx * dx + dz * dz);
-              if (dist < (b.r + size * 0.7)) { // Approximate radius check
-                overlap = true;
-                break;
-              }
-            }
-
-            // Check Map Obstacles (Rivers, Roads)
-            if (!overlap && map) {
-              const absX = worldX + x;
-              const absZ = worldZ + z;
-
-              if (map.waterBodies) {
-                for (const wb of map.waterBodies) {
-                  if (wb.type === 'river' && wb.points) {
-                    for (let k = 0; k < wb.points.length - 1; k++) {
-                      const p1 = wb.points[k]!;
-                      const dx = absX - p1.x;
-                      const dz = absZ - p1.z;
-                      const riverWidthHalf = (wb.width || 15) / 2;
-                      if (dx * dx + dz * dz < (riverWidthHalf + size + 5) ** 2) {
-                        overlap = true; break;
-                      }
-                    }
-                  }
-                  if (overlap) break;
-                }
-              }
-
-              if (!overlap && map.roads) {
-                for (const road of map.roads) {
-                  for (let k = 0; k < road.points.length - 1; k++) {
-                    const p1 = road.points[k]!;
-                    const dx = absX - p1.x;
-                    const dz = absZ - p1.z;
-                    if (dx * dx + dz * dz < (8 + size + 2) ** 2) {
-                      overlap = true; break;
-                    }
-                  }
-                  if (overlap) break;
-                }
-              }
-            }
-
-            if (!overlap) {
-              bestX = x;
-              bestZ = z;
-              bestR = size / 2; // Approximate collision radius
-              valid = true;
-              break;
-            }
-          }
-
-          if (valid) {
-            buildings.push({ x: bestX, z: bestZ, r: bestR });
-
-            // Create Mesh
-            const bGroup = new THREE.Group();
-            bGroup.position.set(bestX, 0, bestZ);
-            bGroup.rotation.y = rng.next() * Math.PI * 2; // Random orientation
-
-            const bGeo = new THREE.BoxGeometry(w, h, d);
-            const b = new THREE.Mesh(bGeo, wallMat);
-            b.position.y = h / 2;
-            b.castShadow = true;
-            bGroup.add(b);
-
-            // Roof (if not urban/modern tall building)
-            if (!isTall) {
-              const roofH = Math.min(w, d) * 0.5;
-              const roofGeo = new THREE.ConeGeometry(Math.max(w, d) * 0.75, roofH, 4);
-              roofGeo.rotateY(Math.PI / 4);
-              const roof = new THREE.Mesh(roofGeo, roofMat);
-              roof.position.y = h + roofH / 2;
-              bGroup.add(roof);
-            } else {
-              // Flat roof detail
-              const rimGeo = new THREE.BoxGeometry(w * 0.9, 1, d * 0.9);
-              const rim = new THREE.Mesh(rimGeo, new THREE.MeshStandardMaterial({ color: 0x333333 }));
-              rim.position.y = h + 0.5;
-              bGroup.add(rim);
-
-              // Windows
-              if (rng.next() > 0.4) {
-                const winGeo = new THREE.BoxGeometry(w + 0.2, h * 0.7, d + 0.2);
-                const win = new THREE.Mesh(winGeo, windowMat);
-                win.position.y = h * 0.5;
-                bGroup.add(win);
-              }
-            }
-
-            group.add(bGroup);
-          }
-        }
-        break;
-      }
-
       default:
         // Generic "Objective" Marker for others
         const genericHeight = 8;
         const baseGeo4 = new THREE.BoxGeometry(4, genericHeight, 4);
-        const baseMat4 = new THREE.MeshStandardMaterial({ color: 0xcccccc });
+        const baseMat4 = new THREE.MeshStandardMaterial({ color: 0x8c725d });
         const base4 = new THREE.Mesh(baseGeo4, baseMat4);
         base4.position.y = genericHeight / 2;
         group.add(base4);
@@ -3906,450 +2085,26 @@ export class MapRenderer {
     return group;
   }
 
-  private renderResupplyPoints(resupplyPoints: ResupplyPoint[], map: GameMap): void {
-    const resupplyGroup = new THREE.Group();
-    resupplyGroup.name = 'resupply-points';
-
-    // Helper to get elevation at world position
-    const rows = map.terrain.length;
-    const cols = map.terrain[0]?.length ?? 0;
-    const cellSizeX = map.width / cols;
-    const cellSizeZ = map.height / rows;
-
-    const getElevationAt = (worldX: number, worldZ: number): number => {
-      const gx = (worldX + map.width / 2) / cellSizeX;
-      const gz = (worldZ + map.height / 2) / cellSizeZ;
-      const x0 = Math.floor(gx);
-      const z0 = Math.floor(gz);
-      const cx0 = Math.max(0, Math.min(cols - 1, x0));
-      const cx1 = Math.max(0, Math.min(cols - 1, x0 + 1));
-      const cz0 = Math.max(0, Math.min(rows - 1, z0));
-      const cz1 = Math.max(0, Math.min(rows - 1, z0 + 1));
-      const e00 = map.terrain[cz0]?.[cx0]?.elevation ?? 0;
-      const e10 = map.terrain[cz0]?.[cx1]?.elevation ?? 0;
-      const e01 = map.terrain[cz1]?.[cx0]?.elevation ?? 0;
-      const e11 = map.terrain[cz1]?.[cx1]?.elevation ?? 0;
-      const fx = gx - x0;
-      const fz = gz - z0;
-      const e0 = e00 + (e10 - e00) * fx;
-      const e1 = e01 + (e11 - e01) * fx;
-      return e0 + (e1 - e0) * fz;
-    };
-
-    const heightOffset = 0.5; // Height above terrain
-
-    for (const point of resupplyPoints) {
-      const group = new THREE.Group();
-      group.name = `resupply-point-${point.id}`;
-
-      const teamColor = point.team === 'player' ? 0x4a9eff : 0xff4a4a;
-      const radius = point.radius;
-
-      // Arrow dimensions - larger for better visibility at map edge
-      const arrowLength = radius * 2.5;
-      const arrowWidth = radius * 1.0;
-      const arrowHeadLength = radius * 0.8;
-      const arrowHeadWidth = radius * 1.5;
-
-      // Offset the arrow base outside the map edge
-      // Player (bottom): arrow starts below the map edge, pointing up (+Z)
-      // Enemy (top): arrow starts above the map edge, pointing down (-Z)
-      const outsideOffset = radius * 0.5;
-      const baseZ = point.team === 'player'
-        ? point.z - outsideOffset
-        : point.z + outsideOffset;
-
-      // Arrow shape drawn pointing toward +Z (up on map)
-      // Shape drawn in X-Y plane, then rotated to X-Z plane
-      const arrowShape = new THREE.Shape();
-      // Draw arrow pointing in -Y direction (becomes +Z after rotateX)
-      arrowShape.moveTo(-arrowWidth / 2, 0);
-      arrowShape.lineTo(-arrowWidth / 2, -(arrowLength - arrowHeadLength));
-      arrowShape.lineTo(-arrowHeadWidth / 2, -(arrowLength - arrowHeadLength));
-      arrowShape.lineTo(0, -arrowLength); // Arrow tip
-      arrowShape.lineTo(arrowHeadWidth / 2, -(arrowLength - arrowHeadLength));
-      arrowShape.lineTo(arrowWidth / 2, -(arrowLength - arrowHeadLength));
-      arrowShape.lineTo(arrowWidth / 2, 0);
-      arrowShape.closePath();
-
-      const arrowGeometry = new THREE.ShapeGeometry(arrowShape);
-      arrowGeometry.rotateX(-Math.PI / 2);
-      // Rotate to match direction (direction 0 = +Z, direction PI = -Z)
-      arrowGeometry.rotateY(-point.direction);
-
-      const arrowMaterial = new THREE.MeshBasicMaterial({
-        color: teamColor,
-        transparent: true,
-        opacity: 0.8,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-        depthTest: false,
-      });
-
-      const arrowMesh = new THREE.Mesh(arrowGeometry, arrowMaterial);
-      const arrowHeight = getElevationAt(point.x, baseZ) + heightOffset;
-      arrowMesh.position.set(point.x, arrowHeight, baseZ);
-      arrowMesh.renderOrder = 95;
-      group.add(arrowMesh);
-
-      // Arrow border outline
-      const borderPoints: THREE.Vector3[] = [
-        new THREE.Vector3(-arrowWidth / 2, 0, 0),
-        new THREE.Vector3(-arrowWidth / 2, 0, arrowLength - arrowHeadLength),
-        new THREE.Vector3(-arrowHeadWidth / 2, 0, arrowLength - arrowHeadLength),
-        new THREE.Vector3(0, 0, arrowLength), // Arrow tip
-        new THREE.Vector3(arrowHeadWidth / 2, 0, arrowLength - arrowHeadLength),
-        new THREE.Vector3(arrowWidth / 2, 0, arrowLength - arrowHeadLength),
-        new THREE.Vector3(arrowWidth / 2, 0, 0),
-        new THREE.Vector3(-arrowWidth / 2, 0, 0),
-      ];
-
-      const borderGeometry = new THREE.BufferGeometry().setFromPoints(borderPoints);
-      const borderMaterial = new THREE.LineBasicMaterial({
-        color: teamColor,
-        linewidth: 2,
-        depthWrite: false,
-        depthTest: false,
-      });
-      const border = new THREE.Line(borderGeometry, borderMaterial);
-      const borderHeight = getElevationAt(point.x, baseZ) + heightOffset + 0.1;
-      border.position.set(point.x, borderHeight, baseZ);
-      border.rotation.y = -point.direction;
-      border.renderOrder = 96;
-      group.add(border);
-
-      // Add small circle at arrow base to show spawn point
-      const circleGeometry = new THREE.CircleGeometry(radius * 0.35, 16);
-      circleGeometry.rotateX(-Math.PI / 2);
-      const circleMaterial = new THREE.MeshBasicMaterial({
-        color: teamColor,
-        transparent: true,
-        opacity: 1.0,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-        depthTest: false,
-      });
-      const circleMesh = new THREE.Mesh(circleGeometry, circleMaterial);
-      const circleHeight = getElevationAt(point.x, baseZ) + heightOffset + 0.05;
-      circleMesh.position.set(point.x, circleHeight, baseZ);
-      circleMesh.renderOrder = 97;
-      group.add(circleMesh);
-
-      resupplyGroup.add(group);
-    }
-
-    this.mapGroup.add(resupplyGroup);
-  }
-
-  private renderEntryPoints(entryPoints: EntryPoint[], map: GameMap): void {
-    const entryGroup = new THREE.Group();
-    entryGroup.name = 'entry-points';
-
-    // Helper to get elevation at world position
-    const rows = map.terrain.length;
-    const cols = map.terrain[0]?.length ?? 0;
-    const cellSizeX = map.width / cols;
-    const cellSizeZ = map.height / rows;
-
-    const getElevationAt = (worldX: number, worldZ: number): number => {
-      const gx = (worldX + map.width / 2) / cellSizeX;
-      const gz = (worldZ + map.height / 2) / cellSizeZ;
-      const x0 = Math.floor(gx);
-      const z0 = Math.floor(gz);
-      const cx0 = Math.max(0, Math.min(cols - 1, x0));
-      const cx1 = Math.max(0, Math.min(cols - 1, x0 + 1));
-      const cz0 = Math.max(0, Math.min(rows - 1, z0));
-      const cz1 = Math.max(0, Math.min(rows - 1, z0 + 1));
-      const e00 = map.terrain[cz0]?.[cx0]?.elevation ?? 0;
-      const e10 = map.terrain[cz0]?.[cx1]?.elevation ?? 0;
-      const e01 = map.terrain[cz1]?.[cx0]?.elevation ?? 0;
-      const e11 = map.terrain[cz1]?.[cx1]?.elevation ?? 0;
-      const fx = gx - x0;
-      const fz = gz - z0;
-      const e0 = e00 + (e10 - e00) * fx;
-      const e1 = e01 + (e11 - e01) * fx;
-      return e0 + (e1 - e0) * fz;
-    };
-
-    const heightOffset = 0.6; // Height above terrain
-
-    for (const entry of entryPoints) {
-      // Don't render enemy entry points - they are hidden by fog of war
-      if (entry.team === 'enemy') continue;
-
-      const group = new THREE.Group();
-      group.name = `entry-point-${entry.id}`;
-
-      const teamColor = entry.team === 'player' ? 0x4a9eff : 0xff4a4a;
-
-      // Different sizes based on entry point type
-      const radiusMap = {
-        'highway': 8,
-        'secondary': 6,
-        'dirt': 4,
-        'air': 10
-      };
-      const radius = radiusMap[entry.type] || 6;
-
-      // Main circle marker
-      const circleGeometry = new THREE.CircleGeometry(radius, 32);
-      circleGeometry.rotateX(-Math.PI / 2);
-      const circleMaterial = new THREE.MeshBasicMaterial({
-        color: teamColor,
-        transparent: true,
-        opacity: 0.6,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-        depthTest: false,
-      });
-      const circleMesh = new THREE.Mesh(circleGeometry, circleMaterial);
-      const circleHeight = getElevationAt(entry.x, entry.z) + heightOffset;
-      circleMesh.position.set(entry.x, circleHeight, entry.z);
-      circleMesh.renderOrder = 98;
-      group.add(circleMesh);
-
-      // Inner circle for depth effect
-      const innerCircleGeometry = new THREE.CircleGeometry(radius * 0.6, 32);
-      innerCircleGeometry.rotateX(-Math.PI / 2);
-      const innerCircleMaterial = new THREE.MeshBasicMaterial({
-        color: teamColor,
-        transparent: true,
-        opacity: 0.9,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-        depthTest: false,
-      });
-      const innerCircleMesh = new THREE.Mesh(innerCircleGeometry, innerCircleMaterial);
-      innerCircleMesh.position.set(entry.x, circleHeight + 0.05, entry.z);
-      innerCircleMesh.renderOrder = 99;
-      group.add(innerCircleMesh);
-
-      // Border circle outline
-      const borderGeometry = new THREE.RingGeometry(radius * 0.95, radius, 32);
-      borderGeometry.rotateX(-Math.PI / 2);
-      const borderMaterial = new THREE.MeshBasicMaterial({
-        color: 0xffffff,
-        transparent: true,
-        opacity: 0.8,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-        depthTest: false,
-      });
-      const borderMesh = new THREE.Mesh(borderGeometry, borderMaterial);
-      borderMesh.position.set(entry.x, circleHeight + 0.1, entry.z);
-      borderMesh.renderOrder = 100;
-      group.add(borderMesh);
-
-      entryGroup.add(group);
-    }
-
-    this.mapGroup.add(entryGroup);
-  }
-
-  private renderForestTrees(map: GameMap): void {
-    const treeGroup = new THREE.Group();
-    treeGroup.name = 'trees';
-
-    const cols = map.terrain[0]?.length ?? 0;
-    const rows = map.terrain.length;
-
-    // Calculate actual cell size from map dimensions and grid size
-    const cellSize = map.width / cols;
-
-    // Adaptive tree spacing based on map size
-    const mapSize = Math.max(map.width, map.height);
-
-    // Use seeded random for consistent tree placement
-    const seededRandom = (seed: number) => {
-      const x = Math.sin(seed) * 10000;
-      return x - Math.floor(x);
-    };
-
-    // First pass: calculate distance to forest edge for each forest cell
-    const forestEdgeDistance: number[][] = [];
-    for (let z = 0; z < rows; z++) {
-      forestEdgeDistance[z] = [];
-      for (let x = 0; x < cols; x++) {
-        const cell = map.terrain[z]?.[x];
-        if (cell?.type === 'forest') {
-          // Find minimum distance to a non-forest cell
-          let minDist = Infinity;
-          const searchRadius = 8; // Check 8 cells in each direction
-
-          for (let dz = -searchRadius; dz <= searchRadius; dz++) {
-            for (let dx = -searchRadius; dx <= searchRadius; dx++) {
-              const nz = z + dz;
-              const nx = x + dx;
-              if (nz >= 0 && nz < rows && nx >= 0 && nx < cols) {
-                const neighbor = map.terrain[nz]?.[nx];
-                if (neighbor?.type !== 'forest') {
-                  const dist = Math.sqrt(dx * dx + dz * dz);
-                  minDist = Math.min(minDist, dist);
-                }
-              }
-            }
-          }
-          forestEdgeDistance[z]![x] = minDist;
-        } else {
-          forestEdgeDistance[z]![x] = 0;
-        }
-      }
-    }
-
-    // Second pass: place trees with density based on edge distance
-    const treePositions: { x: number; z: number; elevation: number; scale: number; rotation: number }[] = [];
-
-    for (let z = 0; z < rows; z++) {
-      for (let x = 0; x < cols; x++) {
-        const cell = map.terrain[z]?.[x];
-        if (cell?.type !== 'forest') continue;
-
-        const edgeDist = forestEdgeDistance[z]?.[x] ?? 0;
-
-        // Calculate density based on distance to edge
-        // - Edge (dist < 1): 15% chance per cell
-        // - Mid (dist 1-3): 40% chance per cell
-        // - Center (dist > 3): 70% chance per cell
-        let baseDensity: number;
-        if (edgeDist < 1) {
-          baseDensity = 0.15;
-        } else if (edgeDist < 3) {
-          // Smooth transition from edge to center
-          const t = (edgeDist - 1) / 2;
-          baseDensity = 0.15 + t * 0.25; // 15% to 40%
-        } else {
-          // Smooth transition to center
-          const t = Math.min((edgeDist - 3) / 3, 1.0);
-          baseDensity = 0.40 + t * 0.30; // 40% to 70%
-        }
-
-        // Add noise for patches of varied density
-        const seed = z * cols + x;
-        const densityNoise = seededRandom(seed + 1000) * 0.3 - 0.15; // ±15%
-        const finalDensity = Math.max(0.05, Math.min(0.95, baseDensity + densityNoise));
-
-        // Randomly place 1-3 trees per cell based on density
-        const maxTreesPerCell = edgeDist < 1 ? 1 : edgeDist < 3 ? 2 : 3;
-        const treesToPlace = Math.floor(seededRandom(seed + 2000) * maxTreesPerCell) + 1;
-
-        for (let t = 0; t < treesToPlace; t++) {
-          // Check density probability
-          if (seededRandom(seed + 3000 + t * 100) > finalDensity) continue;
-
-          // Random position within cell (not grid-aligned)
-          const offsetX = (seededRandom(seed + 4000 + t) - 0.5) * cellSize;
-          const offsetZ = (seededRandom(seed + 5000 + t) - 0.5) * cellSize;
-
-          const worldX = x * cellSize - map.width / 2 + cellSize / 2 + offsetX;
-          const worldZ = z * cellSize - map.height / 2 + cellSize / 2 + offsetZ;
-
-          // Scale trees larger for bigger maps and vary size
-          const baseScale = mapSize > 1000 ? 2.0 : 1.0;
-          // Trees at edges tend to be slightly smaller
-          const edgeScaleFactor = edgeDist < 2 ? 0.7 + edgeDist * 0.15 : 1.0;
-          const scale = baseScale * edgeScaleFactor * (0.6 + seededRandom(seed + 6000 + t) * 0.7);
-          const rotation = seededRandom(seed + 7000 + t) * Math.PI * 2;
-
-          treePositions.push({ x: worldX, z: worldZ, elevation: cell.elevation, scale, rotation });
-        }
-      }
-    }
-
-    if (treePositions.length === 0) {
-      return;
-    }
-
-    // Tree geometry (shared, lower poly for performance)
-    const trunkGeometry = new THREE.CylinderGeometry(0.3, 0.5, 3, 6);
-    const foliageGeometry = new THREE.ConeGeometry(2, 5, 6);
-
-    const trunkMaterial = new THREE.MeshStandardMaterial({ color: 0x4a3520 });
-    const foliageMaterial = new THREE.MeshStandardMaterial({ color: 0x2a5a2a });
-
-    // Chunk trees for frustum culling
-    // Divide map into regions so off-screen trees can be culled
-    const TREE_CHUNK_SIZE = map.width / 8; // 8x8 grid of tree chunks
-
-    // Group trees by chunk
-    const treeChunks: Map<string, typeof treePositions> = new Map();
-    for (const tree of treePositions) {
-      const chunkX = Math.floor((tree.x + map.width / 2) / TREE_CHUNK_SIZE);
-      const chunkZ = Math.floor((tree.z + map.height / 2) / TREE_CHUNK_SIZE);
-      const chunkKey = `${chunkX}_${chunkZ}`;
-
-      if (!treeChunks.has(chunkKey)) {
-        treeChunks.set(chunkKey, []);
-      }
-      treeChunks.get(chunkKey)!.push(tree);
-    }
-
-    // Create instanced meshes per chunk
-    const matrix = new THREE.Matrix4();
-    const position = new THREE.Vector3();
-    const quaternion = new THREE.Quaternion();
-    const scale = new THREE.Vector3();
-
-    for (const [_chunkKey, chunkTrees] of treeChunks.entries()) {
-      if (chunkTrees.length === 0) continue;
-
-      // Create instanced meshes for this chunk
-      const trunkInstanced = new THREE.InstancedMesh(trunkGeometry, trunkMaterial, chunkTrees.length);
-      const foliageInstanced = new THREE.InstancedMesh(foliageGeometry, foliageMaterial, chunkTrees.length);
-
-      trunkInstanced.castShadow = true;
-      foliageInstanced.castShadow = true;
-      trunkInstanced.frustumCulled = true;
-      foliageInstanced.frustumCulled = true;
-
-      for (let i = 0; i < chunkTrees.length; i++) {
-        const tree = chunkTrees[i]!;
-
-        // Trunk transform
-        position.set(tree.x, tree.elevation + 1.5 * tree.scale, tree.z);
-        quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), tree.rotation);
-        scale.setScalar(tree.scale);
-        matrix.compose(position, quaternion, scale);
-        trunkInstanced.setMatrixAt(i, matrix);
-
-        // Foliage transform
-        position.set(tree.x, tree.elevation + 5.5 * tree.scale, tree.z);
-        matrix.compose(position, quaternion, scale);
-        foliageInstanced.setMatrixAt(i, matrix);
-      }
-
-      trunkInstanced.instanceMatrix.needsUpdate = true;
-      foliageInstanced.instanceMatrix.needsUpdate = true;
-
-      treeGroup.add(trunkInstanced);
-      treeGroup.add(foliageInstanced);
-    }
-
-    this.mapGroup.add(treeGroup);
-  }
-
   // Update capture zone visuals based on ownership
-  updateCaptureZone(zoneId: string, owner: 'neutral' | 'player' | 'enemy', _progress: number, isContested = false): void {
+  updateAuthoritativeCaptureZone(
+    zoneId: string, owner: CaptureZone['owner'], progress: number, isContested: boolean,
+    capturingTeam?: CaptureZone['capturingTeam'],
+  ): void {
+    this.zoneFillRenderer?.applyAuthoritativeCapture(zoneId, owner === 'neutral' ? null : owner, progress, capturingTeam);
     const group = this.captureZoneMeshes.get(zoneId);
     if (!group) return;
 
-    // Determine color based on owner
-    let colorHex: number;
-    switch (owner) {
-      case 'player':
-        colorHex = 0x4a9eff;
-        break;
-      case 'enemy':
-        colorHex = 0xff4a4a;
-        break;
-      default:
-        colorHex = 0xffffff;
-    }
+    if (group.userData.owner === owner && group.userData.contested === isContested) return;
+    group.userData.owner = owner;
+    group.userData.contested = isContested;
+
+    const ink = tacticalInks[owner];
 
     // Update shader border color and contested state
     if (this.terrainZoneShader) {
       const idx = this.captureZoneIds.indexOf(zoneId);
       if (idx >= 0) {
-        const color = new THREE.Color(colorHex);
+        const color = new THREE.Color(ink);
         this.terrainZoneShader.updateCaptureBorderColor(idx, color);
         this.terrainZoneShader.updateCaptureContested(idx, isContested);
       }
@@ -4358,39 +2113,14 @@ export class MapRenderer {
     // Update flag color (flag is a 3D mesh, not a terrain overlay)
     const flagMesh = group.children.find(c => c.userData.isFlag) as THREE.Mesh;
     if (flagMesh?.material instanceof THREE.MeshBasicMaterial) {
-      flagMesh.material.color.setHex(colorHex);
+      flagMesh.material.color.set(ink);
     }
 
-    // Update zone label tint to match ownership
-    this.updateZoneLabelColor(group, colorHex);
+    const label = group.children.find(child => child instanceof TacticalZoneLabel);
+    label?.setOwner(owner, isContested);
   }
 
-  updateAuthoritativeCaptureZone(
-    zoneId: string,
-    owner: CaptureZone['owner'],
-    progress: number,
-    isContested: boolean,
-  ): void {
-    this.updateCaptureZone(zoneId, owner, progress, isContested);
-    const capturedBy = progress >= 1 && owner !== 'neutral' ? owner : null;
-    this.zoneFillRenderer?.applyAuthoritativeCapture(zoneId, capturedBy);
-  }
-
-  /**
-   * Update zone fill visualization with unit entries
-   */
-  updateZoneFill(zoneId: string, entries: FillEntry[], dt: number): void {
-    if (!this.zoneFillRenderer) {
-      console.warn('MapRenderer: zoneFillRenderer not initialized');
-      return;
-    }
-    this.zoneFillRenderer.updateZone(zoneId, entries, dt);
-  }
-
-  /**
-   * Get fill state for a zone
-   */
-  getZoneFillState(zoneId: string): { playerPercent: number; enemyPercent: number; isFullyFilled: boolean; isCaptured: boolean; capturedBy: 'player' | 'enemy' | null } | null {
+  getZoneFillState(zoneId: string) {
     return this.zoneFillRenderer?.getZoneFillState(zoneId) ?? null;
   }
 
@@ -4403,91 +2133,16 @@ export class MapRenderer {
   }
 
   /**
-   * Create a billboard sprite label for a capture zone
-   * Shows the NATO phonetic name and point value
-   */
-  private createZoneLabelSprite(name: string, pointsPerTick: number): THREE.Sprite {
-    const canvas = document.createElement('canvas');
-    canvas.width = 256;
-    canvas.height = 128;
-    const ctx = canvas.getContext('2d')!;
-
-    // Clear
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-    // Draw zone name (large, bold)
-    ctx.font = 'bold 42px Arial, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-
-    // Dark outline for readability
-    ctx.strokeStyle = '#000000';
-    ctx.lineWidth = 5;
-    ctx.lineJoin = 'round';
-    ctx.strokeText(name, 128, 42);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillText(name, 128, 42);
-
-    // Draw point value (smaller, below name)
-    const pointsText = pointsPerTick === 1 ? '+1 pt/tick' : `+${pointsPerTick} pts/tick`;
-    ctx.font = 'bold 28px Arial, sans-serif';
-    ctx.strokeStyle = '#000000';
-    ctx.lineWidth = 4;
-    ctx.strokeText(pointsText, 128, 90);
-    ctx.fillStyle = '#ffdd44';
-    ctx.fillText(pointsText, 128, 90);
-
-    const texture = new THREE.CanvasTexture(canvas);
-    texture.needsUpdate = true;
-
-    const material = new THREE.SpriteMaterial({
-      map: texture,
-      transparent: true,
-      depthTest: false,
-      depthWrite: false,
-    });
-
-    const sprite = new THREE.Sprite(material);
-    sprite.scale.set(36, 18, 1);
-    sprite.renderOrder = 200;
-
-    return sprite;
-  }
-
-  /**
-   * Update zone label color to match ownership
-   */
-  private updateZoneLabelColor(group: THREE.Group, colorHex: number): void {
-    const labelSprite = group.children.find(c => c.userData.isZoneLabel) as THREE.Sprite | undefined;
-    if (!labelSprite) return;
-
-    const material = labelSprite.material as THREE.SpriteMaterial;
-    material.color.setHex(colorHex);
-  }
-
-  /**
    * Update animations (border pulsing, etc.)
    */
   update(dt: number): void {
     this.animationTime += dt;
 
-    // Animate water shader
-    if (this.materials.water && this.materials.water.uniforms && this.materials.water.uniforms['time']) {
-      this.materials.water.uniforms['time'].value = this.animationTime;
-    }
-
-    // Pass time to terrain zone shader for contested pulsing animation
-    if (this.terrainZoneShader) {
-      this.terrainZoneShader.setTime(this.animationTime);
-    }
+    this.materials.water.uniforms['time']!.value = this.animationTime;
+    this.terrainZoneShader?.setTime(this.animationTime);
   }
 
   dispose(): void {
-    // Dispose of normal map texture
-    if (this.materials.ground.normalMap) {
-      this.materials.ground.normalMap.dispose();
-    }
-
     for (const texture of this.loadedTextures.values()) {
       texture.dispose();
     }

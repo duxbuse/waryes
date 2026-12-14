@@ -17,32 +17,39 @@ export interface BuildingEvent {
   exitPosition?: THREE.Vector3;
 }
 
-export class SimBuildingManager {
-  private readonly garrisonOccupants: Map<Building, SimUnit[]> = new Map();
-  private readonly buildingGrid: Map<string, Building> = new Map();
-  private readonly cellSize = 2;
-  private readonly pendingEvents: BuildingEvent[] = [];
+type Occupant = Pick<SimUnit, 'data' | 'isMounted' | 'isGarrisoned' | 'health' | 'setGarrisonedIn'>;
+
+/** The map and each visible snapshot share building IDs and spatial lookup. */
+export class BuildingIndex<T extends Occupant> {
+  protected readonly garrisonOccupants: Map<Building, T[]> = new Map();
+  protected readonly buildingIds = new Map<Building, string>();
+  protected readonly destroyedIds: string[] = [];
+  protected readonly remainingIntegrity = new Map<Building, number>();
+  private readonly buildingGrid = new Map<string, Building[]>();
+  private readonly cellSize = 16;
   private buildings: Building[] = [];
-  private readonly rng: () => number;
-
-  constructor(rng: () => number) {
-    this.rng = rng;
-  }
-
   /** Initialize with map buildings */
   initialize(buildings: Building[]): void {
     for (const building of buildings) {
-      if (!this.garrisonOccupants.has(building)) {
-        this.garrisonOccupants.set(building, []);
-      }
-      this.addBuildingToGrid(building);
+      if (this.buildingIds.has(building)) continue;
+      const id = String(this.buildings.length);
+      this.buildingIds.set(building, id);
       this.buildings.push(building);
+      if (building.destroyed) {
+        this.destroyedIds.push(id);
+      } else {
+        this.garrisonOccupants.set(building, []);
+        this.addBuildingToGrid(building);
+      }
     }
   }
 
   private addBuildingToGrid(building: Building): void {
-    const halfWidth = building.width / 2;
-    const halfDepth = building.depth / 2;
+    const angle = building.rotation ?? 0;
+    const cosine = Math.abs(Math.cos(angle));
+    const sine = Math.abs(Math.sin(angle));
+    const halfWidth = (building.width * cosine + building.depth * sine) / 2;
+    const halfDepth = (building.width * sine + building.depth * cosine) / 2;
 
     const startX = Math.floor((building.x - halfWidth) / this.cellSize);
     const endX = Math.floor((building.x + halfWidth) / this.cellSize);
@@ -51,7 +58,10 @@ export class SimBuildingManager {
 
     for (let x = startX; x <= endX; x++) {
       for (let z = startZ; z <= endZ; z++) {
-        this.buildingGrid.set(`${x},${z}`, building);
+        const key = `${x},${z}`;
+        const candidates = this.buildingGrid.get(key);
+        if (candidates) candidates.push(building);
+        else this.buildingGrid.set(key, [building]);
       }
     }
   }
@@ -60,37 +70,141 @@ export class SimBuildingManager {
   getBuildingAt(position: THREE.Vector3): Building | null {
     const cellX = Math.floor(position.x / this.cellSize);
     const cellZ = Math.floor(position.z / this.cellSize);
-    return this.buildingGrid.get(`${cellX},${cellZ}`) ?? null;
+    const candidates = this.buildingGrid.get(`${cellX},${cellZ}`);
+    if (!candidates) return null;
+    for (const building of candidates) {
+      if (building.destroyed) continue;
+      const dx = position.x - building.x;
+      const dz = position.z - building.z;
+      const cosine = Math.cos(building.rotation ?? 0);
+      const sine = Math.sin(building.rotation ?? 0);
+      if (Math.abs(dx * cosine - dz * sine) <= building.width / 2 &&
+          Math.abs(dx * sine + dz * cosine) <= building.depth / 2) return building;
+    }
+    return null;
+  }
+
+  getBuildingId(building: Building): string | undefined {
+    return this.buildingIds.get(building);
+  }
+
+  getBuildingById(id: string): Building | undefined {
+    const index = Number(id);
+    return Number.isSafeInteger(index) && String(index) === id ? this.buildings[index] : undefined;
+  }
+
+  destroyBuilding(building: Building): boolean {
+    const id = this.buildingIds.get(building);
+    if (id === undefined || building.destroyed) return false;
+
+    building.destroyed = true;
+    this.destroyedIds.push(id);
+    this.remainingIntegrity.delete(building);
+    for (const unit of this.getOccupants(building)) unit.setGarrisonedIn(null);
+    this.garrisonOccupants.delete(building);
+    return true;
   }
 
   /** Attempt to garrison a unit in a building */
-  tryGarrison(unit: SimUnit, building: Building): boolean {
+  tryGarrison(unit: T, building: Building): boolean {
+    if (unit.data?.category !== 'INF' || unit.isMounted || unit.isGarrisoned || unit.health <= 0) return false;
     const occupants = this.garrisonOccupants.get(building);
     if (!occupants) return false;
 
     if (occupants.length >= building.garrisonCapacity) return false;
-    if (occupants.includes(unit)) return false;
 
     occupants.push(unit);
     unit.setGarrisonedIn(building);
 
+    return true;
+  }
+
+  removeOccupant(unit: T, building: Building): boolean {
+    const occupants = this.garrisonOccupants.get(building);
+    if (!occupants) return false;
+
+    const index = occupants.indexOf(unit);
+    if (index === -1) return false;
+
+    occupants.splice(index, 1);
+    unit.setGarrisonedIn(null);
+    return true;
+  }
+
+  /** Check if a building has capacity for more units */
+  hasCapacity(building: Building): boolean {
+    const occupants = this.garrisonOccupants.get(building);
+    if (!occupants) return false;
+    return occupants.length < building.garrisonCapacity;
+  }
+
+  /** Get occupants of a building */
+  getOccupants(building: Building): T[] {
+    return this.garrisonOccupants.get(building) ?? [];
+  }
+
+  /** Check if a unit is garrisoned */
+  isUnitGarrisoned(unit: T): Building | null {
+    for (const [building, occupants] of this.garrisonOccupants) {
+      if (occupants.includes(unit)) return building;
+    }
+    return null;
+  }
+
+  /** Get all tracked buildings */
+  getBuildings(): readonly Building[] {
+    return this.buildings;
+  }
+
+  /** Clear all garrisons */
+  clear(): void {
+    for (const [, occupants] of this.garrisonOccupants) {
+      for (const unit of occupants) {
+        unit.setGarrisonedIn(null);
+      }
+    }
+    this.garrisonOccupants.clear();
+    this.buildingIds.clear();
+    this.destroyedIds.length = 0;
+    this.remainingIntegrity.clear();
+    this.buildingGrid.clear();
+    this.buildings = [];
+  }
+}
+
+export class SimBuildingManager extends BuildingIndex<SimUnit> {
+  private readonly pendingEvents: BuildingEvent[] = [];
+
+  constructor(private readonly rng: () => number) {
+    super();
+  }
+
+  override tryGarrison(unit: SimUnit, building: Building): boolean {
+    if (!super.tryGarrison(unit, building)) return false;
     this.pendingEvents.push({ type: 'garrisoned', building, unit });
     return true;
   }
 
+  getDestroyedBuildingIds(): readonly string[] {
+    return this.destroyedIds;
+  }
+
+  damageBuilding(building: Building, damage: number): boolean {
+    if (!this.buildingIds.has(building) || building.destroyed || !Number.isFinite(damage) || damage <= 0) return false;
+
+    const maximumIntegrity = Math.round(100 + 14 * Math.cbrt(building.width * building.depth * building.height));
+    const remaining = (this.remainingIntegrity.get(building) ?? maximumIntegrity) - damage;
+    if (remaining > 0) {
+      this.remainingIntegrity.set(building, remaining);
+      return false;
+    }
+    return this.destroyBuilding(building);
+  }
+
   /** Ungarrison a unit from a building. Returns exit position. */
-  ungarrison(unit: SimUnit, building: Building): THREE.Vector3 | null {
-    const occupants = this.garrisonOccupants.get(building);
-    if (!occupants) return null;
-
-    const index = occupants.indexOf(unit);
-    if (index === -1) return null;
-
-    occupants.splice(index, 1);
-    unit.setGarrisonedIn(null);
-
-    const exitPos = this.getExitPosition(building);
-
+  ungarrison(unit: SimUnit, building: Building, exitPosition?: THREE.Vector3 | null): THREE.Vector3 | null {
+    const exitPos = exitPosition === undefined ? this.getExitPosition(building) : exitPosition;
+    if (!exitPos || !this.removeOccupant(unit, building)) return null;
     this.pendingEvents.push({ type: 'ungarrisoned', building, unit, exitPosition: exitPos });
     return exitPos;
   }
@@ -108,9 +222,7 @@ export class SimBuildingManager {
       if (unit) {
         unit.takeDamage(splitDamage * (1 - defenseBonus));
 
-        if (unit.health <= 0) {
-          occupants.splice(i, 1);
-        }
+        if (unit.health <= 0) this.removeOccupant(unit, building);
       }
     }
   }
@@ -159,31 +271,6 @@ export class SimBuildingManager {
     return nearest;
   }
 
-  /** Check if a building has capacity for more units */
-  hasCapacity(building: Building): boolean {
-    const occupants = this.garrisonOccupants.get(building);
-    if (!occupants) return false;
-    return occupants.length < building.garrisonCapacity;
-  }
-
-  /** Get occupants of a building */
-  getOccupants(building: Building): SimUnit[] {
-    return this.garrisonOccupants.get(building) ?? [];
-  }
-
-  /** Check if a unit is garrisoned */
-  isUnitGarrisoned(unit: SimUnit): Building | null {
-    for (const [building, occupants] of this.garrisonOccupants) {
-      if (occupants.includes(unit)) return building;
-    }
-    return null;
-  }
-
-  /** Get all tracked buildings */
-  getBuildings(): readonly Building[] {
-    return this.buildings;
-  }
-
   /** Get pending events this frame */
   getPendingEvents(): readonly BuildingEvent[] {
     return this.pendingEvents;
@@ -204,15 +291,8 @@ export class SimBuildingManager {
     );
   }
 
-  /** Clear all garrisons */
-  clear(): void {
-    for (const [, occupants] of this.garrisonOccupants) {
-      for (const unit of occupants) {
-        unit.setGarrisonedIn(null);
-      }
-    }
-    this.garrisonOccupants.clear();
-    this.buildingGrid.clear();
-    this.buildings = [];
+  override clear(): void {
+    super.clear();
+    this.clearPendingEvents();
   }
 }

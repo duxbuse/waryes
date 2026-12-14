@@ -3,10 +3,10 @@
   "name": "Fortress Tank",
   "cost": 320,
   "icon": "assets/icons/units/vanguard/vanguard_fortress_tank.png",
-  "health": 12,
+  "health": 30,
   "speed": {
-    "road": 70,
-    "offRoad": 50,
+    "road": 75,
+    "offRoad": 54,
     "rotation": 8
   },
   "armor": {
@@ -28,19 +28,19 @@
       "weaponId": "vanguard_twin_heavy_laser_cannon",
       "count": 2,
       "maxAmmo": 10,
-      "turretMounted": false
+      "turretMounted": true
     },
     {
       "weaponId": "vanguard_twin_heavy_auto_cannon",
       "count": 1,
       "maxAmmo": 10,
-      "turretMounted": false
+      "turretMounted": true
     },
     {
       "weaponId": "vanguard_twin_kinetic_rifle",
       "count": 1,
       "maxAmmo": 20,
-      "turretMounted": false
+      "turretMounted": true
     }
   ],
   "category": "TNK",

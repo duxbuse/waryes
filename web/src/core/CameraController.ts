@@ -75,6 +75,7 @@ export class CameraController {
   // Target position for smooth movement
   private targetPosition: THREE.Vector3;
   private targetHeight: number;
+  private terrainElevation: ((x: number, z: number) => number) | undefined;
 
   // Fixed pitch angle (in radians) - looking down at 55 degrees
   private readonly PITCH_ANGLE = -55 * (Math.PI / 180);
@@ -196,7 +197,7 @@ export class CameraController {
 
   private getHeightSpeedMultiplier(): number {
     // Speed scales with camera height
-    const heightRatio = this.camera.position.y / this.config.maxHeight;
+    const heightRatio = this.height / this.config.maxHeight;
     return 0.5 + heightRatio * 1.5;
   }
 
@@ -256,6 +257,7 @@ export class CameraController {
     // Calculate camera offset based on height and pitch angle
     // Camera needs to be offset in Z to look at the target position at fixed angle
     const zOffset = this.targetHeight / Math.tan(-this.PITCH_ANGLE);
+    const ground = this.terrainElevation?.(this.targetPosition.x, this.targetPosition.z) ?? 0;
 
     this.camera.position.x = THREE.MathUtils.lerp(
       this.camera.position.x,
@@ -269,7 +271,7 @@ export class CameraController {
     );
     this.camera.position.y = THREE.MathUtils.lerp(
       this.camera.position.y,
-      this.targetHeight,
+      this.targetHeight + ground,
       smoothing
     );
 
@@ -280,9 +282,15 @@ export class CameraController {
   }
 
   // Public methods for external control
-  setPosition(x: number, z: number): void {
+  setPosition(x: number, z: number, immediate = false): void {
     this.targetPosition.x = x;
     this.targetPosition.z = z;
+    if (immediate) {
+      const ground = this.terrainElevation?.(x, z) ?? 0;
+      const zOffset = this.targetHeight / Math.tan(-this.PITCH_ANGLE);
+      this.camera.position.set(x, this.targetHeight + ground, z + zOffset);
+      this.camera.updateMatrixWorld();
+    }
   }
 
   /**
@@ -302,11 +310,14 @@ export class CameraController {
   }
 
   get height(): number {
-    return this.camera.position.y;
+    if (!this.terrainElevation) return this.camera.position.y;
+    const { x, y, z } = this.camera.position;
+    const lookZ = z - this.targetHeight / Math.tan(-this.PITCH_ANGLE);
+    return Math.max(0, y - this.terrainElevation(x, lookZ));
   }
 
   get isTacticalView(): boolean {
-    return this.camera.position.y > 60;
+    return this.height > 60;
   }
 
   /**
@@ -320,7 +331,9 @@ export class CameraController {
    * Set the camera bounds and scale settings based on map dimensions
    * Adds some padding so the camera can see the edges
    */
-  setBounds(mapWidth: number, mapHeight: number): void {
+  setBounds(mapWidth: number, mapHeight: number, terrainElevation?: (x: number, z: number) => number,
+    useCountrysideControls = terrainElevation !== undefined): void {
+    this.terrainElevation = terrainElevation;
     const padding = Math.max(50, Math.max(mapWidth, mapHeight) * 0.05);
     this.config.minX = -mapWidth / 2 - padding;
     this.config.maxX = mapWidth / 2 + padding;
@@ -331,5 +344,11 @@ export class CameraController {
     const mapSize = Math.max(mapWidth, mapHeight);
     const scaledConfig = getMapScaledConfig(mapSize);
     Object.assign(this.config, scaledConfig);
+    if (useCountrysideControls) {
+      this.config.zoomSpeed = 35;
+      this.config.panSpeed = 550;
+      this.config.edgePanSpeed = 350;
+    }
+    this.setHeight(this.targetHeight);
   }
 }

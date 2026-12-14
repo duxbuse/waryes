@@ -3,7 +3,8 @@
   "name": "Falcon Gunship At",
   "cost": 130,
   "icon": "assets/icons/units/sdf/sdf_falcon_gunship_at.png",
-  "health": 4,
+  "modelCount": 2,
+  "health": 8,
   "speed": {
     "road": 400,
     "offRoad": 400,

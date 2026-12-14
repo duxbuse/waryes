@@ -1,9 +1,27 @@
-import { type TextureManifest, type TextureTier } from './textureManifest';
+import { getTextureTierEntries, type TextureManifest, type TextureTier } from './textureManifest';
 
 export interface TextureCacheSnapshotEntry {
   url: string;
   bytes: number;
   sha256?: string;
+}
+
+export async function readBrowserTextureCacheEntries(cache: Cache): Promise<TextureCacheSnapshotEntry[]> {
+  const entries: TextureCacheSnapshotEntry[] = [];
+
+  for (const request of await cache.keys()) {
+    const response = await cache.match(request);
+    const bytes = Number(response?.headers.get('x-texture-bytes'));
+    const sha256 = response?.headers.get('x-texture-sha256');
+    if (!Number.isSafeInteger(bytes) || bytes <= 0 || !sha256) {
+      continue;
+    }
+
+    const url = new URL(request.url);
+    entries.push({ url: url.pathname + url.search, bytes, sha256 });
+  }
+
+  return entries;
 }
 
 export interface TextureCacheSource {
@@ -75,7 +93,7 @@ export function planTextureCache(
   cachedEntries: readonly TextureCacheSnapshotEntry[],
   availableBytes?: number | null
 ): TextureCachePlan {
-  const manifestEntries = manifest.tiers[tier];
+  const manifestEntries = getTextureTierEntries(manifest, tier);
   const cachedByUrl = indexCachedEntries(cachedEntries);
   const plannedEntries: TextureCachePlanEntry[] = [];
   const matchedCachedUrls = new Set<string>();
@@ -96,7 +114,7 @@ export function planTextureCache(
 
     matchedCachedUrls.add(entry.url);
 
-    if (cachedEntry.sha256 !== entry.sha256) {
+    if (cachedEntry.sha256 !== entry.sha256 || cachedEntry.bytes !== entry.bytes) {
       const changedEntry: TextureCachePlanEntry = {
         logicalTextureId: entry.id,
         url: entry.url,

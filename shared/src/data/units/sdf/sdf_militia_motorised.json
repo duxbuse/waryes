@@ -3,7 +3,8 @@
   "name": "Motorised Militia",
   "cost": 15,
   "icon": "assets/icons/units/sdf/sdf_militia.png",
-  "health": 20,
+  "modelCount": 8,
+  "health": 16,
   "speed": {
     "road": 12,
     "offRoad": 10,
@@ -23,7 +24,7 @@
   "weapons": [
     {
       "weaponId": "sdf_laser_rifle_militia",
-      "count": 20,
+      "count": 8,
       "maxAmmo": 20,
       "turretMounted": false
     }

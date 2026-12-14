@@ -3,7 +3,7 @@
   "name": "Armored Transport",
   "cost": 20,
   "icon": "assets/icons/categories/apc.png",
-  "health": 5,
+  "health": 10,
   "speed": {
     "road": 80,
     "offRoad": 55,

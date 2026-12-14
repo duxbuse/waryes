@@ -7,6 +7,7 @@
 
 import type { CaptureZone } from '../data/types';
 import { GAME_CONSTANTS } from '../data/types';
+import { MATCH_MODES, objectiveReward, paysOut, reinforcementCost, type MatchRules } from './MatchRules';
 
 export interface TeamScore {
   player: number;
@@ -29,19 +30,26 @@ export interface ZonePresence {
   becameContested: boolean;
 }
 
-/** A unit's presence in a zone (position for fill visualization) */
-export interface ZoneUnitEntry {
-  unitId: string;
-  team: 'player' | 'enemy';
-  entryX: number;
-  entryZ: number;
+interface ZoneUnit {
+  readonly health: number;
+  readonly isMounted: boolean;
+  readonly position: { x: number; z: number };
 }
 
-/** Callback to query which units (by id, team, position) are inside a zone */
-export type GetUnitsInZoneFn = (
-  zone: CaptureZone,
-  team: 'player' | 'enemy'
-) => Array<{ id: string; x: number; z: number }>;
+export type CountUnitsInZoneFn = (zone: CaptureZone, team: 'player' | 'enemy') => number;
+
+/** Read directly from the simulation ownership index. No per-zone copies of units or positions. */
+export function countUnitsInZone(zone: CaptureZone, units: readonly ZoneUnit[]): number {
+  const halfWidth = zone.width / 2;
+  const halfHeight = zone.height / 2;
+  let count = 0;
+  for (const unit of units) {
+    if (unit.health <= 0 || unit.isMounted) continue;
+    const { x, z } = unit.position;
+    if (Math.abs(x - zone.x) <= halfWidth && Math.abs(z - zone.z) <= halfHeight) count++;
+  }
+  return count;
+}
 
 export class SimEconomyManager {
   // Credits - now per-player instead of per-team
@@ -49,16 +57,13 @@ export class SimEconomyManager {
   private playerTeams: Map<string, 'player' | 'enemy'> = new Map();
 
   // Income
-  private baseIncome: number = GAME_CONSTANTS.INCOME_PER_TICK;
   private tickTimer: number = 0;
-  private readonly tickDuration: number = GAME_CONSTANTS.TICK_DURATION;
+  private readonly claimedRewards = new Map<string, Set<string>>();
+  private readonly depotClaimed = new Set<'player' | 'enemy'>();
+  private readonly reinforcementDiscounts = new Map<string, number>();
 
   // Capture zones
   private captureZones: CaptureZone[] = [];
-
-  // Zone unit tracking
-  private zoneUnitEntries: Map<string, ZoneUnitEntry[]> = new Map();
-  private zoneContestedStates: Map<string, boolean> = new Map();
 
   // Scoring
   private score: TeamScore = { player: 0, enemy: 0 };
@@ -69,18 +74,26 @@ export class SimEconomyManager {
   private tickProcessed: boolean = false;
   private victoryWinner: 'player' | 'enemy' | null = null;
 
-  // Callback to find units in zones (injected by caller)
-  private getUnitsInZone: GetUnitsInZoneFn = () => [];
+  private countUnits: CountUnitsInZoneFn = () => 0;
 
-  constructor(private readonly victoryThreshold: number = GAME_CONSTANTS.VICTORY_THRESHOLD) {}
+  readonly rules: MatchRules;
 
-  initialize(captureZones: CaptureZone[], getUnitsInZone: GetUnitsInZoneFn): void {
+  constructor(rules: MatchRules | number = MATCH_MODES.conquest) {
+    this.rules = typeof rules === 'number' ? { ...MATCH_MODES.conquest, victoryPoints: rules } : rules;
+    if (!(this.rules.tickSeconds > 0)) throw new RangeError('tickSeconds must be positive');
+  }
+
+  initialize(captureZones: CaptureZone[], countUnits: CountUnitsInZoneFn): void {
     this.captureZones = captureZones;
     this.score = { player: 0, enemy: 0 };
     this.tickTimer = 0;
-    this.getUnitsInZone = getUnitsInZone;
-    this.zoneUnitEntries.clear();
-    this.zoneContestedStates.clear();
+    this.countUnits = countUnits;
+    this.claimedRewards.clear();
+    this.depotClaimed.clear();
+    this.reinforcementDiscounts.clear();
+    this.pendingCaptureEvents = [];
+    this.pendingPresences = [];
+    this.tickProcessed = false;
     this.victoryWinner = null;
     // Note: playerCredits and playerTeams are NOT cleared - they persist across game phases
   }
@@ -100,6 +113,7 @@ export class SimEconomyManager {
    */
   removePlayer(playerId: string): void {
     this.playerCredits.delete(playerId);
+    this.reinforcementDiscounts.delete(playerId);
     this.playerTeams.delete(playerId);
   }
 
@@ -111,89 +125,57 @@ export class SimEconomyManager {
     this.pendingPresences = [];
     this.victoryWinner = null;
 
-    this.tickTimer += dt;
-    if (this.tickTimer >= this.tickDuration) {
-      this.tickTimer -= this.tickDuration;
-      this.processTick();
-      this.tickProcessed = true;
+    // Resolve capture and income in chronological order even on a catch-up frame.
+    while (dt > 0 && !this.victoryWinner) {
+      const step = Math.min(dt, this.rules.tickSeconds - this.tickTimer);
+      this.updateCaptureZones(step);
+      dt -= step;
+      this.tickTimer += step;
+      if (this.tickTimer >= this.rules.tickSeconds - 1e-9) {
+        this.tickTimer = 0;
+        this.processTick();
+        this.tickProcessed = true;
+      }
     }
+  }
 
-    this.updateCaptureZones();
+  getIncome(team: 'player' | 'enemy'): number {
+    let income = this.rules.baseIncome;
+    for (const zone of this.captureZones) {
+      if (zone.owner === team && paysOut(zone)) {
+        income += zone.pointsPerTick + objectiveReward(zone.objectiveType).extraIncome;
+      }
+    }
+    return income;
   }
 
   private processTick(): void {
-    // Calculate bonus income from owned zones
-    let playerZoneIncome = 0;
-    let enemyZoneIncome = 0;
-
     for (const zone of this.captureZones) {
-      if (zone.owner === 'player') {
-        playerZoneIncome += zone.pointsPerTick;
-        this.score.player += zone.pointsPerTick;
-      } else if (zone.owner === 'enemy') {
-        enemyZoneIncome += zone.pointsPerTick;
-        this.score.enemy += zone.pointsPerTick;
-      }
+      if (zone.owner !== 'neutral' && paysOut(zone)) this.score[zone.owner] += zone.pointsPerTick;
     }
+    const income = { player: this.getIncome('player'), enemy: this.getIncome('enemy') };
+    for (const [playerId, team] of this.playerTeams) this.addCredits(playerId, income[team]);
 
-    // Give income to ALL players (each player gets their own credits)
-    for (const [playerId, team] of this.playerTeams.entries()) {
-      const currentCredits = this.playerCredits.get(playerId) ?? 0;
-      const teamZoneIncome = team === 'player' ? playerZoneIncome : enemyZoneIncome;
-      const totalIncome = this.baseIncome + teamZoneIncome;
-
-      this.playerCredits.set(playerId, currentCredits + totalIncome);
-    }
-
-    // Check victory
-    if (this.score.player >= this.victoryThreshold) {
-      this.victoryWinner = 'player';
-    } else if (this.score.enemy >= this.victoryThreshold) {
-      this.victoryWinner = 'enemy';
+    const target = this.rules.victoryPoints;
+    const { player, enemy } = this.score;
+    if (target !== null && Math.max(player, enemy) >= target && player !== enemy) {
+      this.victoryWinner = player > enemy ? 'player' : 'enemy';
     }
   }
 
   // ─── Zone capture logic ────────────────────────────────────────
 
-  private updateCaptureZones(): void {
+  private updateCaptureZones(dt: number): void {
     for (const zone of this.captureZones) {
-      const playerUnits = this.getUnitsInZone(zone, 'player');
-      const enemyUnits = this.getUnitsInZone(zone, 'enemy');
-      const playerCount = playerUnits.length;
-      const enemyCount = enemyUnits.length;
-
-      // Track unit entries per zone
-      let entries = this.zoneUnitEntries.get(zone.id);
-      if (!entries) {
-        entries = [];
-        this.zoneUnitEntries.set(zone.id, entries);
-      }
-
-      const currentUnitIds = new Set<string>();
-      for (const u of playerUnits) currentUnitIds.add(u.id);
-      for (const u of enemyUnits) currentUnitIds.add(u.id);
-
-      // Remove entries for units that left
-      entries = entries.filter(e => currentUnitIds.has(e.unitId));
-
-      // Add new entries for units entering
-      for (const unit of playerUnits) {
-        if (!entries.find(e => e.unitId === unit.id)) {
-          entries.push({ unitId: unit.id, team: 'player', entryX: unit.x, entryZ: unit.z });
-        }
-      }
-      for (const unit of enemyUnits) {
-        if (!entries.find(e => e.unitId === unit.id)) {
-          entries.push({ unitId: unit.id, team: 'enemy', entryX: unit.x, entryZ: unit.z });
-        }
-      }
-      this.zoneUnitEntries.set(zone.id, entries);
-
-      // Contested state tracking
+      const playerCount = this.countUnits(zone, 'player');
+      const enemyCount = this.countUnits(zone, 'enemy');
       const isContested = playerCount > 0 && enemyCount > 0;
-      const wasContested = this.zoneContestedStates.get(zone.id) || false;
-      const becameContested = isContested && !wasContested;
-      this.zoneContestedStates.set(zone.id, isContested);
+      const becameContested = isContested && !zone.isContested;
+      zone.isContested = isContested;
+      if (!isContested) {
+        const team = playerCount ? 'player' : enemyCount ? 'enemy' : undefined;
+        this.advanceCapture(zone, team, dt);
+      }
 
       this.pendingPresences.push({
         zoneId: zone.id,
@@ -205,26 +187,37 @@ export class SimEconomyManager {
     }
   }
 
-  /**
-   * Called by the rendering layer when the fill renderer determines
-   * a zone has been captured. The simulation accepts this and updates ownership.
-   * (On server, a simpler capture model will be used instead.)
-   */
-  applyZoneCapture(zoneId: string, capturedBy: 'player' | 'enemy'): void {
-    const zone = this.captureZones.find(z => z.id === zoneId);
-    if (!zone || zone.owner === capturedBy) return;
-    zone.owner = capturedBy;
-    zone.captureProgress = 100;
-    this.pendingCaptureEvents.push({ zoneId, capturedBy });
-  }
+  private advanceCapture(zone: CaptureZone, team: CaptureZone['capturingTeam'], dt: number): void {
+    if (!team || zone.owner === team) {
+      delete zone.capturingTeam;
+      zone.captureProgress = zone.owner === 'neutral' ? 0 : 100;
+      return;
+    }
+    if (zone.capturingTeam !== team) {
+      zone.capturingTeam = team;
+      zone.captureProgress = 0;
+    }
+    zone.captureProgress += 100 * dt / this.rules.captureSeconds;
+    if (zone.captureProgress < 100 - 1e-9) return;
 
-  /**
-   * Update capture progress from fill state (driven by client renderer).
-   */
-  setZoneCaptureProgress(zoneId: string, progress: number): void {
-    const zone = this.captureZones.find(z => z.id === zoneId);
-    if (zone) {
-      zone.captureProgress = progress;
+    zone.captureProgress = 100;
+    zone.owner = team;
+    delete zone.capturingTeam;
+    this.pendingCaptureEvents.push({ zoneId: zone.id, capturedBy: team });
+    const { firstCapture, reinforcementDiscount } = objectiveReward(zone.objectiveType);
+    if (reinforcementDiscount && !this.depotClaimed.has(team)) {
+      this.depotClaimed.add(team);
+      for (const [playerId, playerTeam] of this.playerTeams) {
+        if (playerTeam === team) this.reinforcementDiscounts.set(playerId, reinforcementDiscount);
+      }
+    }
+    if (!firstCapture) return;
+    const claims = this.claimedRewards.get(zone.id) ?? new Set<string>();
+    if (claims.has(team)) return;
+    claims.add(team);
+    this.claimedRewards.set(zone.id, claims);
+    for (const [playerId, playerTeam] of this.playerTeams) {
+      if (playerTeam === team) this.addCredits(playerId, firstCapture);
     }
   }
 
@@ -242,14 +235,9 @@ export class SimEconomyManager {
   /** Non-null if victory was triggered this frame */
   getVictoryWinner(): 'player' | 'enemy' | null { return this.victoryWinner; }
 
-  /** Get zone unit entries for fill visualization */
-  getZoneUnitEntries(zoneId: string): readonly ZoneUnitEntry[] {
-    return this.zoneUnitEntries.get(zoneId) ?? [];
-  }
-
   /** Get current progress toward next tick (0.0 to 1.0) */
   getTickProgress(): number {
-    return this.tickTimer / this.tickDuration;
+    return this.tickTimer / this.rules.tickSeconds;
   }
 
   // ─── Credits ───────────────────────────────────────────────────
@@ -269,6 +257,27 @@ export class SimEconomyManager {
       }
     }
     return result;
+  }
+
+  getReinforcementDiscount(playerId: string): number {
+    return this.reinforcementDiscounts.get(playerId) ?? 0;
+  }
+
+  getReinforcementCost(playerId: string, price: number): number {
+    return reinforcementCost(price, this.getReinforcementDiscount(playerId));
+  }
+
+  /** Only an accepted order consumes the player's first-depot discount. */
+  spendReinforcement(playerId: string, price: number): boolean {
+    if (!this.spendCredits(playerId, this.getReinforcementCost(playerId, price))) return false;
+    this.reinforcementDiscounts.delete(playerId);
+    return true;
+  }
+
+  applyPlayerInventory(playerId: string, credits: number, reinforcementDiscount = 0): void {
+    this.playerCredits.set(playerId, credits);
+    if (reinforcementDiscount > 0) this.reinforcementDiscounts.set(playerId, reinforcementDiscount);
+    else this.reinforcementDiscounts.delete(playerId);
   }
 
   /** Spend credits for a specific player */
@@ -298,26 +307,6 @@ export class SimEconomyManager {
     this.playerCredits.set(playerId, currentCredits + amount);
   }
 
-  /** Legacy method - kept for backward compatibility, uses first player on team */
-  getPlayerCredits(): number {
-    for (const [playerId, team] of this.playerTeams.entries()) {
-      if (team === 'player') {
-        return this.playerCredits.get(playerId) ?? 0;
-      }
-    }
-    return 0;
-  }
-
-  /** Legacy method - kept for backward compatibility, uses first enemy on team */
-  getEnemyCredits(): number {
-    for (const [playerId, team] of this.playerTeams.entries()) {
-      if (team === 'enemy') {
-        return this.playerCredits.get(playerId) ?? 0;
-      }
-    }
-    return 0;
-  }
-
   // ─── Score & Zones ─────────────────────────────────────────────
 
   getScore(): TeamScore { return { ...this.score }; }
@@ -330,6 +319,8 @@ export class SimEconomyManager {
       id: string;
       owner: CaptureZone['owner'];
       captureProgress: number;
+      capturingTeam?: 'player' | 'enemy';
+      isContested?: boolean;
     }>;
   }): void {
     this.score = { ...state.score };
@@ -340,6 +331,9 @@ export class SimEconomyManager {
 
       zone.owner = zoneState.owner;
       zone.captureProgress = zoneState.captureProgress;
+      zone.isContested = zoneState.isContested ?? false;
+      if (zoneState.capturingTeam) zone.capturingTeam = zoneState.capturingTeam;
+      else delete zone.capturingTeam;
     }
   }
 }

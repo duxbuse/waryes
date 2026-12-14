@@ -16,6 +16,7 @@ type TestContext = ClientGameContext & {
     getSelectedUnits: ReturnType<typeof vi.fn>;
   };
   unitManager: {
+    issueMoveCommand: ReturnType<typeof vi.fn>;
     getAllUnits: ReturnType<typeof vi.fn>;
   };
 };
@@ -60,6 +61,7 @@ const createContext = (): TestContext => ({
     getSelectedUnits: vi.fn().mockReturnValue([]),
   },
   unitManager: {
+    issueMoveCommand: vi.fn(),
     getAllUnits: vi.fn().mockReturnValue([]),
   },
   fogOfWarManager: {
@@ -104,6 +106,32 @@ afterEach(() => {
 });
 
 describe('MinimapRenderer', () => {
+  it('renders adjacent chart cells on whole pixel boundaries without seams', () => {
+    const ctx = createCanvasContextStub();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => ctx as never);
+    const renderer = new MinimapRenderer(createContext());
+    const map = createMap();
+    map.width = map.height = 300;
+    map.terrain[0]!.push(map.terrain[0]![0]!);
+    renderer.setMap(map);
+    renderer.render();
+    expect(ctx.fillRect.mock.calls).toContainEqual([0,0,3,3]);
+    expect(ctx.fillRect.mock.calls).toContainEqual([3,0,4,3]);
+  });
+
+  it('keeps clicks and orders accurate when the tactical display scales down to fit a short screen', () => {
+    const context = createContext();
+    const canvas = document.getElementById('minimap-canvas')!;
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(12, 8, 100, 50));
+    context.selectionManager.getSelectedUnits.mockReturnValue([{ setMoveCommand: vi.fn() }]);
+    const renderer = new MinimapRenderer(context);
+    renderer.setMap(createMap());
+    canvas.dispatchEvent(new MouseEvent('click', { clientX: 62, clientY: 33 }));
+    canvas.dispatchEvent(new MouseEvent('contextmenu', { clientX: 62, clientY: 33 }));
+    expect(context.cameraController.setPosition).toHaveBeenCalledWith(0, 0);
+    expect(context.unitManager.issueMoveCommand).toHaveBeenCalledWith(expect.any(Array), new THREE.Vector3(), false);
+  });
+
   it('uses the narrow client game context to move the camera from a minimap click', () => {
     const context = createContext();
     const renderer = new MinimapRenderer(context);
@@ -130,8 +158,8 @@ describe('MinimapRenderer', () => {
       new MouseEvent('contextmenu', { bubbles: true, clientX: 100, clientY: 50 }),
     );
 
-    expect(selectedUnit.setMoveCommand).toHaveBeenCalledTimes(1);
-    const target = selectedUnit.setMoveCommand.mock.calls[0]?.[0] as THREE.Vector3;
+    expect(context.unitManager.issueMoveCommand).toHaveBeenCalledWith([selectedUnit], expect.any(THREE.Vector3), false);
+    const target = context.unitManager.issueMoveCommand.mock.calls[0]?.[1] as THREE.Vector3;
     expect(target.x).toBe(0);
     expect(target.z).toBe(0);
   });

@@ -9,8 +9,16 @@
 import * as THREE from 'three';
 import type { UnitData, WeaponSlot, WeaponData, Building } from '../data/types';
 import type { SimGameContext } from '../core/SimGameContext';
+import type { AimPose, ShotPose } from '../multiplayer/AuthoritativeState';
 import { computeAvoidanceVelocity } from './LocalAvoidance';
-import { resolveCombatAttack } from './CombatResolution';
+import { GAME_CONSTANTS, getVisionRadiusForOptics } from '../data/types';
+import { travelMetresPerSecond } from './MatchRules';
+import { resolveCombatAttack, resolveCombatLaunch } from './CombatResolution';
+import { aimHeading, aimProgress, shotInterval, survivingModels } from './CombatMath';
+import { getBuildingAccessPoints } from './BuildingAccess';
+import { getGroundNavigation, hasRuralWater } from './GroundNavigation';
+import { getUrbanRiverAccess } from './UrbanRiverNavigation';
+import { hasTerrainLineOfSight } from './TerrainLineOfSight';
 
 // ─── Reusable temp vectors (module-level, zero per-frame allocation) ───
 const _sepForce = new THREE.Vector3();
@@ -20,6 +28,7 @@ const _perpDir = new THREE.Vector3();
 const _testAlt = new THREE.Vector3();
 const _moveDir = new THREE.Vector3();
 const _nextPos = new THREE.Vector3();
+const _buildingAim = new THREE.Vector3();
 
 // ─── Enums & Types ───────────────────────────────────────────────
 
@@ -40,6 +49,7 @@ export interface SimCommandData {
   type: UnitCommand;
   target?: THREE.Vector3;
   targetUnit?: SimUnit;
+  targetBuilding?: Building;
 }
 
 export interface SimUnitConfig {
@@ -99,6 +109,7 @@ export class SimUnit {
 
   // Core state
   private _health: number;
+  private supplySeconds = 0;
   private _morale: number = 100;
   private _suppression: number = 0;
   private _isFrozen: boolean = true;
@@ -112,12 +123,12 @@ export class SimUnit {
 
   // Transport/Garrison
   private _garrisonedIn: Building | null = null;
+  private _garrisonAccessPoint: THREE.Vector3 | null = null;
   private _mountedIn: SimUnit | null = null;
 
   // Entering/Exiting/Digging states
   private _isEntering = false;
   private _enterTimer = 0;
-  private _enterTargetBuilding: Building | null = null;
   private _isExiting = false;
   private _exitTimer = 0;
   private _isDigging = false;
@@ -125,7 +136,12 @@ export class SimUnit {
   private readonly DIG_DURATION = 30.0;
 
   // Combat targeting
-  public combatTarget: SimUnit | null = null;
+  private aimTarget: SimUnit | Building | null = null;
+  private tracked = false;
+  private readonly turret: boolean;
+  aim: AimPose | null = null;
+  fireTick = 0;
+  readonly shots: ShotPose[] = [];
   public targetScanTimer: number = 0;
 
   // Position & Rotation (pure math, no mesh)
@@ -139,12 +155,9 @@ export class SimUnit {
   private currentWaypointIndex = 0;
   private stuckTimer = 0;
   private lastPosition = new THREE.Vector3();
-  private hasMovedOnce = false;
-  private lastPathfindingAttempt = 0;
-  private readonly pathfindingCooldown = 1.0; // Cooldown for stuck units
-  private readonly initialPathfindingCooldown = 0.1; // Fast retry for queued pathfinding
-  private hadSuccessfulPath = false; // Track if unit ever had a path
-  private isEscaping = false;
+  private repathCooldown = 0;
+  private nextEscapeDirection = 0;
+  private movementRecovery: 'escaping' | 'waitingForPath' | null = null;
   // @ts-expect-error Planned feature - movement modes
   private movementMode: 'normal' | 'fast' | 'reverse' = 'normal';
 
@@ -157,6 +170,7 @@ export class SimUnit {
 
   // Context reference
   private readonly context: SimGameContext;
+  readonly visionRangeSquared: number;
 
   constructor(config: SimUnitConfig, context: SimGameContext) {
     this.id = config.id;
@@ -169,13 +183,15 @@ export class SimUnit {
     // Get unit data
     this.unitData = config.unitData ?? context.getUnitData(config.unitType) ?? null;
 
+    this.visionRangeSquared = (this.unitData ? getVisionRadiusForOptics(this.unitData.optics, context.currentMap?.size) : 50) ** 2;
+
     // Set veterancy
     this._veterancy = config.veterancy ?? 0;
 
     // Set stats from unit data or config
     if (this.unitData) {
       this.maxHealth = this.unitData.health;
-      this.speed = this.unitData.speed.road;
+      this.speed = travelMetresPerSecond(this.unitData.speed.road, context.currentMap?.size);
       this.rotationSpeed = this.unitData.speed.rotation;
       this.armor = { ...this.unitData.armor };
       this.weapons = [...this.unitData.weapons];
@@ -193,6 +209,7 @@ export class SimUnit {
 
     // Resolve weapon data
     this.resolvedWeapons = this.weapons.map(w => context.getWeaponData(w.weaponId) ?? null);
+    this.turret = this.weapons.some(slot => slot.turretMounted);
     this.weaponAmmo = this.weapons.map(w => w.maxAmmo);
     this.weaponCooldowns = this.weapons.map(() => 0);
     this.weaponDamageDealt = this.weapons.map(() => 0);
@@ -228,13 +245,24 @@ export class SimUnit {
     return this._health;
   }
 
-  applyAuthoritativeVitals(health: number, morale: number): void {
+  get firepower(): number {
+    const count = this.unitData?.modelCount ?? 1;
+    return survivingModels(this._health, this.maxHealth, count) / count;
+  }
+
+  get resupplying(): boolean {
+    return this.supplySeconds > 0;
+  }
+
+  applyAuthoritativeVitals(health: number, morale: number, isRouting = false): void {
+    this._isRouting = isRouting;
     this._health = health;
     this._morale = morale;
   }
 
   takeDamage(amount: number): void {
     if (this._spawnProtectionTimer > 0) return;
+    if (amount > 0) this.supplySeconds = 0;
 
     const moraleBeforeDamage = this._morale;
 
@@ -272,7 +300,7 @@ export class SimUnit {
     return this._spawnProtectionTimer;
   }
 
-  /** Decrement spawn protection timer (called from rendering layer's update) */
+  /** Advance spawn protection during active battle time. */
   decrementSpawnProtection(dt: number): void {
     if (this._spawnProtectionTimer > 0) {
       this._spawnProtectionTimer = Math.max(0, this._spawnProtectionTimer - dt);
@@ -280,7 +308,35 @@ export class SimUnit {
   }
 
   heal(amount: number): void {
-    this._health = Math.min(this.maxHealth, this._health + amount);
+    if (this._health <= 0 || amount <= 0) return;
+    const restored = this._health + amount;
+    this._health = restored >= this.maxHealth - 1e-9 ? this.maxHealth : restored;
+  }
+
+  private updateResupply(dt: number): void {
+    const points = this.context.currentMap?.resupplyPoints;
+    if (!points?.length || this.currentCommand.type !== UnitCommand.None || this._isRouting || this.isGarrisoned ||
+        (this._health >= this.maxHealth && this.weaponAmmo.every((ammo, i) => ammo === this.weapons[i]!.maxAmmo))) {
+      this.supplySeconds = 0;
+      return;
+    }
+    const { x, z } = this.simPosition;
+    for (const point of points) {
+      if (!point.isActive || point.team !== this.team ||
+          (point.x - x) ** 2 + (point.z - z) ** 2 > point.radius ** 2) continue;
+      // Four quiet seconds to the first delivery, then one delivery per second.
+      this.supplySeconds += dt;
+      const deliveries = Math.floor(this.supplySeconds + 1e-8) - 3;
+      if (deliveries > 0) {
+        this.supplySeconds -= deliveries;
+        this.heal(this.maxHealth * 0.1 * deliveries);
+        // Refill without resetting the firing cooldown.
+        for (let i = 0; i < this.weapons.length; i++) this.resupplyWeapon(i);
+        if (this._health === this.maxHealth) this.supplySeconds = 0;
+      }
+      return;
+    }
+    this.supplySeconds = 0;
   }
 
   private onDeath(): void {
@@ -295,6 +351,7 @@ export class SimUnit {
   }
 
   suppressMorale(amount: number): void {
+    if (amount > 0) this.supplySeconds = 0;
     const moraleBeforeSuppression = this._morale;
 
     this._morale = Math.max(0, this._morale - amount);
@@ -386,7 +443,7 @@ export class SimUnit {
   canFire(): boolean {
     if (this._isRouting || this._suppression >= 80) return false;
     for (let i = 0; i < this.weaponCooldowns.length; i++) {
-      if (this.weaponCooldowns[i]! <= 0) return true;
+      if (this.weaponCooldowns[i]! <= 1e-9 && this.resolvedWeapons[i]) return true;
     }
     return false;
   }
@@ -394,9 +451,7 @@ export class SimUnit {
   resetFireCooldown(): void {
     for (let i = 0; i < this.weapons.length; i++) {
       const weapon = this.resolvedWeapons[i];
-      if (weapon && weapon.rateOfFire > 0) {
-        this.weaponCooldowns[i] = 60 / weapon.rateOfFire;
-      }
+      if (weapon) this.weaponCooldowns[i] = shotInterval(weapon);
     }
   }
 
@@ -406,14 +461,13 @@ export class SimUnit {
 
   canWeaponFire(weaponIndex: number): boolean {
     const cooldown = this.weaponCooldowns[weaponIndex] ?? 0;
-    return cooldown <= 0 && !this._isRouting && this._suppression < 80;
+    return cooldown <= 1e-9 && !this._isRouting && this._suppression < 80;
   }
 
   resetWeaponCooldown(weaponIndex: number, _weaponId?: string): void {
+    this.supplySeconds = 0;
     const weapon = this.resolvedWeapons[weaponIndex];
-    if (weapon && weapon.rateOfFire > 0) {
-      this.weaponCooldowns[weaponIndex] = 60 / weapon.rateOfFire;
-    }
+    if (weapon) this.weaponCooldowns[weaponIndex] = shotInterval(weapon);
   }
 
   getWeaponDamageDealt(weaponIndex: number): number {
@@ -575,8 +629,19 @@ export class SimUnit {
     return this._garrisonedIn;
   }
 
+  get garrisonTarget(): Building | null {
+    return this.currentCommand.type === UnitCommand.Garrison ? this.currentCommand.targetBuilding ?? null : null;
+  }
+
+  get garrisonAccessPoint(): Readonly<THREE.Vector3> | null {
+    return this._garrisonAccessPoint;
+  }
+
   setGarrisonedIn(building: Building | null): void {
+    if (this._garrisonedIn === building) return;
     this._garrisonedIn = building;
+    this._garrisonAccessPoint = building ? this.simPosition.clone() : null;
+    if (building) this.simPosition.set(building.x, this.context.getElevationAt(building.x, building.z), building.z);
   }
 
   get isMounted(): boolean {
@@ -619,11 +684,30 @@ export class SimUnit {
   }
 
   private planMovement(target: THREE.Vector3): void {
-    this.waypoints = this.context.findPath(this.simPosition, target) ?? [];
+    this.resetMovementRecovery();
+    const map = this.context.currentMap;
+    const path = (map?.countryside || map?.urban?.river) && !this.shouldCheckTerrain()
+      ? [target.clone()]
+      : this.context.findPath(this.simPosition, target) ?? [];
+    this.followPath(path);
+  }
+
+  private followPath(path: THREE.Vector3[]): void {
+    this.waypoints = path;
     this.currentWaypointIndex = 0;
-    this.targetPosition = this.waypoints[0]?.clone() ?? null;
-    this.hadSuccessfulPath = this.targetPosition !== null;
-    if (this.hadSuccessfulPath) this.stuckTimer = 0;
+    this.targetPosition = path[0]?.clone() ?? null;
+    this.stuckTimer = 0;
+    this.lastPosition.copy(this.simPosition);
+  }
+
+  private resetMovementRecovery(): void {
+    this.movementRecovery = null;
+    this.repathCooldown = 0;
+    this.nextEscapeDirection = 0;
+  }
+
+  getRemainingPath(): readonly THREE.Vector3[] {
+    return this.waypoints.slice(this.currentWaypointIndex);
   }
 
   queueMoveCommand(target: THREE.Vector3): void {
@@ -636,6 +720,7 @@ export class SimUnit {
 
   setAttackCommand(target: SimUnit): void {
     this.commandQueue = [];
+    this.resetMovementRecovery();
     this.currentCommand = { type: UnitCommand.Attack, targetUnit: target };
   }
 
@@ -645,6 +730,20 @@ export class SimUnit {
     } else {
       this.commandQueue.push({ type: UnitCommand.Attack, targetUnit: target });
     }
+  }
+
+  setAttackBuildingCommand(building: Building, queue = false): void {
+    const command = { type: UnitCommand.Attack, targetBuilding: building };
+    if (queue && this.currentCommand.type !== UnitCommand.None) {
+      this.commandQueue.push(command);
+      return;
+    }
+    this.clearCommands();
+    this.currentCommand = command;
+  }
+
+  canAttackBuildings(): boolean {
+    return this.resolvedWeapons.some(weapon => weapon?.canTargetGround && weapon.damage > 0);
   }
 
   setFastMoveCommand(target: THREE.Vector3): void {
@@ -690,10 +789,19 @@ export class SimUnit {
   }
 
   setGarrisonCommand(building: Building): void {
-    const buildingPos = new THREE.Vector3(building.x, 0, building.z);
-    this.commandQueue = [];
-    this.currentCommand = { type: UnitCommand.Garrison, target: buildingPos };
-    this.targetPosition = buildingPos;
+    if ((this.unitData?.category ?? 'INF') !== 'INF' || this.isGarrisoned || this.isMounted ||
+        !this.context.hasBuildingCapacity(building)) return;
+
+    this.clearCommands();
+    this._isEntering = false;
+    for (const { x, z } of getBuildingAccessPoints(building)) {
+      const target = new THREE.Vector3(x, this.context.getElevationAt(x, z), z);
+      this.planMovement(target);
+      if (this.targetPosition) {
+        this.currentCommand = { type: UnitCommand.Garrison, target, targetBuilding: building };
+        return;
+      }
+    }
   }
 
   setUngarrisonCommand(): void {
@@ -758,18 +866,18 @@ export class SimUnit {
   }
 
   clearCommands(): void {
+    this.stopAiming();
     this.currentCommand = { type: UnitCommand.None };
     this.commandQueue = [];
-    this.targetPosition = null;
+    this.followPath([]);
+    this.resetMovementRecovery();
   }
 
   setDirectMovement(target: THREE.Vector3): void {
     this.commandQueue = [];
     this.currentCommand = { type: UnitCommand.Move, target: target.clone() };
-    this.waypoints = [target.clone()];
-    this.currentWaypointIndex = 0;
-    this.targetPosition = target.clone();
-    this.stuckTimer = 0;
+    this.followPath([target.clone()]);
+    this.resetMovementRecovery();
   }
 
   // ─── Helpers ─────────────────────────────────────────────────
@@ -824,13 +932,22 @@ export class SimUnit {
   // ─── Fixed Update (Main Simulation Tick) ─────────────────────
 
   fixedUpdate(dt: number): void {
-    if (this._isFrozen || this.isMounted) return;
+    this.fireTick++;
+    this.tracked = false;
+    // Cover two multiplayer snapshots so rapid fire is visible even when several shots share a frame.
+    while (this.shots.length && this.shots[0]!.tick <= this.fireTick - 12) this.shots.shift();
+    if (this._isFrozen || this.isMounted || this._health <= 0) {
+      this.stopAiming();
+      this.supplySeconds = 0;
+      return;
+    }
+    this.updateResupply(dt);
 
     // Update weapon cooldowns
     for (let i = 0; i < this.weaponCooldowns.length; i++) {
-      if (this.weaponCooldowns[i]! > 0) {
-        this.weaponCooldowns[i]! -= dt;
-      }
+      // Keep sub-tick overshoot for this tick only, so an idle unit never banks extra shots.
+      const left = this.weaponCooldowns[i]!;
+      this.weaponCooldowns[i] = left > 1e-9 ? left - dt : 0;
     }
 
     // Recover suppression with veterancy bonus
@@ -842,6 +959,8 @@ export class SimUnit {
     this.calculateCommanderAura();
 
     // Timers for entering/exiting/digging
+    if (this._isRouting && this.currentCommand.type === UnitCommand.Garrison) this.finishGarrisonCommand();
+    if (this.currentCommand.type !== UnitCommand.Garrison) this._isEntering = false;
     if (this._isEntering && this._enterTimer > 0) {
       this._enterTimer -= dt;
       if (this._enterTimer <= 0) this.performEnterBuilding();
@@ -858,7 +977,8 @@ export class SimUnit {
     }
 
     // Handle routing
-    if (this._isRouting) {
+    if (this._isRouting && !this.isGarrisoned) {
+      this.stopAiming();
       this.processRouting(dt);
       return;
     }
@@ -866,7 +986,7 @@ export class SimUnit {
     if (this.currentCommand.type !== UnitCommand.Attack && this.returnFireTarget) {
       const target = this.returnFireTarget;
       if (!this.canAutomaticallyEngage(target)) this.returnFireTarget = null;
-      else this.fireAt(target);
+      else this.fireAt(target, dt);
     }
 
     // Process current command
@@ -891,82 +1011,76 @@ export class SimUnit {
         this.processMount(dt);
         break;
       case UnitCommand.None:
-        this.applyStationarySeparation(dt);
+        if (!this.isGarrisoned) this.applyStationarySeparation(dt);
         break;
     }
+    if (!this.tracked && (this.currentCommand.type !== UnitCommand.None || this._returnFireOnly)) this.stopAiming();
   }
 
   // ─── Movement Processing ─────────────────────────────────────
 
-  private processMovement(dt: number): void {
+  private requiresExactWaypoint(): boolean {
+    return this.movementRecovery === 'escaping' || this.currentCommand.type === UnitCommand.Garrison ||
+      ((this.context.followExactWaypoints === true || hasRuralWater(this.context.currentMap)) &&
+        this.currentWaypointIndex < this.waypoints.length - 1);
+  }
+
+  private prepareMovement(dt: number): THREE.Vector3 | null {
+    const destination = this.currentCommand.target;
+    this.repathCooldown -= dt;
     if (!this.targetPosition) {
+      if (this.movementRecovery === 'waitingForPath' && destination) {
+        if (this.repathCooldown <= 0) this.replanBlockedMovement(destination);
+        return this.targetPosition;
+      }
       this.completeCommand();
-      return;
+      return null;
     }
 
-    // Stuck detection
-    const distMoved = this.simPosition.distanceTo(this.lastPosition);
-    if (distMoved < 0.1) {
+    if (this.simPosition.distanceToSquared(this.lastPosition) < 0.01) {
       this.stuckTimer += dt;
-
-      if (this.stuckTimer > 0.5 && this.currentCommand.target && this.hasMovedOnce) {
-        const escapeDir = this.findEscapeDirection();
-        if (escapeDir && !this.isEscaping) {
-          this.isEscaping = true;
-          // Clone needed: targetPosition persists across frames
-          this.targetPosition = this.simPosition.clone().add(escapeDir);
-          this.stuckTimer = 0;
-          this.waypoints = [];
-          return;
-        }
-
-        const currentTime = performance.now() / 1000;
-        const timeSinceLastAttempt = currentTime - this.lastPathfindingAttempt;
-
-        // Use shorter cooldown if unit never had a path (waiting for queued pathfinding)
-        // Use longer cooldown if unit had a path but got stuck (avoid spamming pathfinding)
-        const cooldown = this.hadSuccessfulPath ? this.pathfindingCooldown : this.initialPathfindingCooldown;
-
-        if (timeSinceLastAttempt >= cooldown) {
-          this.lastPathfindingAttempt = currentTime;
-
-          let path = this.context.findPath(this.simPosition, this.currentCommand.target);
-
-          if (!path || path.length === 0) {
-            const fallback = this.context.findNearestReachablePosition(this.simPosition, this.currentCommand.target, 50);
-            if (fallback) {
-              path = this.context.findPath(this.simPosition, fallback);
-            }
-          }
-
-          if (path && path.length > 0) {
-            this.waypoints = path;
-            this.currentWaypointIndex = 0;
-            this.targetPosition = this.waypoints[0]!.clone();
-            this.stuckTimer = 0;
-            this.isEscaping = false;
-            this.hadSuccessfulPath = true; // Mark that unit has had at least one successful path
-          } else {
-            this.completeCommand();
-            return;
-          }
+      if (this.stuckTimer > 0.5 && this.repathCooldown <= 0 && destination && !this._isRouting) {
+        const escape = this.currentCommand.type !== UnitCommand.Garrison && this.movementRecovery !== 'escaping'
+          ? this.findEscapePosition()
+          : null;
+        if (escape) {
+          this.movementRecovery = 'escaping';
+          this.followPath([escape]);
+        } else {
+          this.replanBlockedMovement(destination);
         }
       }
     } else {
       this.stuckTimer = 0;
-      this.isEscaping = false;
-      this.hasMovedOnce = true;
       this.lastPosition.copy(this.simPosition);
     }
+    return this.targetPosition;
+  }
 
-    _moveDir.subVectors(this.targetPosition, this.simPosition);
+  private replanBlockedMovement(destination: THREE.Vector3): void {
+    // Use simulation time so a replay retries on the same ticks as a live match.
+    this.repathCooldown = 1;
+    this.followPath(this.context.findPath(this.simPosition, destination) ?? []);
+    this.movementRecovery = this.targetPosition ? null : 'waitingForPath';
+    if (!this.targetPosition && this.currentCommand.type === UnitCommand.Garrison) {
+      this.finishGarrisonCommand();
+    }
+    if (!this.targetPosition) this.velocity.set(0, 0, 0);
+  }
+
+  private processMovement(dt: number): void {
+    if (this.isGarrisoned) return;
+    const target = this.prepareMovement(dt);
+    if (!target) return;
+    _moveDir.subVectors(target, this.simPosition);
     _moveDir.y = 0;
     const distance = _moveDir.length();
 
-    const stoppingDistance = this.getCollisionRadius() * 0.8;
+    const exactWaypoint = this.requiresExactWaypoint();
+    const stoppingDistance = exactWaypoint ? 1e-6 : this.getCollisionRadius() * 0.8;
 
     if (distance < stoppingDistance) {
-      this.finishMovementWaypoint(this.targetPosition);
+      this.finishMovementWaypoint(target);
       return;
     }
 
@@ -983,7 +1097,8 @@ export class SimUnit {
       }
     }
 
-    const moveDistance = this.speed * dt * speedMultiplier;
+    const step = this.speed * dt * speedMultiplier;
+    const moveDistance = exactWaypoint ? Math.min(step, distance) : step;
 
     // Rotation
     const targetAngle = Math.atan2(_moveDir.x, _moveDir.z);
@@ -1002,6 +1117,7 @@ export class SimUnit {
 
     // Local avoidance (ORCA-inspired, replaces simple separation)
     computeAvoidanceVelocity(this, this.velocity, this.context);
+    if (!this.keepVelocityOnGround(_moveDir, moveDistance)) return;
 
     // Slope validation
     if (this.shouldCheckTerrain()) {
@@ -1035,29 +1151,29 @@ export class SimUnit {
   }
 
   private processReverseMovement(dt: number): void {
-    if (!this.targetPosition) {
-      this.completeCommand();
-      return;
-    }
-
-    _moveDir.subVectors(this.targetPosition, this.simPosition);
+    const target = this.prepareMovement(dt);
+    if (!target) return;
+    _moveDir.subVectors(target, this.simPosition);
     _moveDir.y = 0;
     const distance = _moveDir.length();
 
-    const stoppingDistance = this.getCollisionRadius() * 0.8;
+    const exactWaypoint = this.requiresExactWaypoint();
+    const stoppingDistance = exactWaypoint ? 1e-6 : this.getCollisionRadius() * 0.8;
 
     if (distance < stoppingDistance) {
-      this.finishMovementWaypoint(this.targetPosition);
+      this.finishMovementWaypoint(target);
       return;
     }
 
     _moveDir.normalize();
-    const moveSpeed = this.speed * 0.5 * dt;
+    const step = this.speed * 0.5 * dt;
+    const moveSpeed = exactWaypoint ? Math.min(step, distance) : step;
 
     this.velocity.copy(_moveDir).multiplyScalar(moveSpeed);
 
     // Local avoidance (ORCA-inspired)
     computeAvoidanceVelocity(this, this.velocity, this.context);
+    if (!this.keepVelocityOnGround(_moveDir, moveSpeed)) return;
 
     if (this.shouldCheckTerrain()) {
       _nextPos.copy(this.simPosition).add(this.velocity);
@@ -1068,8 +1184,6 @@ export class SimUnit {
       if (horizontalDist > 0.01) {
         const slope = Math.abs(nextHeight - currentHeight) / horizontalDist;
         if (slope > 1.0) {
-          this.targetPosition = null;
-          this.completeCommand();
           return;
         }
       }
@@ -1088,12 +1202,37 @@ export class SimUnit {
     }
   }
 
+  /** The headless host runs the background actions normally handled by the client combat manager. */
+  updateIdleActions(dt: number): void {
+    if (this._isFrozen || this.isMounted || this._health <= 0) return;
+    this.recoverMorale(GAME_CONSTANTS.MORALE_RECOVERY_RATE * dt);
+    if (this.currentCommand.type !== UnitCommand.None || this._returnFireOnly || this.tracked) return;
+    if (this.aimTarget instanceof SimUnit && this.canAutomaticallyEngage(this.aimTarget)) {
+      this.fireAt(this.aimTarget, dt);
+      return;
+    }
+    this.stopAiming();
+    if (!this.canFire()) return;
+    this.targetScanTimer -= dt;
+    if (this.targetScanTimer > 0) return;
+    this.targetScanTimer = 1;
+    const nearest = this.closestVisibleEnemy();
+    if (nearest) this.fireAt(nearest, dt);
+  }
+
   private processAttackMove(dt: number): void {
     if (this._returnFireOnly || !this.resolvedWeapons.some(Boolean)) {
       this.processMovement(dt);
       return;
     }
 
+    const closestEnemy = this.aimTarget instanceof SimUnit && this.canAutomaticallyEngage(this.aimTarget)
+      ? this.aimTarget : this.closestVisibleEnemy();
+    if (closestEnemy) this.fireAt(closestEnemy, dt);
+    else this.processMovement(dt);
+  }
+
+  private closestVisibleEnemy(): SimUnit | null {
     const enemies = this.context.getAllUnits(this.team === 'player' ? 'enemy' : 'player');
     let closestEnemy: SimUnit | null = null;
     let closestDist = Infinity;
@@ -1106,11 +1245,7 @@ export class SimUnit {
       }
     }
 
-    if (closestEnemy) {
-      this.fireAt(closestEnemy);
-    } else {
-      this.processMovement(dt);
-    }
+    return closestEnemy;
   }
 
   private canAutomaticallyEngage(target: SimUnit): boolean {
@@ -1120,6 +1255,11 @@ export class SimUnit {
   }
 
   private processAttack(dt: number): void {
+    if (this.currentCommand.targetBuilding) {
+      this.processBuildingAttack(this.currentCommand.targetBuilding, dt);
+      return;
+    }
+
     const target = this.currentCommand.targetUnit;
     if (!target || target.health <= 0 || target.isMounted) {
       this.completeCommand();
@@ -1143,32 +1283,110 @@ export class SimUnit {
 
     if (visibility === 'blocked') return;
     if (this.weapons.length === 0) {
-      if (this.context.rng.next() < dt * 2) target.takeDamage(5);
+      if (this.context.rng.next() < dt * 2) this.applyHit(target, 5);
       return;
     }
-    this.fireAt(target);
+    this.fireAt(target, dt);
   }
 
-  private fireAt(target: SimUnit): void {
-    _moveDir.subVectors(target.simPosition, this.simPosition);
-    _moveDir.y = 0;
-    const targetAngle = Math.atan2(_moveDir.x, _moveDir.z);
-    this.simRotationY = targetAngle;
+  private processBuildingAttack(building: Building, dt: number): void {
+    if (building.destroyed || !this.context.damageBuilding || !this.canAttackBuildings()) {
+      this.completeCommand();
+      return;
+    }
+    const ground = this.context.getElevationAt(building.x, building.z);
+    const target = _buildingAim.set(building.x, ground + building.height * 0.5, building.z);
+    const distance = this.simPosition.distanceTo(target);
+    const inRange = this.resolvedWeapons.some(weapon => weapon?.canTargetGround && weapon.damage > 0 && weapon.range >= distance);
+    if (!inRange || !hasTerrainLineOfSight(this.context.currentMap, this.simPosition, target)) {
+      if (!this.currentCommand.target && !this.isGarrisoned) {
+        const radius = Math.hypot(building.width, building.depth) / 2 + 15;
+        const approach = this.context.findNearestReachablePosition(this.simPosition, target, radius);
+        if (approach) {
+          this.currentCommand.target = approach;
+          this.planMovement(approach);
+        }
+      }
+      if (this.targetPosition) this.processMovement(dt);
+      else this.completeCommand();
+      return;
+    }
+
+    this.velocity.set(0, 0, 0);
+    this.track(building, target, dt);
+    for (const [index, slot] of this.weapons.entries()) {
+      const weapon = this.getResolvedWeapon(index);
+      if (!weapon?.canTargetGround || weapon.damage <= 0 || weapon.range < distance || !this.release(index, weapon)) continue;
+      for (let shot = 0; shot < slot.count && !building.destroyed; shot++) {
+        const result = resolveCombatLaunch({
+          weapon, attackOrigin: this.simPosition, targetPosition: target,
+          attackerMorale: this._morale, targetCoverValue: 0, rng: this.context.rng,
+        });
+        if (result.projectileDamage > 0) this.context.damageBuilding(building, result.projectileDamage * this.firepower);
+      }
+      if (building.destroyed) break;
+    }
+  }
+
+  private applyHit(target: SimUnit, amount: number): number {
+    const before = target.health;
+    // Scale the resolved damage so losing members does not also reduce penetration.
+    target.takeDamage(amount * this.firepower);
+    const damage = before - target.health;
+    if (damage > 0 && target.health === 0) this.addKill();
+    if (damage > 0) this.context.recordImpact?.(this, target, damage);
+    return damage;
+  }
+
+  private stopAiming(): void {
+    this.aimTarget = this.aim = null;
+  }
+
+  private track(target: SimUnit | Building, position: THREE.Vector3, dt: number): void {
+    const dx = position.x - this.simPosition.x, dz = position.z - this.simPosition.z;
+    const yaw = Math.atan2(dx, dz);
+    const duration = this.resolvedWeapons[0]?.aimTime;
+    if (this.aimTarget !== target || !this.aim) {
+      const from = this.aim
+        ? aimHeading(this.aim.from, this.aim.yaw, aimProgress(this.aim.elapsed, duration)) : this.simRotationY;
+      this.aimTarget = target;
+      this.aim = { from, elapsed: 0, yaw, pitch: 0 };
+    }
+    const aim = this.aim;
+    if (!this.tracked) aim.elapsed += dt;
+    this.tracked = true;
+    aim.yaw = yaw;
+    aim.pitch = Math.atan2(position.y - this.simPosition.y, Math.hypot(dx, dz));
+    if (!this.turret) {
+      this.simRotationY = aimHeading(aim.from, yaw, aimProgress(aim.elapsed, duration));
+    }
+  }
+
+  private release(slot: number, weapon: WeaponData): boolean {
+    const aim = this.aim!;
+    if (!this.canWeaponFire(slot) || aim.elapsed + 1e-9 < (weapon.aimTime ?? 0)) return false;
+    this.shots.push({ tick: this.fireTick, slot, yaw: aim.yaw, pitch: aim.pitch });
+    this.supplySeconds = 0;
+    this.weaponCooldowns[slot] = Math.max(0, this.weaponCooldowns[slot]! + shotInterval(weapon));
+    return true;
+  }
+
+  private fireAt(target: SimUnit, dt: number): void {
+    this.track(target, target.simPosition, dt);
+    const targetAngle = this.aim!.yaw;
 
     const weapons = this.getWeapons();
 
     for (let weaponIndex = 0; weaponIndex < weapons.length; weaponIndex++) {
       const weaponSlot = weapons[weaponIndex];
-      if (!weaponSlot || !this.canWeaponFire(weaponIndex)) continue;
-
       const weaponData = this.getResolvedWeapon(weaponIndex);
-      if (!weaponData) continue;
+      if (!weaponSlot || !weaponData || !this.release(weaponIndex, weaponData)) continue;
 
       for (let shot = 0; shot < weaponSlot.count; shot++) {
         const attackOrigin = {
-          x: this.simPosition.x + Math.sin(this.simRotationY) * 2,
+          x: this.simPosition.x + Math.sin(targetAngle) * 2,
           y: this.simPosition.y + 1,
-          z: this.simPosition.z + Math.cos(this.simRotationY) * 2,
+          z: this.simPosition.z + Math.cos(targetAngle) * 2,
         };
 
         const attackResult = resolveCombatAttack({
@@ -1194,18 +1412,16 @@ export class SimUnit {
         }
 
         if (attackResult.impact.damageResult.damage > 0) {
-          this.addWeaponDamage(weaponIndex, attackResult.impact.damageResult.damage);
-          target.takeDamage(attackResult.impact.damageResult.damage);
+          const damage = this.applyHit(target, attackResult.impact.damageResult.damage);
+          this.addWeaponDamage(weaponIndex, damage);
         }
 
-        target.suppressMorale(attackResult.impact.damageResult.suppression);
+        target.suppressMorale(attackResult.impact.damageResult.suppression * this.firepower);
 
         if (target.health <= 0) {
           break;
         }
       }
-
-      this.resetWeaponCooldown(weaponIndex, weaponSlot.weaponId);
 
       if (target.health <= 0) {
         break;
@@ -1234,50 +1450,27 @@ export class SimUnit {
   }
 
   private processGarrison(dt: number): void {
-    if (!this.targetPosition || this._isEntering) return;
-
-    _moveDir.subVectors(this.targetPosition, this.simPosition);
-    _moveDir.y = 0;
-    const distance = _moveDir.length();
-
-    if (distance < 5.0) {
-      const building = this.context.findNearestBuilding(this.targetPosition, 10);
-      if (building && this.context.hasBuildingCapacity(building)) {
-        this._isEntering = true;
-        this._enterTimer = this.getGarrisonDelay(building);
-        this._enterTargetBuilding = building;
-        this.velocity.set(0, 0, 0);
-      } else {
-        this.completeCommand();
-      }
-      return;
+    const building = this.garrisonTarget;
+    if (!building || !this.context.hasBuildingCapacity(building)) {
+      this.finishGarrisonCommand();
+    } else if (!this._isEntering) {
+      this.processMovement(dt);
     }
-
-    _moveDir.normalize();
-    const moveSpeed = this.speed * dt;
-    this.velocity.copy(_moveDir).multiplyScalar(moveSpeed);
-    this.simPosition.add(this.velocity);
-
-    const targetAngle = Math.atan2(_moveDir.x, _moveDir.z);
-    this.simRotationY = targetAngle;
   }
 
   private performEnterBuilding(): void {
-    if (!this._enterTargetBuilding) {
-      this._isEntering = false;
-      return;
-    }
+    const building = this.garrisonTarget;
+    if (building) this.context.tryGarrison(this, building);
+    this.finishGarrisonCommand();
+  }
 
-    const success = this.context.tryGarrison(this, this._enterTargetBuilding);
+  private finishGarrisonCommand(): void {
     this._isEntering = false;
-    this._enterTargetBuilding = null;
-    this._isDigging = false;
-
     this.targetPosition = null;
+    this.waypoints = [];
+    this.currentWaypointIndex = 0;
+    this.velocity.set(0, 0, 0);
     this.completeCommand();
-    if (!success) {
-      // Failed to garrison - command already completed
-    }
   }
 
   private performCompleteDigIn(): void {
@@ -1304,6 +1497,7 @@ export class SimUnit {
     const distance = _moveDir.length();
 
     if (distance < 3.0) {
+      if (!this.canCrossUrbanWater(transport.simPosition)) return;
       const success = this.context.tryMount(this, transport);
       this.targetPosition = null;
       this.completeCommand();
@@ -1316,6 +1510,7 @@ export class SimUnit {
     _moveDir.normalize();
     const moveSpeed = this.speed * dt;
     this.velocity.copy(_moveDir).multiplyScalar(moveSpeed);
+    if (!this.canCrossUrbanWater(_nextPos.copy(this.simPosition).add(this.velocity))) return;
     this.simPosition.add(this.velocity);
     this.simPosition.y = this.context.getElevationAt(this.simPosition.x, this.simPosition.z);
 
@@ -1360,12 +1555,14 @@ export class SimUnit {
     _testPos.divideScalar(enemies.length);
 
     _moveDir.subVectors(this.simPosition, _testPos).normalize();
-    // Must clone here: fleeTarget is stored in this.targetPosition which persists across frames
-    let fleeTarget = this.simPosition.clone().addScaledVector(_moveDir, 50);
-
-    const coverTarget = this.findNearestCover(_moveDir);
-    if (coverTarget) {
-      fleeTarget = coverTarget;
+    // Route targets bypass normal order validation. A unit outside the map
+    // cannot find a path to its next destination even after it recovers.
+    const fleeTarget = this.findNearestCover(_moveDir) ?? this.simPosition.clone().addScaledVector(_moveDir, 50);
+    const map = this.context.currentMap;
+    if (map) {
+      fleeTarget.x = THREE.MathUtils.clamp(fleeTarget.x, -map.width / 2, map.width / 2);
+      fleeTarget.z = THREE.MathUtils.clamp(fleeTarget.z, -map.height / 2, map.height / 2);
+      fleeTarget.y = this.context.getElevationAt(fleeTarget.x, fleeTarget.z);
     }
 
     this.targetPosition = fleeTarget;
@@ -1482,7 +1679,7 @@ export class SimUnit {
 
     for (const other of nearbyUnits) {
       if (other.id === this.id) continue;
-      if (other.health <= 0 || other.isMounted) continue;
+      if (other.health <= 0 || other.isMounted || other.isGarrisoned) continue;
       if (other.currentCommand.type === UnitCommand.Mount && other.currentCommand.targetUnit === this) continue;
 
       _toOther.subVectors(this.simPosition, other.simPosition);
@@ -1537,6 +1734,7 @@ export class SimUnit {
     if (separationForce.length() > 0.01) {
       const separationSpeed = this.speed * 0.3 * dt;
       separationForce.normalize().multiplyScalar(separationSpeed);
+      if (!this.canStepTo(_nextPos.copy(this.simPosition).add(separationForce))) return;
 
       this.simPosition.add(separationForce);
 
@@ -1557,6 +1755,28 @@ export class SimUnit {
   private shouldCheckTerrain(): boolean {
     const cat = this.unitData?.category ?? 'INF';
     return cat !== 'HEL' && cat !== 'AIR';
+  }
+
+  private canStepTo(target: THREE.Vector3): boolean {
+    const map = this.context.currentMap;
+    if (map && (Math.abs(target.x) > map.width / 2 || Math.abs(target.z) > map.height / 2)) return false;
+    if (!this.shouldCheckTerrain()) return true;
+    const garrisoning = this.currentCommand.type === UnitCommand.Garrison;
+    return map && (map.countryside || garrisoning || this._isRouting || hasRuralWater(map))
+      ? getGroundNavigation(map).canMoveDirectly(this.simPosition, target)
+      : this.canCrossUrbanWater(target);
+  }
+
+  private canCrossUrbanWater(target: THREE.Vector3): boolean {
+    const river = getUrbanRiverAccess(this.context.currentMap);
+    return !river || !this.shouldCheckTerrain() || river.canTraverse(this.simPosition, target);
+  }
+
+  private keepVelocityOnGround(direction: THREE.Vector3, distance: number): boolean {
+    if (this.canStepTo(_nextPos.copy(this.simPosition).add(this.velocity))) return true;
+    // Follow the planned leg if avoidance would steer across a fence or off a bridge.
+    this.velocity.copy(direction).multiplyScalar(distance);
+    return this.canStepTo(_nextPos.copy(this.simPosition).add(this.velocity));
   }
 
   private calculateSlopeTo(targetPos: THREE.Vector3): number {
@@ -1582,15 +1802,18 @@ export class SimUnit {
     new THREE.Vector3(-1, 0, -1).normalize(),
   ];
 
-  private findEscapeDirection(): THREE.Vector3 | null {
+  private findEscapePosition(): THREE.Vector3 | null {
     const escapeDistance = 5;
+    const directions = SimUnit.ESCAPE_DIRS;
 
-    for (const dir of SimUnit.ESCAPE_DIRS) {
-      _testPos.copy(this.simPosition).addScaledVector(dir, escapeDistance);
+    for (let offset = 0; offset < directions.length; offset++) {
+      const index = (this.nextEscapeDirection + offset) % directions.length;
+      _testPos.copy(this.simPosition).addScaledVector(directions[index]!, escapeDistance);
       const slope = this.calculateSlopeTo(_testPos);
-      if (slope <= 0.8) {
-        // Return a new scaled vector (caller stores it as a waypoint)
-        return _moveDir.copy(dir).multiplyScalar(escapeDistance);
+      if (slope <= 0.8 && this.canStepTo(_testPos)) {
+        this.nextEscapeDirection = (index + 1) % directions.length;
+        _testPos.y = this.context.getElevationAt(_testPos.x, _testPos.z);
+        return _testPos.clone();
       }
     }
 
@@ -1607,14 +1830,27 @@ export class SimUnit {
       return;
     }
 
+    if (!this.canCrossUrbanWater(position)) return;
     this.simPosition.copy(position);
+    if (this.movementRecovery === 'escaping' && this.currentCommand.target) {
+      this.replanBlockedMovement(this.currentCommand.target);
+      return;
+    }
     this.targetPosition = null;
     this.waypoints = [];
     this.currentWaypointIndex = 0;
+    const garrison = this.garrisonTarget;
+    if (garrison) {
+      this._isEntering = true;
+      this._enterTimer = this.getGarrisonDelay(garrison);
+      this.velocity.set(0, 0, 0);
+      return;
+    }
     this.completeCommand();
   }
 
   private completeCommand(): void {
+    this.resetMovementRecovery();
     const next = this.commandQueue.shift();
     if (!next) {
       this.currentCommand = { type: UnitCommand.None };

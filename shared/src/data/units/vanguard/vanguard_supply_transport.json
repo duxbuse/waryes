@@ -3,10 +3,10 @@
   "name": "Supply Transport",
   "cost": 30,
   "icon": "assets/icons/categories/truck.svg",
-  "health": 5,
+  "health": 10,
   "speed": {
-    "road": 75,
-    "offRoad": 55,
+    "road": 100,
+    "offRoad": 73,
     "rotation": 8
   },
   "armor": {

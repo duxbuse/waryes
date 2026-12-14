@@ -1,3 +1,4 @@
+import { ACTIVE_MATCH_KEY } from './activeMatchKey';
 /**
  * MultiplayerManager - Handles multiplayer connections and synchronization
  *
@@ -9,8 +10,8 @@
  * - Reconnection support
  */
 
-import type { Game } from '../../core/Game';
 import type { AuthoritativeStateSnapshot } from '@shared/multiplayer/AuthoritativeState';
+import type { UrbanCityId } from '@shared/maps/urban/urbanCityProfiles';
 import type { DeckData } from '../../data/types';
 import { getAccessToken } from '../../api/ApiClient';
 import { WS_URL, API_URL } from '../../config';
@@ -33,6 +34,8 @@ export interface MultiplayerLobby {
   maxPlayers: number;
   mapSize: 'small' | 'medium' | 'large';
   mapSeed: number;
+  biome?: 'cities';
+  urbanCity?: UrbanCityId;
   status: 'waiting' | 'in_progress' | 'finished';
 }
 
@@ -40,6 +43,8 @@ export interface MultiplayerMatchSetup {
   lobbyCode: string;
   mapSeed: number;
   mapSize: MultiplayerLobby['mapSize'];
+  biome?: 'cities';
+  urbanCity?: UrbanCityId;
   players: Array<{ id: string; team: 'player' | 'enemy'; deck: DeckData }>;
 }
 
@@ -69,9 +74,6 @@ export interface LobbyListItem {
 }
 
 export class MultiplayerManager {
-  private static readonly ACTIVE_MATCH_KEY = 'multiplayerActiveMatch';
-  // Game reference (currently unused but kept for future features)
-  // private readonly _game: Game;
   private ws: WebSocket | null = null;
   private serverUrl: string;
   private playerId: string;
@@ -99,16 +101,13 @@ export class MultiplayerManager {
   private onPlayerLeft: ((playerId: string) => void) | null = null;
   private onPlayerUpdated: ((playerId: string, updates: any) => void) | null = null;
   private onGameStarting: ((match: MultiplayerMatchSetup) => void) | null = null;
-  private onGameState: ((state: any) => void) | null = null;
   private onKicked: (() => void) | null = null;
   private onError: ((error: string) => void) | null = null;
-  private onTickUpdate: ((tick: number, commands: any[], checksum: number, publicState?: any) => void) | null = null;
   private onStateSnapshot: ((snapshot: AuthoritativeStateSnapshot) => void) | null = null;
   private onPhaseChange: ((phase: string, data: any) => void) | null = null;
   private onGameEvent: ((eventType: string, data: any) => void) | null = null;
 
-  constructor(_game: Game, rng: RandomSource) {
-    // this._game = game; // Currently unused
+  constructor(rng: RandomSource) {
     this.serverUrl = WS_URL;
     this.rng = rng;
     this.playerId = this.generatePlayerId();
@@ -143,7 +142,7 @@ export class MultiplayerManager {
   }
 
   private restoreSavedSeat(): LobbySeat | null {
-    const saved = sessionStorage.getItem(MultiplayerManager.ACTIVE_MATCH_KEY);
+    const saved = sessionStorage.getItem(ACTIVE_MATCH_KEY);
     if (!saved) return null;
     try {
       const seat = JSON.parse(saved) as Partial<LobbySeat> | null;
@@ -154,15 +153,15 @@ export class MultiplayerManager {
     } catch {
       // Previous versions stored a code without a credential.
     }
-    sessionStorage.removeItem(MultiplayerManager.ACTIVE_MATCH_KEY);
+    sessionStorage.removeItem(ACTIVE_MATCH_KEY);
     return null;
   }
 
   private persistActiveSeat(): void {
     if (this.seat && this.currentLobby?.status === 'in_progress' && this.currentLobby.code === this.seat.code) {
-      sessionStorage.setItem(MultiplayerManager.ACTIVE_MATCH_KEY, JSON.stringify(this.seat));
+      sessionStorage.setItem(ACTIVE_MATCH_KEY, JSON.stringify(this.seat));
     } else {
-      sessionStorage.removeItem(MultiplayerManager.ACTIVE_MATCH_KEY);
+      sessionStorage.removeItem(ACTIVE_MATCH_KEY);
     }
   }
 
@@ -339,6 +338,7 @@ export class MultiplayerManager {
     mapSize: MultiplayerLobby['mapSize'],
     deckId: string | null = null,
     mapSeed?: number,
+    mapSelection: Pick<MultiplayerLobby, 'biome' | 'urbanCity'> = {},
   ): Promise<MultiplayerLobby> {
     await this.connect();
 
@@ -358,6 +358,7 @@ export class MultiplayerManager {
         mapSize,
         deckId,
         mapSeed,
+        ...mapSelection,
       });
     });
   }
@@ -458,23 +459,6 @@ export class MultiplayerManager {
     }
   }
 
-  /**
-   * Send game state update during battle
-   */
-  broadcastGameState(state: any): void {
-    if (!this.currentLobby) return;
-    if (this.currentLobby.status !== 'in_progress') return;
-
-    this.send({
-      type: 'game_state_update',
-      code: this.currentLobby.code,
-      state,
-    });
-  }
-
-  /**
-   * Send game command during battle (for lockstep multiplayer)
-   */
   sendGameCommand(serializedCommand: string): void {
     if (!this.currentLobby) return;
     if (this.currentLobby.status !== 'in_progress') return;
@@ -507,7 +491,7 @@ export class MultiplayerManager {
    */
   private handleMessage(message: any): void {
     const lobbyCode = this.currentLobby?.code;
-    if (message.type !== 'state_snapshot' && message.type !== 'tick_update') {
+    if (message.type !== 'state_snapshot') {
       console.log('[Multiplayer] Received:', message.type);
     }
 
@@ -620,19 +604,6 @@ export class MultiplayerManager {
         }
         break;
 
-      case 'game_state':
-        // Handle game state synchronization during battle
-        if (this.onGameState) {
-          this.onGameState(message.state);
-        }
-        break;
-
-      case 'tick_update':
-        if (this.onTickUpdate) {
-          this.onTickUpdate(message.tick, message.commands, message.checksum, message.publicState);
-        }
-        break;
-
       case 'state_snapshot':
         if (lobbyCode && message.lobbyCode === lobbyCode) {
           if (message.result || message.publicState?.victory) this.finishCurrentMatch();
@@ -716,17 +687,11 @@ export class MultiplayerManager {
       case 'game_starting':
         this.onGameStarting = callback;
         break;
-      case 'game_state':
-        this.onGameState = callback;
-        break;
       case 'kicked':
         this.onKicked = callback;
         break;
       case 'error':
         this.onError = callback;
-        break;
-      case 'tick_update':
-        this.onTickUpdate = callback;
         break;
       case 'state_snapshot':
         this.onStateSnapshot = callback;

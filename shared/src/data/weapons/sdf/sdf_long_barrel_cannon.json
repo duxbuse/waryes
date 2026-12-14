@@ -2,7 +2,7 @@
   "name": "Vanquisher Cannon",
   "range": 2500,
   "penetration": 220,
-  "damage": 45,
+  "damage": 70,
   "suppression": 200,
   "rateOfFire": 6,
   "accuracy": 0.6,

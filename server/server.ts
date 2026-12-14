@@ -9,16 +9,17 @@
  * - Reconnection support (30 second window)
  */
 
-import { RateLimiter } from './RateLimiter';
+import { ConnectionLimits, RateLimiter } from './RateLimiter';
 import { GameSessionManager } from './game/GameSessionManager';
 import { loadGameData } from './game/ServerDataLoader';
 import { getBuiltInFriendTestDeckById } from '@shared/data/starterDecks';
 import type { DeckData, GameMap } from '@shared/data/types';
+import { getUrbanCityProfile, type UrbanCityId } from '@shared/maps/urban/urbanCityProfiles';
 import type { AuthoritativeStateSnapshot } from '@shared/multiplayer/AuthoritativeState';
 import { logger } from './logger';
 import { RedisCoordinator } from './RedisCoordinator';
 import { verifyToken } from './auth/jwt';
-import { MapGenerator } from '../web/src/game/map/MapGenerator';
+import { MapGenerator } from '@shared/maps/generation/MapGenerator';
 import { deckService } from './services/DeckService';
 import { servePublicAsset } from './webHosting';
 import { randomBytes } from 'node:crypto';
@@ -61,6 +62,8 @@ interface GameLobby {
   maxPlayers: number;
   mapSize: 'small' | 'medium' | 'large';
   mapSeed: number;
+  biome?: 'cities';
+  urbanCity?: UrbanCityId;
   status: 'waiting' | 'in_progress' | 'finished';
   createdAt: number;
 }
@@ -96,11 +99,7 @@ export class MultiplayerServer {
   readonly coordinator: RedisCoordinator;
   private readonly resolveDeck: (playerId: string, deckId: string) => Promise<DeckData | null>;
 
-  // Rate limiters for different message types
-  private rateLimitGameCommand: RateLimiter;
-  private rateLimitUpdateState: RateLimiter;
-  private rateLimitLobbyActions: RateLimiter;
-  private rateLimitHostActions: RateLimiter;
+  readonly limits: ConnectionLimits;
 
   constructor(options: MultiplayerServerOptions = {}) {
     if (options.victoryPoints !== undefined &&
@@ -114,12 +113,7 @@ export class MultiplayerServer {
     }
     this.battleTimeLimitSeconds = options.battleTimeLimitSeconds;
 
-    // Initialize rate limiters with different limits per message type
-    this.rateLimitGameCommand = new RateLimiter(60, 60000); // 60 commands per minute
-    this.rateLimitUpdateState = new RateLimiter(30, 60000); // 30 updates per minute
-    this.rateLimitLobbyActions = new RateLimiter(10, 60000); // 10 lobby actions per minute
-    this.rateLimitHostActions = new RateLimiter(5, 60000); // 5 host actions per minute
-
+    this.limits = new ConnectionLimits();
     const maxGames = parseInt(process.env['MAX_CONCURRENT_GAMES'] ?? '20', 10);
     this.reconnectWindowMs = options.reconnectWindowMs ?? 30000;
     this.coordinator = new RedisCoordinator(parseInt(process.env['PORT'] ?? '3001', 10), maxGames);
@@ -175,6 +169,7 @@ export class MultiplayerServer {
     connectionId?: string,
     deckId?: string | null,
     mapSeed?: number,
+    mapSelection: { urbanCity?: unknown; biome?: unknown } = {},
   ): { success: boolean; error?: string; lobby?: GameLobby } {
     // Validate player name
     const validation = this.validatePlayerName(hostName);
@@ -183,6 +178,14 @@ export class MultiplayerServer {
     }
     if (mapSeed !== undefined && !Number.isSafeInteger(mapSeed)) {
       return { success: false, error: 'Map seed must be a safe integer' };
+    }
+    const { urbanCity, biome } = mapSelection;
+    const city = typeof urbanCity === 'string' ? getUrbanCityProfile(urbanCity) : undefined;
+    if (urbanCity !== undefined && !city) {
+      return { success: false, error: 'Unknown Urban city preset' };
+    }
+    if (biome !== undefined && biome !== 'cities') {
+      return { success: false, error: 'Unknown online map biome override' };
     }
 
     const code = this.generateGameCode();
@@ -195,6 +198,8 @@ export class MultiplayerServer {
       maxPlayers: 10, // 5v5
       mapSize,
       mapSeed: mapSeed ?? Math.floor(Math.random() * 1000000),
+      ...(biome && { biome }),
+      ...(city && { urbanCity: city.id }),
       status: 'waiting',
       createdAt: Date.now(),
     };
@@ -306,11 +311,6 @@ export class MultiplayerServer {
         return;
       }
     }
-
-    this.broadcastToLobby(code, {
-      type: 'player_left',
-      playerId,
-    });
   }
 
   handleForfeitMatch(code: string, playerId: string, connectionId: string): { success: boolean; error?: string } {
@@ -440,12 +440,14 @@ export class MultiplayerServer {
     }
 
     const sessionPlayers = resolvedPlayers as Array<StartLobbyPlayer & { ws: any; connected: boolean; lastSeen: number; deck: DeckData }>;
-    const map = this.createMatchMap(lobby.mapSeed, lobby.mapSize);
+    const map = this.createMatchMap(lobby);
 
     const session = this.sessionManager.createSession({
       lobbyCode: code,
       mapSeed: lobby.mapSeed,
       mapSize: lobby.mapSize,
+      ...(lobby.biome && { biome: lobby.biome }),
+      ...(lobby.urbanCity && { urbanCity: lobby.urbanCity }),
       players: sessionPlayers,
       victoryPoints: this.victoryPoints,
       battleTimeLimitSeconds: this.battleTimeLimitSeconds,
@@ -604,16 +606,6 @@ export class MultiplayerServer {
     });
 
     return { success: true };
-  }
-
-  /**
-   * Broadcast game state update during battle
-   */
-  broadcastGameState(code: string, state: any): void {
-    this.broadcastToLobby(code, {
-      type: 'game_state',
-      state,
-    });
   }
 
   handleDeploymentReady(code: string, playerId: string, connectionId: string): boolean {
@@ -849,8 +841,8 @@ export class MultiplayerServer {
     };
   }
 
-  private createMatchMap(mapSeed: number, mapSize: 'small' | 'medium' | 'large'): GameMap {
-    return new MapGenerator(mapSeed, mapSize).generate();
+  private createMatchMap({ mapSeed, mapSize, biome, urbanCity }: GameLobby): GameMap {
+    return new MapGenerator(mapSeed, mapSize, biome, urbanCity).generate();
   }
 
   private reconnectKey(code: string, playerId: string): string {
@@ -886,82 +878,6 @@ export class MultiplayerServer {
   }
 
   /**
-   * Check rate limit for a connection and message type
-   * @returns true if allowed, false if rate limited
-   */
-  checkRateLimit(connectionId: string, messageType: string): boolean {
-    switch (messageType) {
-      case 'game_command':
-        return this.rateLimitGameCommand.tryConsume(connectionId);
-
-      case 'update_state':
-      case 'game_state_update':
-      case 'deployment_ready':
-        return this.rateLimitUpdateState.tryConsume(connectionId);
-
-      case 'create_lobby':
-      case 'join_lobby':
-      case 'leave_lobby':
-      case 'forfeit_match':
-        return this.rateLimitLobbyActions.tryConsume(connectionId);
-
-      case 'kick_player':
-      case 'start_game':
-        return this.rateLimitHostActions.tryConsume(connectionId);
-
-      case 'reconnect':
-        // Don't rate limit reconnection attempts
-        return true;
-
-      default:
-        // Unknown message types use lobby action limit as default
-        return this.rateLimitLobbyActions.tryConsume(connectionId);
-    }
-  }
-
-  /**
-   * Get retry-after time for a connection and message type
-   * @returns milliseconds to wait before retrying
-   */
-  getRetryAfter(connectionId: string, messageType: string): number {
-    switch (messageType) {
-      case 'game_command':
-        return this.rateLimitGameCommand.getRetryAfter(connectionId);
-
-      case 'update_state':
-      case 'game_state_update':
-      case 'deployment_ready':
-        return this.rateLimitUpdateState.getRetryAfter(connectionId);
-
-      case 'create_lobby':
-      case 'join_lobby':
-      case 'leave_lobby':
-      case 'forfeit_match':
-        return this.rateLimitLobbyActions.getRetryAfter(connectionId);
-
-      case 'kick_player':
-      case 'start_game':
-        return this.rateLimitHostActions.getRetryAfter(connectionId);
-
-      case 'reconnect':
-        return 0;
-
-      default:
-        return this.rateLimitLobbyActions.getRetryAfter(connectionId);
-    }
-  }
-
-  /**
-   * Clear rate limit data for a connection (called on disconnect)
-   */
-  clearRateLimits(connectionId: string): void {
-    this.rateLimitGameCommand.clear(connectionId);
-    this.rateLimitUpdateState.clear(connectionId);
-    this.rateLimitLobbyActions.clear(connectionId);
-    this.rateLimitHostActions.clear(connectionId);
-  }
-
-  /**
    * Register a WebSocket connection
    */
   registerConnection(connectionId: string, ws: any): void {
@@ -973,7 +889,7 @@ export class MultiplayerServer {
    */
   unregisterConnection(connectionId: string): void {
     this.playerConnections.delete(connectionId);
-    this.clearRateLimits(connectionId);
+    this.limits.clear(connectionId);
   }
 
   dispose(): void {
@@ -986,6 +902,7 @@ export class MultiplayerServer {
       clearTimeout(timeout);
     }
     this.reconnectWindows.clear();
+    this.limits.dispose();
     this.sessionManager.dispose();
     this.lobbies.clear();
     this.playerConnections.clear();
@@ -1124,13 +1041,9 @@ if (import.meta.main) {
           const data = JSON.parse(message as string);
           const { connectionId, playerId: authenticatedId } = ws.data;
 
-          if (!mpServer.checkRateLimit(connectionId, data.type)) {
-            const retryAfter = mpServer.getRetryAfter(connectionId, data.type);
-            ws.send(JSON.stringify({
-              type: 'rate_limit_exceeded',
-              messageType: data.type,
-              retryAfter,
-            }));
+          const rejection = mpServer.limits.check(connectionId, data.type);
+          if (rejection) {
+            ws.send(JSON.stringify(rejection));
             return;
           }
 
@@ -1140,7 +1053,10 @@ if (import.meta.main) {
                 ws.send(JSON.stringify({ type: 'error', error: 'Invalid player identity' }));
                 break;
               }
-              const result = mpServer.createLobby(data.playerId, data.playerName, data.mapSize, connectionId, data.deckId, data.mapSeed);
+              const result = mpServer.createLobby(
+                data.playerId, data.playerName, data.mapSize, connectionId, data.deckId, data.mapSeed,
+                { biome: data.biome, urbanCity: data.urbanCity },
+              );
               if (result.success && result.lobby) {
                 ws.send(JSON.stringify({
                   type: 'lobby_created',
@@ -1278,10 +1194,9 @@ if (import.meta.main) {
   // Graceful shutdown
   const shutdown = async () => {
     logger.info('Shutting down...');
-    mpServer?.sessionManager.dispose();
-    if (mpServer) {
-      await mpServer.coordinator.dispose();
-    }
+    mpServer.dispose();
+    authRateLimiter.dispose();
+    await mpServer.coordinator.dispose();
     process.exit(0);
   };
   process.on('SIGINT', shutdown);

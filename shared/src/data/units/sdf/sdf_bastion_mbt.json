@@ -3,7 +3,8 @@
   "name": "Bastion Mbt",
   "cost": 120,
   "icon": "assets/icons/units/sdf/sdf_bastion_mbt.png",
-  "health": 12,
+  "modelCount": 2,
+  "health": 32,
   "speed": {
     "road": 70,
     "offRoad": 50,
@@ -28,13 +29,13 @@
       "weaponId": "sdf_cannon_120mm",
       "count": 1,
       "maxAmmo": 10,
-      "turretMounted": false
+      "turretMounted": true
     },
     {
       "weaponId": "sdf_heavy_auto_cannon_hull",
       "count": 1,
       "maxAmmo": 10,
-      "turretMounted": false
+      "turretMounted": true
     }
   ],
   "category": "TNK",

@@ -3,7 +3,8 @@
   "name": "Bastion Mbt Siege",
   "cost": 140,
   "icon": "assets/icons/units/sdf/sdf_bastion_mbt_siege.png",
-  "health": 13,
+  "modelCount": 2,
+  "health": 36,
   "speed": {
     "road": 70,
     "offRoad": 50,
@@ -28,13 +29,13 @@
       "weaponId": "sdf_siege_mortar",
       "count": 1,
       "maxAmmo": 10,
-      "turretMounted": false
+      "turretMounted": true
     },
     {
       "weaponId": "sdf_heavy_auto_cannon_hull",
       "count": 1,
       "maxAmmo": 10,
-      "turretMounted": false
+      "turretMounted": true
     }
   ],
   "category": "TNK",

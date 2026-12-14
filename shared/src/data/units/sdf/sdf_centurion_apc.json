@@ -3,7 +3,8 @@
   "name": "Centurion Mk.II",
   "cost": 55,
   "icon": "assets/icons/units/sdf/sdf_centurion_apc.png",
-  "health": 7,
+  "modelCount": 2,
+  "health": 14,
   "speed": {
     "road": 55,
     "offRoad": 40,
@@ -28,13 +29,13 @@
       "weaponId": "sdf_rapid_laser_cannon",
       "count": 1,
       "maxAmmo": 10,
-      "turretMounted": false
+      "turretMounted": true
     },
     {
       "weaponId": "sdf_heavy_auto_cannon_hull",
       "count": 1,
       "maxAmmo": 10,
-      "turretMounted": false
+      "turretMounted": true
     }
   ],
   "category": "INF",

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { MapRenderer } from '../../src/game/map/MapRenderer';
 import {
   getBiomeSurfaceTextureId,
@@ -10,145 +10,29 @@ import {
   resolveMapTextureBinding,
 } from '../../src/game/textures/mapTextureBindings';
 import { TEXTURE_MANIFEST_FIXTURE } from '../../src/game/textures/textureManifest';
-import type { GameMap } from '../../src/data/types';
+import { flatRenderMap } from './flatRenderMap';
 
-function createCanvasContextStub() {
-  return {
-    createImageData: (width: number, height: number) => ({
-      data: new Uint8ClampedArray(width * height * 4),
-      width,
-      height,
-    }),
-    putImageData: vi.fn(),
-    clearRect: vi.fn(),
-    strokeText: vi.fn(),
-    fillText: vi.fn(),
-    beginPath: vi.fn(),
-    moveTo: vi.fn(),
-    lineTo: vi.fn(),
-    closePath: vi.fn(),
-    stroke: vi.fn(),
-    fill: vi.fn(),
-    measureText: vi.fn(() => ({ width: 0 })),
-    setTransform: vi.fn(),
-  } as const;
-}
-
-function createMap(): GameMap {
-  return {
-    id: 'map-texture-bindings',
-    seed: 42,
-    size: 'small',
-    biome: 'plains',
-    width: 32,
-    height: 32,
-    cellSize: 16,
-    terrain: [
-      [
-        { type: 'field', elevation: 0, cover: 'none' },
-        { type: 'road', elevation: 0, cover: 'none' },
-      ],
-      [
-        { type: 'river', elevation: 0, cover: 'none' },
-        { type: 'building', elevation: 0, cover: 'none' },
-      ],
-    ],
-    roads: [
-      {
-        id: 'road-1',
-        type: 'town',
-        width: 6,
-        points: [
-          { x: -8, z: 0 },
-          { x: 8, z: 0 },
-        ],
-      },
-    ],
-    intersections: [],
-    buildings: [
-      {
-        id: 'building-1',
-        type: 'house',
-        category: 'residential',
-        x: 4,
-        z: 4,
-        width: 6,
-        depth: 6,
-        height: 5,
-        rotation: 0,
-        floors: 1,
-      },
-    ],
-    settlements: [],
-    captureZones: [],
-    deploymentZones: [],
-    entryPoints: [],
-    resupplyPoints: [],
-    waterBodies: [],
-    bridges: [
-      {
-        id: 'bridge-1',
-        x: -4,
-        z: -4,
-        length: 10,
-        width: 4,
-        elevation: 1,
-        angle: 0,
-      },
-    ],
-    terrainFeatures: [],
-    baseElevation: 0,
-    maxElevation: 0,
-  } as GameMap;
-}
-
-function collectTextureBindings(root: THREE.Object3D): Array<{ logicalTextureId: string; status: string }> {
-  const bindings: Array<{ logicalTextureId: string; status: string }> = [];
-
-  root.traverse((object) => {
-    const binding = object.userData['textureBinding'] as { logicalTextureId?: string; status?: string } | undefined;
-    if (binding?.logicalTextureId && binding.status) {
-      bindings.push({ logicalTextureId: binding.logicalTextureId, status: binding.status });
-    }
+function createMap() {
+  const map = flatRenderMap('plains');
+  map.terrain[0]![1]!.type = 'road';
+  map.terrain[1]![0]!.type = 'river';
+  map.terrain[1]![1]!.type = 'building';
+  map.roads.push({ id: 'road-1', type: 'town', width: 6, points: [{ x: -8, z: 0 }, { x: 8, z: 0 }] });
+  map.buildings.push({
+    type: 'house', category: 'residential', x: 4, z: 4, width: 6, depth: 6,
+    height: 5, rotation: 0, floors: 1, garrisonCapacity: 1,
   });
-
-  return bindings;
+  map.bridges.push({ id: 'bridge-1', x: -4, z: -4, length: 10, width: 4, elevation: 1, angle: 0 });
+  return map;
 }
 
-function collectResolvedTextureMaps(root: THREE.Object3D): Array<{ logicalTextureId: string; sourceUrl?: string }> {
-  const maps: Array<{ logicalTextureId: string; sourceUrl?: string }> = [];
-
-  root.traverse((object) => {
-    if (!(object instanceof THREE.Mesh)) {
-      return;
-    }
-
-    const binding = object.userData['textureBinding'] as
-      | { logicalTextureId?: string; status?: string; entry?: { url?: string } }
-      | undefined;
-
-    if (binding?.status !== 'resolved' || !binding.logicalTextureId) {
-      return;
-    }
-
-    const material = Array.isArray(object.material) ? object.material[0] : object.material;
-    const sourceUrl = material?.map?.userData?.['sourceUrl'] as string | undefined;
-
-    if (sourceUrl) {
-      maps.push({ logicalTextureId: binding.logicalTextureId, sourceUrl });
-    }
-  });
-
-  return maps;
-}
-
-beforeAll(() => {
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => createCanvasContextStub() as never);
-});
-
-afterAll(() => {
-  vi.restoreAllMocks();
-});
+const surfaces = {
+  'terrain.grass.albedo': 'terrain/grass-albedo',
+  'surface.road.albedo': 'surfaces/road-albedo',
+  'surface.bridge.albedo': 'surfaces/bridge-albedo',
+  'building.wall.albedo': 'buildings/wall-albedo',
+  'building.roof.albedo': 'buildings/roof-albedo',
+};
 
 describe('map texture bindings', () => {
   it('maps map surfaces to stable logical texture ids and resolves them through the manifest', () => {
@@ -175,58 +59,26 @@ describe('map texture bindings', () => {
     });
 
     const renderer = new MapRenderer(new THREE.Scene(), 'plains');
+    try {
+      renderer.render(createMap());
+      const maps = new Map<string, Set<string>>();
+      renderer.getMapGroup().traverse(object => {
+        const binding = object.userData.textureBinding;
+        if (!(object instanceof THREE.Mesh) || binding?.status !== 'resolved') return;
+        const material = Array.isArray(object.material) ? object.material[0] : object.material;
+        const urls = maps.get(binding.logicalTextureId) ?? new Set<string>();
+        urls.add(material.map?.userData.sourceUrl);
+        maps.set(binding.logicalTextureId, urls);
+      });
 
-    renderer.render(createMap());
-
-    const bindings = collectTextureBindings(renderer.getMapGroup());
-    const maps = collectResolvedTextureMaps(renderer.getMapGroup());
-
-    expect(bindings).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ logicalTextureId: 'terrain.grass.albedo', status: 'resolved' }),
-        expect.objectContaining({ logicalTextureId: 'surface.road.albedo', status: 'resolved' }),
-        expect.objectContaining({ logicalTextureId: 'surface.bridge.albedo', status: 'resolved' }),
-        expect.objectContaining({ logicalTextureId: 'building.wall.albedo', status: 'resolved' }),
-        expect.objectContaining({ logicalTextureId: 'building.roof.albedo', status: 'resolved' }),
-      ])
-    );
-
-    expect(maps).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          logicalTextureId: 'terrain.grass.albedo',
-          sourceUrl: '/assets/textures/low/terrain/grass-albedo.webp',
-        }),
-        expect.objectContaining({
-          logicalTextureId: 'surface.road.albedo',
-          sourceUrl: '/assets/textures/low/surfaces/road-albedo.webp',
-        }),
-        expect.objectContaining({
-          logicalTextureId: 'surface.bridge.albedo',
-          sourceUrl: '/assets/textures/low/surfaces/bridge-albedo.webp',
-        }),
-        expect.objectContaining({
-          logicalTextureId: 'building.wall.albedo',
-          sourceUrl: '/assets/textures/low/buildings/wall-albedo.webp',
-        }),
-        expect.objectContaining({
-          logicalTextureId: 'building.roof.albedo',
-          sourceUrl: '/assets/textures/low/buildings/roof-albedo.webp',
-        }),
-      ])
-    );
-
-    expect(loadSpy.mock.calls.map(([url]) => url)).toEqual(
-      expect.arrayContaining([
-        '/assets/textures/low/terrain/grass-albedo.webp',
-        '/assets/textures/low/surfaces/road-albedo.webp',
-        '/assets/textures/low/surfaces/bridge-albedo.webp',
-        '/assets/textures/low/buildings/wall-albedo.webp',
-        '/assets/textures/low/buildings/roof-albedo.webp',
-      ])
-    );
-
-    renderer.dispose();
-    loadSpy.mockRestore();
+      for (const [id, path] of Object.entries(surfaces)) {
+        const url = `/assets/textures/low/${path}.webp`;
+        expect(maps.get(id), id).toContain(url);
+        expect(loadSpy.mock.calls.map(([requested]) => requested)).toContain(url);
+      }
+    } finally {
+      renderer.dispose();
+      loadSpy.mockRestore();
+    }
   });
 });

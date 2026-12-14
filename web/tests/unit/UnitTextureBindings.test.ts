@@ -1,36 +1,9 @@
-import * as THREE from 'three';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { TacticalIconRenderer } from '../../src/game/rendering/TacticalIconRenderer';
+import { describe, expect, it } from 'vitest';
 import { TEXTURE_MANIFEST_FIXTURE } from '../../src/game/textures/textureManifest';
 import {
   getUnitCategoryTextureId,
   resolveUnitTextureBinding,
 } from '../../src/game/textures/unitTextureBindings';
-import type { Game } from '../../src/core/Game';
-
-function createCanvasContextStub() {
-  return {
-    beginPath: vi.fn(),
-    arc: vi.fn(),
-    fill: vi.fn(),
-    stroke: vi.fn(),
-    fillRect: vi.fn(),
-    strokeRect: vi.fn(),
-    moveTo: vi.fn(),
-    lineTo: vi.fn(),
-    closePath: vi.fn(),
-    measureText: vi.fn(() => ({ width: 0 })),
-    clearRect: vi.fn(),
-  } as const;
-}
-
-beforeAll(() => {
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => createCanvasContextStub() as never);
-});
-
-afterAll(() => {
-  vi.restoreAllMocks();
-});
 
 describe('unit texture bindings', () => {
   it('maps unit categories to stable logical texture ids and resolves them through the manifest', () => {
@@ -54,13 +27,13 @@ describe('unit texture bindings', () => {
     const binding = resolveUnitTextureBinding(
       TEXTURE_MANIFEST_FIXTURE,
       { category: 'UNKNOWN-CATEGORY', unitDataId: 'mystery-unit' },
-      'medium'
+      'low'
     );
 
     expect(binding.status).toBe('resolved');
     expect(binding.bindingSource).toBe('fallback');
     expect(binding.logicalTextureId).toBe('unit.infantry.albedo');
-    expect(binding.entry?.url).toBe('/assets/textures/medium/units/infantry-albedo.webp');
+    expect(binding.entry?.url).toBe('/assets/textures/low/units/infantry-albedo.webp');
   });
 
   it('prefers an exact-unit override over the category binding when one is supplied', () => {
@@ -79,43 +52,5 @@ describe('unit texture bindings', () => {
     expect(binding.logicalTextureId).toBe('unit.commander.albedo');
     expect(binding.status).toBe('missing');
     expect(binding.entry).toBeUndefined();
-  });
-
-  it('attaches unit texture binding metadata to tactical unit sprites', () => {
-    const loadSpy = vi.spyOn(THREE.TextureLoader.prototype, 'load').mockImplementation((url, onLoad) => {
-      const texture = new THREE.Texture();
-      texture.userData['sourceUrl'] = url;
-      onLoad?.(texture);
-      return texture;
-    });
-
-    const scene = new THREE.Scene();
-    const renderer = new TacticalIconRenderer({} as Game, scene);
-    const unit = {
-      id: 'unit-1',
-      category: 'INF',
-      team: 'player',
-      ownerId: 'player',
-      mesh: new THREE.Group(),
-      unitDataId: 'rifle-squad',
-    } as never;
-
-    renderer.initialize();
-    renderer.registerUnit(unit);
-
-    const sprite = scene.children.find((child) => child instanceof THREE.Sprite) as THREE.Sprite | undefined;
-    expect(sprite).toBeDefined();
-    expect(sprite?.userData['textureBinding']).toMatchObject({
-      bindingSource: 'category',
-      logicalTextureId: 'unit.infantry.albedo',
-      status: 'resolved',
-    });
-    expect((sprite?.material as THREE.SpriteMaterial | undefined)?.map?.userData['sourceUrl']).toBe(
-      '/assets/textures/low/units/infantry-albedo.webp'
-    );
-    expect((sprite?.material as THREE.SpriteMaterial | undefined)?.color.getHexString()).toBe('4aff4a');
-
-    renderer.dispose();
-    loadSpy.mockRestore();
   });
 });

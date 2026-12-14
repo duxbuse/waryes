@@ -49,10 +49,13 @@ export function computeAvoidanceVelocity(
 
   _adjustedVel.copy(preferredVelocity);
   let constraintCount = 0;
+  const garrison = unit.garrisonTarget;
 
   for (const other of nearbyUnits) {
     if (other.id === unit.id) continue;
-    if (other.health <= 0 || other.isMounted) continue;
+    if (other.health <= 0 || other.isMounted || other.isGarrisoned) continue;
+    // Infantry following the same entry order need to converge on a shared doorway.
+    if (garrison && other.garrisonTarget === garrison) continue;
 
     // Relative position: other relative to unit
     _relPos.subVectors(other.simPosition, unit.simPosition);

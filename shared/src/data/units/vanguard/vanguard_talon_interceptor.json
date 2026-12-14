@@ -3,10 +3,10 @@
   "name": "Talon Interceptor",
   "cost": 160,
   "icon": "assets/icons/units/vanguard/vanguard_talon_interceptor.png",
-  "health": 5,
+  "health": 8,
   "speed": {
-    "road": 700,
-    "offRoad": 700,
+    "road": 1000,
+    "offRoad": 1000,
     "rotation": 8
   },
   "armor": {

@@ -30,15 +30,15 @@ export const STARTER_DECKS: DeckData[] = [
       { unitId: 'sdf_trooper_mech', veterancy: 0, quantity: 5 },
       { unitId: 'sdf_trooper_mech', veterancy: 0, quantity: 5 },
       { unitId: 'sdf_militia', veterancy: 0, quantity: 8 },
-      { unitId: 'sdf_militia_motorised', veterancy: 0, quantity: 8 },
+      { unitId: 'sdf_wheeled_apc_mk3', veterancy: 0, quantity: 4 },
       { unitId: 'sdf_hwt_heavy_bolter', veterancy: 0, quantity: 4 },
       { unitId: 'sdf_hwt_missile', veterancy: 0, quantity: 4 },
       { unitId: 'sdf_engineer_mech', veterancy: 0, quantity: 6 },
       { unitId: 'sdf_centurion_apc', veterancy: 0, quantity: 8 },
       // TNK (4 cards)
       { unitId: 'sdf_bastion_mbt', veterancy: 0, quantity: 4 },
+      { unitId: 'sdf_bastion_mbt_hunter', veterancy: 0, quantity: 1 },
       { unitId: 'sdf_bastion_mbt', veterancy: 0, quantity: 4 },
-      { unitId: 'sdf_bastion_mbt_rotary', veterancy: 0, quantity: 3 },
       { unitId: 'sdf_bastion_mbt_rotary', veterancy: 0, quantity: 3 },
       // REC (2 cards)
       { unitId: 'sdf_scout_walker', veterancy: 0, quantity: 3 },
@@ -48,7 +48,7 @@ export const STARTER_DECKS: DeckData[] = [
       { unitId: 'sdf_skysweeper', veterancy: 0, quantity: 4 },
       { unitId: 'sdf_skysweeper', veterancy: 0, quantity: 4 },
       // ART (3 cards)
-      { unitId: 'sdf_field_gun_bombast', veterancy: 0, quantity: 4 },
+      { unitId: 'sdf_tremor_cannon', veterancy: 0, quantity: 3 },
       { unitId: 'sdf_field_gun_bombast', veterancy: 0, quantity: 4 },
       { unitId: 'sdf_tremor_cannon', veterancy: 0, quantity: 3 },
       // HEL (2 cards)
@@ -228,7 +228,7 @@ export const STARTER_DECKS: DeckData[] = [
       { unitId: 'vanguard_heavy_ifv_mk1', veterancy: 0, quantity: 8 },
       { unitId: 'vanguard_heavy_ifv_mk2', veterancy: 0, quantity: 4 },
       // TNK (5 cards)
-      { unitId: 'vanguard_exo_armor_kinetic', veterancy: 0, quantity: 8 },
+      { unitId: 'vanguard_hunter_tank', veterancy: 0, quantity: 6 },
       { unitId: 'vanguard_exo_armor_shock', veterancy: 0, quantity: 8 },
       { unitId: 'vanguard_fortress_tank', veterancy: 0, quantity: 3 },
       { unitId: 'vanguard_iron_walker_fusion', veterancy: 0, quantity: 12 },
@@ -247,7 +247,7 @@ export const STARTER_DECKS: DeckData[] = [
   },
 
   // Vanguard 2nd Battle - Balanced tactical force
-  // LOG(2)=3 + INF(7)=13 + TNK(5)=9 + REC(3)=6 + AA(1)=1 + ART(2)=3 + HEL(3)=6 + AIR(3)=6 = 47 AP, 26 cards
+  // LOG(2)=3 + INF(7)=13 + TNK(5)=9 + REC(3)=6 + AA(1)=1 + ART(3)=6 + HEL(2)=3 + AIR(3)=6 = 47 AP, 26 cards
   {
     id: 'starter_vanguard_2nd_battle',
     name: '2nd Battle Starter',
@@ -256,7 +256,8 @@ export const STARTER_DECKS: DeckData[] = [
       // LOG (2 cards)
       { unitId: 'vanguard_command_skimmer', veterancy: 0, quantity: 6 },
       { unitId: 'vanguard_supply_transport', veterancy: 0, quantity: 12 },
-      // ART (2 cards)
+      // ART (3 cards)
+      { unitId: 'vanguard_plasma_mortar', veterancy: 0, quantity: 6 },
       { unitId: 'vanguard_plasma_mortar', veterancy: 0, quantity: 6 },
       { unitId: 'vanguard_ion_battery', veterancy: 0, quantity: 3 },
       // INF (7 cards)
@@ -264,7 +265,7 @@ export const STARTER_DECKS: DeckData[] = [
       { unitId: 'vanguard_infantry_fusion', veterancy: 0, quantity: 12 },
       { unitId: 'vanguard_infantry_ion', veterancy: 0, quantity: 12 },
       { unitId: 'vanguard_heavy_support_auto', veterancy: 0, quantity: 12 },
-      { unitId: 'vanguard_heavy_support_laser', veterancy: 0, quantity: 12 },
+      { unitId: 'vanguard_storm_transport', veterancy: 0, quantity: 8 },
       { unitId: 'vanguard_jetpack_squad', veterancy: 0, quantity: 12 },
       { unitId: 'vanguard_apc_mk1', veterancy: 0, quantity: 12 },
       // TNK (5 cards)
@@ -279,10 +280,9 @@ export const STARTER_DECKS: DeckData[] = [
       { unitId: 'vanguard_recon_sniper', veterancy: 0, quantity: 4 },
       // AA (1 card)
       { unitId: 'vanguard_swift_skimmer_missile', veterancy: 0, quantity: 12 },
-      // HEL (3 cards)
+      // HEL (2 cards)
       { unitId: 'vanguard_raven_hunter', veterancy: 0, quantity: 2 },
       { unitId: 'vanguard_raven_hunter', veterancy: 0, quantity: 2 },
-      { unitId: 'vanguard_titan_dropship', veterancy: 0, quantity: 2 },
       // AIR (3 cards)
       { unitId: 'vanguard_talon_interceptor', veterancy: 0, quantity: 2 },
       { unitId: 'vanguard_talon_interceptor', veterancy: 0, quantity: 2 },
@@ -303,7 +303,7 @@ export const STARTER_DECKS: DeckData[] = [
       // ART (1 card)
       { unitId: 'vanguard_plasma_mortar', veterancy: 0, quantity: 6 },
       // INF (6 cards)
-      { unitId: 'vanguard_jetpack_squad', veterancy: 0, quantity: 12 },
+      { unitId: 'vanguard_swift_skimmer_fusion', veterancy: 0, quantity: 12 },
       { unitId: 'vanguard_jetpack_squad', veterancy: 0, quantity: 12 },
       { unitId: 'vanguard_jetpack_assault', veterancy: 0, quantity: 6 },
       { unitId: 'vanguard_infantry_fusion', veterancy: 0, quantity: 12 },
@@ -311,7 +311,7 @@ export const STARTER_DECKS: DeckData[] = [
       { unitId: 'vanguard_heavy_support_auto', veterancy: 0, quantity: 12 },
       // TNK (4 cards)
       { unitId: 'vanguard_hunter_tank_laser', veterancy: 0, quantity: 6 },
-      { unitId: 'vanguard_exo_armor_kinetic', veterancy: 0, quantity: 8 },
+      { unitId: 'vanguard_hunter_tank', veterancy: 0, quantity: 6 },
       { unitId: 'vanguard_exo_armor_shock', veterancy: 0, quantity: 8 },
       { unitId: 'vanguard_iron_walker_assault', veterancy: 0, quantity: 12 },
       // REC (3 cards)
@@ -326,7 +326,7 @@ export const STARTER_DECKS: DeckData[] = [
       { unitId: 'vanguard_raven_dropship', veterancy: 0, quantity: 2 },
       { unitId: 'vanguard_raven_dropship', veterancy: 0, quantity: 2 },
       { unitId: 'vanguard_raven_hunter', veterancy: 0, quantity: 2 },
-      { unitId: 'vanguard_titan_dropship', veterancy: 0, quantity: 2 },
+      { unitId: 'vanguard_raven_hunter', veterancy: 0, quantity: 2 },
       // AIR (5 cards)
       { unitId: 'vanguard_star_fighter', veterancy: 0, quantity: 2 },
       { unitId: 'vanguard_star_fighter', veterancy: 0, quantity: 2 },
@@ -338,7 +338,7 @@ export const STARTER_DECKS: DeckData[] = [
   },
 
   // Vanguard 10th Scout - Recon/flanking focus
-  // LOG(3)=6 + INF(7)=11 + TNK(3)=9 + REC(6)=8 + AA(2)=3 + ART(1)=1 + HEL(3)=6 + AIR(3)=6 = 50 AP, 28 cards
+  // LOG(3)=6 + INF(7)=11 + TNK(3)=9 + REC(6)=7 + AA(2)=3 + ART(1)=1 + HEL(3)=6 + AIR(3)=6 = 49 AP, 28 cards
   {
     id: 'starter_vanguard_10th_scout',
     name: '10th Scout Starter',
@@ -381,7 +381,7 @@ export const STARTER_DECKS: DeckData[] = [
       { unitId: 'vanguard_talon_strike', veterancy: 0, quantity: 2 },
       { unitId: 'vanguard_star_fighter', veterancy: 0, quantity: 2 },
     ],
-    activationPoints: 50,
+    activationPoints: 49,
   },
 ];
 

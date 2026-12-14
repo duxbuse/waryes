@@ -5,8 +5,10 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "check:bundle": "node scripts/check-bundle.mjs",
     "preview": "vite preview",
-    "test": "node --loader ./scripts/esbuild-loader.mjs ./scripts/run-vitest.mjs",
+    "textures:manifest": "node ./scripts/generate-texture-manifest.mjs",
+    "test": "vitest run",
     "test:quick": "vitest run tests/unit --reporter=verbose",
     "test:all": "vitest run && playwright test",
     "test:ui": "vitest --ui",
@@ -19,9 +21,6 @@
     "@fontsource/crimson-pro": "^5.2.8",
     "@fontsource/playfair-display-sc": "^5.2.8",
     "@fontsource/share-tech-mono": "^5.2.7",
-    "@recast-navigation/core": "^0.43.0",
-    "@recast-navigation/generators": "^0.43.0",
-    "@recast-navigation/three": "^0.43.0",
     "three": "^0.170.0"
   },
   "devDependencies": {

@@ -10,67 +10,70 @@
  */
 
 import * as THREE from 'three';
+import { deploymentBudget, deploymentSeed, planDeployment } from '@shared/ai/Deployment';
 import { InputManager } from '../game/managers/InputManager';
 import { CameraController } from './CameraController';
 import { SelectionManager } from '../game/managers/SelectionManager';
 import { UnitManager } from '../game/managers/UnitManager';
 import { DeploymentManager } from '../game/managers/DeploymentManager';
 import { EconomyManager, type TeamScore } from '../game/managers/EconomyManager';
-import { CombatManager } from '../game/managers/CombatManager';
-import { AIManager } from '../game/managers/AIManager';
 import { ReinforcementManager } from '../game/managers/ReinforcementManager';
 import { FogOfWarManager } from '../game/managers/FogOfWarManager';
 import { MultiplayerManager, type MultiplayerMatchSetup } from '../game/managers/MultiplayerManager';
 import { MultiplayerBattleSync } from '../game/managers/MultiplayerBattleSync';
 import { BuildingManager } from '../game/managers/BuildingManager';
-import { TransportManager } from '../game/managers/TransportManager';
-import { SmokeManager } from '../game/managers/SmokeManager';
-import { PathfindingManager } from '../game/managers/PathfindingManager';
-import { NavMeshManager } from '../game/navigation/NavMeshManager';
+import { SimSmokeManager } from '@shared/simulation/SimSmokeManager';
 import { DamageNumberManager } from '../game/effects/DamageNumbers';
 import { VisualEffectsManager } from '../game/effects/VisualEffects';
 import { AudioManager } from '../game/audio/AudioManager';
 import { ScreenManager, ScreenType } from './ScreenManager';
 import { generateMapAsync } from '../game/map/generateMapAsync';
+import type { UrbanCityId } from '@shared/maps/urban/urbanCityProfiles';
 import { PathRenderer } from '../game/rendering/PathRenderer';
 import { InstancedUnitRenderer } from '../game/rendering/InstancedUnitRenderer';
 import { BatchedUnitUIRenderer } from '../game/rendering/BatchedUnitUIRenderer';
 import { TacticalIconRenderer } from '../game/rendering/TacticalIconRenderer';
 import { LAYERS } from '../game/utils/LayerConstants';
-import { BattleRuntime } from './BattleRuntime';
 import { GameUIManager, type PauseMenuState, type VictoryScreenStats } from './GameUIManager';
-import type { GameMap, DeckData, MapSize, BiomeType, TerrainCell, EntryPoint } from '../data/types';
+import type { GameMap, DeckData, MapSize, BiomeType, TerrainCell } from '../data/types';
 import type { PlayerSlot } from '../screens/SkirmishSetupScreen';
 import { STARTER_DECKS } from '../data/starterDecks';
 import { getUnitById } from '../data/factions';
+import { FrameTimings } from '../game/debug/FrameTimings';
 import { BenchmarkManager } from '../game/debug/BenchmarkManager';
 import { VectorPool } from '../game/utils/VectorPool';
 import { QuaternionPool } from '../game/utils/QuaternionPool';
 import { SoundLibrary } from '../game/audio/SoundLibrary';
 import { SpatialAudioManager } from '../game/audio/SpatialAudioManager';
-import { TypedEventBus } from '../game/events/TypedEventBus';
-import type { EconomyEventMap } from '../game/events/EconomyEvents';
-import type { CombatEventMap } from '../game/events/CombatEvents';
 import { AUDIO_MANIFEST } from '../data/audioManifest';
 import { showConfirmDialog, showNotification } from './UINotifications';
 import { GamePhase } from '@shared/core/GamePhase';
-import type { SimGameContext } from '@shared/core/SimGameContext';
 import type {
   AuthoritativeMatchResult,
   AuthoritativeStateSnapshot,
   AuthoritativeUnitDestroyed,
 } from '@shared/multiplayer/AuthoritativeState';
-import type { SimUnit } from '@shared/simulation/SimUnit';
 import { getTerrainElevation } from '@shared/simulation/TerrainElevation';
-import { getWeaponById as getWeaponByIdLookup } from '../data/factions';
-import { gameRNG } from '../game/utils/DeterministicRNG';
+import { getTravelElevation } from '@shared/simulation/BridgeTravelElevation';
+import { CommandType } from '@shared/multiplayer/CommandProtocol';
+import type { BattleFrame, Commander, SkirmishSetup } from '@shared/simulation/SkirmishSimulation';
+import { BattleReplay } from '../game/ui/BattleReplay';
+import { LocalBattle } from './LocalBattle';
+import { GAME_CONSTANTS } from '@shared/data/types';
+import { gameRNG, DeterministicRNG } from '../game/utils/DeterministicRNG';
 import { ClientVisualLifecycle } from './ClientVisualLifecycle';
 import { resolveFriendTestDeck } from '../data/friendTestDecks';
+import { TEXTURE_MANIFEST, type TextureTier } from '../game/textures/textureManifest';
+import { getPreferredTextureTier, loadTextureQualitySelection, readBrowserTextureStorageSummary } from '../game/textures/textureSettings';
+import { prepareLiveMatchTextures, prepareMatchTextures } from '../game/textures/prepareMatchTextures';
+import { createBrowserTextureWarmupService, type TextureWarmupService } from '../game/textures/textureWarmup';
+import { countrysideNearPlane, countrysidePixelRatio, updateCountrysideSun } from '../game/map/countryside/lighting';
 
 // Re-export GamePhase so existing imports from '../../core/Game' continue working
 export { GamePhase } from '@shared/core/GamePhase';
 
 export class Game {
+  private readonly deploymentRng = new DeterministicRNG(0);
   // Debug flags
   public static verbose = false; // Enable verbose logging (AI profiling, detailed logs)
   public static showPoolStats = false; // Show object pool statistics in FPS overlay
@@ -87,17 +90,12 @@ export class Game {
   public readonly unitManager: UnitManager;
   public readonly deploymentManager: DeploymentManager;
   public readonly economyManager: EconomyManager;
-  public readonly combatManager: CombatManager;
-  public readonly aiManager: AIManager;
   public readonly reinforcementManager: ReinforcementManager;
   public readonly fogOfWarManager: FogOfWarManager;
   public readonly multiplayerManager: MultiplayerManager;
   public readonly multiplayerBattleSync: MultiplayerBattleSync;
   public readonly buildingManager: BuildingManager;
-  public readonly transportManager: TransportManager;
-  public readonly smokeManager: SmokeManager;
-  public readonly pathfindingManager: PathfindingManager;
-  public readonly navMeshManager: NavMeshManager;
+  public readonly smokeManager: SimSmokeManager;
   public readonly damageNumberManager: DamageNumberManager;
   public readonly visualEffectsManager: VisualEffectsManager;
   public readonly audioManager: AudioManager;
@@ -111,8 +109,6 @@ export class Game {
   public batchedUIRenderer: BatchedUnitUIRenderer | null = null;
   public tacticalIconRenderer: TacticalIconRenderer | null = null;
   public benchmarkManager: BenchmarkManager;
-  private readonly battleRuntime: BattleRuntime;
-  private readonly battleRuntimeGraph: ReturnType<BattleRuntime['createManagers']>;
   private readonly clientVisualLifecycle: ClientVisualLifecycle;
 
   // Game state
@@ -124,42 +120,36 @@ export class Game {
   private debugPanelVisible = false;
 
   // Last skirmish config (for rematch)
+  private readonly replay = new BattleReplay();
+  private localBattle: LocalBattle | undefined;
+  private readonly commanders = new Map<string, Commander>();
+  private lastPlan = '';
   private lastDeck: DeckData | null = null;
   private lastMapSize: MapSize = 'medium';
   private lastMapSeed: number = 0;
+  private lastBiome: BiomeType | undefined;
+  private lastUrbanCity: UrbanCityId | undefined;
   private lastTeam1: PlayerSlot[] = [];
   private lastTeam2: PlayerSlot[] = [];
-
-  // Fixed timestep for game logic
-  private readonly FIXED_TIMESTEP = 1 / 60; // 60 Hz
-  private _accumulator = 0;
 
   // FPS tracking
   private _fpsFrameCount = 0;
   private _fpsLastTime = 0;
   private _currentFps = 0;
-  private _lastFrameTime = 0; // For measuring true frame-to-frame time
+  private frameTimings?: FrameTimings | undefined;
+  private readonly nextFrame = (time: number) => this.gameLoop(time);
 
   // Current map
   public currentMap: GameMap | null = null;
 
   // Pre-orders for setup phase (queued orders that execute when battle starts)
-  private preOrders: Map<string, { type: string; target: THREE.Vector3; targetUnit?: any }[]> = new Map();
+  private readonly preOrders = new Map<string, { type: string; target: THREE.Vector3; targetId?: string }[]>();
 
   // Ground plane for raycasting
   public readonly groundPlane: THREE.Mesh;
 
   // Sun light reference for shadow optimization
   private sunLight: THREE.DirectionalLight | null = null;
-
-  // Victory callback
-  private onVictoryCallback: ((winner: 'player' | 'enemy') => void) | null = null;
-
-  // Typed combat events for manager-to-manager communication
-  public readonly combatEvents = new TypedEventBus<CombatEventMap>();
-
-  // Typed economy events for manager-to-manager communication
-  public readonly economyEvents = new TypedEventBus<EconomyEventMap>();
 
   // Game stats tracking
   private gameStartTime = 0;
@@ -170,7 +160,12 @@ export class Game {
   private creditsEarned = 0;
   private creditsSpent = 0;
 
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(
+    canvas: HTMLCanvasElement,
+    private readonly textureWarmupService: TextureWarmupService = createBrowserTextureWarmupService(),
+    screens = new ScreenManager(),
+    multiplayer?: MultiplayerManager,
+  ) {
     // Initialize Three.js renderer
     this.renderer = new THREE.WebGLRenderer({
       canvas,
@@ -189,8 +184,8 @@ export class Game {
 
     // Create scene
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x1a1a2e);
-    this.scene.fog = new THREE.Fog(0x1a1a2e, 100, 500);
+    this.scene.background = new THREE.Color(0x211b19);
+    this.scene.fog = new THREE.Fog(0x473933, 100, 500);
 
     // Create camera
     this.camera = new THREE.PerspectiveCamera(
@@ -227,44 +222,35 @@ export class Game {
 
     // Initialize runtime-owned managers
     this.cameraController = new CameraController(this.camera, canvas);
-    this.battleRuntime = new BattleRuntime({
-      game: this,
-      phase: this._phase,
-    });
-    this.battleRuntimeGraph = this.battleRuntime.createManagers();
-    this.inputManager = this.battleRuntimeGraph.inputManager;
-    this.selectionManager = this.battleRuntimeGraph.selectionManager;
-    this.unitManager = this.battleRuntimeGraph.unitManager;
-    this.deploymentManager = this.battleRuntimeGraph.deploymentManager;
-    this.economyManager = this.battleRuntimeGraph.economyManager;
-    this.combatManager = this.battleRuntimeGraph.combatManager;
-    this.aiManager = this.battleRuntimeGraph.aiManager;
-    this.reinforcementManager = this.battleRuntimeGraph.reinforcementManager;
-    this.fogOfWarManager = this.battleRuntimeGraph.fogOfWarManager;
-    this.multiplayerManager = this.battleRuntimeGraph.multiplayerManager;
-    this.multiplayerBattleSync = this.battleRuntimeGraph.multiplayerBattleSync;
-    this.buildingManager = this.battleRuntimeGraph.buildingManager;
-    this.transportManager = this.battleRuntimeGraph.transportManager;
-    this.smokeManager = this.battleRuntimeGraph.smokeManager;
-    this.pathfindingManager = this.battleRuntimeGraph.pathfindingManager;
-    this.navMeshManager = this.battleRuntimeGraph.navMeshManager;
-    this.damageNumberManager = this.battleRuntimeGraph.damageNumberManager;
-    this.visualEffectsManager = this.battleRuntimeGraph.visualEffectsManager;
-    this.audioManager = this.battleRuntimeGraph.audioManager;
-    this.soundLibrary = this.battleRuntimeGraph.soundLibrary;
-    this.spatialAudioManager = this.battleRuntimeGraph.spatialAudioManager;
-    this.screenManager = this.battleRuntimeGraph.screenManager;
+    this.screenManager = screens;
+    this.inputManager = new InputManager(this);
+    this.selectionManager = new SelectionManager(this);
+    this.unitManager = new UnitManager(this);
+    this.deploymentManager = new DeploymentManager(this);
+    this.economyManager = new EconomyManager(this);
+    this.reinforcementManager = new ReinforcementManager(this);
+    this.fogOfWarManager = new FogOfWarManager(this);
+    this.multiplayerManager = multiplayer ?? new MultiplayerManager(() => gameRNG.next());
+    this.multiplayerBattleSync = new MultiplayerBattleSync(this);
+    this.buildingManager = new BuildingManager(this);
+    this.smokeManager = new SimSmokeManager();
+    this.damageNumberManager = new DamageNumberManager(this);
+    this.visualEffectsManager = new VisualEffectsManager(this);
+    this.soundLibrary = new SoundLibrary();
+    this.audioManager = new AudioManager();
+    this.spatialAudioManager = new SpatialAudioManager(this.audioListener, this.soundLibrary, () => gameRNG.next());
+    this.audioManager.initializeSpatialAudio(this.soundLibrary, this.spatialAudioManager);
     this.uiManager = new GameUIManager();
-    this.benchmarkManager = this.battleRuntimeGraph.benchmarkManager;
+    const benchmarkRng = new DeterministicRNG(67890);
+    this.benchmarkManager = new BenchmarkManager(this, () => benchmarkRng.next());
     this.clientVisualLifecycle = new ClientVisualLifecycle(this, this.scene);
     this.uiManager.createFpsOverlay();
+    this.uiManager.setFpsOverlayVisible(false);
     this.pathRenderer = new PathRenderer(this.scene, this);
-    this.instancedUnitRenderer = new InstancedUnitRenderer(this, this.scene);
+    this.instancedUnitRenderer = new InstancedUnitRenderer(this, this.scene, TEXTURE_MANIFEST);
     this.instancedUnitRenderer.initialize();
-    this.batchedUIRenderer = new BatchedUnitUIRenderer(this, this.scene);
-    this.batchedUIRenderer.initialize();
+    this.batchedUIRenderer = new BatchedUnitUIRenderer(this);
     this.tacticalIconRenderer = new TacticalIconRenderer(this, this.scene);
-    this.tacticalIconRenderer.initialize();
 
     // Setup lighting
     this.setupLighting();
@@ -290,14 +276,12 @@ export class Game {
   }
 
   private setupLighting(): void {
-    // ENHANCED LIGHTING SETUP
-    // Reduced ambient light to create darker shadows (simulates ambient occlusion)
-    const ambientLight = new THREE.AmbientLight(0x303050, 0.3);
+    // A low furnace-coloured sun with cooler skylight in the long shadows.
+    const ambientLight = new THREE.AmbientLight(0x574d49, 0.34);
     this.scene.add(ambientLight);
 
-    // Main directional light (sun) - increased intensity for better contrast
-    this.sunLight = new THREE.DirectionalLight(0xfff4e6, 1.4);
-    this.sunLight.position.set(60, 120, 40); // Higher angle for more dramatic shadows
+    this.sunLight = new THREE.DirectionalLight(0xffd8a4, 3.1);
+    this.sunLight.position.set(-146, 105, 54);
     this.sunLight.castShadow = true;
 
     // Shadow quality - 2048 provides good quality while maintaining 60 FPS
@@ -320,28 +304,31 @@ export class Game {
     this.sunLight.shadow.radius = 2.0;
 
     this.scene.add(this.sunLight);
+    this.scene.add(this.sunLight.target);
 
     // Fill light (soft directional from opposite side) - simulates bounce light
-    const fillLight = new THREE.DirectionalLight(0x8899dd, 0.4);
-    fillLight.position.set(-40, 60, -30);
+    const fillLight = new THREE.DirectionalLight(0x95a2b0, 0.51);
+    fillLight.position.set(40, 60, -30);
     fillLight.castShadow = false; // No shadows for fill light (performance)
     this.scene.add(fillLight);
 
     // Rim/back light for depth and edge definition
-    const rimLight = new THREE.DirectionalLight(0xccddff, 0.3);
-    rimLight.position.set(-20, 40, 80);
+    const rimLight = new THREE.DirectionalLight(0xff8844, 0.66);
+    rimLight.position.set(20, 20, -80);
     rimLight.castShadow = false; // No shadows for rim light (performance)
     this.scene.add(rimLight);
 
     // Enhanced hemisphere light for sky/ground ambient occlusion effect
     // Brighter sky, darker ground creates natural ambient occlusion gradient
-    const hemiLight = new THREE.HemisphereLight(0x9999cc, 0x2a2a1a, 0.5);
+    const hemiLight = new THREE.HemisphereLight(0xb4b5be, 0x422f25, 0.74);
     this.scene.add(hemiLight);
 
     // Create FPS overlay
   }
 
-  private updateFps(currentTime: number): void {
+  private updateFps(currentTime: number, interval: number): void {
+    if (!this.frameTimings) return;
+    this.frameTimings.record(interval);
     this._fpsFrameCount++;
 
     // Update FPS every 250ms for more responsive display
@@ -351,15 +338,16 @@ export class Game {
       this._fpsLastTime = currentTime;
 
       const vectorPoolStats = Game.showPoolStats ? VectorPool.getStats() : undefined;
-      const projectilePoolStats = Game.showPoolStats ? this.combatManager.getProjectilePoolStats() : undefined;
+      const particlePoolStats = Game.showPoolStats ? this.visualEffectsManager.getParticleStats() : undefined;
 
       this.uiManager.updateFps({
         currentFps: this._currentFps,
+        p95FrameMs: this.frameTimings.p95(),
         drawCalls: this.renderer.info.render.calls,
         triangleCount: this.renderer.info.render.triangles,
         showPoolStats: Game.showPoolStats,
         vectorPoolStats,
-        projectilePoolStats,
+        particlePoolStats,
       });
     }
   }
@@ -369,68 +357,49 @@ export class Game {
    */
   private configureRenderingForMapSize(mapWidth: number, mapHeight: number): void {
     const mapSize = Math.max(mapWidth, mapHeight);
+    const countryside = this.currentMap?.countryside !== undefined;
+    this.renderer.setPixelRatio(countryside ? countrysidePixelRatio(window.innerWidth, window.innerHeight, window.devicePixelRatio) : 1);
 
     // Update camera far plane for large maps
     // Ensure far plane is large enough to see corners of map from high angle
+    this.camera.near = 0.1;
     this.camera.far = Math.max(2000, mapSize * 3.0);
     this.camera.updateProjectionMatrix();
 
     // Update fog for large maps
     const fogNear = Math.max(500, mapSize * 0.5);
     const fogFar = Math.max(2000, mapSize * 2.5);
-    this.scene.fog = new THREE.Fog(0x1a1a2e, fogNear, fogFar);
+    this.scene.fog = new THREE.Fog(0x473933, fogNear, fogFar);
 
     // Update shadow settings based on map size (use stored reference)
     if (this.sunLight) {
-      // For large maps, adjust shadow quality and coverage for performance
-      if (mapSize > 5000) {
-        // Very large maps - disable shadows entirely for performance
-        this.sunLight.castShadow = false;
-        this.renderer.shadowMap.enabled = false;
-      } else if (mapSize > 2000) {
-        // Large maps - reduced shadow quality but still smooth with PCFSoft
-        this.sunLight.shadow.mapSize.width = 2048;  // Maintain reasonable quality
-        this.sunLight.shadow.mapSize.height = 2048;
-        this.renderer.shadowMap.type = THREE.PCFShadowMap; // PCF cheaper than PCFSoft
-        this.sunLight.shadow.radius = 1.5; // Slightly reduced radius for performance
-
-        const shadowRange = Math.min(180, mapSize * 0.12);
-        this.sunLight.shadow.camera.left = -shadowRange;
-        this.sunLight.shadow.camera.right = shadowRange;
-        this.sunLight.shadow.camera.top = shadowRange;
-        this.sunLight.shadow.camera.bottom = -shadowRange;
-        this.sunLight.shadow.camera.near = 10;
-        this.sunLight.shadow.camera.far = Math.min(450, mapSize * 0.35);
-
-        // Bias tuned for terrain normal map perturbation at lower shadow resolution
-        this.sunLight.shadow.bias = -0.0008;
-        this.sunLight.shadow.normalBias = 0.1;
-
-        this.sunLight.shadow.camera.updateProjectionMatrix();
-      } else if (mapSize > 500) {
-        // Medium maps - optimized for 60 FPS with good quality
-        this.sunLight.shadow.mapSize.width = 2048;
-        this.sunLight.shadow.mapSize.height = 2048;
-        this.sunLight.shadow.radius = 2.0; // Full soft shadow quality
-
-        const shadowRange = Math.min(160, mapSize * 0.25);
-        this.sunLight.shadow.camera.left = -shadowRange;
-        this.sunLight.shadow.camera.right = shadowRange;
-        this.sunLight.shadow.camera.top = shadowRange;
-        this.sunLight.shadow.camera.bottom = -shadowRange;
-        this.sunLight.shadow.camera.near = 8;
-        this.sunLight.shadow.camera.far = Math.min(420, mapSize * 0.45);
-
-        this.sunLight.shadow.camera.updateProjectionMatrix();
+      this.sunLight.target.position.set(0, 0, 0);
+      this.sunLight.position.set(-146, 105, 54);
+      this.sunLight.intensity = countryside ? 2.6 : 3.1;
+      this.sunLight.shadow.intensity = 1;
+      this.sunLight.castShadow = mapSize <= 5000;
+      this.renderer.shadowMap.enabled = countryside || this.sunLight.castShadow;
+      if (countryside) {
+        this.sunLight.shadow.bias = -0.00024;
+        this.sunLight.shadow.normalBias = 0.16;
+        this.sunLight.shadow.radius = 1.4;
+        this.updateCountrysideView();
+      } else if (this.sunLight.castShadow) {
+        const { shadow } = this.sunLight;
+        const small = mapSize <= 500;
+        const large = mapSize > 2000;
+        const range = small ? 150 : large ? Math.min(180, mapSize * 0.12) : Math.min(160, mapSize * 0.25);
+        shadow.camera.left = shadow.camera.bottom = -range;
+        shadow.camera.right = shadow.camera.top = range;
+        shadow.camera.near = small ? 5 : large ? 10 : 8;
+        shadow.camera.far = small ? 400 : large ? Math.min(450, mapSize * 0.35) : Math.min(420, mapSize * 0.45);
+        shadow.radius = large ? 1.5 : 2;
+        shadow.bias = large ? -0.0008 : -0.0005;
+        shadow.normalBias = large ? 0.1 : 0.08;
+        shadow.camera.updateProjectionMatrix();
       }
-      // Small maps (<= 500) keep default high-quality settings (4096x4096, radius 2.0)
+      this.renderer.shadowMap.needsUpdate = true;
     }
-  }
-
-  async loadAssets(): Promise<void> {
-    // TODO: Load models, textures, and unit data
-    // For now, just simulate loading time
-    await new Promise(resolve => setTimeout(resolve, 100));
   }
 
   async initialize(): Promise<void> {
@@ -446,10 +415,8 @@ export class Game {
     const cachedCount = this.soundLibrary.getCachedSoundCount();
     console.log(`[Game] Audio preloading complete: ${cachedCount}/${AUDIO_MANIFEST.length} sounds loaded`);
 
-    // Initialize runtime-owned managers
-    this.battleRuntime.initializeManagers(this.battleRuntimeGraph, this.onVictory.bind(this));
-
-    this.setupEconomyEventHandlers();
+    this.inputManager.initialize();
+    this.selectionManager.initialize();
 
     // Wire up pause menu buttons
     this.setupPauseMenu();
@@ -481,76 +448,23 @@ export class Game {
   private gameLoop(currentTime: number): void {
     if (!this._isRunning) return;
 
-    requestAnimationFrame(this.gameLoop.bind(this));
+    requestAnimationFrame(this.nextFrame);
 
-    // Measure true frame-to-frame time (includes GPU wait)
-    const trueFrameTime = this._lastFrameTime > 0 ? currentTime - this._lastFrameTime : 0;
-    this._lastFrameTime = currentTime;
-
-    const deltaTime = (currentTime - this._lastTime) / 1000;
+    const interval = Math.max(0, currentTime - this._lastTime);
     this._lastTime = currentTime;
+    const clampedDelta = Math.min(interval / 1000, 0.1);
 
-    // Clamp delta time to prevent spiral of death
-    const clampedDelta = Math.min(deltaTime, 0.1);
-
-    // Fixed timestep update for game logic
-    this._accumulator += clampedDelta;
-    const fixedStart = performance.now();
-    let fixedIterations = 0;
-    while (this._accumulator >= this.FIXED_TIMESTEP) {
-      this.fixedUpdate(this.FIXED_TIMESTEP);
-      this._accumulator -= this.FIXED_TIMESTEP;
-      fixedIterations++;
-    }
-    const fixedEnd = performance.now();
-    const fixedTime = fixedEnd - fixedStart;
-
-    // Variable update for visual interpolation
-    const updateStart = performance.now();
+    // Match time belongs to the worker or remote host. This loop draws the latest view.
     this.update(clampedDelta);
-    const updateEnd = performance.now();
-    const updateTime = updateEnd - updateStart;
-
-    // Render
-    const renderStart = performance.now();
     this.render();
-    const renderEnd = performance.now();
-    const renderTime = renderEnd - renderStart;
-
-    // Calculate our measured time vs true frame time
-    const measuredTime = renderEnd - fixedStart;
-    const unmeasuredTime = trueFrameTime - measuredTime;
-    const diagnosticsRng = this.getSimContext().rng;
-
-    // Log breakdown if frame is slow (sample 5% to avoid spam)
-    if (trueFrameTime > 20 && this._phase === GamePhase.Battle && diagnosticsRng.next() < 0.05) {
-      const trueFps = trueFrameTime > 0 ? 1000 / trueFrameTime : 0;
-      console.warn(`[PERF] True frame time: ${trueFrameTime.toFixed(1)}ms (${trueFps.toFixed(1)} FPS)`);
-      console.log(`  FixedUpdate (${fixedIterations}x): ${fixedTime.toFixed(1)}ms`);
-      console.log(`  Update: ${updateTime.toFixed(1)}ms`);
-      console.log(`  Render (CPU): ${renderTime.toFixed(1)}ms`);
-      console.log(`  Measured total: ${measuredTime.toFixed(1)}ms`);
-      console.log(`  Unmeasured (GPU wait + overhead): ${unmeasuredTime.toFixed(1)}ms`);
-    }
-
-    // Update FPS display
-    this.updateFps(currentTime);
-  }
-
-  /**
-   * Fixed timestep update for game logic
-   */
-  private fixedUpdate(dt: number): void {
-    this.battleRuntime.fixedUpdateManagers(this.battleRuntimeGraph, dt);
+    this.benchmarkManager.update(interval / 1000);
+    this.updateFps(currentTime, interval);
   }
 
   /**
    * Variable timestep update for visuals
    */
   private update(dt: number): void {
-    const frameStart = performance.now();
-    const diagnosticsRng = this.getSimContext().rng;
-
     // Reset vector pool at start of each frame
     VectorPool.reset();
 
@@ -561,8 +475,6 @@ export class Game {
       this.cameraController.update(dt);
       this.buildingManager.update(); // Update building occupancy indicators (billboard effect)
       this.pathRenderer?.update(dt); // Update path lines as units move
-      this.instancedUnitRenderer?.update(); // Update instanced unit rendering
-      this.batchedUIRenderer?.update(); // Update batched UI rendering (health/morale bars)
       this.tacticalIconRenderer?.update(); // Update tactical icon rendering
 
       // Update LOS preview if active
@@ -581,23 +493,23 @@ export class Game {
 
     this.clientVisualLifecycle.update(dt, this._phase, this._isPaused);
 
-    this.battleRuntime.updateManagers(this.battleRuntimeGraph, dt);
-
-    this.screenManager.update(dt);
-    this.benchmarkManager.update(dt);
-
-    const frameEnd = performance.now();
-    const frameTime = frameEnd - frameStart;
-
-    // Log slow frames (>16.67ms = <60 FPS), sample 30% to get more data
-    const isRelevantPhase = this._phase === GamePhase.Battle || this._phase === GamePhase.Setup;
-    if (frameTime > 16.67 && isRelevantPhase && diagnosticsRng.next() < 0.3) {
-      console.warn(`[PERF] Slow frame: ${frameTime.toFixed(1)}ms (FPS: ${(1000/frameTime).toFixed(1)})`);
-      console.log('  BattleRuntime now owns manager lifecycle timings');
+    if (!this._isPaused && (this._phase === GamePhase.Setup || this._phase === GamePhase.Battle)) {
+      this.inputManager.update(dt);
+      this.selectionManager.update(dt);
+      this.unitManager.update(dt);
+      this.instancedUnitRenderer?.update(dt);
+      if (this._phase === GamePhase.Battle) {
+        this.fogOfWarManager.update(dt);
+        this.damageNumberManager.update(dt);
+        this.visualEffectsManager.update(dt);
+        this.spatialAudioManager.update();
+      }
     }
+    this.screenManager.update(dt);
   }
 
   private render(): void {
+    if (this._phase !== GamePhase.Setup && this._phase !== GamePhase.Battle) return;
     // Shadow maps only need updating every ~15 frames (4 Hz at 60 FPS)
     // Sun is static, only unit shadows change - imperceptible at this refresh rate
     this._shadowUpdateCounter++;
@@ -605,9 +517,26 @@ export class Game {
       this.renderer.shadowMap.needsUpdate = true;
       this._shadowUpdateCounter = 0;
     }
+    this.updateCountrysideView();
+    this.mapRenderer?.prepareFrame(this.camera);
 
     this.renderer.render(this.scene, this.camera);
     this.clientVisualLifecycle.render(this._phase);
+  }
+
+  private updateCountrysideView(): void {
+    const map = this.currentMap;
+    if (!map?.countryside || !this.sunLight) return;
+    const height = this.cameraController.height;
+    const near = countrysideNearPlane(height);
+    if (this.camera.near !== near) {
+      this.camera.near = near;
+      this.camera.updateProjectionMatrix();
+    }
+    if (updateCountrysideSun(this.sunLight, this.cameraController.targetLookAt, height,
+      this.camera.aspect, (x, z) => getTerrainElevation(map, x, z))) {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
   }
 
   private onResize(): void {
@@ -617,6 +546,9 @@ export class Game {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
 
+    if (this.currentMap?.countryside) {
+      this.renderer.setPixelRatio(countrysidePixelRatio(width, height, window.devicePixelRatio));
+    }
     this.renderer.setSize(width, height);
   }
 
@@ -633,6 +565,16 @@ export class Game {
     this.setPauseState(!this._isPaused);
 
     console.log(`Game ${this._isPaused ? 'paused' : 'resumed'}`);
+  }
+
+  closeSettings(): void {
+    if (this._phase === GamePhase.Setup || this._phase === GamePhase.Battle) {
+      this.screenManager.switchTo(ScreenType.Battle);
+      this.setPauseState(true);
+      return;
+    }
+
+    this.screenManager.switchTo(ScreenType.MainMenu);
   }
 
   /**
@@ -656,7 +598,6 @@ export class Game {
   setPhase(phase: GamePhase): void {
     const oldPhase = this._phase;
     this._phase = phase;
-    this.battleRuntime.setPhase(phase);
 
     // Update UI chrome through the dedicated adapter, while keeping
     // battle-unit-bar visibility in the game layer.
@@ -667,11 +608,24 @@ export class Game {
   }
 
   private syncPhaseManagedPanels(phase: GamePhase): void {
+    const starter = document.querySelector<HTMLButtonElement>('#starter-group');
+    if (starter) {
+      starter.hidden = phase !== GamePhase.Setup || this.multiplayerBattleSync.isUsingAuthoritativeSync();
+      starter.onclick = starter.hidden ? null : () => {
+        if (this._isPaused || this.phase !== GamePhase.Setup) return;
+        if (!this.deploymentManager.deployStarterGroup()) {
+          showNotification('No affordable units or open deployment spaces.');
+          return;
+        }
+        this.selectionManager.selectAllPlayerUnits();
+        starter.hidden = true;
+        showNotification('Group selected. Right-click an objective to plan your first move.', 5000);
+      };
+    }
     // Show unit bar during both Setup and Battle phases.
     if (phase === GamePhase.Setup || phase === GamePhase.Battle) {
       this.deploymentManager.showBattleUnitBar();
-      // Hide the right-side deployment panel - we only use the top bar now.
-      this.deploymentManager.hide();
+      this.deploymentManager.cancelPlacement();
       return;
     }
 
@@ -681,90 +635,80 @@ export class Game {
   /**
    * Start a skirmish battle with the given configuration
    */
-  async startSkirmish(deck: DeckData, mapSize: MapSize, mapSeed: number, team1?: PlayerSlot[], team2?: PlayerSlot[], biome?: BiomeType, existingMap?: GameMap): Promise<void> {
+  async startSkirmish(
+    deck: DeckData,
+    mapSize: MapSize,
+    mapSeed: number,
+    team1?: PlayerSlot[],
+    team2?: PlayerSlot[],
+    biome?: BiomeType,
+    existingMap?: GameMap,
+    preparedTextureTier?: TextureTier,
+    urbanCity?: UrbanCityId,
+  ): Promise<void> {
     this.multiplayerBattleSync.disableMultiplayer();
 
+    this.deploymentRng.setSeed(deploymentSeed(mapSeed));
     // Save configuration for rematch
     this.lastDeck = deck;
     this.lastMapSize = mapSize;
     this.lastMapSeed = mapSeed;
+    this.lastBiome = biome;
+    this.lastUrbanCity = urbanCity;
     this.lastTeam1 = team1 ?? [];
     this.lastTeam2 = team2 ?? [];
 
-    // Reset stats for new game
+    const [map, textureTier] = await Promise.all([
+      existingMap ?? generateMapAsync(mapSeed, mapSize, biome, urbanCity),
+      preparedTextureTier ?? this.prepareBattleTextureTier(),
+    ]);
+    if (this.currentMap) this.clearBattle();
     this.resetStats();
+    await this.prepareBattlefield(map, textureTier, deck, 'player', 'skirmish');
+  }
 
-    // Use existing map if provided, otherwise generate new one in worker
-    if (existingMap) {
-      this.currentMap = existingMap;
-    } else {
-      this.currentMap = await generateMapAsync(mapSeed, mapSize, biome);
-    }
-
-    this.clientVisualLifecycle.loadMap(this.currentMap);
-
-    // Set camera bounds based on map size
-    this.cameraController.setBounds(this.currentMap.width, this.currentMap.height);
-
-    // Configure rendering for map size
-    this.configureRenderingForMapSize(this.currentMap.width, this.currentMap.height);
-
-    // Hide ground plane (map terrain replaces it)
+  private async prepareBattlefield(
+    map: GameMap, textureTier: TextureTier, deck: DeckData,
+    team: 'player' | 'enemy', mode: 'skirmish' | 'multiplayer',
+  ): Promise<void> {
+    this.currentMap = map;
+    this.instancedUnitRenderer?.setTextureTier(textureTier);
+    this.clientVisualLifecycle.loadMap(map, textureTier);
+    const terrainRelativeCamera = this.configureCameraForMap(map);
+    this.configureRenderingForMapSize(map.width, map.height);
+    if (map.size === 'large' && map.urban) await this.visualEffectsManager.prepareImpactRendering();
     this.groundPlane.visible = false;
 
-    // Initialize economy with capture zones
-    this.economyManager.initialize(this.currentMap.captureZones);
-
-    // Initialize reinforcement manager with resupply points converted to entry points
-    // Convert resupply points to entry point format for spawning
-    const entryPointsFromResupply: EntryPoint[] = this.currentMap.resupplyPoints.map((rp) => ({
-      id: rp.id,
-      team: rp.team,
-      x: rp.x,
-      z: rp.z,
-      type: 'secondary' as const, // Medium spawn rate
-      spawnRate: 3, // 3 seconds between spawns (reasonable for mid-battle reinforcements)
-      queue: [], // Start with empty queue
-      rallyPoint: null, // No rally point initially
-    }));
-    this.reinforcementManager.initialize(entryPointsFromResupply);
-
-    // Initialize building manager with map buildings
-    this.buildingManager.initialize(this.currentMap.buildings);
-
-    // Find player deployment zones
-    const playerZones = this.currentMap.deploymentZones.filter(z => z.team === 'player');
-    if (playerZones.length > 0) {
-      this.deploymentManager.initialize(deck, playerZones);
+    this.economyManager.initialize(map.captureZones);
+    const local = mode === 'skirmish';
+    this.reinforcementManager.initialize(local ? map.resupplyPoints : map.resupplyPoints.filter(p => p.isActive), team);
+    this.buildingManager.initialize(map.buildings);
+    const zones = map.deploymentZones.filter(zone => zone.team === team);
+    const first = zones[0];
+    if (first) {
+      this.deploymentManager.initialize(deck, zones);
+      const centerZ = (first.minZ + first.maxZ) / 2;
+      if (local && map.size === 'small') {
+        this.cameraController.setHeight(205);
+        this.cameraController.setPosition(0, centerZ * 0.3, true);
+      } else {
+        this.cameraController.setPosition((first.minX + first.maxX) / 2, centerZ, terrainRelativeCamera);
+      }
     }
 
-    // Position camera at first player deployment zone
-    const firstPlayerZone = playerZones[0];
-    if (firstPlayerZone) {
-      const centerX = (firstPlayerZone.minX + firstPlayerZone.maxX) / 2;
-      const centerZ = (firstPlayerZone.minZ + firstPlayerZone.maxZ) / 2;
-      this.cameraController.setPosition(centerX, centerZ);
+    if (local) {
+      this.commanders.clear();
+      this.lastPlan = '';
+      this.deployCPUs('enemy', this.lastTeam2);
+      this.deployCPUs('player', this.lastTeam1);
+    } else {
+      this.multiplayerBattleSync.enableAuthoritativeSync(this.getLocalPlayerId());
     }
 
-    // Initialize AI manager
-    this.aiManager.initialize('medium');
-
-    // Spawn AI units for enemy team
-    this.spawnEnemyUnits();
-
-    // Spawn ally CPU units (teammates that share vision with player)
-    this.spawnAllyAIUnits();
-
-    // Initialize fog of war during deployment so map starts black
     this.clientVisualLifecycle.initializeFogOfWar();
-
-    // Reveal player deployment zones (not unit-based vision, just the zone rectangles)
-    const playerDeployZones = this.currentMap.deploymentZones.filter(z => z.team === 'player');
-    for (const zone of playerDeployZones) {
-      this.fogOfWarManager.revealArea(zone.minX, zone.minZ, zone.maxX, zone.maxZ, 'player');
+    for (const zone of zones) {
+      this.fogOfWarManager.revealArea(zone.minX, zone.minZ, zone.maxX, zone.maxZ, team);
     }
-
-    // Enter setup phase
     this.setPhase(GamePhase.Setup);
     this.screenManager.switchTo(ScreenType.Battle);
   }
@@ -779,7 +723,9 @@ export class Game {
     deck: DeckData,
     gameTeam: 'player' | 'enemy',
     initialSnapshot?: AuthoritativeStateSnapshot,
+    mapSelection?: Pick<MultiplayerMatchSetup, 'biome' | 'urbanCity'>,
   ): Promise<void> {
+    if (this.currentMap) this.clearBattle();
     this.resetStats();
 
     const playerId = this.getLocalPlayerId();
@@ -792,60 +738,11 @@ export class Game {
       }
     });
 
-    // Generate map deterministically from seed (must match server) in worker
-    this.currentMap = await generateMapAsync(mapSeed, mapSize);
-
-    this.clientVisualLifecycle.loadMap(this.currentMap);
-
-    // Camera setup
-    this.cameraController.setBounds(this.currentMap.width, this.currentMap.height);
-    this.configureRenderingForMapSize(this.currentMap.width, this.currentMap.height);
-    this.groundPlane.visible = false;
-
-    // Initialize economy with capture zones
-    this.economyManager.initialize(this.currentMap.captureZones);
-
-    // Initialize reinforcement manager
-    const entryPointsFromResupply: EntryPoint[] = this.currentMap.resupplyPoints.filter((rp) => rp.isActive).map((rp) => ({
-      id: rp.id,
-      team: rp.team,
-      x: rp.x,
-      z: rp.z,
-      type: 'secondary' as const,
-      spawnRate: 3,
-      queue: [],
-      rallyPoint: null,
-    }));
-    this.reinforcementManager.initialize(entryPointsFromResupply, gameTeam);
-
-    // Initialize building manager
-    this.buildingManager.initialize(this.currentMap.buildings);
-
-    const deployZones = this.currentMap.deploymentZones.filter(z => z.team === gameTeam);
-
-    if (deployZones.length > 0) {
-      this.deploymentManager.initialize(deck, deployZones);
-    }
-
-    // Position camera at first deployment zone
-    const firstZone = deployZones[0];
-    if (firstZone) {
-      const centerX = (firstZone.minX + firstZone.maxX) / 2;
-      const centerZ = (firstZone.minZ + firstZone.maxZ) / 2;
-      this.cameraController.setPosition(centerX, centerZ);
-    }
-
-    // Initialize fog of war
-    this.clientVisualLifecycle.initializeFogOfWar();
-
-    // Reveal player deployment zones
-    for (const zone of deployZones) {
-      this.fogOfWarManager.revealArea(zone.minX, zone.minZ, zone.maxX, zone.maxZ, gameTeam);
-    }
-
-    this.setPhase(GamePhase.Setup);
-    this.screenManager.switchTo(ScreenType.Battle);
-    this.multiplayerBattleSync.enableAuthoritativeSync(playerId);
+    const [map, textureTier] = await Promise.all([
+      generateMapAsync(mapSeed, mapSize, mapSelection?.biome, mapSelection?.urbanCity),
+      this.prepareLiveBattleTextureTier(),
+    ]);
+    await this.prepareBattlefield(map, textureTier, deck, gameTeam, 'multiplayer');
 
     // Listen for server phase changes
     this.multiplayerManager.on('phase_change', (phase: string) => {
@@ -866,7 +763,7 @@ export class Game {
       } else if (eventType === 'reconnect_resumed') {
         this.setReconnectPaused(false);
       } else if (eventType === 'unit_destroyed' && 'x' in data) {
-        this.visualEffectsManager.createDestructionEffect(new THREE.Vector3(data.x, data.y, data.z));
+        this.unitManager.playDestruction(data.unitId, data);
       }
     });
 
@@ -882,7 +779,30 @@ export class Game {
       throw new Error('The multiplayer match could not be restored.');
     }
 
-    await this.startMultiplayerBattle(match.mapSeed, match.mapSize, player.deck, player.team, snapshot);
+    await this.startMultiplayerBattle(match.mapSeed, match.mapSize, player.deck, player.team, snapshot, match);
+  }
+
+  private async prepareBattleTextureTier(): Promise<TextureTier> {
+    const preferredTier = await getPreferredTextureTier();
+    const { state, notice } = await prepareMatchTextures(preferredTier, this.textureWarmupService);
+    if (notice) showNotification(notice, 5000);
+    return state.tier;
+  }
+
+  private async prepareLiveBattleTextureTier(): Promise<TextureTier> {
+    const summary = await readBrowserTextureStorageSummary(loadTextureQualitySelection());
+    const { tier, notice } = prepareLiveMatchTextures(summary, this.textureWarmupService);
+    if (notice) showNotification(notice, 5000);
+    return tier;
+  }
+
+  private configureCameraForMap(map: GameMap): boolean {
+    const countryside = map.countryside !== undefined;
+    const terrainRelative = countryside || map.urban?.cityId !== undefined;
+    const terrain = terrainRelative ? (x: number, z: number) => getTerrainElevation(map, x, z) : undefined;
+    this.cameraController.setBounds(map.width, map.height, terrain, countryside);
+    if (countryside) this.cameraController.setHeight(240);
+    return terrainRelative;
   }
 
   applyAuthoritativeMatchState(snapshot: AuthoritativeStateSnapshot): void {
@@ -893,25 +813,20 @@ export class Game {
       return;
     }
 
-    this.uiManager.updateBattleClock(snapshot.publicState.battleSecondsRemaining);
+    this.uiManager.updateBattleClock(snapshot.publicState.battleSecondsRemaining, snapshot.publicState.overtime);
     if (snapshot.pausedForReconnect !== undefined) this.setReconnectPaused(snapshot.pausedForReconnect);
     if (snapshot.deploymentReady !== undefined && this._phase === GamePhase.Setup) {
       this.uiManager.setWaitingForDeployment(snapshot.deploymentReady);
     }
   }
 
-  private spawnEnemyUnits(): void {
-    if (!this.currentMap) return;
-
-    const enemyZones = this.currentMap.deploymentZones.filter(z => z.team === 'enemy');
-    if (enemyZones.length === 0) return;
-
-    // Get enemy CPU players from team2
-    const enemyCPUs = this.lastTeam2.filter(slot => slot.type === 'CPU');
-
-    if (enemyCPUs.length === 0) {
-      // Fallback: spawn default enemy units if no CPUs configured
-      const fallbackZone = enemyZones[0]!;
+  private deployCPUs(team: 'player' | 'enemy', slots: PlayerSlot[]): void {
+    const zones = this.currentMap?.deploymentZones.filter(zone => zone.team === team);
+    if (!zones?.length) return;
+    const cpus = slots.filter(slot => slot.type === 'CPU');
+    if (!cpus.length && team === 'enemy') {
+      const fallbackZone = zones[0]!;
+      this.commanders.set('enemy',{ id:'enemy', team:'enemy', difficulty:'Medium', credits:0, remaining:{} });
       const defaultUnits = ['vanguard_infantry', 'vanguard_infantry', 'vanguard_hunter_tank'];
       defaultUnits.forEach((unitType, i) => {
         const x = fallbackZone.minX + (fallbackZone.maxX - fallbackZone.minX) * (0.3 + 0.2 * i);
@@ -927,107 +842,20 @@ export class Game {
       return;
     }
 
-    // Distribute CPUs across all available enemy deployment zones
-    // Collect all deck unit types for AIManager reinforcement pool
-    const allDeckUnitTypes: string[] = [];
-
-    enemyCPUs.forEach((cpu, cpuIndex) => {
-      const zone = enemyZones[cpuIndex % enemyZones.length]!;
-      const cpusInThisZone = enemyCPUs.filter((_, i) => i % enemyZones.length === cpuIndex % enemyZones.length).length;
-      const slotInZone = Math.floor(cpuIndex / enemyZones.length);
-      const deck = this.getAIDeck(cpu.deckId);
-      const budget = this.getBudgetForDifficulty(cpu.difficulty);
-
+    // Reserve the first allied zone for the human, or just its first slot on single-zone maps.
+    const allied = team === 'player';
+    const sharedZone = allied && zones.length === 1;
+    const available = allied && !sharedZone ? zones.slice(1) : zones;
+    cpus.forEach((cpu, index) => {
+      const zoneIndex = index % available.length;
+      const slot = Math.floor(index / available.length) + Number(sharedZone);
+      const total = Math.ceil((cpus.length - zoneIndex) / available.length) + Number(sharedZone);
+      const owner = (allied ? 'ally' : 'enemy') + (index + 1);
       this.deployAIUnits(
-        deck,
-        budget,
-        zone,
-        'enemy',
-        `enemy${cpuIndex + 1}`,
-        slotInZone,
-        cpusInThisZone
+        this.getAIDeck(cpu.deckId), deploymentBudget[cpu.difficulty], available[zoneIndex]!,
+        team, owner, slot, total, cpu.difficulty,
       );
-
-      // Collect all unit type IDs from this CPU's deck for reinforcement availability
-      for (const deckUnit of deck.units) {
-        allDeckUnitTypes.push(deckUnit.unitId);
-      }
     });
-
-    // Pass full deck roster to AIManager so it can reinforce with any unit type, not just deployed ones
-    if (allDeckUnitTypes.length > 0) {
-      this.aiManager.setDeckData('enemy', allDeckUnitTypes);
-    }
-  }
-
-  private spawnAllyAIUnits(): void {
-    if (!this.currentMap) return;
-
-    const playerZones = this.currentMap.deploymentZones.filter(z => z.team === 'player');
-    if (playerZones.length === 0) return;
-
-    // Get ally CPU players from team1 (exclude human player)
-    const allyCPUs = this.lastTeam1.filter(slot => slot.type === 'CPU');
-
-    if (allyCPUs.length === 0) {
-      return; // No ally CPUs to spawn
-    }
-
-    // Collect all deck unit types for AIManager reinforcement pool
-    const allAllyDeckUnitTypes: string[] = [];
-
-    // Distribute ally CPUs across all available player deployment zones
-    // Human player gets zone 0 (slot 0), ally CPUs prefer other zones first
-    if (playerZones.length > 1) {
-      // Multiple zones: assign ally CPUs to non-human zones first, then overflow
-      const allyZones = playerZones.slice(1); // Zones without the human player
-      allyCPUs.forEach((cpu, cpuIndex) => {
-        const zone = allyZones[cpuIndex % allyZones.length]!;
-        const cpusInThisZone = allyCPUs.filter((_, i) => i % allyZones.length === cpuIndex % allyZones.length).length;
-        const slotInZone = Math.floor(cpuIndex / allyZones.length);
-        const deck = this.getAIDeck(cpu.deckId);
-        const budget = this.getBudgetForDifficulty(cpu.difficulty);
-
-        this.deployAIUnits(
-          deck,
-          budget,
-          zone,
-          'player',
-          `ally${cpuIndex + 1}`,
-          slotInZone,
-          cpusInThisZone
-        );
-
-        for (const deckUnit of deck.units) {
-          allAllyDeckUnitTypes.push(deckUnit.unitId);
-        }
-      });
-    } else {
-      // Single zone: share with human player (human is slot 0)
-      allyCPUs.forEach((cpu, cpuIndex) => {
-        const deck = this.getAIDeck(cpu.deckId);
-        const budget = this.getBudgetForDifficulty(cpu.difficulty);
-
-        this.deployAIUnits(
-          deck,
-          budget,
-          playerZones[0]!,
-          'player',
-          `ally${cpuIndex + 1}`,
-          cpuIndex + 1,
-          allyCPUs.length + 1
-        );
-
-        for (const deckUnit of deck.units) {
-          allAllyDeckUnitTypes.push(deckUnit.unitId);
-        }
-      });
-    }
-
-    // Pass full ally deck roster to AIManager for reinforcement availability
-    if (allAllyDeckUnitTypes.length > 0) {
-      this.aiManager.setDeckData('player', allAllyDeckUnitTypes);
-    }
   }
 
   /**
@@ -1039,24 +867,11 @@ export class Game {
       if (deck) return deck;
     }
     // Return random starter deck (guaranteed to exist)
-    const rng = this.getSimContext().rng;
-    const randomDeck = STARTER_DECKS[Math.floor(rng.next() * STARTER_DECKS.length)];
+    const randomDeck = STARTER_DECKS[Math.floor(this.deploymentRng.next() * STARTER_DECKS.length)];
     if (!randomDeck) {
       throw new Error('No starter decks available');
     }
     return randomDeck;
-  }
-
-  /**
-   * Get deployment budget based on difficulty
-   */
-  private getBudgetForDifficulty(difficulty: string): number {
-    switch (difficulty) {
-      case 'Easy': return 600;
-      case 'Medium': return 800;
-      case 'Hard': return 1000;
-      default: return 800;
-    }
   }
 
   /**
@@ -1069,137 +884,27 @@ export class Game {
     team: 'player' | 'enemy',
     ownerId: string,
     slotIndex: number,
-    totalSlots: number
+    totalSlots: number,
+    difficulty: PlayerSlot['difficulty'] = 'Medium',
   ): void {
-    let remaining = budget;
-
-    // Calculate this AI's area within the deployment zone
-    const zoneWidth = zone.maxX - zone.minX;
-    const zoneDepth = zone.maxZ - zone.minZ;
-    const slotWidth = zoneWidth / totalSlots;
-    const slotStartX = zone.minX + slotIndex * slotWidth;
-    const slotEndX = slotStartX + slotWidth;
-    const slotCenterX = (slotStartX + slotEndX) / 2;
-
-    // Determine front/back based on team (player at low Z, enemy at high Z)
-    const frontZ = team === 'player' ? zone.maxZ : zone.minZ;
-    const backZ = team === 'player' ? zone.minZ : zone.maxZ;
-
-    // Categorize available units by role
-    const unitsByCategory: { [key: string]: { unitId: string; cost: number }[] } & {
-      INF: { unitId: string; cost: number }[];
-      TNK: { unitId: string; cost: number }[];
-      REC: { unitId: string; cost: number }[];
-      ART: { unitId: string; cost: number }[];
-      AA: { unitId: string; cost: number }[];
-      HEL: { unitId: string; cost: number }[];
-      AIR: { unitId: string; cost: number }[];
-      LOG: { unitId: string; cost: number }[];
-    } = {
-      INF: [], TNK: [], REC: [], ART: [], AA: [], HEL: [], AIR: [], LOG: []
-    };
-
-    for (const deckUnit of deck.units) {
-      const unitData = getUnitById(deckUnit.unitId);
-      if (!unitData) continue;
-      const category = unitData.category || 'INF';
-      if (!unitsByCategory[category]) unitsByCategory[category] = [];
-      unitsByCategory[category].push({ unitId: deckUnit.unitId, cost: unitData.cost });
-    }
-
-    const deployed: { unitId: string; x: number; z: number }[] = [];
-    const rng = this.getSimContext().rng;
-    const jitter = (base: number, range: number) => base + (rng.next() - 0.5) * range;
-
-    // 1. Deploy 2-3 infantry at front line
-    const infToSpawn = Math.min(3, unitsByCategory.INF.length);
-    for (let i = 0; i < infToSpawn && unitsByCategory.INF.length > 0; i++) {
-      const inf = unitsByCategory.INF.shift()!;
-      if (remaining < inf.cost) continue;
-      remaining -= inf.cost;
-      const spreadX = slotWidth * 0.7;
-      const x = jitter(slotCenterX + (i - 1) * (spreadX / 3), 3);
-      const z = jitter(frontZ - (team === 'player' ? zoneDepth * 0.2 : -zoneDepth * 0.2), 5);
-      deployed.push({ unitId: inf.unitId, x, z });
-    }
-
-    // 2. Deploy recon on flanks
-    for (const rec of unitsByCategory.REC.slice(0, 2)) {
-      if (remaining < rec.cost) continue;
-      remaining -= rec.cost;
-      const side = deployed.length % 2 === 0 ? 1 : -1;
-      const x = jitter(slotCenterX + side * (slotWidth * 0.35), 3);
-      const z = jitter(frontZ - (team === 'player' ? zoneDepth * 0.1 : -zoneDepth * 0.1), 5);
-      deployed.push({ unitId: rec.unitId, x, z });
-    }
-
-    // 3. Deploy tanks in center for fire support
-    for (const tank of unitsByCategory.TNK.slice(0, 2)) {
-      if (remaining < tank.cost) continue;
-      remaining -= tank.cost;
-      const x = jitter(slotCenterX + (deployed.length % 2 === 0 ? -1 : 1) * (slotWidth * 0.15), 5);
-      const z = jitter((frontZ + backZ) / 2, 8);
-      deployed.push({ unitId: tank.unitId, x, z });
-    }
-
-    // 4. Deploy artillery in the back
-    for (const art of unitsByCategory.ART.slice(0, 2)) {
-      if (remaining < art.cost) continue;
-      remaining -= art.cost;
-      const x = jitter(slotCenterX + (deployed.length % 2 === 0 ? -1 : 1) * (slotWidth * 0.25), 5);
-      const z = jitter(backZ + (team === 'player' ? zoneDepth * 0.15 : -zoneDepth * 0.15), 5);
-      deployed.push({ unitId: art.unitId, x, z });
-    }
-
-    // 5. Deploy AA in mid-back
-    for (const aa of unitsByCategory.AA.slice(0, 1)) {
-      if (remaining < aa.cost) continue;
-      remaining -= aa.cost;
-      const x = jitter(slotCenterX, 8);
-      const z = jitter(backZ + (team === 'player' ? zoneDepth * 0.25 : -zoneDepth * 0.25), 5);
-      deployed.push({ unitId: aa.unitId, x, z });
-    }
-
-    // 6. Deploy helicopters
-    for (const hel of unitsByCategory.HEL.slice(0, 1)) {
-      if (remaining < hel.cost) continue;
-      remaining -= hel.cost;
-      const x = jitter(slotCenterX, 15);
-      const z = jitter(backZ + (team === 'player' ? zoneDepth * 0.1 : -zoneDepth * 0.1), 10);
-      deployed.push({ unitId: hel.unitId, x, z });
-    }
-
-    // 7. Spend remaining budget on more units
-    const remainingUnits = [...unitsByCategory.INF, ...unitsByCategory.TNK.slice(2), ...unitsByCategory.REC.slice(2), ...unitsByCategory.LOG];
-    for (const unit of remainingUnits) {
-      if (remaining < unit.cost) continue;
-      remaining -= unit.cost;
-      const x = jitter(slotCenterX, slotWidth * 0.4);
-      const z = jitter((frontZ + backZ) / 2, zoneDepth * 0.3);
-      deployed.push({ unitId: unit.unitId, x, z });
-    }
-
-    // Spawn all deployed units
-    for (const unit of deployed) {
-      const clampedX = Math.max(zone.minX + 5, Math.min(zone.maxX - 5, unit.x));
-      const clampedZ = Math.max(zone.minZ + 5, Math.min(zone.maxZ - 5, unit.z));
-      const y = this.getElevationAt(clampedX, clampedZ);
+    const { commander, units } = planDeployment({
+      deck, budget, zone, team, ownerId, slotIndex, totalSlots, difficulty, getUnitById,
+      rng: this.deploymentRng,
+    });
+    this.commanders.set(ownerId, commander);
+    for (const { unitType, x, z } of units) {
       this.unitManager.spawnUnit({
-        position: new THREE.Vector3(clampedX, y, clampedZ),
-        team,
-        ownerId,
-        unitType: unit.unitId,
+        position: new THREE.Vector3(x, this.getElevationAt(x, z), z),
+        team, ownerId, unitType,
       });
     }
-
-    console.log(`AI ${ownerId} deployed ${deployed.length} units from "${deck.name}" (${budget - remaining}/${budget} credits)`);
   }
 
   startBattle(): void {
     if (this._phase !== GamePhase.Setup) return;
 
     // Hide deployment UI
-    this.deploymentManager.hide();
+    this.deploymentManager.cancelPlacement();
 
     // Hide deployment zone boundaries on the map (no longer needed in battle)
     this.clientVisualLifecycle.setDeploymentZonesVisible(false);
@@ -1215,29 +920,74 @@ export class Game {
       return;
     }
 
-    // Initialize pathfinding
-    this.pathfindingManager.initialize();
-
-    // Start battle and unfreeze units FIRST (before executing pre-orders)
-    console.log('[Game] Starting battle...');
+    if (!this.currentMap || !this.lastDeck) throw new Error('Skirmish is missing deployment data');
+    const units = this.unitManager.getAllUnits().map(({id, ownerId, team, unitType, position, returnFireOnly}) =>
+      ({id, ownerId, team, unitType, x:position.x, z:position.z, returnFireOnly}));
+    const remaining: Record<string, number> = {};
+    for (const card of this.lastDeck.units) remaining[card.unitId] = (remaining[card.unitId] ?? 0) + card.quantity;
+    for (const u of units) {
+      if (u.ownerId !== 'player') continue;
+      remaining[u.unitType] = Math.max(0, (remaining[u.unitType] ?? 0) - 1);
+      this.incrementUnitsDeployed();
+    }
+    const credits = this.deploymentManager.getCredits();
+    this.trackCreditsSpent(GAME_CONSTANTS.STARTING_CREDITS - credits);
+    const setup: SkirmishSetup = { map:this.currentMap, units,
+      players:[{id:'player', team:'player', credits, remaining}, ...this.commanders.values()] };
+    const battle = new LocalBattle(setup, frame => this.presentLocalFrame(frame), error => {
+      console.error('[Battle] Simulation stopped', error);
+      this.returnToMainMenu();
+      showNotification('The local simulation stopped. Please restart the match.', 6000);
+    });
+    this.localBattle = battle;
+    this.multiplayerBattleSync.enableLocalAuthority(command => {
+      this.replay.order(this.multiplayerBattleSync.getServerTick());
+      battle.submit(command);
+    });
+    this.deploymentManager.applyAuthoritativeInventory(credits, remaining);
     this.setPhase(GamePhase.Battle);
-    this.unitManager.unfreezeAll();
-    console.log('[Game] Battle started, units unfrozen');
-
-    // Reset pathfinding budget to allow all pre-orders to pathfind at battle start
-    // Without this, only MAX_PATHFINDING_PER_FRAME (5) units can pathfind in one frame
-    this.pathfindingManager.resetFrameBudget();
-    console.log('[Game] Pathfinding budget reset for pre-order execution');
-
-    // NOW execute all pre-orders (units must be unfrozen to accept commands properly)
     this.executePreOrders();
+  }
 
-    // Clear pre-order path visualizations (dashed lines)
-    this.pathRenderer?.clearAllPreOrderPaths();
-
-    // Initialize AI strategy and queue initial movements
-    // This ensures AI units have orders ready and begin moving immediately
-    this.aiManager.initializeBattle();
+  private presentLocalFrame({ snapshot, events }: BattleFrame): void {
+    if (!this.localBattle || this._phase !== GamePhase.Battle) return;
+    this.replay.record(snapshot);
+    let purchases = 0;
+    for (const event of events) {
+      if (event.type === 'loss') {
+        if (event.ownerId === 'player') this.incrementUnitsLost();
+        this.unitManager.playDestruction(event.id, event);
+      } else if (event.type === 'purchase') {
+        purchases += event.cost;
+      } else if (event.type === 'arrival') {
+        this.incrementUnitsDeployed();
+        showNotification('Reinforcement arrived', 1500);
+      } else if (event.type === 'impact') {
+        const source = this.unitManager.getUnitById(event.sourceId);
+        const point = new THREE.Vector3(event.x, event.y, event.z);
+        if (source && event.destroyed) {
+          if (source.ownerId === 'player') {
+            this.unitManager.recordLocalKill(source);
+            this.incrementUnitsDestroyed();
+          }
+        }
+        if (event.damage > 0 && !this.cameraController.isTacticalView) {
+          this.damageNumberManager.createDamageNumber(point, event.damage);
+          if (!event.destroyed) this.visualEffectsManager.spawnCollisionEffect(point, true, 0.5);
+        }
+      } else if (event.type === 'rejected') {
+        showNotification('Order unavailable. Check the destination and selected units.');
+      } else if (event.type === 'plan' && this.lastPlan !== event.objective) {
+        this.lastPlan = event.objective;
+        showNotification('Ally moving to ' + event.objective);
+      }
+    }
+    if (snapshot.reinforcement) {
+      const change = snapshot.reinforcement.credits - this.deploymentManager.getCredits();
+      this.trackCreditsEarned(Math.max(0, change + purchases));
+      this.trackCreditsSpent(purchases);
+    }
+    this.multiplayerBattleSync.applyStateSnapshot(snapshot);
   }
 
   requestBattleStart(): void {
@@ -1254,7 +1004,7 @@ export class Game {
   /**
    * Queue a pre-order for a unit during setup phase
    */
-  queuePreOrder(unitId: string, type: string, target: THREE.Vector3, targetUnit?: any): void {
+  queuePreOrder(unitId: string, type: string, target: THREE.Vector3, targetId?: string): void {
     if (this._phase !== GamePhase.Setup) return; // Only allow during setup
 
     // Get unit position for path visualization
@@ -1266,7 +1016,7 @@ export class Game {
     }
 
     const orders = this.preOrders.get(unitId)!;
-    orders.push({ type, target, targetUnit });
+    orders.push({ type, target, ...(targetId !== undefined && { targetId }) });
 
     // Show pre-order path (dashed line)
     if (this.pathRenderer) {
@@ -1285,57 +1035,27 @@ export class Game {
    * Execute all queued pre-orders when battle starts
    */
   private executePreOrders(): void {
-    const allUnits = this.unitManager.getAllUnits();
-
-    console.log(`[Game] executePreOrders: ${this.preOrders.size} units have pre-orders, ${allUnits.length} total units`);
-
-    let executedCount = 0;
-    this.preOrders.forEach((orders, unitId) => {
-      const unit = allUnits.find(u => u.id === unitId);
-      if (!unit) {
-        console.warn(`[Game] executePreOrders: unit ${unitId} not found in allUnits!`);
-        return;
-      }
-
-      console.log(`[Game] Executing ${orders.length} orders for unit ${unit.name} (${unitId})`);
-
-      // Reset pathfinding budget before each unit's orders
-      // This is a one-time operation at battle start, so bypassing the frame limit is acceptable
-      // Normal gameplay maintains the 5-per-frame limit for 60 FPS performance
-      this.pathfindingManager.resetFrameBudget();
-
-      // Execute each order
-      orders.forEach((order, orderIndex) => {
-        console.log(`  [${orderIndex}] Executing ${order.type} order for ${unit.name}, target: (${order.target.x.toFixed(1)}, ${order.target.z.toFixed(1)})`);
-        switch (order.type) {
-          case 'move':
-            unit.setMoveCommand(order.target);
-            break;
-          case 'fast':
-            unit.setFastMoveCommand(order.target);
-            break;
-          case 'reverse':
-            unit.setReverseCommand(order.target);
-            break;
-          case 'attack':
-            if (order.targetUnit) {
-              unit.setAttackCommand(order.targetUnit);
-            }
-            break;
-          case 'attackMove':
-            unit.setAttackMoveCommand(order.target);
-            break;
+    for (const [id, orders] of this.preOrders) {
+      if (this.unitManager.getUnitById(id)?.ownerId !== 'player') continue;
+      orders.forEach(({type, target, targetId}, index) => {
+        if (type === 'mount' && targetId) {
+          this.multiplayerBattleSync.sendMountCommand([id], targetId);
+          return;
         }
-        executedCount++;
+        if (type === 'garrison' && targetId) {
+          this.multiplayerBattleSync.sendBuildingCommand(CommandType.Garrison, [id], targetId);
+          return;
+        }
+        if (type === 'attack' && targetId) {
+          this.multiplayerBattleSync.sendAttackCommand([id], targetId, index > 0);
+          return;
+        }
+        const command = type === 'fast' ? CommandType.FastMove : type === 'reverse' ? CommandType.Reverse :
+          type === 'attackMove' ? CommandType.AttackMove : CommandType.Move;
+        this.multiplayerBattleSync.sendMoveCommand([id],target.x,target.z,index > 0,command);
       });
-
-      console.log(`Executed ${orders.length} pre-orders for unit ${unitId}`);
-    });
-
-    console.log(`[Game] executePreOrders complete: executed ${executedCount} total orders`);
-
-    // Clear pre-orders after execution
-    this.preOrders.clear();
+    }
+    this.clearPreOrders();
   }
 
   /**
@@ -1353,16 +1073,23 @@ export class Game {
   ): void {
     if (this._phase === GamePhase.Victory) return;
 
+    const isOnline = this.multiplayerBattleSync.isActive();
+    this.localBattle?.dispose();
+    this.localBattle = undefined;
+    const lastTick = this.multiplayerBattleSync.getLatestStateSnapshot()?.tick;
+    const simulatedSeconds = lastTick === undefined ? undefined : Math.max(0, lastTick - 1) / 60;
+    const gameTime = duration ?? simulatedSeconds ?? (this.gameStartTime ? (performance.now() - this.gameStartTime) / 1000 : 0);
+
     this.setReconnectPaused(false);
     if (this._isPaused) this.setPauseState(false);
     this.setPhase(GamePhase.Victory);
+    if (this.screenManager.getCurrentScreen() === ScreenType.Settings) {
+      this.screenManager.switchTo(ScreenType.Battle);
+    }
 
-    const gameTime = duration ?? (performance.now() - this.gameStartTime) / 1000;
     const minutes = Math.floor(gameTime / 60);
     const seconds = Math.floor(gameTime % 60);
     const timeString = `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
-
-    const isOnline = this.multiplayerBattleSync.isUsingAuthoritativeSync();
 
     this.uiManager.showVictoryScreen({
       winner,
@@ -1374,11 +1101,11 @@ export class Game {
       ...(isOnline ? {} : { details: this.getSkirmishVictoryStats() }),
     });
 
-    if (winner) this.onVictoryCallback?.(winner);
+    if (!isOnline && this.currentMap) this.replay.show(this.currentMap);
   }
 
   private getSkirmishVictoryStats(): VictoryScreenStats {
-    const killStats = this.unitManager.getKillStats('player');
+    const killStats = this.unitManager.getKillStats();
     return {
       unitsDeployed: this.unitsDeployed,
       unitsLost: this.unitsLost,
@@ -1430,7 +1157,7 @@ export class Game {
    * Get elevation at a specific world position
    */
   public getElevationAt(x: number, z: number): number {
-    return getTerrainElevation(this.currentMap, x, z);
+    return getTravelElevation(this.currentMap, x, z);
   }
 
   /**
@@ -1462,7 +1189,7 @@ export class Game {
   /**
    * Raycast to find units at screen position
    */
-  getUnitsAtScreen(screenX: number, screenY: number): THREE.Object3D[] {
+  getUnitsAtScreen(screenX: number, screenY: number, purpose: 'selection' | 'order' = 'order'): THREE.Object3D[] {
     const raycaster = new THREE.Raycaster();
     // OPTIMIZATION: Only test RAYCAST_ONLY layer for unit selection
     // Unit bodyMeshes are on RAYCAST_ONLY layer (invisible but clickable)
@@ -1476,39 +1203,56 @@ export class Game {
     raycaster.setFromCamera(mouse, this.camera);
 
     const unitMeshes = this.unitManager.getAllUnitMeshes();
-    return raycaster.intersectObjects(unitMeshes, true).map(i => i.object);
+    const hits = raycaster.intersectObjects(unitMeshes, true).map(i => i.object);
+    // A displaced shield can select its unit, but must never redirect a ground order.
+    if (!hits.length && purpose === 'selection') {
+      const marker = this.tacticalIconRenderer?.pickAt(screenX, screenY);
+      if (marker) hits.push(marker);
+    }
+    return hits;
   }
 
   /**
    * Return to main menu
    */
   returnToMainMenu(): void {
-    // Clean up current game state
-    if (this.multiplayerBattleSync.isUsingAuthoritativeSync()) {
+    if (this.multiplayerBattleSync.isActive()) {
       this.multiplayerManager.leaveLobby();
     }
     this.multiplayerBattleSync.disableMultiplayer();
+    this.clearBattle();
+    this.setPhase(GamePhase.MainMenu);
+    this.screenManager.switchTo(ScreenType.MainMenu);
+  }
+
+  private clearBattle(): void {
+    this.replay.clear();
+    this.localBattle?.dispose();
+    this.localBattle = undefined;
     this.setReconnectPaused(false);
-    this._isPaused = false;
-    this.battleRuntime.setPaused(false);
+    this.setPauseState(false);
+    this.deploymentManager.dispose();
+    this.deploymentManager.hideBattleUnitBar();
+    this.clearPreOrders();
+    this.pathRenderer?.clearAll();
+    this.damageNumberManager.clear();
+    this.visualEffectsManager.clear();
+    this.smokeManager.clear();
+    this.buildingManager.clear();
     this.unitManager.destroyAllUnits();
-    this.aiManager.clear();
+    this.instancedUnitRenderer?.dispose();
+    this.batchedUIRenderer?.clear();
 
     this.clientVisualLifecycle.dispose();
     Game.showTraversability = false;
 
-    // Clean up visual effects
-    this.visualEffectsManager.dispose();
-
     this.currentMap = null;
+    this.renderer.setPixelRatio(1);
+    this.camera.near = 0.1;
+    this.camera.updateProjectionMatrix();
     this.groundPlane.visible = true;
 
-    // Hide victory screen through the UI adapter
     this.uiManager.hideVictoryScreen();
-    this.uiManager.hidePauseMenu();
-
-    this.setPhase(GamePhase.MainMenu);
-    this.screenManager.switchTo(ScreenType.MainMenu);
   }
 
   /**
@@ -1567,11 +1311,11 @@ export class Game {
         this.togglePause();
       },
       onSettings: () => {
-        this.togglePause();
+        this.uiManager.hidePauseMenu();
         this.screenManager.switchTo(ScreenType.Settings);
       },
       onSurrender: async () => {
-        if (this.multiplayerBattleSync.isUsingAuthoritativeSync()) {
+        if (this.multiplayerBattleSync.isActive()) {
           await this.confirmOnlineForfeit('Surrender this match and take a defeat?');
           return;
         }
@@ -1582,14 +1326,12 @@ export class Game {
         }
       },
       onQuit: async () => {
-        if (this.multiplayerBattleSync.isUsingAuthoritativeSync()) {
+        if (this.multiplayerBattleSync.isActive()) {
           await this.confirmOnlineForfeit('Leave this match and take a defeat?');
           return;
         }
         const confirmed = await showConfirmDialog('Are you sure you want to quit to main menu?');
         if (confirmed) {
-          this._isPaused = false;
-          this.battleRuntime.setPaused(false);
           this.returnToMainMenu();
         }
       },
@@ -1612,7 +1354,7 @@ export class Game {
       showPoolStats: Game.showPoolStats,
       verboseLogging: Game.verbose,
       showTraversability: Game.showTraversability,
-      showFpsOverlay: true,
+      showFpsOverlay: false,
       onFogOfWarToggle: (enabled) => {
         this.clientVisualLifecycle.setFogOfWarEnabled(enabled);
       },
@@ -1627,6 +1369,9 @@ export class Game {
         this.clientVisualLifecycle.setTraversabilityEnabled(enabled);
       },
       onFpsOverlayToggle: (enabled) => {
+        this._fpsLastTime = performance.now();
+        this._fpsFrameCount = 0;
+        this.frameTimings = enabled ? new FrameTimings() : undefined;
         this.uiManager.setFpsOverlayVisible(enabled);
       },
     });
@@ -1634,7 +1379,7 @@ export class Game {
   }
 
   private buildPauseMenuState(): PauseMenuState {
-    if (this.multiplayerBattleSync.isUsingAuthoritativeSync()) {
+    if (this.multiplayerBattleSync.isActive()) {
       const players = this.multiplayerManager.getCurrentLobby()?.players ?? [];
       const localPlayerId = this.getLocalPlayerId();
       const buildTeam = (team: 'team1' | 'team2') => players.filter(player => player.team === team).map(player => ({
@@ -1686,14 +1431,14 @@ export class Game {
 
     this.isPausedForReconnect = waiting;
     this.uiManager.setReconnectWaiting(waiting);
-    this.setPauseState(waiting);
+    this.setPauseState(waiting || this.screenManager.getCurrentScreen() === ScreenType.Settings);
   }
 
   private setPauseState(paused: boolean): void {
     this._isPaused = paused;
-    this.battleRuntime.setPaused(paused);
+    this.localBattle?.setPaused(paused);
 
-    if (paused) {
+    if (paused && this.screenManager.getCurrentScreen() !== ScreenType.Settings) {
       this.uiManager.showPauseMenu(this.buildPauseMenuState());
     } else {
       this.uiManager.hidePauseMenu();
@@ -1709,7 +1454,10 @@ export class Game {
         this.uiManager.hideVictoryScreen();
 
         if (this.lastDeck) {
-          await this.startSkirmish(this.lastDeck, this.lastMapSize, this.lastMapSeed, this.lastTeam1, this.lastTeam2);
+          await this.startSkirmish(
+            this.lastDeck, this.lastMapSize, this.lastMapSeed, this.lastTeam1, this.lastTeam2,
+            this.lastBiome, undefined, undefined, this.lastUrbanCity,
+          );
         }
       },
       onMainMenu: () => {
@@ -1719,117 +1467,9 @@ export class Game {
   }
 
   /**
-   * Route typed economy events to the visible client systems that still own
-   * presentation concerns such as audio and fog updates.
-   */
-  private setupEconomyEventHandlers(): void {
-    this.economyEvents.on('zoneCaptured', ({ zoneId, capturedBy }) => {
-      const captureZones = this.economyManager.getCaptureZones();
-      const zoneIndex = captureZones.findIndex(zone => zone.id === zoneId);
-      if (zoneIndex < 0) return;
-
-      this.audioManager.playSound('zone_capture');
-      if (!this.multiplayerBattleSync.isUsingAuthoritativeSync()) {
-        this.fogOfWarRenderer?.updateCaptureZoneOwner(zoneIndex, capturedBy === 'player');
-      }
-    });
-  }
-
-  /**
    * Setup start battle button
    */
   private setupStartBattleButton(): void {
     this.uiManager.bindStartBattleButton(() => this.requestBattleStart());
   }
-
-  /**
-   * Returns a SimGameContext adapter that bridges the client Game to the shared
-   * simulation interfaces. Used by SimUnit to access game services without
-   * depending on client-specific types.
-   */
-  private _simContext: SimGameContext | null = null;
-
-  getSimContext(): SimGameContext {
-    if (this._simContext) return this._simContext;
-
-    const game = this;
-    this._simContext = {
-      get currentMap() { return game.currentMap; },
-      get phase() { return game._phase; },
-      set phase(p) { game._phase = p; },
-      rng: gameRNG,
-
-      getElevationAt: (x, z) => game.getElevationAt(x, z),
-      getTerrainAt: (x, z) => game.getTerrainAt(x, z),
-
-      getWeaponData: (id) => getWeaponByIdLookup(id),
-      getUnitData: (id) => getUnitById(id),
-
-      getUnitsInRadius: (position, radius, team?) => {
-        return game.unitManager.getUnitsInRadiusSim(position, radius, team);
-      },
-      getAllUnits: (team) => {
-        return game.unitManager.getAllSimUnits(team);
-      },
-      destroyUnit: (simUnit: SimUnit) => {
-        game.unitManager.destroyUnitBySim(simUnit);
-      },
-
-      findPath: (from, to) => {
-        // Prefer navmesh pathfinding, fall back to grid A*
-        if (game.navMeshManager.isReady) {
-          const navPath = game.navMeshManager.findPath(from, to);
-          if (navPath) return navPath;
-        }
-        return game.pathfindingManager.findPath(from, to);
-      },
-      findNearestReachablePosition: (from, to, maxRadius) => {
-        if (game.navMeshManager.isReady) {
-          const navPos = game.navMeshManager.findNearestReachablePosition(from, to, maxRadius);
-          if (navPos) return navPos;
-        }
-        return game.pathfindingManager.findNearestReachablePosition(from, to, maxRadius);
-      },
-
-      findNearestBuilding: (position, radius) =>
-        game.buildingManager.findNearestBuilding(position, radius),
-      hasBuildingCapacity: (building) =>
-        game.buildingManager.hasCapacity(building),
-      tryGarrison: (simUnit: SimUnit, building) => {
-        const unit = game.unitManager.findUnitBySim(simUnit);
-        if (!unit) return false;
-        return game.buildingManager.tryGarrison(unit, building);
-      },
-      ungarrison: (simUnit: SimUnit, building) => {
-        const unit = game.unitManager.findUnitBySim(simUnit);
-        if (!unit) return null;
-        return game.buildingManager.ungarrison(unit, building);
-      },
-      spawnDefensiveStructure: (simUnit: SimUnit) => {
-        const unit = game.unitManager.findUnitBySim(simUnit);
-        if (!unit) return null;
-        return game.buildingManager.spawnDefensiveStructure(unit);
-      },
-
-      tryMount: (passenger: SimUnit, transport: SimUnit) => {
-        const passengerUnit = game.unitManager.findUnitBySim(passenger);
-        const transportUnit = game.unitManager.findUnitBySim(transport);
-        if (!passengerUnit || !transportUnit) return false;
-        return game.transportManager.tryMount(passengerUnit, transportUnit);
-      },
-      unloadAll: (transport: SimUnit) => {
-        const transportUnit = game.unitManager.findUnitBySim(transport);
-        if (!transportUnit) return [];
-        return game.transportManager.unloadAll(transportUnit).map(u => u.sim);
-      },
-
-      isPositionOnNavMesh: (x, z) => game.navMeshManager.isPositionOnNavMesh(x, z),
-
-      isFogOfWarEnabled: () => game.fogOfWarManager.isEnabled(),
-      isPositionVisible: (x, z) => game.fogOfWarManager.isVisible(x, z),
-    };
-
-    return this._simContext;
-  }
-
 }

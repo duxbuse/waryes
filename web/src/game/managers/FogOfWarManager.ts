@@ -9,8 +9,8 @@
  * - Hides enemy units outside vision
  *
  * Performance optimizations:
- * - Single Uint8Array fogState grid (0/1/2) - zero GC, O(1) indexed access
- * - Renderer copies fogState directly to texture (no per-cell dirty tracking)
+ * - Single Uint8Array fogState grid with O(1) indexed access
+ * - Conservative dirty bounds per unit keep texture uploads local
  * - Only processes player units (enemy vision irrelevant for fog overlay)
  * - Differential/crescent updates: only modifies changed cells when units move
  * - Reference counting for shared vision cells (no per-unit Set tracking)
@@ -30,15 +30,16 @@ export enum VisibilityState {
   Visible = 2,     // Currently visible (full color)
 }
 
+interface FogDirtyBounds {
+  minX: number;
+  minZ: number;
+  maxX: number;
+  maxZ: number;
+}
+
 export class FogOfWarManager {
   private readonly game: Game;
   private enabled = true;
-
-  // Blocking grid for fast LOS checks (Terrain + Buildings + Forests)
-  private blockingGrid: Float32Array | null = null;
-  private blockingGridWidth = 0;
-  private blockingGridHeight = 0;
-  private blockingGridCellSize = 4;
 
   // Vision grid dimensions (computed from map in initializeGrids)
   private cellSize = 2; // Resolution of vision grid (meters per cell)
@@ -52,9 +53,10 @@ export class FogOfWarManager {
   private _fogState: Uint8Array | null = null;
   private refCountGrid: Uint8Array | null = null; // How many player units see each cell
 
-  // Smooth edge fade: outermost FADE_CELLS of each vision circle get a gradient
-  private readonly FADE_CELLS = 8; // 8 cells × 2m = 16m fade zone
+  // Smooth edge fade measured in meters so it stays consistent at any grid resolution.
+  private readonly FADE_DISTANCE = 16;
   private _fogDirty = true; // Whether renderer needs to re-upload texture
+  private _fogDirtyBounds: FogDirtyBounds | null = null;
 
   // Position + radius tracking for incremental updates (geometric recomputation, no per-unit Sets)
   private lastUnitPositions = new Map<string, THREE.Vector3>();
@@ -66,8 +68,6 @@ export class FogOfWarManager {
 
   // Reusable set for tracking current unit IDs (avoids per-frame allocation)
   private readonly _currentUnitIds = new Set<string>();
-  // Pre-allocated array for units needing vision updates (avoids per-frame array allocation)
-  private readonly _unitsToUpdate: (Unit | null)[] = new Array(8).fill(null);
 
   constructor(game: Game) {
     this.game = game;
@@ -76,11 +76,42 @@ export class FogOfWarManager {
   // Public accessors for renderer to copy fog state directly
   get fogState(): Uint8Array | null { return this._fogState; }
   get fogDirty(): boolean { return this._fogDirty; }
+  // Half-open grid coordinates. A dirty grid without bounds requires a full upload.
+  get fogDirtyBounds(): Readonly<FogDirtyBounds> | null { return this._fogDirtyBounds; }
   get gridWidth(): number { return this._gridWidth; }
   get gridHeight(): number { return this._gridHeight; }
   get gridCellSize(): number { return this.cellSize; }
 
-  clearFogDirty(): void { this._fogDirty = false; }
+  clearFogDirty(): void {
+    this._fogDirty = false;
+    this._fogDirtyBounds = null;
+  }
+
+  private markFullFogDirty(): void {
+    this._fogDirty = true;
+    this._fogDirtyBounds = null;
+  }
+
+  private markVisionAreaDirty(x: number, z: number, radiusInCells: number): void {
+    const bounds = this._fogDirtyBounds;
+    if (this._fogDirty && !bounds) return;
+
+    const radius = radiusInCells * this.cellSize;
+    const minX = Math.max(0, Math.floor((x - radius) / this.cellSize) + this._gridOffsetX);
+    const minZ = Math.max(0, Math.floor((z - radius) / this.cellSize) + this._gridOffsetZ);
+    const maxX = Math.min(this._gridWidth, Math.floor((x + radius) / this.cellSize) + this._gridOffsetX + 1);
+    const maxZ = Math.min(this._gridHeight, Math.floor((z + radius) / this.cellSize) + this._gridOffsetZ + 1);
+
+    if (bounds) {
+      bounds.minX = Math.min(bounds.minX, minX);
+      bounds.minZ = Math.min(bounds.minZ, minZ);
+      bounds.maxX = Math.max(bounds.maxX, maxX);
+      bounds.maxZ = Math.max(bounds.maxZ, maxZ);
+    } else {
+      this._fogDirtyBounds = { minX, minZ, maxX, maxZ };
+    }
+    this._fogDirty = true;
+  }
 
   /**
    * Initialize fog of war
@@ -88,8 +119,7 @@ export class FogOfWarManager {
   initialize(): void {
     this.lastUnitPositions.clear();
     this.lastUnitRadii.clear();
-    this.blockingGrid = null;
-    this._fogDirty = true;
+    this.markFullFogDirty();
     this.initializeGrids();
   }
 
@@ -100,6 +130,7 @@ export class FogOfWarManager {
     const map = this.game.currentMap;
     if (!map) return;
 
+    this.cellSize = Math.max(2, Math.ceil(Math.max(map.width, map.height) / 1000));
     this._gridWidth = Math.ceil(map.width / this.cellSize);
     this._gridHeight = Math.ceil(map.height / this.cellSize);
     this._gridOffsetX = Math.floor(map.width / (2 * this.cellSize));
@@ -107,6 +138,7 @@ export class FogOfWarManager {
 
     const totalCells = this._gridWidth * this._gridHeight;
     this._fogState = new Uint8Array(totalCells);
+    if (map.countryside) this._fogState.fill(128);
     this.refCountGrid = new Uint8Array(totalCells);
   }
 
@@ -117,9 +149,6 @@ export class FogOfWarManager {
   forceImmediateUpdate(teamFilter?: 'player' | 'enemy'): void {
     if (!this.enabled) return;
 
-    if (!this.blockingGrid && this.game.currentMap) {
-      this.initializeBlockingGrid();
-    }
     if (!this._fogState) {
       this.initializeGrids();
     }
@@ -138,7 +167,6 @@ export class FogOfWarManager {
     this.lastUnitPositions.clear();
     this.lastUnitRadii.clear();
 
-
     for (const unit of allUnits) {
       if (unit.health <= 0) continue;
       if (unit.team !== 'player') continue;
@@ -147,13 +175,13 @@ export class FogOfWarManager {
       this.addFullCircleVision(unit);
     }
 
-    this.updateEnemyVisibility();
+    this.updateUnitMeshVisibility();
 
     // Keep refGrid and lastUnitRadii intact so regular update() can properly
     // clear/rebuild vision. Clearing them caused stationary units to lose
     // vision when other units moved.
 
-    this._fogDirty = true;
+    this.markFullFogDirty();
     console.log('FOW: Forced immediate update for', allUnits.length, 'units', teamFilter ? `(${teamFilter} only)` : '');
   }
 
@@ -164,86 +192,41 @@ export class FogOfWarManager {
     if (!this.enabled) return;
     if (!this._fogState) return;
 
-    if (!this.blockingGrid && this.game.currentMap) {
-      this.initializeBlockingGrid();
-    }
 
-    const playerUnits = this.game.unitManager.getAllUnits('player');
-
-    let anyUnitMoved = false;
-    const currentUnitIds = this._currentUnitIds;
-    currentUnitIds.clear();
-
-    const updateQueue = this._unitsToUpdate;
-    let updateCount = 0;
-    const maxUpdates = this.MAX_VISION_UPDATES_PER_FRAME;
-
-    for (const unit of playerUnits) {
+    const current = this._currentUnitIds;
+    current.clear();
+    let budget = this.MAX_VISION_UPDATES_PER_FRAME;
+    for (const unit of this.game.unitManager.getAllUnits('player')) {
       if (unit.health <= 0) continue;
-      currentUnitIds.add(unit.id);
+      current.add(unit.id);
+      if (!budget) continue;
+      const previous = this.lastUnitPositions.get(unit.id);
+      if (previous && previous.distanceToSquared(unit.position) <= this.MOVE_THRESHOLD_SQ) continue;
 
-      const lastPos = this.lastUnitPositions.get(unit.id);
-      if (!lastPos) {
+      // Record positions only once their vision has actually been applied.
+      if (!previous) {
+        this.addFullCircleVision(unit);
         this.lastUnitPositions.set(unit.id, unit.position.clone());
-        anyUnitMoved = true;
-        if (updateCount < maxUpdates) {
-          updateQueue[updateCount++] = unit;
-        }
       } else {
-        const dx = lastPos.x - unit.position.x;
-        const dy = lastPos.y - unit.position.y;
-        const dz = lastPos.z - unit.position.z;
-        const distSq = dx * dx + dy * dy + dz * dz;
-        if (distSq > this.MOVE_THRESHOLD_SQ) {
-          anyUnitMoved = true;
-          if (updateCount < maxUpdates) {
-            updateQueue[updateCount++] = unit;
-          }
-        }
-      }
-    }
-
-    // Remove dead/despawned units
-    for (const trackedId of this.lastUnitPositions.keys()) {
-      if (!currentUnitIds.has(trackedId)) {
-        this.clearVisionForUnit(trackedId);
-        this.lastUnitPositions.delete(trackedId);
-        this.lastUnitRadii.delete(trackedId);
-        anyUnitMoved = true;
-      }
-    }
-
-    if (!anyUnitMoved) {
-      this.updateEnemyVisibility();
-      return;
-    }
-
-    for (let i = 0; i < updateCount; i++) {
-      const unit = updateQueue[i]!;
-      updateQueue[i] = null; // Clear reference for GC
-
-      const lastPos = this.lastUnitPositions.get(unit.id);
-      if (lastPos && this.lastUnitRadii.has(unit.id)) {
-        const dx = lastPos.x - unit.position.x;
-        const dz = lastPos.z - unit.position.z;
-        const moveDist = Math.sqrt(dx * dx + dz * dz);
-        if (moveDist < this.cellSize * 3) {
-          this.updateVisionDifferential(unit, lastPos);
+        const distance = Math.hypot(previous.x - unit.position.x, previous.z - unit.position.z);
+        if (distance < this.cellSize * 3) {
+          this.updateVisionDifferential(unit, previous);
         } else {
           this.clearVisionForUnit(unit.id);
           this.addFullCircleVision(unit);
         }
-      } else {
-        this.addFullCircleVision(unit);
+        previous.copy(unit.position);
       }
-
-      const pos = this.lastUnitPositions.get(unit.id);
-      if (pos) {
-        pos.copy(unit.position);
-      }
+      budget--;
     }
 
-    this.updateEnemyVisibility();
+    for (const id of this.lastUnitPositions.keys()) {
+      if (current.has(id)) continue;
+      this.clearVisionForUnit(id);
+      this.lastUnitPositions.delete(id);
+      this.lastUnitRadii.delete(id);
+    }
+    this.updateUnitMeshVisibility();
   }
 
   /**
@@ -266,7 +249,7 @@ export class FogOfWarManager {
     const cellRadius = Math.ceil(visionRadius / cellSize);
 
     // Precompute fade zone boundaries
-    const fadeWidth = this.FADE_CELLS * cellSize;
+    const fadeWidth = this.FADE_DISTANCE;
     const fadeStart = Math.max(0, visionRadius - fadeWidth);
     const fadeStartSq = fadeStart * fadeStart;
     const fadeRangeSq = radiusSq - fadeStartSq;
@@ -337,7 +320,7 @@ export class FogOfWarManager {
       }
     }
 
-    if (dirty) this._fogDirty = true;
+    if (dirty) this.markVisionAreaDirty(newX, newZ, searchRadius);
   }
 
   /**
@@ -358,7 +341,7 @@ export class FogOfWarManager {
     const cellRadius = Math.ceil(visionRadius / cellSize);
 
     // Precompute fade zone boundaries (squared, avoids sqrt in inner loop)
-    const fadeWidth = this.FADE_CELLS * cellSize;
+    const fadeWidth = this.FADE_DISTANCE;
     const fadeStart = Math.max(0, visionRadius - fadeWidth);
     const fadeStartSq = fadeStart * fadeStart;
     const fadeRangeSq = radiusSq - fadeStartSq; // > 0 since fadeStart < visionRadius
@@ -407,71 +390,7 @@ export class FogOfWarManager {
       }
     }
 
-    if (dirty) this._fogDirty = true;
-  }
-
-  /**
-   * Initialize blocking grid with terrain, buildings, and forests
-   */
-  private initializeBlockingGrid(): void {
-    const map = this.game.currentMap;
-    if (!map) return;
-
-    this.blockingGridCellSize = 2;
-    this.blockingGridWidth = Math.ceil(map.width / this.blockingGridCellSize);
-    this.blockingGridHeight = Math.ceil(map.height / this.blockingGridCellSize);
-
-    this.blockingGrid = new Float32Array(this.blockingGridWidth * this.blockingGridHeight);
-
-    const mapCols = map.terrain[0]?.length || 0;
-    const mapRows = map.terrain.length;
-
-    for (let z = 0; z < this.blockingGridHeight; z++) {
-      for (let x = 0; x < this.blockingGridWidth; x++) {
-        const worldX = (x * this.blockingGridCellSize) - (map.width / 2);
-        const worldZ = (z * this.blockingGridCellSize) - (map.height / 2);
-
-        const terrainHeight = this.getTerrainHeight(worldX, worldZ);
-        let blockingHeight = terrainHeight;
-
-        const terrainGridX = Math.floor((worldX + map.width / 2) / map.cellSize);
-        const terrainGridZ = Math.floor((worldZ + map.height / 2) / map.cellSize);
-
-        if (terrainGridX >= 0 && terrainGridX < mapCols && terrainGridZ >= 0 && terrainGridZ < mapRows) {
-          const cell = map.terrain[terrainGridZ]?.[terrainGridX];
-          if (cell?.type === 'forest') {
-            blockingHeight = terrainHeight + 15;
-          }
-        }
-
-        this.blockingGrid[z * this.blockingGridWidth + x] = blockingHeight;
-      }
-    }
-
-    for (const building of map.buildings) {
-      const minX = Math.floor(((building.x - building.width / 2) + map.width / 2) / this.blockingGridCellSize);
-      const maxX = Math.ceil(((building.x + building.width / 2) + map.width / 2) / this.blockingGridCellSize);
-      const minZ = Math.floor(((building.z - building.depth / 2) + map.height / 2) / this.blockingGridCellSize);
-      const maxZ = Math.ceil(((building.z + building.depth / 2) + map.height / 2) / this.blockingGridCellSize);
-
-      const cMinX = Math.max(0, minX);
-      const cMaxX = Math.min(this.blockingGridWidth - 1, maxX);
-      const cMinZ = Math.max(0, minZ);
-      const cMaxZ = Math.min(this.blockingGridHeight - 1, maxZ);
-
-      for (let z = cMinZ; z <= cMaxZ; z++) {
-        for (let x = cMinX; x <= cMaxX; x++) {
-          const idx = z * this.blockingGridWidth + x;
-          const worldX = (x * this.blockingGridCellSize) - (map.width / 2);
-          const worldZ = (z * this.blockingGridCellSize) - (map.height / 2);
-          const terrainHeight = this.getTerrainHeight(worldX, worldZ);
-          const buildingTop = terrainHeight + building.height;
-          this.blockingGrid[idx] = Math.max(this.blockingGrid[idx] ?? 0, buildingTop);
-        }
-      }
-    }
-
-    console.log(`FOW: Initialized blocking grid ${this.blockingGridWidth}x${this.blockingGridHeight}`);
+    if (dirty) this.markVisionAreaDirty(unitX, unitZ, cellRadius);
   }
 
   /**
@@ -527,12 +446,12 @@ export class FogOfWarManager {
       }
     }
 
-    if (dirty) this._fogDirty = true;
+    if (dirty) this.markVisionAreaDirty(unitX, unitZ, cellRadius);
   }
 
   private getVisionRadius(unit: Unit): number {
     if (!unit.data) return 50;
-    return getVisionRadiusForOptics(unit.data.optics);
+    return getVisionRadiusForOptics(unit.data.optics, this.game.currentMap?.size);
   }
 
   /**
@@ -557,7 +476,7 @@ export class FogOfWarManager {
         fogState[gz * gridWidth + gx] = 255;
       }
     }
-    this._fogDirty = true;
+    this.markFullFogDirty();
   }
 
   /**
@@ -590,80 +509,27 @@ export class FogOfWarManager {
   }
 
   isUnitVisible(unit: Unit): boolean {
-    // Multiplayer replicas already represent the server's player-specific view.
-    if (this.game.multiplayerBattleSync?.isUsingAuthoritativeSync()) return true;
-    return this.isUnitVisibleToTeam(unit, 'player');
+    // Local deployment still contains the entire enemy roster until the first worker snapshot.
+    const sync = this.game.multiplayerBattleSync;
+    if (sync?.isUsingAuthoritativeSync()) return unit.team === 'player' || !!sync.getLatestStateSnapshot();
+    if (unit.team === 'player') return true;
+    return !this.enabled || this.isVisible(unit.position.x, unit.position.z);
   }
 
-  isUnitVisibleToTeam(unit: Unit, viewerTeam: string): boolean {
-    if (!this.enabled) return true;
-    if (unit.team === viewerTeam) return true;
-    if (viewerTeam !== 'player') return false;
-
-    return this.isVisible(unit.position.x, unit.position.z);
-  }
-
-  private updateEnemyVisibility(): void {
+  private updateUnitMeshVisibility(): void {
     const allUnits = this.game.unitManager.getAllUnits();
     for (const unit of allUnits) {
-      if (unit.team === 'player') {
-        unit.mesh.visible = true;
-      } else {
-        unit.mesh.visible = this.isUnitVisible(unit);
-      }
+      unit.mesh.visible = !unit.isGarrisoned && (unit.team === 'player' || this.isUnitVisible(unit));
     }
   }
 
   setEnabled(enabled: boolean): void {
     this.enabled = enabled;
-    this._fogDirty = true;
-    if (!enabled) {
-      const allUnits = this.game.unitManager.getAllUnits();
-      allUnits.forEach(u => u.mesh.visible = true);
-    }
-  }
-
-  private getTerrainHeight(x: number, z: number): number {
-    if (!this.game.currentMap) return 0;
-    const map = this.game.currentMap;
-
-    const gridX = (x + map.width / 2) / map.cellSize;
-    const gridZ = (z + map.height / 2) / map.cellSize;
-
-    const x0 = Math.floor(gridX);
-    const z0 = Math.floor(gridZ);
-    const x1 = x0 + 1;
-    const z1 = z0 + 1;
-
-    const cols = map.terrain[0]!.length;
-    const rows = map.terrain.length;
-    const cx0 = Math.max(0, Math.min(cols - 1, x0));
-    const cx1 = Math.max(0, Math.min(cols - 1, x1));
-    const cz0 = Math.max(0, Math.min(rows - 1, z0));
-    const cz1 = Math.max(0, Math.min(rows - 1, z1));
-
-    const e00 = map.terrain[cz0]![cx0]!.elevation;
-    const e10 = map.terrain[cz0]![cx1]!.elevation;
-    const e01 = map.terrain[cz1]![cx0]!.elevation;
-    const e11 = map.terrain[cz1]![cx1]!.elevation;
-
-    const fx = gridX - x0;
-    const fz = gridZ - z0;
-
-    const e0 = e00 * (1 - fx) + e10 * fx;
-    const e1 = e01 * (1 - fx) + e11 * fx;
-
-    return e0 * (1 - fz) + e1 * fz;
+    this.markFullFogDirty();
+    if (!enabled) this.updateUnitMeshVisibility();
   }
 
   isEnabled(): boolean {
     return this.enabled;
-  }
-
-  // Legacy dirty cell API (kept for interface compatibility, no longer used by renderer)
-  get fullRescanNeeded(): boolean { return this._fogDirty; }
-  consumeDirtyCells(): number[] {
-    this._fogDirty = false;
-    return [];
   }
 }

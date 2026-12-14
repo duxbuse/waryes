@@ -3,7 +3,8 @@
   "name": "Bastion Mbt Hunter",
   "cost": 145,
   "icon": "assets/icons/units/sdf/sdf_bastion_mbt_hunter.png",
-  "health": 12,
+  "modelCount": 2,
+  "health": 28,
   "speed": {
     "road": 70,
     "offRoad": 50,
@@ -28,13 +29,13 @@
       "weaponId": "sdf_long_barrel_cannon",
       "count": 1,
       "maxAmmo": 10,
-      "turretMounted": false
+      "turretMounted": true
     },
     {
       "weaponId": "sdf_heavy_auto_cannon_hull",
       "count": 1,
       "maxAmmo": 10,
-      "turretMounted": false
+      "turretMounted": true
     }
   ],
   "category": "TNK",

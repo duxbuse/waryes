@@ -67,7 +67,32 @@ describe('BenchmarkManager', () => {
     });
 
     const spawnedUnitTypes = firstGame.unitManager.spawnUnit.mock.calls.map((call) => call[0].unitType);
-    expect(spawnedUnitTypes).toContain('vanguard_tank');
+    expect(spawnedUnitTypes).toContain('vanguard_hunter_tank');
     expect(spawnedUnitTypes).toContain('vanguard_infantry');
   });
+});
+
+it('times real display intervals only after the simulation worker has produced a frame', () => {
+  const game = createBenchmarkGame();
+  let tick = 0;
+  Object.assign(game,{ multiplayerBattleSync: { getServerTick: () => tick } });
+  const benchmark = new BenchmarkManager(game, () => 0.5);
+  Object.assign(benchmark, {running:true});
+  benchmark.update(2);
+  tick=1;
+  for (let i=0;i<19;i++) benchmark.update(0.05);
+  benchmark.update(0.25);
+  const result=benchmark.getResults();
+  expect(result.totalFrames).toBe(20);
+  expect(result.p95FrameMs).toBeCloseTo(50);
+  expect(result.avgFps).toBeCloseTo(20 / 1.2);
+});
+
+it('can close the benchmark report without an inline script', () => {
+  const manager = new BenchmarkManager(createBenchmarkGame(), () => 0.5);
+  manager.stopBenchmark();
+  const close = [...document.querySelectorAll('button')].find(button => button.textContent === 'Close')!;
+  expect(close.hasAttribute('onclick')).toBe(false);
+  close.click();
+  expect(close.isConnected).toBe(false);
 });

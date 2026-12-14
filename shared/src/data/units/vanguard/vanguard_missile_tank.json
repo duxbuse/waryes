@@ -3,10 +3,10 @@
   "name": "Missile Tank",
   "cost": 100,
   "icon": "assets/icons/units/vanguard/vanguard_missile_tank.png",
-  "health": 7,
+  "health": 13,
   "speed": {
-    "road": 75,
-    "offRoad": 55,
+    "road": 95,
+    "offRoad": 70,
     "rotation": 6
   },
   "armor": {

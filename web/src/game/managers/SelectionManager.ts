@@ -11,6 +11,14 @@ import type { Game } from '../../core/Game';
 import type { Unit } from '../units/Unit';
 import { getWeaponById } from '../../data/factions';
 
+function statMeter(label: string, value: number, max: number, text: string): string {
+  return `<div class="strength">
+    <span>${label}</span>
+    <meter aria-label="${label}" min="0" max="${max}" value="${value}" low="${max / 3}" optimum="${max}"></meter>
+    <strong>${text}</strong>
+  </div>`;
+}
+
 export class SelectionManager {
   private readonly game: Game;
   private selectedUnits: Unit[] = [];
@@ -104,12 +112,17 @@ export class SelectionManager {
     this.updateUI();
   }
 
+  reset(): void {
+    this.clearSelection();
+    this.controlGroups.clear();
+  }
+
   /**
    * Select all units of a specific type
    */
   selectAllOfType(unitType: string): void {
     const units = this.game.unitManager.getUnitsByType(unitType, 'player');
-    this.setSelection(units);
+    this.setSelection(units.filter(unit => unit.ownerId === 'player'));
   }
 
   /**
@@ -117,7 +130,7 @@ export class SelectionManager {
    */
   selectAllPlayerUnits(): void {
     const units = this.game.unitManager.getAllUnits('player');
-    this.setSelection(units);
+    this.setSelection(units.filter(unit => unit.ownerId === 'player'));
   }
 
   /**
@@ -232,41 +245,41 @@ export class SelectionManager {
     // Update stats
     if (this.selectedUnits.length === 1) {
       const unit = this.selectedUnits[0]!;
+      const health = +unit.health.toFixed(1);
+      const morale = Math.round(unit.morale);
+      const weapons = unit.getWeapons();
+      const status = unit.isRouting ? 'Regrouping' : unit.resupplying ? 'Resupplying' :
+        unit.returnFireOnly ? 'Return fire only' : 'Ready';
+      const output = unit.modelCount > 1 && weapons.length
+        ? ` · ${+(100 * unit.survivors / unit.modelCount).toFixed(1)}% damage` : '';
       let statsHtml = `
-        <div>Type: ${unit.unitType}</div>
-        <div>Health: ${unit.health}/${unit.maxHealth}</div>
-        <div>Morale: ${Math.round(unit.morale)}%</div>
-        <div>Team: ${unit.team}</div>
+        <div class="order-state">${status}${output}</div>
+        ${statMeter('Health', health, unit.maxHealth, `${health}/${unit.maxHealth}`)}
+        ${unit.modelCount > 1 ? statMeter('Strength', unit.survivors, unit.modelCount, `${unit.survivors}/${unit.modelCount}`) : ''}
+        ${statMeter('Morale', morale, 100, `${morale}%`)}
       `;
+      if (unit.health < unit.maxHealth && !unit.resupplying) {
+        statsHtml += '<small>Stop inside a friendly supply ring for 4 seconds out of combat to recover.</small>';
+      }
 
       // Add transport/garrison status
       if (unit.isGarrisoned && unit.garrisonedBuilding) {
         const building = unit.garrisonedBuilding;
-        statsHtml += `<div style="margin-top: 4px; color: #4aff4a;">🏠 Garrisoned in ${building.type}</div>`;
+        statsHtml += `<div class="order-state">Garrisoned in ${building.type}</div>`;
       }
 
       // Check if unit is a transport with passengers
       if (unit.transportCapacity > 0) {
-        const passengerCount = this.game.transportManager.getPassengerCount(unit);
-        statsHtml += `<div style="margin-top: 4px; color: var(--blue-primary, #00aaff);">🚚 Passengers: ${passengerCount}/${unit.transportCapacity}</div>`;
+        const passengerCount = unit.passengerCount;
+        statsHtml += `<div class="order-state">Passengers: ${passengerCount}/${unit.transportCapacity}</div>`;
       }
 
       // Add weapon stats
-      const weapons = unit.getWeapons();
       if (weapons.length > 0) {
-        statsHtml += '<div style="margin-top: 8px; border-top: 1px solid #333; padding-top: 8px;">';
-        statsHtml += '<strong>Weapons:</strong>';
-        for (let i = 0; i < weapons.length; i++) {
-          const weaponSlot = weapons[i];
-          if (weaponSlot) {
-            const weapon = getWeaponById(weaponSlot.weaponId);
-            if (weapon) {
-              const cooldown = unit.getWeaponCooldown(i);
-              const damage = unit.getWeaponDamageDealt(i);
-              const status = cooldown > 0 ? `Reloading (${cooldown.toFixed(1)}s)` : 'Ready';
-              statsHtml += `<div>${weapon.name}: ${status} | Damage: ${damage.toFixed(0)}</div>`;
-            }
-          }
+        statsHtml += '<div class="equipment"><strong>Weapons</strong>';
+        for (const slot of weapons) {
+          const weapon = getWeaponById(slot.weaponId);
+          if (weapon) statsHtml += `<div>${weapon.name}</div><small>Range ${weapon.range} m · Base damage ${weapon.damage}</small>`;
         }
         statsHtml += '</div>';
       }
@@ -279,16 +292,17 @@ export class SelectionManager {
       let totalMaxHealth = 0;
 
       for (const unit of this.selectedUnits) {
-        typeCounts.set(unit.unitType, (typeCounts.get(unit.unitType) || 0) + 1);
+        const label = unit.data?.name ?? unit.unitType;
+        typeCounts.set(label, (typeCounts.get(label) || 0) + 1);
         totalHealth += unit.health;
         totalMaxHealth += unit.maxHealth;
       }
 
       let statsHtml = '';
       for (const [type, count] of typeCounts) {
-        statsHtml += `<div>${type}: ${count}</div>`;
+        statsHtml += `<div class="roster-row"><span>${type}</span><strong class="unit-quantity">${count}</strong></div>`;
       }
-      statsHtml += `<div>Total HP: ${totalHealth}/${totalMaxHealth}</div>`;
+      statsHtml += statMeter('Total HP', totalHealth, totalMaxHealth, `${+totalHealth.toFixed(1)}/${totalMaxHealth}`);
 
       this.selectionStats.innerHTML = statsHtml;
     }

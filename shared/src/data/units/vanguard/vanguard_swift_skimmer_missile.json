@@ -28,13 +28,13 @@
       "weaponId": "vanguard_typhoon_missile",
       "count": 1,
       "maxAmmo": 10,
-      "turretMounted": false
+      "turretMounted": true
     },
     {
       "weaponId": "vanguard_heavy_auto_cannon",
       "count": 1,
       "maxAmmo": 10,
-      "turretMounted": false
+      "turretMounted": true
     }
   ],
   "category": "AA",

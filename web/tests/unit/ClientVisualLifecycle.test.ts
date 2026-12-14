@@ -55,26 +55,29 @@ const createContext = (): ClientGameContext =>
     smokeManager: {
       blocksLOS: vi.fn().mockReturnValue(false),
     } as never,
-    navMeshManager: {
-      generateFromScene: vi.fn(),
-      getNavMesh: vi.fn().mockReturnValue(null),
-    } as never,
-    pathfindingManager: {
-      getNavGridData: vi.fn().mockReturnValue({
-        navGrid: [[1]],
-        gridWidth: 1,
-        gridHeight: 1,
-        gridSize: 4,
-        mapWidth: 4,
-        mapHeight: 4,
-      }),
-    } as never,
     currentMap: null,
     phase: GamePhase.MainMenu,
     getElevationAt: vi.fn().mockReturnValue(0),
   }) as ClientGameContext;
 
 describe('ClientVisualLifecycle', () => {
+  it.each([
+    createMap('small'),
+    { ...createMap('countryside'), countryside: {} } as GameMap,
+    { ...createMap('urban', 'cities'), urban: { blocks: [] } },
+  ])('renders $id maps without a client navigation manager', map => {
+    const context = createContext();
+    const renderer = { render: vi.fn(), getTerrainZoneShader: vi.fn() };
+    const lifecycle = new ClientVisualLifecycle(context, new THREE.Scene(), {
+      createMapRenderer: () => renderer as never,
+      createMinimapRenderer: () => ({ setMap: vi.fn() }) as never,
+      createLOSPreviewRenderer: () => ({ setTerrainZoneShader: vi.fn() }) as never,
+    });
+
+    lifecycle.loadMap(map);
+    expect(renderer.render).toHaveBeenCalledWith(map);
+  });
+
   it('owns map, minimap, and LOS wiring when a map is loaded', () => {
     const context = createContext();
     const mapA = createMap('map-a');
@@ -127,18 +130,19 @@ describe('ClientVisualLifecycle', () => {
       createTraversabilityDebugRenderer: vi.fn(() => traversability as never),
     };
 
-    const lifecycle = new ClientVisualLifecycle(context, new THREE.Scene(), factories);
+    const scene = new THREE.Scene();
+    const lifecycle = new ClientVisualLifecycle(context, scene, factories);
 
     lifecycle.loadMap(mapA);
-    lifecycle.loadMap(mapB);
+    lifecycle.loadMap(mapB, 'high');
 
     expect(factories.createMapRenderer).toHaveBeenCalledTimes(2);
+    expect(factories.createMapRenderer).toHaveBeenLastCalledWith(scene, mapB.biome, 'high');
     expect(mapRenderers[0]?.render).toHaveBeenCalledWith(mapA);
     expect(mapRenderers[0]?.dispose).toHaveBeenCalledTimes(1);
     expect(mapRenderers[1]?.render).toHaveBeenCalledWith(mapB);
     expect(minimap.setMap).toHaveBeenCalledWith(mapB);
     expect(los.setTerrainZoneShader).toHaveBeenCalledWith({ shader: true });
-    expect(context.navMeshManager.generateFromScene).toHaveBeenCalledTimes(2);
   });
 
   it('delegates deployment zone visibility to the active map renderer', () => {

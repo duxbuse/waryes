@@ -162,6 +162,18 @@ export function showKeyboardShortcuts(): void {
             <span class="keyboard-shortcut-desc">Attack Move</span>
             <span class="keyboard-shortcut-key">A + Click</span>
           </div>
+          <div class="keyboard-shortcut-item">
+            <span class="keyboard-shortcut-desc">Attack City Building</span>
+            <span class="keyboard-shortcut-key">A + Right Click Building</span>
+          </div>
+          <div class="keyboard-shortcut-item">
+            <span class="keyboard-shortcut-desc">Garrison Infantry</span>
+            <span class="keyboard-shortcut-key">Right Click Building</span>
+          </div>
+          <div class="keyboard-shortcut-item">
+            <span class="keyboard-shortcut-desc">Exit Building / Unload</span>
+            <span class="keyboard-shortcut-key">E</span>
+          </div>
         </div>
       </div>
 

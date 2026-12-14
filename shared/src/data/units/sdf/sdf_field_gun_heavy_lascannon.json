@@ -25,7 +25,7 @@
       "weaponId": "sdf_heavy_laser_cannon_tripod",
       "count": 2,
       "maxAmmo": 10,
-      "turretMounted": false
+      "turretMounted": true
     }
   ],
   "category": "ART",

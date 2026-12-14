@@ -3,7 +3,8 @@
   "name": "Transport Truck",
   "cost": 15,
   "icon": "assets/icons/categories/truck.svg",
-  "health": 5,
+  "modelCount": 2,
+  "health": 10,
   "speed": {
     "road": 80,
     "offRoad": 50,

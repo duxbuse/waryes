@@ -3,7 +3,8 @@
   "name": "Hwt Heavy Bolter",
   "cost": 25,
   "icon": "assets/icons/units/sdf/sdf_hwt_heavy_bolter.png",
-  "health": 6,
+  "modelCount": 2,
+  "health": 8,
   "speed": {
     "road": 8,
     "offRoad": 6,

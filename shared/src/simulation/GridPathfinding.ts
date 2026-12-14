@@ -16,6 +16,7 @@ export interface GridPathSearchOptions {
   goal: GridCoordinate;
   maxIterations?: number;
   straightLineDistanceLimit?: number;
+  heuristicWeight?: number;
   canTraverse?(from: GridCoordinate, to: GridCoordinate): boolean;
 }
 
@@ -177,11 +178,17 @@ export function findGridPath(options: GridPathSearchOptions): GridCoordinate[] |
   gScoreGrid.fill(Infinity);
 
   const startIdx = options.start.z * gridWidth + options.start.x;
+  const weight = options.heuristicWeight ?? 1;
+  const estimate = (x: number, z: number) => {
+    const dx = Math.abs(x - options.goal.x);
+    const dz = Math.abs(z - options.goal.z);
+    return weight === 1 ? Math.sqrt(dx * dx + dz * dz) : weight * (Math.max(dx, dz) + 0.414 * Math.min(dx, dz));
+  };
   const startNode: PathNode = {
     x: options.start.x,
     z: options.start.z,
     g: 0,
-    h: heuristic(options.start.x, options.start.z, options.goal.x, options.goal.z),
+    h: estimate(options.start.x, options.start.z),
     f: 0,
     parent: null,
     heapIndex: 0,
@@ -225,7 +232,7 @@ export function findGridPath(options: GridPathSearchOptions): GridCoordinate[] |
 
       if (g >= gScoreGrid[nIdx]!) continue;
 
-      const h = heuristic(nx, nz, options.goal.x, options.goal.z);
+      const h = estimate(nx, nz);
       const f = g + h;
 
       let neighborNode = nodeGrid[nIdx];
@@ -258,12 +265,6 @@ function reconstructPath(goalNode: PathNode): GridCoordinate[] {
   }
 
   return path;
-}
-
-function heuristic(x1: number, z1: number, x2: number, z2: number): number {
-  const dx = x2 - x1;
-  const dz = z2 - z1;
-  return Math.sqrt(dx * dx + dz * dz);
 }
 
 function isPassable(

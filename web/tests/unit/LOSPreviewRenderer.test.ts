@@ -85,8 +85,8 @@ describe('LOSPreviewRenderer', () => {
     renderer.hide();
 
     expect(context.smokeManager.blocksLOS).toHaveBeenCalled();
-    expect(shader.setLOS).toHaveBeenCalledWith(true, 10, 20, 300, expect.any(Uint8Array));
-    expect(shader.setLOSRings).toHaveBeenCalled();
+    expect(shader.setLOS).toHaveBeenCalledWith(true, 10, 20, 60, expect.any(Uint8Array));
+    expect(shader.setLOSRings.mock.calls[0]![0].map((ring: {radius: number}) => ring.radius)).toEqual([20, 30, 40, 50, 60]);
     expect(shader.setLOS).toHaveBeenCalledWith(false);
   });
 });

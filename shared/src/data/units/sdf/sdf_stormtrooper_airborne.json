@@ -3,7 +3,8 @@
   "name": "Airborne Stormtrooper",
   "cost": 40,
   "icon": "assets/icons/units/sdf/sdf_stormtrooper.png",
-  "health": 8,
+  "modelCount": 8,
+  "health": 24,
   "speed": {
     "road": 15,
     "offRoad": 12,

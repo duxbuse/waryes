@@ -70,8 +70,13 @@ export const VISION_RADIUS: Record<number, number> = {
   6: 300,   // Exceptional
 };
 
-export function getVisionRadiusForOptics(optics: OpticsRating): number {
-  return VISION_RADIUS[opticsToNumber(optics)] ?? 150;
+/** Keep separate fronts on the 300 m board. Preview, HUD and simulation share this scale. */
+export function visionScale(size?: MapSize): number {
+  return size === 'small' ? 0.2 : 1;
+}
+
+export function getVisionRadiusForOptics(optics: OpticsRating, size?: MapSize): number {
+  return (VISION_RADIUS[opticsToNumber(optics)] ?? 150) * visionScale(size);
 }
 
 // Convert stealth rating string to number (0-5)
@@ -91,6 +96,8 @@ export interface WeaponData {
   name: string;
   damage: number;
   rateOfFire: number; // rounds per minute
+  aimTime?: number; // seconds to acquire a new target
+  reloadTime?: number; // seconds between releases for payloads without a cyclic rate
   range: number;
   accuracy: number; // 0-1
   penetration: number;
@@ -122,6 +129,8 @@ export interface UnitData {
   tags: string[];
   icon?: string;       // Path to unit icon (optional, auto-generated if not provided)
   health: number;
+  /** Soldiers or vehicles sharing this unit's health pool. Defaults to a single model. */
+  modelCount?: number;
   speed: {
     road: number;
     offRoad: number;
@@ -397,7 +406,9 @@ export interface Building {
   defenseBonus?: number; // 0-1 (e.g., 0.5 = 50% damage reduction)
   stealthBonus?: number; // 0-1 (e.g., 0.5 = 50% visibility)
   settlementId?: string; // Reference to parent settlement
+  urbanBlockId?: string;
   rotation?: number; // Rotation in radians
+  destroyed?: boolean;
 }
 
 // Building specifications from documentation
@@ -569,6 +580,8 @@ export interface CaptureZone {
   pointsPerTick: number;
   owner: 'neutral' | 'player' | 'enemy';
   captureProgress: number;
+  capturingTeam?: 'player' | 'enemy';
+  isContested?: boolean;
   objectiveType?: ObjectiveType;  // Strategic objective type for this zone
   visualVariant?: number;  // 0-2 for visual variety within objective type
   objectiveX?: number; // Specific location for the objective model
@@ -606,7 +619,7 @@ export interface ResupplyPoint {
   x: number;
   z: number;
   team: 'player' | 'enemy';
-  radius: number; // Visual radius for the hexagon marker
+  radius: number; // Recovery radius in metres, also used by the supply ring
   capacity: number; // How many units can spawn simultaneously
   isActive: boolean; // Can be disabled if captured/destroyed
   direction: number; // Angle in radians pointing toward battlefield (0 = up/north, PI/2 = right/east)
@@ -632,7 +645,86 @@ export interface Bridge {
   width: number;   // Width matches road type
   angle: number;   // Rotation angle in radians
   elevation?: number; // Elevation in meters
+  deckElevations?: [number, number]; // Heights from the negative to the positive end of the bridge axis
   roadId?: string; // Reference to the road this bridge belongs to
+}
+
+export interface CountrysidePoint {
+  x: number;
+  z: number;
+}
+
+export type CountrysideLandUse = 'pasture' | 'hay' | 'cereal' | 'tilled';
+
+export interface CountrysidePaddock {
+  points: CountrysidePoint[];
+  rowAngle: number;
+  landUse?: CountrysideLandUse;
+}
+
+export interface CountrysideFence {
+  start: CountrysidePoint;
+  end: CountrysidePoint;
+}
+
+export interface FarmGate extends CountrysideFence {
+  id: string;
+  point: CountrysidePoint;
+  fields: number[]; // Indices into the paddock array
+}
+
+export interface FarmAccess {
+  gates: FarmGate[];
+  tracks: { id: string; points: CountrysidePoint[]; width: number }[];
+  farmsteads: { id: string; point: CountrysidePoint; roadId: string; field: number; heading: number }[];
+  roadConnections: { roadId: string; point: CountrysidePoint }[];
+}
+
+export interface CountrysideWindbreak extends CountrysideFence {
+  id: string;
+  fields: number[];
+  trees: (CountrysidePoint & { height: number; radius: number })[];
+}
+
+export interface RiverCrossSection {
+  z: number;
+  west: number;
+  east: number;
+  stage: number;
+}
+
+export interface CountrysideFeatures {
+  paddocks: CountrysidePaddock[];
+  farmAccess: FarmAccess;
+  fences: CountrysideFence[];
+  windbreaks: CountrysideWindbreak[];
+  river: RiverCrossSection[];
+}
+
+export type UrbanNeighborhood = 'old-town' | 'commercial' | 'garden' | 'industrial';
+
+export interface UrbanBlock {
+  id: string;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  kind: 'mixed' | 'residential' | 'industrial' | 'park' | 'plaza';
+  outline?: { x: number; z: number }[];
+  neighborhood?: UrbanNeighborhood;
+}
+
+export interface UrbanRiver {
+  // Cross sections in ascending world x order, with north and south given as world z.
+  sections: { x: number; north: number; south: number }[];
+  stage: number; // Surface elevation in meters
+  kind?: 'coast';
+}
+
+export interface UrbanFeatures {
+  blocks: UrbanBlock[];
+  river?: UrbanRiver;
+  cityId?: string;
 }
 
 export interface GameMap {
@@ -653,6 +745,8 @@ export interface GameMap {
   resupplyPoints: ResupplyPoint[];
   waterBodies: WaterBody[];
   bridges: Bridge[];
+  countryside?: CountrysideFeatures;
+  urban?: UrbanFeatures;
   // Terrain elevation features
   terrainFeatures: TerrainFeature[];
   baseElevation: number;   // Sea level / minimum elevation
@@ -681,7 +775,7 @@ export const GAME_CONSTANTS = {
 
 // Map Size Configurations
 export const MAP_SIZES: Record<MapSize, { width: number; height: number; zones: number; towns: number }> = {
-  small: { width: 300, height: 300, zones: 5, towns: 3 },
+  small: { width: 300, height: 300, zones: 3, towns: 3 },
   medium: { width: 1000, height: 1000, zones: 9, towns: 6 },
   large: { width: 10000, height: 10000, zones: 15, towns: 10 },
 };

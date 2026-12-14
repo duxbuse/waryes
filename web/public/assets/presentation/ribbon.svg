@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 60" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="cloth" x2="0" y2="1">
+      <stop stop-color="#340c0a"/><stop offset=".08" stop-color="#8d2619"/><stop offset=".25" stop-color="#752019"/><stop offset=".55" stop-color="#671810"/><stop offset="1" stop-color="#370e0a"/>
+    </linearGradient>
+    <linearGradient id="metal">
+      <stop stop-color="#71512b"/><stop offset=".22" stop-color="#b8995e"/><stop offset=".5" stop-color="#edd5a3"/><stop offset=".78" stop-color="#b8995e"/><stop offset="1" stop-color="#71512b"/>
+    </linearGradient>
+    <g id="finial">
+      <path d="M0 30l24-6 4 6-4 6zM29 13l3 12 9 5-9 5-3 12-3-12-9-5 9-5z" fill="#bc9759"/>
+      <path d="M29 21l4 9-4 9-4-9z" fill="#50150e"/>
+      <path d="M26 12l10 10 11 5-9-7-1-5-4 1zM26 48l10-10 11-5-9 7-1 5-4-1zM44 30l4-2 14 2-14 2z" fill="#c5a168"/>
+    </g>
+  </defs>
+  <path fill="url(#cloth)" stroke="#4b3420" stroke-width="2" d="M18 4H342L325 30l17 26H18l17-26z"/>
+  <path fill="none" stroke="url(#metal)" stroke-width="1.2" d="M8 3H352M8 57H352M22 7H338l-15 23 15 23H22l15-23z"/>
+  <path fill="none" stroke="#be8c50" opacity=".55" d="M31 10H329M31 50H329"/>
+  <use href="#finial"/><use href="#finial" transform="translate(360)scale(-1 1)"/>
+</svg>

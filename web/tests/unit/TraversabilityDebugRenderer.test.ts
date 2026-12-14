@@ -1,100 +1,50 @@
 import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
-import type { ClientGameContext } from '../../src/core/ClientGameContext';
-
-vi.mock('@recast-navigation/three', async () => {
-  const three = await import('three');
-
-  class MockNavMeshHelper extends three.Object3D {
-    constructor() {
-      super();
-    }
-  }
-
-  return {
-    NavMeshHelper: MockNavMeshHelper,
-  };
-});
-
+import type { GameMap } from '../../src/data/types';
 import { TraversabilityDebugRenderer } from '../../src/game/debug/TraversabilityDebugRenderer';
 
-const createContext = (): ClientGameContext =>
-  ({
-    camera: new THREE.PerspectiveCamera(60, 1, 0.1, 1000),
-    currentMap: null,
-    phase: 'MainMenu',
-    getElevationAt: vi.fn().mockReturnValue(2),
-    cameraController: {
-      setPosition: vi.fn(),
-      targetLookAt: new THREE.Vector3(),
-      setBounds: vi.fn(),
-      update: vi.fn(),
-    } as never,
-    selectionManager: {
-      getSelectedUnits: vi.fn().mockReturnValue([]),
-    } as never,
-    unitManager: {
-      getAllUnits: vi.fn().mockReturnValue([]),
-    } as never,
-    fogOfWarManager: {
-      initialize: vi.fn(),
-      setEnabled: vi.fn(),
-      forceImmediateUpdate: vi.fn(),
-      isEnabled: vi.fn().mockReturnValue(true),
-      isUnitVisible: vi.fn().mockReturnValue(true),
-    } as never,
-    smokeManager: {
-      blocksLOS: vi.fn().mockReturnValue(false),
-    } as never,
-    navMeshManager: {
-      getNavMesh: vi.fn().mockReturnValue(null),
-    } as never,
-    pathfindingManager: {
-      getNavGridData: vi.fn().mockReturnValue({
-        navGrid: [[1]],
-        gridWidth: 1,
-        gridHeight: 1,
-        gridSize: 4,
-        mapWidth: 4,
-        mapHeight: 4,
-      }),
-    } as never,
-  }) as ClientGameContext;
+function createContext() {
+  const currentMap = {
+    size: 'small', width: 8, height: 4, cellSize: 4,
+    terrain: [[{ type: 'field' }, { type: 'water' }]],
+    waterBodies: [{ type: 'pond' }], bridges: [], buildings: [], captureZones: [],
+  } as GameMap;
+  return { currentMap, getElevationAt: vi.fn(() => 2) };
+}
 
 describe('TraversabilityDebugRenderer', () => {
-  it('builds the grid overlay from the narrow client game context when no navmesh exists', () => {
+  it('shows passable land in green and blocked water in red using the shared terrain grid', () => {
     const context = createContext();
     const scene = new THREE.Scene();
-    const renderer = new TraversabilityDebugRenderer(context, scene);
+    new TraversabilityDebugRenderer(context, scene).build();
 
-    renderer.build();
-
-    expect(context.navMeshManager.getNavMesh).toHaveBeenCalledTimes(1);
-    expect(context.pathfindingManager.getNavGridData).toHaveBeenCalledTimes(1);
-    expect(context.getElevationAt).toHaveBeenCalledTimes(4);
     expect(scene.children).toHaveLength(1);
-
     const mesh = scene.children[0] as THREE.Mesh;
     expect(mesh.name).toBe('traversability-debug');
-    expect(mesh.geometry.getAttribute('position').count).toBe(4);
-    expect(mesh.geometry.getIndex()?.count).toBe(6);
+    const positions = mesh.geometry.getAttribute('position');
+    expect(positions.count).toBe(8);
+    expect(positions.getY(0)).toBeCloseTo(2.3);
+    expect(mesh.geometry.getIndex()?.count).toBe(12);
+    const colors = mesh.geometry.getAttribute('color');
+    expect(colors.getY(0)).toBeGreaterThan(colors.getX(0));
+    expect(colors.getX(4)).toBeGreaterThan(colors.getY(4));
   });
 
-  it('builds the navmesh overlay path when a navmesh is available', () => {
+  it('releases its mesh and material when a map is unloaded', () => {
     const context = createContext();
-    context.navMeshManager.getNavMesh = vi.fn().mockReturnValue({} as never);
     const scene = new THREE.Scene();
     const renderer = new TraversabilityDebugRenderer(context, scene);
-
     renderer.build();
+    const mesh = scene.children[0] as THREE.Mesh;
+    const geometryDispose = vi.spyOn(mesh.geometry, 'dispose');
+    const materialDispose = vi.spyOn(mesh.material as THREE.Material, 'dispose');
 
-    expect(context.navMeshManager.getNavMesh).toHaveBeenCalledTimes(1);
-    expect(context.pathfindingManager.getNavGridData).not.toHaveBeenCalled();
-    expect(scene.children).toHaveLength(1);
+    Object.assign(context, { currentMap: null });
+    renderer.build();
+    renderer.dispose();
 
-    const helper = scene.children[0] as THREE.Object3D;
-    expect(helper.name).toBe('navmesh-debug');
-    expect(helper.children).toHaveLength(1);
-    expect(helper.children[0]?.name).toBe('navmesh-debug-wire');
+    expect(scene.children).toHaveLength(0);
+    expect(geometryDispose).toHaveBeenCalledTimes(1);
+    expect(materialDispose).toHaveBeenCalledTimes(1);
   });
 });

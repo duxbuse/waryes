@@ -1,432 +1,271 @@
 import * as THREE from 'three';
-import type { Unit } from '../units/Unit';
 import type { Game } from '../../core/Game';
-import type { UnitCategory } from '../../data/types';
+import type { Unit } from '../units/Unit';
 import { LAYERS } from '../utils/LayerConstants';
-import { TEXTURE_MANIFEST_FIXTURE, type TextureManifest, type TextureTier } from '../textures/textureManifest';
-import {
-  resolveUnitTextureBinding,
-  type UnitTextureBindingOverrides,
-  type UnitTextureBinding,
-} from '../textures/unitTextureBindings';
+import { drawTacticalIcon, TACTICAL_ICON_ASPECT } from './drawTacticalIcon';
+import { resolveTacticalUnitIcon } from './tacticalUnitIcons';
+import { tacticalInks as TEAM_COLORS } from './tacticalPalette';
 
-/**
- * TacticalIconRenderer - Renders 2D tactical icons for units when zoomed out
- *
- * Benefits:
- * - Improves unit identification at strategic zoom levels
- * - Reduces visual clutter when viewing large battles
- * - Maintains performance with hundreds of units visible
- *
- * How it works:
- * - Creates canvas-based textures for each unit category
- * - Uses THREE.Sprite for each unit (billboarded automatically)
- * - Icons show team colors (blue for player, red for enemy)
- * - Scaled inversely with distance for readability
- */
+const ICON_TEXTURE_SIZE = 96;
+const ICON_SCREEN_HEIGHT = 32;
+const SHIELD_SPACING = ICON_SCREEN_HEIGHT - 2;
+const CELL_STRIDE = 65536;
 
-interface UnitIconData {
-  unitId: string;
-  sprite: THREE.Sprite;
-  category: UnitCategory;
+function cellAt(x: number, y: number): number {
+  return Math.floor(y / SHIELD_SPACING) * CELL_STRIDE + Math.floor(x / SHIELD_SPACING);
 }
 
+// Prefer a small vertical nudge. Keep every marker within one shield in each axis.
+const shieldOffsets = [
+  [0, 0], [0, -1], [0, 1], [-1, 0], [1, 0],
+  [-1, -1], [1, -1], [-1, 1], [1, 1],
+] as const;
+
+interface MarkerVisual {
+  material: THREE.SpriteMaterial;
+  aspect: number;
+}
+
+/** Displays each unit's physical type and optional role at strategic zoom. */
 export class TacticalIconRenderer {
-  private game: Game;
-  private scene: THREE.Scene;
-  private textureManifest: TextureManifest;
-  private textureTier: TextureTier;
-  private unitTextureOverrides: UnitTextureBindingOverrides;
+  private readonly visuals = new Map<string, MarkerVisual>();
+  private readonly sprites = new Map<string, THREE.Sprite>();
+  private readonly occupied = new Map<number, THREE.Sprite>();
+  private leaderVertices = 0;
+  private readonly leaders = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({
+    color: TEAM_COLORS.player, transparent: true, opacity: 0.85, depthTest: false, depthWrite: false,
+    fog: false, toneMapped: false,
+  }));
 
-  // Icon textures cached by category and team
-  private iconTextures: Map<string, THREE.Texture> = new Map();
+  constructor(private readonly game: Game, private readonly scene: THREE.Scene) {}
 
-  // Manifest-backed unit textures cached by URL
-  private unitTextures: Map<string, THREE.Texture> = new Map();
+  registerUnit(unit: Unit): void {
+    if (this.sprites.has(unit.id)) return;
 
-  // Active unit icons
-  private unitIcons: Map<string, UnitIconData> = new Map();
+    const icon = resolveTacticalUnitIcon(unit);
+    const teamColor = unit.team === 'enemy' ? TEAM_COLORS.enemy
+      : unit.ownerId === 'player' ? TEAM_COLORS.player : TEAM_COLORS.ally;
+    const visual = this.getVisual(icon, teamColor);
+    if (!visual) return;
 
-  // Icon constants
-  private readonly ICON_SIZE = 3.0; // Base size in world units
-  private readonly CANVAS_SIZE = 128; // Canvas texture size in pixels
-
-  // Scaling constants for zoom compensation
-  private readonly MIN_SCALE = 1.0;
-  private readonly MAX_SCALE = 4.0;
-  private readonly NEAR_DISTANCE = 20;
-  private readonly FAR_DISTANCE = 150;
-
-  // Team colors
-  private readonly TEAM_COLORS = {
-    player: '#4aff4a', // Green for player's own units
-    ally: '#3B82F6', // Blue for allied units
-    enemy: '#EF4444', // Red for enemy units
-  };
-
-  // Icon shapes per category (NATO-style simplified)
-  private readonly ICON_SHAPES: Record<UnitCategory, string> = {
-    LOG: 'diamond', // Logistics - diamond
-    INF: 'square', // Infantry - square
-    TNK: 'rectangle', // Tank - rectangle
-    REC: 'circle', // Reconnaissance - circle
-    AA: 'hexagon', // Anti-Air - hexagon
-    ART: 'cross', // Artillery - cross
-    HEL: 'triangle', // Helicopter - triangle (pointing up)
-    AIR: 'triangle-inverted', // Aircraft - inverted triangle
-  };
-
-  constructor(
-    game: Game,
-    scene: THREE.Scene,
-    textureManifest: TextureManifest = TEXTURE_MANIFEST_FIXTURE,
-    textureTier: TextureTier = 'low',
-    unitTextureOverrides: UnitTextureBindingOverrides = {}
-  ) {
-    this.game = game;
-    this.scene = scene;
-    this.textureManifest = textureManifest;
-    this.textureTier = textureTier;
-    this.unitTextureOverrides = unitTextureOverrides;
+    const sprite = new THREE.Sprite(visual.material);
+    // Keep the pictogram over the unit when the role badge adds width.
+    sprite.center.x = 0.5 / visual.aspect;
+    sprite.layers.set(LAYERS.RENDER_ONLY);
+    sprite.visible = false;
+    sprite.userData['tacticalIcon'] = icon;
+    sprite.userData['baseMaterial'] = visual.material;
+    sprite.renderOrder = teamColor === TEAM_COLORS.player ? 1510 : 1500;
+    this.scene.add(sprite);
+    this.sprites.set(unit.id, sprite);
   }
 
-  /**
-   * Initialize the renderer - called once at game start
-   */
-  initialize(): void {
-    console.log('[TacticalIconRenderer] Initialized');
-    this.preloadIconTextures();
+  unregisterUnit(unit: Unit): void {
+    const sprite = this.sprites.get(unit.id);
+    if (!sprite) return;
+    this.scene.remove(sprite);
+    this.sprites.delete(unit.id);
   }
 
-  /**
-   * Preload all icon textures for all teams (player, ally, enemy)
-   */
-  private preloadIconTextures(): void {
-    const categories: UnitCategory[] = ['LOG', 'INF', 'TNK', 'REC', 'AA', 'ART', 'HEL', 'AIR'];
-    const teams: ('player' | 'ally' | 'enemy')[] = ['player', 'ally', 'enemy'];
+  pickAt(x: number, y: number): THREE.Object3D | undefined {
+    if (!this.game.cameraController?.isTacticalView) return;
+    for (const [id, sprite] of this.sprites) {
+      if (!sprite.visible || sprite.userData.screenX === undefined ||
+          Math.abs(sprite.userData.screenX - x) > 14 || Math.abs(sprite.userData.screenY - y) > 14) continue;
+      const unit = this.game.unitManager.getUnitById(id);
+      if (unit?.ownerId === 'player' && unit.health > 0 && unit.mesh.visible &&
+          this.game.fogOfWarManager.isUnitVisible(unit)) return unit.mesh;
+    }
+  }
 
-    for (const category of categories) {
-      for (const team of teams) {
-        const key = `${category}_${team}`;
-        const texture = this.createIconTexture(category, team);
-        this.iconTextures.set(key, texture);
+  private isOccupied(x: number, y: number): boolean {
+    const cell = cellAt(x, y);
+    for (const [dx, dy] of shieldOffsets) {
+      const sprite = this.occupied.get(cell + dx + dy * CELL_STRIDE);
+      if (sprite && Math.abs(sprite.userData.screenX - x) < SHIELD_SPACING &&
+          Math.abs(sprite.userData.screenY - y) < SHIELD_SPACING) return true;
+    }
+    return false;
+  }
+
+  private placeShield(sprite: THREE.Sprite, x: number, y: number, depth: number, width: number, height: number): void {
+    sprite.userData.screenX = undefined;
+    if (depth > 1 || depth < -1 || x < 0 || y < 0 || x > width || y > height) return;
+    sprite.userData.screenX = x;
+    sprite.userData.screenY = y;
+    const margin = SHIELD_SPACING / 2;
+    for (const [dx, dy] of shieldOffsets) {
+      const atX = x + dx * ICON_SCREEN_HEIGHT;
+      const atY = y + dy * ICON_SCREEN_HEIGHT;
+      if (atX < margin || atY < margin || atX > width - margin || atY > height - margin ||
+          this.isOccupied(atX, atY)) continue;
+      this.occupied.set(cellAt(atX, atY), sprite);
+      if (!dx && !dy) return;
+      sprite.userData.screenX = atX;
+      sprite.userData.screenY = atY;
+      this.offsetShield(sprite, 2 * atX / width - 1, 1 - 2 * atY / height, depth);
+      return;
+    }
+  }
+
+  /** Reuse a single line batch linking displaced shields to their actual positions. */
+  private offsetShield(sprite: THREE.Sprite, ndcX: number, ndcY: number, depth: number): void {
+    let vertices = this.leaders.geometry.getAttribute('position');
+    if (!vertices || vertices.count < this.sprites.size * 2) {
+      this.leaders.geometry.dispose();
+      const capacity = THREE.MathUtils.ceilPowerOfTwo(this.sprites.size);
+      vertices = new THREE.BufferAttribute(new Float32Array(6 * capacity), 3);
+      vertices.setUsage(THREE.DynamicDrawUsage);
+      this.leaders.geometry.setAttribute('position', vertices);
+    }
+    const p = sprite.position;
+    vertices.setXYZ(this.leaderVertices++, p.x, p.y, p.z);
+    p.set(ndcX, ndcY, depth).unproject(this.game.camera);
+    vertices.setXYZ(this.leaderVertices++, p.x, p.y, p.z);
+  }
+
+  update(): void {
+    this.leaders.visible = false;
+    this.occupied.clear();
+    if (!this.game.cameraController?.isTacticalView) {
+      for (const sprite of this.sprites.values()) sprite.visible = false;
+      return;
+    }
+
+    const { camera, renderer } = this.game;
+    const canvas = renderer.domElement;
+    const viewportHeight = Math.max(1, canvas.clientHeight || canvas.height);
+    const halfFov = THREE.MathUtils.degToRad(camera.getEffectiveFOV()) / 2;
+    const height = (2 * Math.tan(halfFov) * ICON_SCREEN_HEIGHT) / viewportHeight;
+
+    const groups = new Map<string, THREE.Sprite[]>();
+    const point = new THREE.Vector3();
+    const viewportWidth = canvas.clientWidth || viewportHeight * camera.aspect;
+    const mouse = this.game.inputManager?.mousePosition;
+    const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0);
+    const up = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,1);
+    this.leaderVertices = 0;
+    for (const [id, sprite] of this.sprites) {
+      const unit = this.game.unitManager.getUnitById(id);
+      if (!unit || unit.health <= 0 || !unit.mesh.visible || !this.game.fogOfWarManager.isUnitVisible(unit)) {
+        sprite.visible = false;
+        continue;
+      }
+
+      sprite.visible = true;
+      sprite.position.copy(unit.mesh.position);
+      sprite.position.y += 2;
+      const aspect = 0.5 / sprite.center.x;
+      sprite.scale.set(height * aspect, height, 1);
+      if (unit.team !== 'player') continue;
+      sprite.userData.count = 1;
+      sprite.material = sprite.userData.baseMaterial;
+      point.copy(sprite.position).project(camera);
+      const x = (1+point.x)*viewportWidth/2;
+      const y = (1-point.y)*viewportHeight/2;
+      if (unit.ownerId === 'player') {
+        this.placeShield(sprite, x, y, point.z, viewportWidth, viewportHeight);
+        continue;
+      }
+      const cell = Math.floor(x / 42) + ',' + Math.floor(y / 42);
+      const key = cell + ':' + sprite.userData.tacticalIcon.pictogram;
+      const group = groups.get(key);
+      if (group) group.push(sprite);
+      else groups.set(key,[sprite]);
+    }
+
+    if (this.leaderVertices) {
+      if (!this.leaders.parent) {
+        this.leaders.layers.set(LAYERS.RENDER_ONLY);
+        this.leaders.renderOrder = 1490;
+        this.leaders.frustumCulled = false;
+        this.scene.add(this.leaders);
+      }
+      this.leaders.visible = true;
+      this.leaders.geometry.setDrawRange(0, this.leaderVertices);
+      this.leaders.geometry.getAttribute('position').needsUpdate = true;
+    }
+
+    for (const group of groups.values()) {
+      if (group.length < 2) continue;
+      const first = group[0]!;
+      point.copy(first.position).project(camera);
+      const x = (1+point.x)*viewportWidth/2;
+      const y = (1-point.y)*viewportHeight/2;
+      if (mouse && Math.hypot(mouse.x-x,mouse.y-y) < 32) {
+        const radius = height * camera.position.distanceTo(first.position) * Math.max(0.65, group.length / 5);
+        const origin = first.position.clone();
+        group.forEach((sprite,i) => {
+          const angle = 2*Math.PI*i/group.length;
+          sprite.position.copy(origin).addScaledVector(right,Math.cos(angle)*radius).addScaledVector(up,Math.sin(angle)*radius);
+        });
+      } else {
+        const visual = this.getVisual(first.userData.tacticalIcon, TEAM_COLORS.ally, group.length);
+        if (!visual) continue;
+        first.material = visual.material;
+        first.userData.count = group.length;
+        for (let i=1; i<group.length; i++) group[i]!.visible = false;
       }
     }
-
-    console.log(`[TacticalIconRenderer] Preloaded ${this.iconTextures.size} icon textures`);
   }
 
-  /**
-   * Create an icon texture for a unit category and team
-   */
-  private createIconTexture(category: UnitCategory, team: 'player' | 'ally' | 'enemy'): THREE.Texture {
+  dispose(): void {
+    this.occupied.clear();
+    this.scene.remove(this.leaders);
+    this.leaders.geometry.dispose();
+    this.leaders.material.dispose();
+    for (const sprite of this.sprites.values()) this.scene.remove(sprite);
+    this.sprites.clear();
+    for (const { material } of this.visuals.values()) {
+      material.map?.dispose();
+      material.dispose();
+    }
+    this.visuals.clear();
+  }
+
+  private getVisual(icon: ReturnType<typeof resolveTacticalUnitIcon>, teamColor: string, count = 1): MarkerVisual | undefined {
+    const key = `${icon.pictogram}:${icon.badge ?? ''}:${teamColor}:${count}`;
+    const existing = this.visuals.get(key);
+    if (existing) return existing;
+
     const canvas = document.createElement('canvas');
-    canvas.width = this.CANVAS_SIZE;
-    canvas.height = this.CANVAS_SIZE;
-    const ctx = canvas.getContext('2d');
+    canvas.height = ICON_TEXTURE_SIZE;
+    canvas.width = Math.round(canvas.height * (icon.badge ? TACTICAL_ICON_ASPECT : 1));
+    const context = canvas.getContext('2d');
+    if (!context) return undefined;
 
-    if (!ctx) {
-      console.error('[TacticalIconRenderer] Failed to get canvas context');
-      return new THREE.Texture();
+    drawTacticalIcon(context, icon, teamColor);
+    if (count > 1) {
+      context.fillStyle = '#e8cf94';
+      context.beginPath();
+      context.arc(22,22,22,0,Math.PI*2);
+      context.fill();
+      context.font = 'bold 32px sans-serif';
+      context.fillStyle = '#191712';
+      context.textAlign = 'center';
+      context.fillText(String(count),22,33,40);
     }
-
-    const centerX = this.CANVAS_SIZE / 2;
-    const centerY = this.CANVAS_SIZE / 2;
-    const size = this.CANVAS_SIZE * 0.35; // Icon takes 70% of canvas
-
-    // Background circle (for better visibility)
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
-    ctx.beginPath();
-    ctx.arc(centerX, centerY, this.CANVAS_SIZE * 0.45, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Icon shape
-    ctx.fillStyle = this.TEAM_COLORS[team];
-    ctx.strokeStyle = '#FFFFFF';
-    ctx.lineWidth = 4;
-
-    const shape = this.ICON_SHAPES[category];
-
-    switch (shape) {
-      case 'square':
-        // Infantry - square
-        ctx.fillRect(centerX - size / 2, centerY - size / 2, size, size);
-        ctx.strokeRect(centerX - size / 2, centerY - size / 2, size, size);
-        break;
-
-      case 'rectangle':
-        // Tank - horizontal rectangle
-        ctx.fillRect(centerX - size / 2, centerY - size / 3, size, size * 0.66);
-        ctx.strokeRect(centerX - size / 2, centerY - size / 3, size, size * 0.66);
-        break;
-
-      case 'circle':
-        // Recon - circle
-        ctx.beginPath();
-        ctx.arc(centerX, centerY, size / 2, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-        break;
-
-      case 'diamond':
-        // Logistics - diamond
-        ctx.beginPath();
-        ctx.moveTo(centerX, centerY - size / 2); // Top
-        ctx.lineTo(centerX + size / 2, centerY); // Right
-        ctx.lineTo(centerX, centerY + size / 2); // Bottom
-        ctx.lineTo(centerX - size / 2, centerY); // Left
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-        break;
-
-      case 'hexagon':
-        // Anti-Air - hexagon
-        ctx.beginPath();
-        for (let i = 0; i < 6; i++) {
-          const angle = (Math.PI / 3) * i;
-          const x = centerX + (size / 2) * Math.cos(angle);
-          const y = centerY + (size / 2) * Math.sin(angle);
-          if (i === 0) ctx.moveTo(x, y);
-          else ctx.lineTo(x, y);
-        }
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-        break;
-
-      case 'cross':
-        // Artillery - cross
-        ctx.lineWidth = 8;
-        ctx.beginPath();
-        ctx.moveTo(centerX - size / 2, centerY);
-        ctx.lineTo(centerX + size / 2, centerY);
-        ctx.moveTo(centerX, centerY - size / 2);
-        ctx.lineTo(centerX, centerY + size / 2);
-        ctx.stroke();
-        break;
-
-      case 'triangle':
-        // Helicopter - triangle (pointing up)
-        ctx.beginPath();
-        ctx.moveTo(centerX, centerY - size / 2); // Top
-        ctx.lineTo(centerX + size / 2, centerY + size / 2); // Bottom right
-        ctx.lineTo(centerX - size / 2, centerY + size / 2); // Bottom left
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-        break;
-
-      case 'triangle-inverted':
-        // Aircraft - inverted triangle
-        ctx.beginPath();
-        ctx.moveTo(centerX, centerY + size / 2); // Bottom
-        ctx.lineTo(centerX + size / 2, centerY - size / 2); // Top right
-        ctx.lineTo(centerX - size / 2, centerY - size / 2); // Top left
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-        break;
+    if (teamColor === TEAM_COLORS.player) {
+      context.fillStyle = teamColor;
+      // Corner brackets distinguish owned units even without colour.
+      for (const x of [2, 75]) {
+        context.fillRect(x, 3, 19, 6);
+        context.fillRect(x === 2 ? x : x + 13, 3, 6, 19);
+      }
     }
-
     const texture = new THREE.CanvasTexture(canvas);
-    texture.needsUpdate = true;
-    return texture;
-  }
-
-  private annotateUnitTexture(texture: THREE.Texture, binding: UnitTextureBinding): void {
     texture.colorSpace = THREE.SRGBColorSpace;
-    texture.userData['logicalTextureId'] = binding.logicalTextureId;
-    texture.userData['resolvedTier'] = binding.resolvedTier;
-    if (binding.entry) {
-      texture.userData['sourceUrl'] = binding.entry.url;
-    }
-  }
-
-  private loadUnitTexture(binding: UnitTextureBinding): THREE.Texture | undefined {
-    if (binding.status !== 'resolved' || !binding.entry) {
-      return undefined;
-    }
-
-    const cachedTexture = this.unitTextures.get(binding.entry.url);
-    if (cachedTexture) {
-      return cachedTexture;
-    }
-
-    const texture = new THREE.TextureLoader().load(binding.entry.url, (loadedTexture) => {
-      this.annotateUnitTexture(loadedTexture, binding);
-      loadedTexture.needsUpdate = true;
-    });
-
-    this.annotateUnitTexture(texture, binding);
-    texture.needsUpdate = true;
-    this.unitTextures.set(binding.entry.url, texture);
-
-    return texture;
-  }
-
-  /**
-   * Register a unit for tactical icon rendering
-   */
-  registerUnit(unit: Unit): void {
-    if (this.unitIcons.has(unit.id)) {
-      console.warn(`[TacticalIconRenderer] Unit ${unit.id} already registered`);
-      return;
-    }
-
-    // Determine team for icon color: player, ally, or enemy
-    let team: 'player' | 'ally' | 'enemy';
-    if (unit.team === 'enemy') {
-      team = 'enemy';
-    } else if (unit.ownerId === 'player') {
-      team = 'player';
-    } else {
-      team = 'ally';
-    }
-
-    const textureKey = `${unit.category}_${team}`;
-    const binding = resolveUnitTextureBinding(
-      this.textureManifest,
-      unit,
-      this.textureTier,
-      this.unitTextureOverrides
-    );
-    const texture = this.loadUnitTexture(binding) ?? this.iconTextures.get(textureKey);
-
-    if (!texture) {
-      console.error(`[TacticalIconRenderer] No texture for ${textureKey}`);
-      return;
-    }
-
-    // Create sprite material
     const material = new THREE.SpriteMaterial({
       map: texture,
-      color: new THREE.Color(this.TEAM_COLORS[team]),
       transparent: true,
       depthTest: false,
-      sizeAttenuation: true, // Scale with distance
+      depthWrite: false,
+      sizeAttenuation: false,
+      fog: false,
+      toneMapped: false,
     });
-
-    // Create sprite
-    const sprite = new THREE.Sprite(material);
-    sprite.position.copy(unit.mesh.position);
-    sprite.position.y += 2; // Slightly above unit
-    sprite.scale.set(this.ICON_SIZE, this.ICON_SIZE, 1);
-    sprite.renderOrder = 1500; // Render above UI bars
-    sprite.layers.set(LAYERS.RENDER_ONLY);
-    sprite.visible = false; // Start hidden (shown when in tactical view)
-    sprite.userData['textureBinding'] = binding;
-    this.scene.add(sprite);
-
-    this.unitIcons.set(unit.id, {
-      unitId: unit.id,
-      sprite,
-      category: unit.category as UnitCategory,
-    });
-  }
-
-  /**
-   * Unregister a unit (when it dies or is removed)
-   */
-  unregisterUnit(unit: Unit): void {
-    const iconData = this.unitIcons.get(unit.id);
-    if (!iconData) return;
-
-    // Remove sprite from scene
-    this.scene.remove(iconData.sprite);
-
-    // Dispose material (but not texture - it's cached)
-    iconData.sprite.material.dispose();
-
-    this.unitIcons.delete(unit.id);
-  }
-
-  /**
-   * Update icon positions and visibility - called every frame
-   */
-  update(): void {
-    // Check if we're in tactical view - show icons only in tactical view
-    const isTacticalView = this.game.cameraController?.isTacticalView ?? false;
-
-    // Early return if not in tactical view to save performance
-    if (!isTacticalView) {
-      // Hide all icons when not in tactical view
-      for (const iconData of this.unitIcons.values()) {
-        iconData.sprite.visible = false;
-      }
-      return;
-    }
-
-    // Icons are automatically billboarded by THREE.Sprite
-    // Update positions and scale based on distance from camera
-
-    const camera = this.game.camera;
-
-    for (const [unitId, iconData] of this.unitIcons) {
-      const unit = this.game.unitManager.getUnitById(unitId);
-      if (!unit || unit.health <= 0) {
-        iconData.sprite.visible = false;
-        continue;
-      }
-
-      // Hide icon if unit is hidden by fog of war
-      if (!this.game.fogOfWarManager.isUnitVisible(unit)) {
-        iconData.sprite.visible = false;
-        continue;
-      }
-
-      // Show icon in tactical view
-      iconData.sprite.visible = true;
-
-      // Update position to match unit
-      iconData.sprite.position.copy(unit.mesh.position);
-      iconData.sprite.position.y += 2; // Keep above unit
-
-      // Calculate distance from camera
-      const distanceToCamera = iconData.sprite.position.distanceTo(camera.position);
-
-      // Scale inversely with distance for readability
-      // At NEAR_DISTANCE: scale = MIN_SCALE
-      // At FAR_DISTANCE: scale = MAX_SCALE
-      const t = THREE.MathUtils.clamp(
-        (distanceToCamera - this.NEAR_DISTANCE) / (this.FAR_DISTANCE - this.NEAR_DISTANCE),
-        0,
-        1
-      );
-      const scale = THREE.MathUtils.lerp(this.MIN_SCALE, this.MAX_SCALE, t);
-
-      // Apply scale (sprites are billboarded automatically, so no rotation needed)
-      iconData.sprite.scale.set(
-        this.ICON_SIZE * scale,
-        this.ICON_SIZE * scale,
-        1
-      );
-
-    }
-  }
-
-  /**
-   * Clean up all icons
-   */
-  dispose(): void {
-    // Remove all sprites
-    for (const iconData of this.unitIcons.values()) {
-      this.scene.remove(iconData.sprite);
-      iconData.sprite.material.dispose();
-    }
-    this.unitIcons.clear();
-
-    // Dispose cached textures
-    for (const texture of this.iconTextures.values()) {
-      texture.dispose();
-    }
-    this.iconTextures.clear();
-
-    for (const texture of this.unitTextures.values()) {
-      texture.dispose();
-    }
-    this.unitTextures.clear();
-
-    console.log('[TacticalIconRenderer] Disposed');
+    const visual = { material, aspect: canvas.width / canvas.height };
+    this.visuals.set(key, visual);
+    return visual;
   }
 }

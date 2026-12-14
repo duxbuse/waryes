@@ -1,5 +1,5 @@
 
-import { MapGenerator } from '../src/game/map/MapGenerator';
+import { MapGenerator } from '@shared/maps/generation/MapGenerator';
 import { MAP_SIZES } from '../src/data/types';
 
 async function verifyRivers() {

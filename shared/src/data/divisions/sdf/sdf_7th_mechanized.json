@@ -293,6 +293,17 @@
       }
     },
     {
+      "unitId": "sdf_bastion_mbt_hunter",
+      "maxCards": 1,
+      "availability": {
+        "trained": 1,
+        "legend": 0,
+        "rookie": 0,
+        "elite": 0,
+        "veteran": 0
+      }
+    },
+    {
       "unitId": "sdf_scout_walker",
       "maxCards": 2,
       "availability": {

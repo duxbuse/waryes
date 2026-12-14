@@ -11,7 +11,7 @@
 import * as THREE from 'three';
 import type { ClientGameContext } from '../../core/ClientGameContext';
 import type { Unit } from '../units/Unit';
-import { getVisionRadiusForOptics, VISION_RADIUS } from '../../data/types';
+import { getVisionRadiusForOptics, visionScale, VISION_RADIUS } from '../../data/types';
 import type { TerrainZoneShader } from './TerrainZoneShader';
 
 const LOS_TEXTURE_SIZE = 128;
@@ -52,9 +52,9 @@ export class LOSPreviewRenderer {
 
     // Calculate vision radius based on unit optics
     if (unit && unit.data) {
-      this.previewRadius = getVisionRadiusForOptics(unit.data.optics);
+      this.previewRadius = getVisionRadiusForOptics(unit.data.optics, this.game.currentMap?.size);
     } else {
-      this.previewRadius = 300;
+      this.previewRadius = 300 * visionScale(this.game.currentMap?.size);
     }
 
     // Compute LOS blocking data and render to pixel buffer
@@ -77,7 +77,7 @@ export class LOSPreviewRenderer {
         .sort((a, b) => a[1] - b[1]);
       for (const [opticsVal, r] of entries) {
         const color = RING_COLORS[opticsVal] ?? [74, 158, 255];
-        rings.push({ radius: r, r: color[0] / 255, g: color[1] / 255, b: color[2] / 255 });
+        rings.push({ radius: r * visionScale(this.game.currentMap?.size), r: color[0] / 255, g: color[1] / 255, b: color[2] / 255 });
       }
       this.terrainZoneShader.setLOSRings(rings);
     } else {

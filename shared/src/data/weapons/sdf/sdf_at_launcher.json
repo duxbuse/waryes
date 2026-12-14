@@ -1,8 +1,8 @@
 {
   "name": "AT Launcher",
   "range": 800,
-  "penetration": 12,
-  "damage": 10,
+  "penetration": 22,
+  "damage": 12,
   "suppression": 25,
   "rateOfFire": 4,
   "accuracy": 0.45,

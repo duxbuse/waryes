@@ -29,26 +29,6 @@ const TEST_MANIFEST: TextureManifest = {
         sha256: 'infantry-low',
       },
     ],
-    medium: [
-      {
-        id: 'terrain.grass.albedo',
-        url: '/assets/textures/medium/terrain/grass.webp',
-        bytes: 150,
-        sha256: 'grass-medium',
-      },
-      {
-        id: 'terrain.water.albedo',
-        url: '/assets/textures/medium/terrain/water.webp',
-        bytes: 90,
-        sha256: 'water-medium',
-      },
-      {
-        id: 'unit.infantry.albedo',
-        url: '/assets/textures/medium/units/infantry.webp',
-        bytes: 120,
-        sha256: 'infantry-medium',
-      },
-    ],
     high: [
       {
         id: 'terrain.grass.albedo',
@@ -159,6 +139,34 @@ describe('Texture cache planner', () => {
     expect(plan.downloadBytes).toBe(0);
     expect(plan.cachedBytes).toBe(240);
     expect(plan.obsoleteBytes).toBe(40);
+  });
+
+  it('falls back directly from High to Low even when a legacy Medium texture is cached', () => {
+    const legacyWater = {
+      id: 'terrain.water.albedo',
+      url: '/assets/textures/medium/terrain/water.webp?v=water-medium',
+      bytes: 90,
+      sha256: 'water-medium',
+    };
+    const manifest = {
+      ...TEST_MANIFEST,
+      tiers: {
+        low: TEST_MANIFEST.tiers.low,
+        medium: [legacyWater],
+        high: TEST_MANIFEST.tiers.high.filter(({ id }) => id === 'terrain.grass.albedo'),
+      },
+    };
+
+    const plan = planTextureCache(manifest, 'high', [legacyWater]);
+
+    expect(plan.entries.filter(({ state }) => state === 'missing').map(({ url }) => url)).toEqual([
+      '/assets/textures/high/terrain/grass.webp',
+      '/assets/textures/low/terrain/water.webp',
+      '/assets/textures/low/units/infantry.webp',
+    ]);
+    expect(plan.cachedBytes).toBe(0);
+    expect(plan.downloadBytes).toBe(350);
+    expect(plan.entries).toContainEqual(expect.objectContaining({ url: legacyWater.url, state: 'obsolete' }));
   });
 
   it('degrades conservatively to incomplete when download work is needed and storage is unknown', () => {

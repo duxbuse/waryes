@@ -2,21 +2,19 @@
  * FogOfWarRenderer - Renders fog of war overlay on the map
  *
  * Features:
- * - Three visibility states: Unexplored (black), Explored (gray shroud), Visible (transparent)
+ * - Three visibility states: Unexplored (shaded terrain), Explored (gray shroud), Visible (transparent)
  * - Fullscreen screen-space overlay: no gaps from any camera angle
  * - Custom shader reconstructs world XZ via inverse view-projection ray casting
  *
  * Performance:
  * - Uses R8 texture format for minimal memory footprint
- * - OPT 5: Dirty cell tracking - only updates changed cells, not the full grid
- * - Full rescan only on initialization or forced updates
- * - Target: <0.5ms update time per frame
+ * - Local vision changes upload a bounded region of the fog texture
  */
 
 import * as THREE from 'three';
 import type { ClientGameContext } from '../../core/ClientGameContext';
-
-const MAX_CAPTURE_ZONES = 8;
+import { landscapeBackdrop } from '../map/landscapeBackdrop';
+import { MAX_CAPTURE_ZONES } from '../map/TerrainZoneShader';
 
 export class FogOfWarRenderer {
   private readonly game: ClientGameContext;
@@ -27,15 +25,17 @@ export class FogOfWarRenderer {
   private fogTexture: THREE.DataTexture | null = null;
   private fogTextureData: Uint8Array | null = null;
   private fogMaterial: THREE.ShaderMaterial | null = null;
+  private backdrop: THREE.DataTexture | null = null;
   private heightTexture: THREE.DataTexture | null = null;
+  private readonly pendingFogUpload = new THREE.Box2();
+  private fullFogUploadPending = false;
 
   // Capture zone data for fog reduction
   private captureZoneBounds = new Float32Array(MAX_CAPTURE_ZONES * 4);
   private captureZoneCaptured = new Float32Array(MAX_CAPTURE_ZONES);
   private numCaptureZones = 0;
 
-  // Grid dimensions (matches FogOfWarManager's 4m cell size)
-  private readonly cellSize = 2;
+  // Texture dimensions match the simulation's visibility grid.
   private gridWidth = 0;
   private gridHeight = 0;
 
@@ -58,32 +58,16 @@ export class FogOfWarRenderer {
       return;
     }
 
-    // Clean up any existing resources before re-initializing
-    if (this.fogPlane) {
-      this.scene.remove(this.fogPlane);
-      this.fogPlane.geometry.dispose();
-      this.fogPlane = null;
-    }
-    if (this.fogMaterial) {
-      this.fogMaterial.dispose();
-      this.fogMaterial = null;
-    }
-    if (this.fogTexture) {
-      this.fogTexture.dispose();
-      this.fogTexture = null;
-    }
-    if (this.heightTexture) {
-      this.heightTexture.dispose();
-      this.heightTexture = null;
-    }
-    this.fogTextureData = null;
-
+    this.dispose();
     const map = this.game.currentMap;
     this.setCaptureZones(map.captureZones);
+    this.backdrop = landscapeBackdrop(map);
 
     // Calculate grid dimensions based on map size and cell size
-    this.gridWidth = Math.ceil(map.width / this.cellSize);
-    this.gridHeight = Math.ceil(map.height / this.cellSize);
+    const fog = this.game.fogOfWarManager;
+    const cellSize = fog.gridCellSize;
+    this.gridWidth = fog.gridWidth;
+    this.gridHeight = fog.gridHeight;
 
     // Create fog texture (R8 format for single-channel data)
     const textureSize = this.gridWidth * this.gridHeight;
@@ -100,6 +84,8 @@ export class FogOfWarRenderer {
       THREE.UnsignedByteType
     );
 
+    this.fullFogUploadPending = true;
+    this.fogTexture.onUpdate = () => { this.fullFogUploadPending = false; };
     this.fogTexture.needsUpdate = true;
     this.fogTexture.magFilter = THREE.LinearFilter;
     this.fogTexture.minFilter = THREE.LinearFilter;
@@ -108,8 +94,8 @@ export class FogOfWarRenderer {
     const heightData = new Float32Array(textureSize);
     for (let gridZ = 0; gridZ < this.gridHeight; gridZ++) {
       for (let gridX = 0; gridX < this.gridWidth; gridX++) {
-        const worldX = (gridX * this.cellSize) - (map.width / 2) + (this.cellSize / 2);
-        const worldZ = (gridZ * this.cellSize) - (map.height / 2) + (this.cellSize / 2);
+        const worldX = (gridX + 0.5) * cellSize - map.width / 2;
+        const worldZ = (gridZ + 0.5) * cellSize - map.height / 2;
         heightData[gridZ * this.gridWidth + gridX] = this.game.getElevationAt(worldX, worldZ);
       }
     }
@@ -128,10 +114,12 @@ export class FogOfWarRenderer {
     this.fogMaterial = new THREE.ShaderMaterial({
       uniforms: {
         fogTexture: { value: this.fogTexture },
+        landscape: { value: this.backdrop },
         heightTexture: { value: this.heightTexture },
         mapWidth: { value: map.width },
         mapHeight: { value: map.height },
         groundY: { value: map.baseElevation ?? 0 },
+        maxFogOpacity: { value: 0.53 },
         inverseViewProjection: { value: new THREE.Matrix4() },
         numCaptureZones: { value: this.numCaptureZones },
         captureZoneBounds: { value: this.captureZoneBounds },
@@ -149,8 +137,40 @@ export class FogOfWarRenderer {
     this.fogPlane = new THREE.Mesh(planeGeometry, this.fogMaterial);
     this.fogPlane.frustumCulled = false; // Always render, never cull
     this.fogPlane.renderOrder = 1000; // Render on top of everything
+    this.fogPlane.onBeforeRender = renderer => this.uploadFogRegion(renderer);
 
     this.scene.add(this.fogPlane);
+  }
+
+  private uploadFogRegion(renderer: THREE.WebGLRenderer): void {
+    const texture = this.fogTexture;
+    const data = this.fogTextureData;
+    const region = this.pendingFogUpload;
+    if (!texture || !data || this.fullFogUploadPending || region.isEmpty()) return;
+
+    const { __webglTexture: gpuTexture } = renderer.properties.get(texture) as { __webglTexture?: WebGLTexture };
+    if (gpuTexture) {
+      const gl = renderer.getContext() as WebGL2RenderingContext;
+      const { x, y } = region.min;
+      renderer.state.bindTexture(gl.TEXTURE_2D, gpuTexture);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 0);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, texture.unpackAlignment);
+      // Three's texture uploads use the default row stride. Restore it before the next draw.
+      // copyTextureToTexture queries the unpack state and can block on the GPU queue.
+      gl.pixelStorei(gl.UNPACK_ROW_LENGTH, this.gridWidth);
+      try {
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, region.max.x - x, region.max.y - y,
+          gl.RED, gl.UNSIGNED_BYTE, data, y * this.gridWidth + x);
+      } finally {
+        gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
+        renderer.state.unbindTexture();
+      }
+    } else {
+      // The backing image also contains every update made before a context restore.
+      renderer.initTexture(texture);
+    }
+    region.makeEmpty();
   }
 
   private getVertexShader(): string {
@@ -167,10 +187,12 @@ export class FogOfWarRenderer {
   private getFragmentShader(): string {
     return `
       uniform sampler2D fogTexture;
+      uniform sampler2D landscape;
       uniform sampler2D heightTexture;
       uniform float mapWidth;
       uniform float mapHeight;
       uniform float groundY;
+      uniform float maxFogOpacity;
       uniform mat4 inverseViewProjection;
       uniform int numCaptureZones;
       uniform vec4 captureZoneBounds[${MAX_CAPTURE_ZONES}];
@@ -214,17 +236,27 @@ export class FogOfWarRenderer {
           uv = (worldXZ + vec2(mapWidth * 0.5, mapHeight * 0.5)) / vec2(mapWidth, mapHeight);
         }
 
-        // Outside map bounds = fully fogged
-        if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
-          gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+        // Outside the playable area, use a fully opaque backdrop. The line
+        // stays roughly a pixel wide at every zoom, independent of map scale.
+        vec2 excess = abs(worldXZ) - vec2(mapWidth, mapHeight) * 0.5;
+        float edge = max(excess.x, excess.y);
+        float width = max(0.05, fwidth(edge));
+        if (edge > 0.0) {
+          float scale = clamp(mapWidth * 0.65, 180.0, 1500.0);
+          vec3 ground = texture2D(landscape, worldXZ / scale).rgb;
+          vec3 haze = vec3(0.075, 0.057, 0.053);
+          vec3 tint = mix(ground, haze, smoothstep(0.0, scale * 0.6, edge));
+          float line = 1.0 - smoothstep(width * 0.2, width * 1.6, edge);
+          gl_FragColor = vec4(mix(tint, vec3(0.78, 0.69, 0.49), line * 0.8), 1.0);
           return;
         }
 
         // Fog data is continuous 0-255 (stored as R8, read as 0.0-1.0):
-        //   0 = unexplored (alpha 1.0), ~0.5 = explored (alpha 0.5), 1.0 = visible (alpha 0.0)
+        //   0 = unexplored, ~0.5 = explored, 1.0 = visible
         // Bilinear filtering on the continuous data provides smooth edges
         float visibility = texture2D(fogTexture, uv).r;
-        float alpha = 1.0 - visibility;
+        // Suppress enemy models in the player view. Keep terrain readable for planning.
+        float alpha = (1.0 - visibility) * maxFogOpacity;
 
         // Reduce fog inside player-captured zones so zone fill remains visible
         if (alpha > 0.0 && alpha < 1.0) {
@@ -242,7 +274,7 @@ export class FogOfWarRenderer {
           }
         }
 
-        gl_FragColor = vec4(0.0, 0.0, 0.0, alpha);
+        gl_FragColor = vec4(0.101, 0.083, 0.077, alpha);
       }
     `;
   }
@@ -256,13 +288,25 @@ export class FogOfWarRenderer {
 
     const fogManager = this.game.fogOfWarManager;
 
-    // Direct buffer copy: manager's fogState → texture data (no per-cell queries)
     if (fogManager.fogDirty) {
       const fogState = fogManager.fogState;
       if (fogState && this.fogTextureData && this.fogTexture) {
-        // Single memcpy: ~0.05ms for 250K cells
+        // Keep a complete CPU copy for initial uploads and WebGL context restoration.
         this.fogTextureData.set(fogState);
-        this.fogTexture.needsUpdate = true;
+        const dirty = fogManager.fogDirtyBounds;
+        if (!dirty) {
+          this.pendingFogUpload.makeEmpty();
+          if (!this.fullFogUploadPending) {
+            this.fullFogUploadPending = true;
+            this.fogTexture.needsUpdate = true;
+          }
+        } else if (!this.fullFogUploadPending) {
+          const region = this.pendingFogUpload;
+          region.min.x = Math.min(region.min.x, dirty.minX);
+          region.min.y = Math.min(region.min.y, dirty.minZ);
+          region.max.x = Math.max(region.max.x, dirty.maxX);
+          region.max.y = Math.max(region.max.y, dirty.maxZ);
+        }
       }
       fogManager.clearFogDirty();
     }
@@ -270,6 +314,9 @@ export class FogOfWarRenderer {
     // Update inverse view-projection matrix for screen-to-world ray casting
     if (this.fogMaterial) {
       const camera = this.game.camera;
+      // CameraController moves before this update, but Three refreshes the
+      // camera matrix during render. Use this frame's transform now.
+      camera.updateMatrixWorld();
       this._vpMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
       this._invVPMatrix.copy(this._vpMatrix).invert();
       this.fogMaterial.uniforms['inverseViewProjection']!.value.copy(this._invVPMatrix);
@@ -336,7 +383,10 @@ export class FogOfWarRenderer {
       this.heightTexture = null;
     }
 
+    this.backdrop?.dispose();
+    this.backdrop = null;
     this.fogTextureData = null;
     this.fogPlane = null;
+    this.pendingFogUpload.makeEmpty();
   }
 }

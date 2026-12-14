@@ -2,13 +2,12 @@
  * RedisCoordinator - Tracks game server instances for horizontal scaling.
  *
  * Each server instance registers itself in a Redis sorted set, updating
- * its game count periodically. A coordinator can query the least-loaded
- * instance for routing new lobbies.
+ * its game count periodically.
  *
  * Key layout:
  *   ss:servers          - sorted set: { instanceId: gameCount }
  *   ss:server:{id}      - hash: { host, port, activeGames, activePlayers, lastHeartbeat }
- *   ss:server:{id}:lock - TTL key: heartbeat expiry (auto-remove dead instances)
+ * The instance hash expires if no heartbeat arrives before the TTL.
  */
 
 import Redis from 'ioredis';
@@ -18,16 +17,6 @@ import { randomUUID } from 'crypto';
 const HEARTBEAT_INTERVAL_MS = 10_000; // 10 seconds
 const INSTANCE_TTL_S = 30; // 30 seconds TTL — dead instances auto-expire
 const KEY_PREFIX = 'ss:';
-
-export interface ServerInstanceInfo {
-  instanceId: string;
-  host: string;
-  port: number;
-  activeGames: number;
-  maxGames: number;
-  activePlayers: number;
-  lastHeartbeat: number;
-}
 
 export class RedisCoordinator {
   private redis: Redis | null = null;
@@ -87,11 +76,6 @@ export class RedisCoordinator {
     }
   }
 
-  /** Check if Redis is connected */
-  isConnected(): boolean {
-    return this.redis !== null && this.redis.status === 'ready';
-  }
-
   /** Register this server instance in Redis */
   private async registerInstance(): Promise<void> {
     if (!this.redis) return;
@@ -130,82 +114,6 @@ export class RedisCoordinator {
       .expire(key, INSTANCE_TTL_S)
       .zadd(`${KEY_PREFIX}servers`, load.activeGames, this.instanceId)
       .exec();
-  }
-
-  /**
-   * Get the least-loaded server instance for a new game.
-   * Returns null if no instances have capacity.
-   */
-  async getLeastLoadedInstance(): Promise<ServerInstanceInfo | null> {
-    if (!this.redis) {
-      // Single-instance mode — return self
-      const load = this.getLoadInfo?.() ?? { activeGames: 0, maxGames: this.maxGames, activePlayers: 0 };
-      return {
-        instanceId: this.instanceId,
-        host: this.host,
-        port: this.port,
-        activeGames: load.activeGames,
-        maxGames: load.maxGames,
-        activePlayers: load.activePlayers,
-        lastHeartbeat: Date.now(),
-      };
-    }
-
-    // Get instances sorted by game count (ascending)
-    const members = await this.redis.zrangebyscore(`${KEY_PREFIX}servers`, '-inf', '+inf', 'LIMIT', 0, 5);
-
-    for (const memberId of members) {
-      const key = `${KEY_PREFIX}server:${memberId}`;
-      const data = await this.redis.hgetall(key);
-      if (!data || !data['host']) continue; // expired instance
-
-      const info: ServerInstanceInfo = {
-        instanceId: memberId,
-        host: data['host'],
-        port: parseInt(data['port'] ?? '3001', 10),
-        activeGames: parseInt(data['activeGames'] ?? '0', 10),
-        maxGames: parseInt(data['maxGames'] ?? '20', 10),
-        activePlayers: parseInt(data['activePlayers'] ?? '0', 10),
-        lastHeartbeat: parseInt(data['lastHeartbeat'] ?? '0', 10),
-      };
-
-      if (info.activeGames < info.maxGames) {
-        return info;
-      }
-    }
-
-    return null;
-  }
-
-  /** Get all registered server instances (for admin/monitoring) */
-  async getAllInstances(): Promise<ServerInstanceInfo[]> {
-    if (!this.redis) return [];
-
-    const members = await this.redis.zrangebyscore(`${KEY_PREFIX}servers`, '-inf', '+inf');
-    const instances: ServerInstanceInfo[] = [];
-
-    for (const memberId of members) {
-      const key = `${KEY_PREFIX}server:${memberId}`;
-      const data = await this.redis.hgetall(key);
-      if (!data || !data['host']) continue;
-
-      instances.push({
-        instanceId: memberId,
-        host: data['host'],
-        port: parseInt(data['port'] ?? '3001', 10),
-        activeGames: parseInt(data['activeGames'] ?? '0', 10),
-        maxGames: parseInt(data['maxGames'] ?? '20', 10),
-        activePlayers: parseInt(data['activePlayers'] ?? '0', 10),
-        lastHeartbeat: parseInt(data['lastHeartbeat'] ?? '0', 10),
-      });
-    }
-
-    return instances;
-  }
-
-  /** Get this instance's ID */
-  getInstanceId(): string {
-    return this.instanceId;
   }
 
   /** Graceful shutdown — deregister from Redis */

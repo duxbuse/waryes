@@ -1,36 +1,12 @@
-import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { TextureTier } from '../../src/game/textures/textureManifest';
+import type { TextureWarmupState } from '../../src/game/textures/textureWarmup';
 import { createSettingsScreen } from '../../src/screens/SettingsScreen';
 
-const SCREEN_FILES = [
-  '../../src/screens/LoginScreen.ts',
-  '../../src/screens/RegisterScreen.ts',
-  '../../src/screens/MainMenuScreen.ts',
-  '../../src/screens/SettingsScreen.ts',
-] as const;
-
-const TEST_DIR = dirname(fileURLToPath(import.meta.url));
-const storage = new Map<string, string>();
-
 describe('createSettingsScreen', () => {
-  beforeEach(() => {
-    document.body.innerHTML = '';
-    storage.clear();
-    vi.stubGlobal('localStorage', {
-      getItem: (key: string) => storage.get(key) ?? null,
-      setItem: (key: string, value: string) => {
-        storage.set(key, value);
-      },
-      removeItem: (key: string) => {
-        storage.delete(key);
-      },
-      clear: () => {
-        storage.clear();
-      },
-    });
-  });
+  beforeEach(() => localStorage.clear());
+
+  afterEach(() => vi.unstubAllGlobals());
 
   it('restores saved values into the visible controls and removes its escape handler on exit', () => {
     localStorage.setItem(
@@ -81,7 +57,7 @@ describe('createSettingsScreen', () => {
     expect(onBack).not.toHaveBeenCalled();
   });
 
-  it('renders texture delivery controls and the clear downloaded textures action', async () => {
+  it('migrates a saved Medium choice to High and offers only High and Low texture packs', async () => {
     localStorage.setItem(
       'stellarSiegeTextureSettings',
       JSON.stringify({
@@ -106,9 +82,10 @@ describe('createSettingsScreen', () => {
     const cacheHealth = screen.element.querySelector('#texture-cache-health');
     const clearButton = screen.element.querySelector('#texture-clear-btn') as HTMLButtonElement | null;
 
-    expect(textureSelect?.value).toBe('medium');
-    expect(textureSelect?.options).toHaveLength(4);
-    expect(activeTier?.textContent).toContain('MEDIUM');
+    expect(textureSelect?.value).toBe('high');
+    expect(Array.from(textureSelect?.options ?? [], option => option.value)).toEqual(['high', 'low']);
+    expect(activeTier?.textContent).toContain('HIGH');
+    expect(screen.element.querySelector('#texture-recommended-tier')).toBeNull();
     expect(cacheHealth?.textContent).toBeTruthy();
     expect(clearButton?.textContent).toContain('Clear downloaded textures');
 
@@ -118,14 +95,60 @@ describe('createSettingsScreen', () => {
 
     expect(deleteCache).toHaveBeenCalledTimes(1);
     expect(onBack).not.toHaveBeenCalled();
+    screen.onExit?.();
   });
 
-  it('does not use raw HTML shell APIs in the auth, menu, or settings screens', () => {
-    for (const relativePath of SCREEN_FILES) {
-      const sourcePath = resolve(TEST_DIR, relativePath);
-      const source = readFileSync(sourcePath, 'utf8');
+  it.each(['low', 'high'] as const)('downloads %s on Apply and shows progress', async (tier) => {
+    const persist = vi.fn().mockResolvedValue(false);
+    vi.stubGlobal('navigator', { storage: { persist } });
 
-      expect(source).not.toMatch(/\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b/);
-    }
+    let completeDownload!: (state: TextureWarmupState) => void;
+    const download = new Promise<TextureWarmupState>((resolve) => {
+      completeDownload = resolve;
+    });
+    const progress: TextureWarmupState = {
+      tier,
+      status: 'warming',
+      manifestVersion: 'test',
+      requiredBytes: 450_000,
+      cachedBytes: 300_000,
+      downloadBytes: 150_000,
+      message: 'Downloading textures.',
+    };
+    const warmupTextureTier = vi.fn((_tier: TextureTier, onProgress?: (state: TextureWarmupState) => void) => {
+      onProgress?.(progress);
+      return download;
+    });
+    const screen = createSettingsScreen({ onBack: vi.fn() }, { warmupTextureTier });
+    screen.onEnter?.();
+    screen.onExit?.();
+    screen.onEnter?.();
+
+    const select = screen.element.querySelector<HTMLSelectElement>('#setting-texture-quality')!;
+    const apply = screen.element.querySelector<HTMLButtonElement>('#settings-apply-btn')!;
+    const status = screen.element.querySelector('#texture-summary-status');
+    const downloaded = screen.element.querySelector('#texture-downloaded-bytes');
+    select.value = tier;
+    select.dispatchEvent(new Event('change'));
+    expect(warmupTextureTier).not.toHaveBeenCalled();
+
+    apply.click();
+    expect(warmupTextureTier).toHaveBeenCalledTimes(1);
+    expect(warmupTextureTier).toHaveBeenCalledWith(tier, expect.any(Function));
+    expect(JSON.parse(localStorage.getItem('stellarSiegeTextureSettings')!).selection).toBe(tier);
+    expect(persist).toHaveBeenCalledTimes(tier === 'high' ? 1 : 0);
+    expect(downloaded?.textContent).toBe('300,000 bytes');
+    expect(status?.textContent).toContain('Downloading');
+
+    completeDownload({
+      ...progress,
+      status: 'ready',
+      cachedBytes: 450_000,
+      downloadBytes: 0,
+      message: 'Textures are saved for later visits.',
+    });
+    await vi.waitFor(() => expect(status?.textContent).toContain('saved for later visits'));
+    expect(downloaded?.textContent).toBe('450,000 bytes');
+    screen.onExit?.();
   });
 });

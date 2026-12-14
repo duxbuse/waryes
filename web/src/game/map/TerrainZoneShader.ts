@@ -11,9 +11,10 @@
  */
 
 import * as THREE from 'three';
+import { MAP_SIZES } from '../../data/types';
 
 const MAX_DEPLOYMENT_ZONES = 8;
-const MAX_CAPTURE_ZONES = 8;
+export const MAX_CAPTURE_ZONES = Math.max(...Object.values(MAP_SIZES).map(size => size.zones));
 const CAPTURE_ATLAS_SLOT_SIZE = 128;
 const LOS_TEXTURE_SIZE = 128;
 const MAX_LOS_RINGS = 6;
@@ -35,6 +36,7 @@ export class TerrainZoneShader {
     captureZoneBorderColors: { value: Float32Array };
     captureZoneContested: { value: Float32Array };
     captureZoneFillAtlas: { value: THREE.DataTexture };
+    captureAtlasSlots: { value: number };
 
     losActive: { value: number };
     losCenter: { value: Float32Array };
@@ -47,9 +49,10 @@ export class TerrainZoneShader {
     zoneTime: { value: number };
   };
 
-  constructor() {
-    // Create capture zone fill atlas: MAX_CAPTURE_ZONES slots of 128x128, packed horizontally
-    const atlasWidth = CAPTURE_ATLAS_SLOT_SIZE * MAX_CAPTURE_ZONES;
+  constructor(zoneCount = MAX_CAPTURE_ZONES) {
+    // Only allocate and upload the slots needed by the current map.
+    const slots = THREE.MathUtils.clamp(zoneCount, 1, MAX_CAPTURE_ZONES);
+    const atlasWidth = CAPTURE_ATLAS_SLOT_SIZE * slots;
     const atlasHeight = CAPTURE_ATLAS_SLOT_SIZE;
     const atlasData = new Uint8Array(atlasWidth * atlasHeight * 4);
     this.captureAtlas = new THREE.DataTexture(
@@ -82,6 +85,7 @@ export class TerrainZoneShader {
       captureZoneBorderColors: { value: new Float32Array(MAX_CAPTURE_ZONES * 3) },
       captureZoneContested: { value: new Float32Array(MAX_CAPTURE_ZONES) },
       captureZoneFillAtlas: { value: this.captureAtlas },
+      captureAtlasSlots: { value: slots },
 
       losActive: { value: 0.0 },
       losCenter: { value: new Float32Array(2) },
@@ -113,6 +117,7 @@ export class TerrainZoneShader {
       shader.uniforms['captureZoneBorderColors'] = self.uniforms.captureZoneBorderColors;
       shader.uniforms['captureZoneContested'] = self.uniforms.captureZoneContested;
       shader.uniforms['captureZoneFillAtlas'] = self.uniforms.captureZoneFillAtlas;
+      shader.uniforms['captureAtlasSlots'] = self.uniforms.captureAtlasSlots;
 
       shader.uniforms['losActive'] = self.uniforms.losActive;
       shader.uniforms['losCenter'] = self.uniforms.losCenter;
@@ -157,6 +162,7 @@ uniform vec4 captureZoneBounds[${MAX_CAPTURE_ZONES}];
 uniform vec3 captureZoneBorderColors[${MAX_CAPTURE_ZONES}];
 uniform float captureZoneContested[${MAX_CAPTURE_ZONES}];
 uniform sampler2D captureZoneFillAtlas;
+uniform float captureAtlasSlots;
 
 // LOS preview uniforms
 uniform float losActive;
@@ -195,13 +201,10 @@ void main() {`
 
         vec3 zoneColor = deploymentZoneColors[i];
 
-        if (edgeDist < 1.5) {
-          // Border - stronger tint
-          gl_FragColor.rgb = mix(gl_FragColor.rgb, zoneColor, 0.6);
-        } else {
-          // Fill - lighter tint
-          gl_FragColor.rgb = mix(gl_FragColor.rgb, zoneColor, 0.3);
-        }
+        float stripe = 1.0 - smoothstep(0.09, 0.18, abs(fract((fragXZ.x + fragXZ.y) / 6.0) - 0.5));
+        bool corner = edgeDistX < 5.0 && edgeDistZ < 5.0;
+        float tint = edgeDist < 0.72 ? (corner ? 0.95 : 0.70) : 0.19 + stripe * 0.15;
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, zoneColor, tint);
       }
     }
   }
@@ -223,8 +226,9 @@ void main() {`
       float u = (fragXZ.x - zMinX) / bounds.z;
       float v = (fragXZ.y - zMinZ) / bounds.w;
 
-      // Atlas UV: slot i occupies [i/N .. (i+1)/N] in x, full y
-      float atlasU = (float(i) + u) / ${MAX_CAPTURE_ZONES}.0;
+      // Keep the linear filter inside the current slot at both boundaries.
+      float margin = 0.5 / ${CAPTURE_ATLAS_SLOT_SIZE}.0;
+      float atlasU = (float(i) + clamp(u, margin, 1.0 - margin)) / captureAtlasSlots;
       vec4 fillSample = texture2D(captureZoneFillAtlas, vec2(atlasU, v));
 
       // Blend fill color onto terrain
@@ -308,15 +312,13 @@ void main() {`
 
       const base3 = i * 3;
       if (z.team === 'player') {
-        // Blue: #00aaff
-        colors[base3] = 0.0;
-        colors[base3 + 1] = 0.667;
-        colors[base3 + 2] = 1.0;
+        colors[base3] = 0.44;
+        colors[base3 + 1] = 0.74;
+        colors[base3 + 2] = 0.90;
       } else {
-        // Red: #ff4444
-        colors[base3] = 1.0;
-        colors[base3 + 1] = 0.267;
-        colors[base3 + 2] = 0.267;
+        colors[base3] = 0.94;
+        colors[base3 + 1] = 0.34;
+        colors[base3 + 2] = 0.24;
       }
     }
 
@@ -330,7 +332,7 @@ void main() {`
   // --- Capture zones ---
 
   setCaptureZones(zones: { id: string; x: number; z: number; width: number; height: number }[]): void {
-    const count = Math.min(zones.length, MAX_CAPTURE_ZONES);
+    const count = Math.min(zones.length, this.uniforms.captureAtlasSlots.value);
     this.uniforms.numCaptureZones.value = count;
 
     const bounds = this.uniforms.captureZoneBounds.value;
@@ -370,22 +372,26 @@ void main() {`
   }
 
   updateFillAtlasSlot(index: number, pixelData: Uint8Array): void {
-    if (index < 0 || index >= MAX_CAPTURE_ZONES) return;
+    if (index < 0 || index >= this.uniforms.captureAtlasSlots.value) return;
 
     const atlasData = this.captureAtlas.image.data as Uint8Array;
-    const atlasWidth = CAPTURE_ATLAS_SLOT_SIZE * MAX_CAPTURE_ZONES;
+    const atlasWidth = this.captureAtlas.image.width;
     const slotOffsetX = index * CAPTURE_ATLAS_SLOT_SIZE;
 
-    // Copy pixel rows into the atlas at the correct slot position
+    let changed = false;
     for (let y = 0; y < CAPTURE_ATLAS_SLOT_SIZE; y++) {
       const srcOffset = y * CAPTURE_ATLAS_SLOT_SIZE * 4;
       const dstOffset = (y * atlasWidth + slotOffsetX) * 4;
       for (let x = 0; x < CAPTURE_ATLAS_SLOT_SIZE * 4; x++) {
-        atlasData[dstOffset + x] = pixelData[srcOffset + x]!;
+        const value = pixelData[srcOffset + x]!;
+        if (atlasData[dstOffset + x] !== value) {
+          atlasData[dstOffset + x] = value;
+          changed = true;
+        }
       }
     }
 
-    this.captureAtlas.needsUpdate = true;
+    if (changed) this.captureAtlas.needsUpdate = true;
   }
 
   // --- LOS preview ---

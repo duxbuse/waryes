@@ -1,22 +1,12 @@
-/**
- * UnitManager - Manages all units in the game
- *
- * Responsibilities:
- * - Spawn and destroy units
- * - Track all active units
- * - Issue commands to units
- * - Unit queries (by team, type, position)
- */
-
+import { getUnitById } from '../../data/factions';
 import * as THREE from 'three';
+import { TransformBuffer } from '../rendering/TransformBuffer';
 import type { Game } from '../../core/Game';
 import { GamePhase } from '../../core/Game';
-import { Unit, type UnitConfig } from '../units/Unit';
-import type { Building } from '../../data/types';
-import { getUnitById } from '../../data/factions';
+import { CommandType } from '@shared/multiplayer/CommandProtocol';
+import { Unit } from '../units/Unit';
+import { FireAnimation } from '../units/FireAnimation';
 import type { AuthoritativeUnitState } from '@shared/multiplayer/AuthoritativeState';
-import type { SimUnit } from '@shared/simulation/SimUnit';
-import { SimUnitOwnershipManager } from '@shared/simulation/SimUnitOwnershipManager';
 
 export interface SpawnConfig {
   id?: string;
@@ -28,26 +18,12 @@ export interface SpawnConfig {
 }
 
 export class UnitManager {
-  private readonly game: Game;
   private readonly units: Map<string, Unit> = new Map();
-  private readonly simUnitOwnership: SimUnitOwnershipManager;
+  private readonly transforms = new TransformBuffer();
   private nextUnitId = 1;
+  private readonly localAwards = new Map<string, { name: string; kills: number; cost: number }>();
 
-  // Track last attacker for kill attribution
-  private lastAttackers: Map<string, Unit> = new Map();
-
-  constructor(game: Game) {
-    this.game = game;
-    this.simUnitOwnership = new SimUnitOwnershipManager(50);
-
-    this.game.combatEvents?.on('attackRecorded', ({ attacker, target }) => {
-      this.registerAttack(attacker, target);
-    });
-  }
-
-  initialize(): void {
-    // Nothing to initialize currently
-  }
+  constructor(private readonly game: Game) {}
 
   /**
    * Spawn a new unit
@@ -55,31 +31,12 @@ export class UnitManager {
   spawnUnit(config: SpawnConfig): Unit {
     const id = config.id ?? `unit_${this.nextUnitId++}`;
 
-    const unitConfig: UnitConfig = {
-      id,
-      name: config.name || `${config.unitType}_${id}`,
-      unitType: config.unitType,
-      team: config.team,
-      ...(config.ownerId !== undefined && { ownerId: config.ownerId }),
-      position: config.position.clone(),
-      maxHealth: config.unitType === 'tank' ? 100 : 50,
-      speed: config.unitType === 'tank' ? 8 : 5,
-      rotationSpeed: config.unitType === 'tank' ? 2 : 5,
-    };
-
-    const unit = new Unit(unitConfig, this.game);
+    const unit = new Unit({ ...config, id, name: config.name ?? `${config.unitType}_${id}` }, this.game);
     this.units.set(id, unit);
-    this.simUnitOwnership.registerUnit(unit.sim);
 
     // Register with instanced renderer for GPU batching
     this.game.instancedUnitRenderer?.registerUnit(unit);
-    this.game.batchedUIRenderer?.registerUnit(unit);
     this.game.tacticalIconRenderer?.registerUnit(unit);
-
-    // If game is already in battle phase, unfreeze immediately
-    if (this.game.phase === GamePhase.Battle) {
-      unit.setFrozen(false);
-    }
 
     // Add to scene
     this.game.scene.add(unit.mesh);
@@ -87,66 +44,21 @@ export class UnitManager {
     return unit;
   }
 
-  /**
-   * Register an attack for kill attribution
-   */
-  registerAttack(attacker: Unit, target: Unit): void {
-    this.lastAttackers.set(target.id, attacker);
-  }
-
-  /**
-   * Remove a unit from the game
-   */
-  destroyUnit(unit: Unit): void {
-    // Attribute kill to last attacker
-    const killer = this.lastAttackers.get(unit.id);
-    if (killer && this.units.has(killer.id)) {
-      killer.addKill();
-    }
-    // Track game stats
-    if (unit.team === 'player') {
-      this.game.incrementUnitsLost();
-    } else {
-      this.game.incrementUnitsDestroyed();
-    }
-
-    this.removeUnit(unit);
-  }
-
   private removeUnit(unit: Unit): void {
-    this.lastAttackers.delete(unit.id);
-
     // Remove from selection
     this.game.selectionManager.removeFromSelection(unit);
 
-    // Handle transport destruction - unload passengers
-    if (this.game.transportManager?.isTransport(unit)) {
-      this.game.transportManager.onTransportDestroyed(unit);
-    }
-
-    // Handle mounted passenger - dismount from transport
-    if (unit.mountedIn) {
-      this.game.transportManager?.dismount(unit, unit.mountedIn);
-    }
-
-    // Handle garrisoned unit - ungarrison from building
-    if (unit.isGarrisoned && unit.garrisonedBuilding) {
-      this.game.buildingManager?.ungarrison(unit, unit.garrisonedBuilding);
-    }
-
-    // Unregister from instanced renderer
-    this.game.instancedUnitRenderer?.unregisterUnit(unit);
-    this.game.batchedUIRenderer?.unregisterUnit(unit);
-    this.game.tacticalIconRenderer?.unregisterUnit(unit);
-
-    // Remove from scene
-    this.game.scene.remove(unit.mesh);
+    if (unit.isGarrisoned) this.game.buildingManager?.removeOccupant(unit);
 
     // Remove from tracking
     this.units.delete(unit.id);
-    this.simUnitOwnership.unregisterUnit(unit.sim);
+    this.disposeUnitVisuals(unit);
+  }
 
-    // Cleanup
+  private disposeUnitVisuals(unit: Unit): void {
+    this.game.instancedUnitRenderer?.unregisterUnit(unit);
+    this.game.tacticalIconRenderer?.unregisterUnit(unit);
+    this.game.scene.remove(unit.mesh);
     unit.dispose();
   }
 
@@ -155,7 +67,9 @@ export class UnitManager {
     states: readonly AuthoritativeUnitState[],
     localTeam: 'player' | 'enemy',
     localPlayerId: string,
+    interval = 0,
   ): void {
+    this.transforms.begin(states.length,interval);
     const visibleIds = new Set(states.map((state) => state.id));
     for (const unit of this.units.values()) {
       if (!visibleIds.has(unit.id)) {
@@ -163,13 +77,14 @@ export class UnitManager {
       }
     }
 
-    let selectedTransportDetailsChanged = false;
+    let selectedDetailsChanged = false;
     for (const state of states) {
       const team = state.team === localTeam ? 'player' : 'enemy';
       // The client uses its local owner alias for selection and team colors.
       const ownerId = state.ownerId === localPlayerId ? 'player' : state.ownerId;
       const name = getUnitById(state.unitType)?.name;
-      const unit = this.getUnitById(state.id) ?? this.spawnUnit({
+      const existing = this.getUnitById(state.id);
+      const unit = existing ?? this.spawnUnit({
         id: state.id,
         position: new THREE.Vector3(state.x, state.y, state.z),
         team,
@@ -177,13 +92,34 @@ export class UnitManager {
         unitType: state.unitType,
         ...(name && { name }),
       });
-      if (unit.isSelected && unit.authoritativePassengerCount !== state.passengerCount) {
-        selectedTransportDetailsChanged = true;
+      if (unit.isSelected && (unit.passengerCount !== (state.passengerCount ?? 0)
+        || unit.resupplying !== !!state.resupplying
+        || unit.health !== state.health || Math.round(unit.morale) !== Math.round(state.morale)
+        || unit.returnFireOnly !== !!state.returnFireOnly || unit.isRouting !== !!state.isRouting)) {
+        selectedDetailsChanged = true;
       }
-      unit.applyAuthoritativeState(state);
-      this.simUnitOwnership.updateUnit(unit.sim);
+      if (interval > 0) this.transforms.add(unit.mesh,state);
+      if (state.aim || state.shots) unit.firing ??= new FireAnimation(unit.getWeapons());
+      unit.firing?.sample(state, interval, !existing);
+      const previous = unit.survivors;
+      const formationChanged = unit.applyAuthoritativeState(state, interval > 0);
+      if (formationChanged) {
+        // First sight of a damaged unit isn't evidence of a new casualty.
+        if (existing && !state.garrisonedBuildingId) {
+          this.game.visualEffectsManager?.casualties.changeStrength(unit, previous, unit.survivors);
+        }
+        this.game.instancedUnitRenderer?.unregisterUnit(unit);
+        this.game.instancedUnitRenderer?.registerUnit(unit);
+      }
+      this.game.buildingManager?.updateAuthoritativeGarrison(unit, state.garrisonedBuildingId);
     }
-    if (selectedTransportDetailsChanged) this.game.selectionManager.updateUI();
+    if (selectedDetailsChanged) this.game.selectionManager.updateUI();
+  }
+
+  // Only a confirmed loss ends the formation. Missing snapshots can mean fog or boarding.
+  playDestruction(id: string, point: { x: number; y: number; z: number }): void {
+    const unit = this.units.get(id);
+    if (unit) this.game.visualEffectsManager.casualties.changeStrength(unit, unit.survivors, 0, point);
   }
 
   /**
@@ -193,62 +129,10 @@ export class UnitManager {
     return this.units.get(id) || null;
   }
 
-  /**
-   * Find the Unit wrapper for a given SimUnit instance.
-   * Used by the SimGameContext adapter to bridge sim→rendering layer.
-   */
-  findUnitBySim(simUnit: { id: string }): Unit | null {
-    return this.units.get(simUnit.id) || null;
-  }
-
-  /**
-   * Get all units (optionally filtered by team)
-   */
   getAllUnits(team?: 'player' | 'enemy' | 'ally'): readonly Unit[] {
-    return this.getAllSimUnits(team).flatMap(simUnit => {
-      const unit = this.units.get(simUnit.id);
-      return unit ? [unit] : [];
-    });
-  }
-
-  /**
-   * Get all simulation units (optionally filtered by team)
-   */
-  getAllSimUnits(team?: 'player' | 'enemy' | 'ally'): SimUnit[] {
-    return this.simUnitOwnership.getAllUnits(team);
-  }
-
-  /**
-   * Get units within a radius using the shared simulation ownership index
-   */
-  getUnitsInRadius(center: THREE.Vector3, radius: number, team?: 'player' | 'enemy' | 'ally'): Unit[] {
-    return this.getUnitsInRadiusSim(center, radius, team).flatMap(simUnit => {
-      const unit = this.units.get(simUnit.id);
-      return unit ? [unit] : [];
-    });
-  }
-
-  /**
-   * Get simulation units within a radius
-   */
-  getUnitsInRadiusSim(center: THREE.Vector3, radius: number, team?: 'player' | 'enemy' | 'ally'): SimUnit[] {
-    return this.simUnitOwnership.getUnitsInRadius(center, radius, team);
-  }
-
-  /**
-   * Destroy a unit by its simulation identity.
-   */
-  destroyUnitBySim(simUnit: SimUnit): void {
-    const unit = this.findUnitBySim(simUnit);
-    if (unit) {
-      this.destroyUnit(unit);
-      return;
-    }
-
-    const trackedSimUnit = this.simUnitOwnership.getUnitById(simUnit.id);
-    if (trackedSimUnit) {
-      this.simUnitOwnership.unregisterUnit(trackedSimUnit);
-    }
+    const units = Array.from(this.units.values());
+    if (team === 'ally') return units.filter(unit => unit.team === 'player' && unit.ownerId !== 'player');
+    return team ? units.filter(unit => unit.team === team) : units;
   }
 
   /**
@@ -262,7 +146,12 @@ export class UnitManager {
    * Get all unit meshes for raycasting
    */
   getAllUnitMeshes(): THREE.Object3D[] {
-    return Array.from(this.units.values()).map(u => u.mesh);
+    // Three.js raycasting can hit invisible descendants of a hidden unit.
+    const meshes: THREE.Object3D[] = [];
+    for (const unit of this.units.values()) {
+      if (unit.mesh.visible && !unit.isGarrisoned) meshes.push(unit.mesh);
+    }
+    return meshes;
   }
 
   /**
@@ -292,142 +181,50 @@ export class UnitManager {
     return result;
   }
 
-  /**
-   * Issue move command to units
-   */
-  issueMoveCommand(units: readonly Unit[], target: THREE.Vector3, queue: boolean): void {
-    if (units.length === 0) return;
-
-    console.log(`[UnitManager] issueMoveCommand called with ${units.length} units, queue=${queue}`);
-
-    // Formation offset calculation
-    const spacing = 4;
-    const unitsPerRow = Math.ceil(Math.sqrt(units.length));
-
-    let commandCount = 0;
-    units.forEach((unit, index) => {
-      const row = Math.floor(index / unitsPerRow);
-      const col = index % unitsPerRow;
-
-      // Center the formation
-      const offsetX = (col - (unitsPerRow - 1) / 2) * spacing;
-      const offsetZ = row * spacing;
-
-      const unitTarget = target.clone().add(new THREE.Vector3(offsetX, 0, offsetZ));
-
-      if (queue) {
-        unit.queueMoveCommand(unitTarget);
-      } else {
-        unit.setMoveCommand(unitTarget);
-      }
-      commandCount++;
-    });
-    console.log(`[UnitManager] Issued ${commandCount} move commands`);
-  }
-
-  /**
-   * Issue attack command to units
-   */
-  issueAttackCommand(units: readonly Unit[], target: Unit, queue: boolean): void {
-    for (const unit of units) {
-      if (queue) {
-        unit.queueAttackCommand(target);
-      } else {
-        unit.setAttackCommand(target);
-      }
+  /** Use the same four-metre spacing for planned and live skirmish orders, including the minimap. */
+  issueMoveCommand(
+    units: readonly Unit[], target: THREE.Vector3, queue: boolean,
+    type: CommandType.Move | CommandType.FastMove | CommandType.AttackMove | CommandType.Reverse = CommandType.Move,
+  ): void {
+    if (!units.length) return;
+    const sync = this.game.multiplayerBattleSync;
+    const authoritative = sync?.isUsingAuthoritativeSync();
+    if (authoritative && sync.isActive()) {
+      sync.sendMoveCommand(units.map(unit => unit.id), target.x, target.z, queue, type);
+      return;
     }
-  }
 
-  /**
-   * Issue fast move command to units (F + Right Click)
-   */
-  issueFastMoveCommand(units: readonly Unit[], target: THREE.Vector3, queue: boolean): void {
-    if (units.length === 0) return;
-
+    const columns = Math.ceil(Math.sqrt(units.length));
+    const rows = Math.ceil(units.length / columns);
     const spacing = 4;
-    const unitsPerRow = Math.ceil(Math.sqrt(units.length));
-
+    const width = (columns - 1) * spacing;
+    const depth = (rows - 1) * spacing;
+    const map = this.game.currentMap;
+    let startX = target.x - width / 2;
+    let startZ = target.z;
+    if (map) {
+      // Shift the whole group inward so edge clicks keep every destination in bounds.
+      startX = THREE.MathUtils.clamp(startX, -map.width / 2, map.width / 2 - width);
+      startZ = THREE.MathUtils.clamp(startZ, -map.height / 2, map.height / 2 - depth);
+    }
+    const name = type === CommandType.FastMove ? 'fast' : type === CommandType.Reverse ? 'reverse' :
+      type === CommandType.AttackMove ? 'attackMove' : 'move';
     units.forEach((unit, index) => {
-      const row = Math.floor(index / unitsPerRow);
-      const col = index % unitsPerRow;
-      const offsetX = (col - (unitsPerRow - 1) / 2) * spacing;
-      const offsetZ = row * spacing;
-      const unitTarget = target.clone().add(new THREE.Vector3(offsetX, 0, offsetZ));
+      const x = startX + (index % columns) * spacing;
+      const z = startZ + Math.floor(index / columns) * spacing;
+      if (authoritative) {
+        sync.sendMoveCommand([unit.id], x, z, queue, type);
+        return;
+      }
 
-      if (queue) {
-        unit.queueFastMoveCommand(unitTarget);
-      } else {
-        unit.setFastMoveCommand(unitTarget);
+      if (this.game.phase === GamePhase.Setup) {
+        this.game.queuePreOrder(unit.id, name, new THREE.Vector3(x, target.y, z));
       }
     });
   }
 
-  /**
-   * Issue reverse command to units (R + Right Click)
-   */
-  issueReverseCommand(units: readonly Unit[], target: THREE.Vector3, queue: boolean): void {
-    if (units.length === 0) return;
-
-    const spacing = 4;
-    const unitsPerRow = Math.ceil(Math.sqrt(units.length));
-
-    units.forEach((unit, index) => {
-      const row = Math.floor(index / unitsPerRow);
-      const col = index % unitsPerRow;
-      const offsetX = (col - (unitsPerRow - 1) / 2) * spacing;
-      const offsetZ = row * spacing;
-      const unitTarget = target.clone().add(new THREE.Vector3(offsetX, 0, offsetZ));
-
-      if (queue) {
-        unit.queueReverseCommand(unitTarget);
-      } else {
-        unit.setReverseCommand(unitTarget);
-      }
-    });
-  }
-
-  /**
-   * Issue attack-move command to units (A + Right Click)
-   */
   issueAttackMoveCommand(units: readonly Unit[], target: THREE.Vector3, queue: boolean): void {
-    if (units.length === 0) return;
-
-    const spacing = 4;
-    const unitsPerRow = Math.ceil(Math.sqrt(units.length));
-
-    units.forEach((unit, index) => {
-      const row = Math.floor(index / unitsPerRow);
-      const col = index % unitsPerRow;
-      const offsetX = (col - (unitsPerRow - 1) / 2) * spacing;
-      const offsetZ = row * spacing;
-      const unitTarget = target.clone().add(new THREE.Vector3(offsetX, 0, offsetZ));
-
-      if (queue) {
-        unit.queueAttackMoveCommand(unitTarget);
-      } else {
-        unit.setAttackMoveCommand(unitTarget);
-      }
-    });
-  }
-
-  /**
-   * Issue mount command to units (infantry boarding transport)
-   */
-  issueMountCommand(units: readonly Unit[], transport: Unit, _queue: boolean): void {
-    for (const unit of units) {
-      // Note: queue parameter currently ignored as Unit doesn't have queueMountCommand yet
-      unit.setMountCommand(transport);
-    }
-  }
-
-  /**
-   * Issue garrison command to units (infantry entering building)
-   */
-  issueGarrisonCommand(units: readonly Unit[], building: Building, _queue: boolean): void {
-    for (const unit of units) {
-      // Note: queue parameter currently ignored as Unit doesn't have queueGarrisonCommand yet
-      unit.setGarrisonCommand(building);
-    }
+    this.issueMoveCommand(units, target, queue, CommandType.AttackMove);
   }
 
   /**
@@ -438,18 +235,9 @@ export class UnitManager {
     for (const unit of selected) {
       // Only allow selling player-owned units (not allied units)
       if (unit.team === 'player' && unit.ownerId === 'player') {
-        // TODO: Refund credits based on unit cost
-        this.destroyUnit(unit);
+        this.game.deploymentManager.refundDeployment(unit.id);
+        this.removeUnit(unit);
       }
-    }
-  }
-
-  /**
-   * Unfreeze all units (start of battle)
-   */
-  unfreezeAll(): void {
-    for (const unit of this.units.values()) {
-      unit.setFrozen(false);
     }
   }
 
@@ -457,79 +245,49 @@ export class UnitManager {
    * Destroy all units
    */
   destroyAllUnits(): void {
+    this.transforms.clear();
+    this.localAwards.clear();
+    this.game.selectionManager.reset();
     for (const unit of this.units.values()) {
-      this.game.scene.remove(unit.mesh);
-      unit.dispose();
+      this.disposeUnitVisuals(unit);
     }
     this.units.clear();
-    this.simUnitOwnership.clear();
-    this.game.selectionManager.clearSelection();
-  }
-
-  /**
-   * Fixed timestep update for game logic
-   */
-  fixedUpdate(dt: number): void {
-    for (const unit of this.units.values()) {
-      // Keep the shared simulation index in sync with the wrapper state.
-      this.simUnitOwnership.updateUnit(unit.sim);
-      unit.fixedUpdate(dt);
-    }
   }
 
   /**
    * Variable update for visuals
    */
   update(dt: number): void {
+    this.transforms.update(dt);
     for (const unit of this.units.values()) {
+      unit.firing?.update(dt, unit, this.game);
       unit.update(dt);
     }
+    this.game.batchedUIRenderer?.update(this.units);
+  }
+
+  recordLocalKill(unit: Unit): void {
+    if (unit.ownerId !== 'player') return;
+    const { name, cost } = unit;
+    this.localAwards.set(unit.id, { name, cost, kills: (this.localAwards.get(unit.id)?.kills ?? 0) + 1 });
   }
 
   /**
    * Get unit kill stats for victory screen
    */
-  getKillStats(team: 'player' | 'enemy'): {
+  getKillStats(): {
     heroOfMatch: { name: string; kills: number } | null;
     mostCostEffective: { name: string; ratio: number } | null;
     topKillers: { name: string; kills: number }[];
   } {
-    const teamUnits = this.getAllUnits(team);
-
-    // Find hero of match (highest kills)
-    let heroOfMatch: { name: string; kills: number } | null = null;
-    let maxKills = 0;
-    for (const unit of teamUnits) {
-      if (unit.kills > maxKills) {
-        maxKills = unit.kills;
-        heroOfMatch = { name: unit.name, kills: unit.kills };
-      }
+    const awards = [...this.localAwards.values()].sort((a, b) => b.kills - a.kills);
+    const topKillers = awards.slice(0, 5).map(({ name, kills }) => ({ name, kills }));
+    let mostCostEffective = null;
+    for (const { name, kills, cost } of awards) {
+      if (cost <= 0) continue;
+      const ratio = kills * 100 / cost;
+      if (!mostCostEffective || ratio > mostCostEffective.ratio) mostCostEffective = { name, ratio };
     }
-
-    // Find most cost effective (best kills/cost ratio)
-    let mostCostEffective: { name: string; ratio: number } | null = null;
-    let bestRatio = 0;
-    for (const unit of teamUnits) {
-      if (unit.kills > 0 && unit.cost > 0) {
-        const ratio = (unit.kills / unit.cost) * 100; // kills per 100 credits
-        if (ratio > bestRatio) {
-          bestRatio = ratio;
-          mostCostEffective = { name: unit.name, ratio };
-        }
-      }
-    }
-
-    // Get top 5 killers
-    const sortedByKills = teamUnits
-      .filter(u => u.kills > 0)
-      .sort((a, b) => b.kills - a.kills)
-      .slice(0, 5)
-      .map(u => ({ name: u.name, kills: u.kills }));
-
-    return {
-      heroOfMatch,
-      mostCostEffective,
-      topKillers: sortedByKills,
-    };
+    return { heroOfMatch: topKillers[0] ?? null, topKillers, mostCostEffective };
   }
 }

@@ -13,6 +13,7 @@ import type { Game } from '../../core/Game';
 import { GamePhase } from '../../core/Game';
 import { showKeyboardShortcuts, hideKeyboardShortcuts } from '../../core/KeyboardShortcutsOverlay';
 import { CommandType } from '@shared/multiplayer/CommandProtocol';
+import type { Unit } from '../units/Unit';
 
 export interface InputState {
   mouseX: number;
@@ -199,11 +200,6 @@ export class InputManager {
       if (worldPos) {
         this.game.deploymentManager.updateReinforcementPreviewPath(worldPos);
       }
-    } else if (this.game.reinforcementManager.isWaitingForDestination()) {
-      const worldPos = this.game.screenToWorld(event.clientX, event.clientY);
-      if (worldPos) {
-        this.game.reinforcementManager.updatePreviewPath(worldPos);
-      }
     }
 
     // Check for left drag start
@@ -217,8 +213,9 @@ export class InputManager {
       }
     }
 
-    // Check for right drag start (formation drawing)
-    if (this.state.isRightMouseDown && !this.state.isRightDragging) {
+    // Only local battles support drawing a formation with a right-button drag.
+    if (this.state.isRightMouseDown && !this.state.isRightDragging &&
+        !this.game.multiplayerBattleSync.isActive()) {
       const dx = event.clientX - this.state.rightDragStartX;
       const dy = event.clientY - this.state.rightDragStartY;
       const distance = Math.sqrt(dx * dx + dy * dy);
@@ -269,7 +266,7 @@ export class InputManager {
 
   private onDoubleClick(event: MouseEvent): void {
     // Double click to select all units of same type (player-owned only)
-    const hits = this.game.getUnitsAtScreen(event.clientX, event.clientY);
+    const hits = this.game.getUnitsAtScreen(event.clientX, event.clientY, 'selection');
     if (hits.length > 0) {
       const clickedUnit = this.findUnitFromMesh(hits[0]!);
       // Only allow selection of player-owned units (not allied units)
@@ -298,16 +295,6 @@ export class InputManager {
         if (this.isShortcutsOverlayVisible) {
           hideKeyboardShortcuts();
           this.isShortcutsOverlayVisible = false;
-          break;
-        }
-        // Cancel reinforcement destination wait first (new workflow)
-        if (this.game.deploymentManager.isWaitingForReinforcementDestination()) {
-          this.game.deploymentManager.cancelReinforcementWait();
-          break;
-        }
-        // Cancel reinforcement destination wait first (old workflow)
-        if (this.game.reinforcementManager.isWaitingForDestination()) {
-          this.game.reinforcementManager.cancelDestinationWait();
           break;
         }
         // During battle phases, ESC toggles pause menu
@@ -366,8 +353,7 @@ export class InputManager {
         break;
 
       case 'KeyE':
-        // Immediate unload command for selected transports
-        this.unloadSelectedTransports();
+        this.unloadSelectedUnits();
         // Also set movement modifier for E+RightClick pattern
         this.state.movementModifiers.unload = true;
         break;
@@ -498,31 +484,19 @@ export class InputManager {
     }
   }
 
-  private unloadSelectedTransports(): void {
+  private unloadSelectedUnits(): void {
     const sync = this.game.multiplayerBattleSync;
     const selectedUnits = this.game.selectionManager.getSelectedUnits();
-    if (sync.isUsingAuthoritativeSync()) {
-      if (this.game.phase !== GamePhase.Battle) return;
-      const transportIds = selectedUnits.filter((unit) =>
-        unit.ownerId === 'player' && unit.transportCapacity > 0 &&
-        this.game.transportManager.getPassengerCount(unit) > 0,
-      ).map((unit) => unit.id);
-      if (transportIds.length > 0) sync.sendUnloadCommand(transportIds);
-      return;
-    }
-
-    for (const unit of selectedUnits) {
-      if (this.game.transportManager.isTransport(unit)) {
-        const passengers = this.game.transportManager.getPassengers(unit);
-        if (passengers.length > 0) {
-          this.game.transportManager.unloadAll(unit);
-        }
-      }
-    }
+    if (this.game.phase !== GamePhase.Battle) return;
+    const owned = selectedUnits.filter(unit => unit.ownerId === 'player');
+    const garrison = owned.filter(unit => unit.isGarrisoned).map(unit => unit.id);
+    const transports = owned.filter(unit => unit.passengerCount > 0).map(unit => unit.id);
+    if (garrison.length) sync.sendBuildingCommand(CommandType.Ungarrison, garrison);
+    if (transports.length) sync.sendUnloadCommand(transports);
   }
 
   private handleClickSelection(event: MouseEvent): void {
-    const hits = this.game.getUnitsAtScreen(event.clientX, event.clientY);
+    const hits = this.game.getUnitsAtScreen(event.clientX, event.clientY, 'selection');
 
     if (hits.length > 0) {
       const clickedUnit = this.findUnitFromMesh(hits[0]!);
@@ -539,6 +513,20 @@ export class InputManager {
       }
     }
 
+    const point = this.game.screenToWorld(event.clientX, event.clientY);
+    const building = point && this.game.buildingManager.getBuildingAt(point);
+    if (building) {
+      const occupants = this.game.buildingManager.getOccupants(building).filter(unit => unit.ownerId === 'player');
+      if (occupants.length > 0) {
+        if (this.state.modifiers.shift) {
+          for (const occupant of occupants) this.game.selectionManager.toggleSelection(occupant);
+        } else {
+          this.game.selectionManager.setSelection(occupants);
+        }
+        return;
+      }
+    }
+
     // Clicked on nothing - clear selection (unless shift held)
     if (!this.state.modifiers.shift) {
       this.game.selectionManager.clearSelection();
@@ -546,12 +534,6 @@ export class InputManager {
   }
 
   private handleRightClick(event: MouseEvent): void {
-    // Check if waiting for reinforcement destination (old workflow) - right-click cancels
-    if (this.game.reinforcementManager.isWaitingForDestination()) {
-      this.game.reinforcementManager.cancelDestinationWait();
-      return;
-    }
-
     const selectedUnits = this.game.selectionManager.getSelectedUnits();
     if (selectedUnits.length === 0) return;
 
@@ -584,91 +566,58 @@ export class InputManager {
 
       const target = this.game.screenToWorld(event.clientX, event.clientY);
       if (!target) return;
+      if (this.issueBuildingOrder(selectedUnits, target, queueOrder)) return;
       const { attackMove, reverse, fast } = this.state.movementModifiers;
       let type = CommandType.Move;
       if (attackMove) type = CommandType.AttackMove;
       else if (reverse) type = CommandType.Reverse;
       else if (fast) type = CommandType.FastMove;
-      sync.sendMoveCommand(selectedUnits.map((unit) => unit.id), target.x, target.z, queueOrder, type);
+      if (sync.isActive()) sync.sendMoveCommand(selectedUnits.map((unit) => unit.id), target.x, target.z, queueOrder, type);
+      else this.game.unitManager.issueMoveCommand(selectedUnits, target, queueOrder, type);
       return;
     }
 
-    const isSetupPhase = this.game.phase === GamePhase.Setup;
-
-    // Check if clicked on a friendly transport - mount command
-    if (targetUnit && targetUnit.team === 'player' && this.game.transportManager.isTransport(targetUnit)) {
-      // Issue mount commands to selected units
-      selectedUnits.forEach(unit => {
-        // Only infantry can mount into transports
-        if (unit.category === 'INF' && !this.game.transportManager.isMounted(unit)) {
-          if (this.game.transportManager.getAvailableCapacity(targetUnit) > 0) {
-            // Set move command to transport, will mount on arrival
-            unit.setMountCommand(targetUnit);
-          } else {
-            console.log(`${targetUnit.name} is full`);
-          }
-        }
-      });
+    if (this.game.phase !== GamePhase.Setup) return;
+    if (targetUnit?.team === 'player' && targetUnit.transportCapacity > 0) {
+      for (const unit of selectedUnits) {
+        if (unit.category === 'INF') this.game.queuePreOrder(unit.id, 'mount', targetUnit.position.clone(), targetUnit.id);
+      }
       return;
     }
+    if (targetUnit?.team === 'enemy' && targetUnit.mesh.visible) {
+      for (const unit of selectedUnits) this.game.queuePreOrder(unit.id, 'attack', targetUnit.position.clone(), targetUnit.id);
+      return;
+    }
+    const point = this.game.screenToWorld(event.clientX, event.clientY);
+    if (!point || (!targetUnit && this.issueBuildingOrder(selectedUnits, point, queue || event.shiftKey))) return;
+    const { attackMove, reverse, fast } = this.state.movementModifiers;
+    const type = attackMove ? CommandType.AttackMove : reverse ? CommandType.Reverse : fast ? CommandType.FastMove : CommandType.Move;
+    this.game.unitManager.issueMoveCommand(selectedUnits, point, queue || event.shiftKey, type);
+  }
 
-    // Check if clicked on a building - garrison command
-    const worldPos = this.game.screenToWorld(event.clientX, event.clientY);
-    if (worldPos) {
-      const building = this.game.buildingManager.getBuildingAt(worldPos);
-      if (building) {
-        // Issue garrison commands to selected infantry units
-        selectedUnits.forEach(unit => {
-          if (unit.category === 'INF' && !unit.isGarrisoned) {
-            unit.setGarrisonCommand(building);
-          }
-        });
-        return;
-      }
+  private issueBuildingOrder(units: readonly Unit[], point: THREE.Vector3, queue: boolean): boolean {
+    const manager = this.game.buildingManager;
+    const building = manager.getBuildingAt(point);
+    if (!building) return false;
+    const sync = this.game.multiplayerBattleSync;
+    const id = manager.sim.getBuildingId(building);
+    const online = sync.isUsingAuthoritativeSync();
+
+    if (this.state.movementModifiers.attackMove) {
+      if (building.urbanBlockId === undefined || this.game.phase !== GamePhase.Battle) return false;
+      const attackers = units.filter(unit => unit.canAttackBuildings());
+      if (attackers.length === 0) return false;
+      sync.sendBuildingCommand(CommandType.Attack, attackers.map(unit => unit.id), id, queue);
+      return true;
     }
 
-    if (targetUnit && targetUnit.team !== 'player') {
-      // Attack command
-      if (isSetupPhase) {
-        // Queue as pre-order during setup
-        selectedUnits.forEach(unit => {
-          this.game.queuePreOrder(unit.id, 'attack', targetUnit.position.clone(), targetUnit);
-        });
-      } else {
-        this.game.unitManager.issueAttackCommand(selectedUnits, targetUnit, queue);
-      }
-    } else {
-      // Movement command - check for movement modifiers
-      const worldPos = this.game.screenToWorld(event.clientX, event.clientY);
-      if (!worldPos) return;
-
-      const { reverse, fast, attackMove } = this.state.movementModifiers;
-
-      if (isSetupPhase) {
-        // Queue as pre-order during setup
-        let orderType = 'move';
-        if (attackMove) orderType = 'attackMove';
-        else if (reverse) orderType = 'reverse';
-        else if (fast) orderType = 'fast';
-
-        console.log(`[InputManager] Queueing pre-orders for ${selectedUnits.length} units, type: ${orderType}`);
-        selectedUnits.forEach((unit, index) => {
-          console.log(`  [${index}] About to queue pre-order for unit ${unit.name} (${unit.id})`);
-          this.game.queuePreOrder(unit.id, orderType, worldPos.clone());
-        });
-      } else {
-        // Execute immediately during battle
-        if (attackMove) {
-          this.game.unitManager.issueAttackMoveCommand(selectedUnits, worldPos, queue);
-        } else if (reverse) {
-          this.game.unitManager.issueReverseCommand(selectedUnits, worldPos, queue);
-        } else if (fast) {
-          this.game.unitManager.issueFastMoveCommand(selectedUnits, worldPos, queue);
-        } else {
-          this.game.unitManager.issueMoveCommand(selectedUnits, worldPos, queue);
-        }
-      }
+    const infantry = units.filter(unit => unit.category === 'INF' && !unit.isGarrisoned && !unit.isMounted);
+    if (infantry.length === 0 || !manager.hasCapacity(building)) return false;
+    if (online) sync.sendBuildingCommand(CommandType.Garrison, infantry.map(unit => unit.id), id);
+    else if (this.game.phase === GamePhase.Setup && id !== undefined) {
+      for (const unit of infantry) this.game.queuePreOrder(unit.id, 'garrison', point.clone(), id);
     }
+    return true;
   }
 
   private findUnitFromMesh(mesh: THREE.Object3D): ReturnType<typeof this.game.unitManager.getUnitById> {
@@ -734,7 +683,7 @@ export class InputManager {
    * Handle formation drawing via right-click drag
    */
   private handleFormationDrag(event: MouseEvent): void {
-    if (this.game.multiplayerBattleSync.isUsingAuthoritativeSync()) return;
+    if (this.game.multiplayerBattleSync.isActive()) return;
     const selectedUnits = this.game.selectionManager.getSelectedUnits();
     if (selectedUnits.length === 0) return;
 
@@ -844,36 +793,22 @@ export class InputManager {
   /**
    * Issue movement command based on current modifiers
    */
-  private issueFormationCommand(unit: any, target: THREE.Vector3): void {
-    const isSetupPhase = this.game.phase === GamePhase.Setup;
-
-    if (isSetupPhase) {
-      // Queue as pre-order during setup
-      let orderType = 'move';
-      if (this.state.movementModifiers.fast) orderType = 'fast';
-      else if (this.state.movementModifiers.reverse) orderType = 'reverse';
-      else if (this.state.movementModifiers.attackMove) orderType = 'attackMove';
-
-      this.game.queuePreOrder(unit.id, orderType, target.clone());
-    } else {
-      // Execute immediately during battle
-      if (this.state.movementModifiers.fast) {
-        unit.setFastMoveCommand(target);
-      } else if (this.state.movementModifiers.reverse) {
-        unit.setReverseCommand(target);
-      } else if (this.state.movementModifiers.attackMove) {
-        unit.setMoveCommand(target); // Attack move doesn't have target position variant
-      } else {
-        unit.setMoveCommand(target);
-      }
+  private issueFormationCommand(unit: Unit, target: THREE.Vector3): void {
+    const { fast, reverse, attackMove } = this.state.movementModifiers;
+    if (this.game.phase === GamePhase.Setup) {
+      const order = fast ? 'fast' : reverse ? 'reverse' : attackMove ? 'attackMove' : 'move';
+      this.game.queuePreOrder(unit.id, order, target.clone());
+      return;
     }
+    const type = fast ? CommandType.FastMove : reverse ? CommandType.Reverse : attackMove ? CommandType.AttackMove : CommandType.Move;
+    this.game.multiplayerBattleSync.sendMoveCommand([unit.id], target.x, target.z, this.state.modifiers.shift, type);
   }
 
   /**
    * Update formation preview ghosts while right-dragging
    */
   private updateFormationPreview(mouseX: number, mouseY: number): void {
-    if (this.game.multiplayerBattleSync.isUsingAuthoritativeSync()) return;
+    if (this.game.multiplayerBattleSync.isActive()) return;
     const selectedUnits = this.game.selectionManager.getSelectedUnits();
     if (selectedUnits.length === 0) {
       this.clearFormationPreview();

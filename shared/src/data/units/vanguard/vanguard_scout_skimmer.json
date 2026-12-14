@@ -3,10 +3,10 @@
   "name": "Scout Skimmer",
   "cost": 20,
   "icon": "assets/icons/categories/truck.svg",
-  "health": 5,
+  "health": 8,
   "speed": {
-    "road": 85,
-    "offRoad": 65,
+    "road": 115,
+    "offRoad": 88,
     "rotation": 8
   },
   "armor": {

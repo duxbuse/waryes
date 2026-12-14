@@ -3,7 +3,8 @@
   "name": "Centurion Mk.I",
   "cost": 35,
   "icon": "assets/icons/units/sdf/sdf_centurion_apc.png",
-  "health": 6,
+  "modelCount": 2,
+  "health": 12,
   "speed": {
     "road": 55,
     "offRoad": 40,
@@ -28,7 +29,7 @@
       "weaponId": "sdf_laser_rifle_pintle",
       "count": 1,
       "maxAmmo": 15,
-      "turretMounted": false
+      "turretMounted": true
     }
   ],
   "category": "INF",

@@ -28,7 +28,7 @@
       "weaponId": "vanguard_kinetic_rifle",
       "count": 1,
       "maxAmmo": 15,
-      "turretMounted": false
+      "turretMounted": true
     }
   ],
   "category": "LOG",

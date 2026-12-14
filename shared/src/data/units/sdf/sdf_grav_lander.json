@@ -3,7 +3,8 @@
   "name": "Grav-Lander",
   "cost": 45,
   "icon": "assets/icons/categories/helicopter.png",
-  "health": 5,
+  "modelCount": 2,
+  "health": 10,
   "speed": {
     "road": 100,
     "offRoad": 100,

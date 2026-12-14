@@ -5,6 +5,30 @@
  * orchestration and presentation side effects.
  */
 
+import type { WeaponData } from '../data/types';
+
+/** Seconds per release. Single-use payloads without a reload wait for resupply. */
+export function shotInterval(weapon: WeaponData): number {
+  return weapon.rateOfFire > 0 ? 60 / weapon.rateOfFire : (weapon.reloadTime || Infinity);
+}
+
+export function aimProgress(elapsed: number, duration = 0): number {
+  return duration > 0 ? Math.min(1, Math.max(0, elapsed) / duration) : 1;
+}
+
+export function aimHeading(from: number, to: number, progress: number): number {
+  const turn = to - from;
+  return from + Math.atan2(Math.sin(turn), Math.cos(turn)) * progress;
+}
+
+/** A partially wounded member still fights until its whole share of HP is gone. */
+export function survivingModels(health: number, maxHealth: number, count = 1): number {
+  if (health <= 0 || maxHealth <= 0) return 0;
+  if (count === 1 || health >= maxHealth) return count;
+  // Repeated fractional hits or repairs can leave a rounding residue at a threshold.
+  return Math.max(1, Math.ceil(health * count / maxHealth - 1e-9));
+}
+
 export interface HitChanceInput {
   accuracy: number;
   distance: number;

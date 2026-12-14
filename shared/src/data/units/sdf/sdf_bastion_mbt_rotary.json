@@ -3,7 +3,8 @@
   "name": "Bastion Mbt Rotary",
   "cost": 140,
   "icon": "assets/icons/units/sdf/sdf_bastion_mbt_rotary.png",
-  "health": 12,
+  "modelCount": 2,
+  "health": 28,
   "speed": {
     "road": 70,
     "offRoad": 50,
@@ -28,13 +29,13 @@
       "weaponId": "sdf_rotary_cannon_tank",
       "count": 1,
       "maxAmmo": 20,
-      "turretMounted": false
+      "turretMounted": true
     },
     {
       "weaponId": "sdf_heavy_auto_cannon_hull",
       "count": 1,
       "maxAmmo": 10,
-      "turretMounted": false
+      "turretMounted": true
     }
   ],
   "category": "TNK",

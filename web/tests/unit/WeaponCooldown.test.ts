@@ -1,10 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { Vector3 } from 'three';
-import { GamePhase } from '@shared/core/GamePhase';
-import type { SimGameContext } from '@shared/core/SimGameContext';
-import type { UnitData, WeaponData } from '../../src/data/types';
-import type { Game } from '../../src/core/Game';
-import { Unit } from '../../src/game/units/Unit';
+import type { WeaponData } from '@shared/data/types';
+import { simContext, simUnit, unitData } from './simContext';
 
 const primary: WeaponData = {
   id: 'primary', name: 'Primary', rateOfFire: 60, damage: 50, range: 100,
@@ -14,48 +10,12 @@ const secondary: WeaponData = { ...primary, id: 'secondary', name: 'Secondary', 
 const auxiliary: WeaponData = { ...primary, id: 'auxiliary', name: 'Auxiliary', rateOfFire: 30 };
 const weapons = [primary, secondary, auxiliary];
 
-const context: SimGameContext = {
-  currentMap: null,
-  phase: GamePhase.Battle,
-  rng: { next: () => 0.5 },
-  getElevationAt: () => 0,
-  getTerrainAt: () => null,
-  getWeaponData: id => weapons.find(weapon => weapon.id === id),
-  getUnitData: () => undefined,
-  getUnitsInRadius: () => [],
-  getAllUnits: () => [],
-  destroyUnit: () => undefined,
-  findPath: () => null,
-  findNearestReachablePosition: () => null,
-  findNearestBuilding: () => null,
-  hasBuildingCapacity: () => false,
-  tryGarrison: () => false,
-  ungarrison: () => null,
-  spawnDefensiveStructure: () => null,
-  tryMount: () => false,
-  unloadAll: () => [],
-  isPositionOnNavMesh: () => true,
-  isFogOfWarEnabled: () => false,
-  isPositionVisible: () => true,
-};
-const game = { getSimContext: () => context } as Game;
-
-function createUnit(weaponCount = weapons.length): Unit {
-  const data: UnitData = {
-    id: 'test-tank', name: 'Test tank', category: 'TNK', cost: 100, health: 100, tags: [],
-    speed: { road: 5, offRoad: 4, rotation: 3 },
-    armor: { front: 10, side: 5, rear: 3, top: 2 },
-    optics: 'Good', stealth: 'Medium', isCommander: false, commanderAuraRadius: 0,
-    transportCapacity: 0, canBeTransported: false, transportSize: 1, veterancyBonus: 0,
-    weapons: weapons.slice(0, weaponCount).map(({ id }, index) => ({
-      weaponId: id, count: 1, turretMounted: false, maxAmmo: 20 + index,
-    })),
-  };
-
-  return new Unit({
-    id: 'unit-1', name: data.name, unitType: data.id, team: 'player', position: new Vector3(),
-    maxHealth: data.health, speed: 5, rotationSpeed: 3, unitData: data,
-  }, game);
+function createUnit(weaponCount = weapons.length) {
+  const context = simContext({ getWeaponData: id => weapons.find(weapon => weapon.id === id) });
+  const slots = weapons.slice(0, weaponCount).map(({ id }, index) => ({
+    weaponId: id, count: 1, turretMounted: false, maxAmmo: 20 + index,
+  }));
+  return simUnit(context, { unitData: unitData({ category: 'TNK', weapons: slots }) });
 }
 
 describe('Weapon Cooldown System', () => {

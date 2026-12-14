@@ -1,109 +1,51 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { SpatialAudioManager } from '../../src/game/audio/SpatialAudioManager';
 import type { SoundLibrary } from '../../src/game/audio/SoundLibrary';
 
 vi.mock('three', async importOriginal => {
   const actual = await importOriginal<typeof import('three')>();
-
-  class MockPositionalAudio {
-    listener: unknown;
+  class PositionalAudio {
     position = new actual.Vector3();
-    volume = 0;
-    playbackRate = 1;
-    refDistance = 0;
-    maxDistance = 0;
-    rolloffFactor = 0;
-    distanceModel = '';
-    directionalCone: [number, number, number] | null = null;
     isPlaying = false;
-    source: { disconnect: () => void; connect: (target: unknown) => void } | null = null;
-
-    constructor(listener: unknown) {
-      this.listener = listener;
-    }
-
-    setBuffer(_buffer: unknown): void {}
-
-    setVolume(volume: number): void {
-      this.volume = volume;
-    }
-
-    setPlaybackRate(rate: number): void {
-      this.playbackRate = rate;
-    }
-
-    setRefDistance(distance: number): void {
-      this.refDistance = distance;
-    }
-
-    setMaxDistance(distance: number): void {
-      this.maxDistance = distance;
-    }
-
-    setRolloffFactor(factor: number): void {
-      this.rolloffFactor = factor;
-    }
-
-    setDistanceModel(model: string): void {
-      this.distanceModel = model;
-    }
-
-    setDirectionalCone(innerAngle: number, outerAngle: number, outerGain: number): void {
-      this.directionalCone = [innerAngle, outerAngle, outerGain];
-    }
-
-    play(): void {
-      this.isPlaying = true;
-    }
-
-    stop(): void {
-      this.isPlaying = false;
-    }
-
-    disconnect(): void {}
+    setBuffer() {}
+    setRefDistance() {}
+    setMaxDistance() {}
+    setRolloffFactor() {}
+    setDistanceModel() {}
+    setVolume = vi.fn();
+    setPlaybackRate = vi.fn();
+    disconnect = vi.fn();
+    play() { this.isPlaying = true; }
+    stop() { this.isPlaying = false; }
   }
-
-  return {
-    ...actual,
-    PositionalAudio: MockPositionalAudio,
-    Audio: MockPositionalAudio,
-  };
+  return { ...actual, PositionalAudio };
 });
 
-describe('SpatialAudioManager', () => {
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
+afterEach(() => vi.restoreAllMocks());
 
-  it('uses the injected random source for pitch variation', () => {
-    const rng = vi.fn(() => 0.75);
-    const randomSpy = vi.spyOn(Math, 'random').mockImplementation(() => {
-      throw new Error('ambient random should not be used');
-    });
-    const soundLibrary = {
-      getAudioBuffer: vi.fn(() => ({ duration: 2 })),
-    } as unknown as SoundLibrary;
-    const listener = {} as THREE.AudioListener;
-    const camera = {} as THREE.PerspectiveCamera;
-    const manager = new SpatialAudioManager(listener, soundLibrary, camera, rng);
-
-    const sound = manager.playSoundAt(
-      'test_sound',
-      new THREE.Vector3(10, 0, -5),
-      { volume: 0.8, pitchVariation: 0.2 }
-    ) as unknown as {
-      playbackRate: number;
-      volume: number;
-      position: THREE.Vector3;
-      isPlaying: boolean;
-    };
-
-    expect(randomSpy).not.toHaveBeenCalled();
-    expect(rng).toHaveBeenCalledTimes(1);
-    expect(sound.playbackRate).toBeCloseTo(1.1, 5);
-    expect(sound.volume).toBeCloseTo(0.12, 5);
-    expect(sound.position.equals(new THREE.Vector3(10, 0, -5))).toBe(true);
-    expect(sound.isPlaying).toBe(true);
-  });
+it('uses the injected pitch variation and disconnects simultaneous sounds once they finish', () => {
+  const library = { getAudioBuffer: () => ({ duration: 2 }) } as unknown as SoundLibrary;
+  const rng = vi.fn(() => 0.75);
+  const manager = new SpatialAudioManager({} as THREE.AudioListener, library, rng);
+  const now = vi.spyOn(performance, 'now').mockReturnValue(0);
+  const random = vi.spyOn(Math, 'random');
+  const point = new THREE.Vector3(10, 0, -5);
+  const play = () => manager.playSoundAt('test', point, { volume: 0.8, pitchVariation: 0.2 })!;
+  const first = play();
+  expect(random).not.toHaveBeenCalled();
+  expect(rng).toHaveBeenCalledOnce();
+  expect(first.setPlaybackRate).toHaveBeenCalledWith(1.1);
+  expect(first.setVolume).toHaveBeenCalledWith(0.12);
+  expect(first.position).toEqual(point);
+  const second = play();
+  manager.update();
+  expect(first.isPlaying).toBe(true);
+  now.mockReturnValue(2000);
+  manager.update();
+  manager.update();
+  for (const sound of [first, second]) {
+    expect(sound.isPlaying).toBe(false);
+    expect(sound.disconnect).toHaveBeenCalledOnce();
+  }
 });

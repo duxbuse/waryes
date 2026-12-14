@@ -3,10 +3,10 @@
   "name": "Talon Strike",
   "cost": 170,
   "icon": "assets/icons/units/vanguard/vanguard_talon_strike.png",
-  "health": 5,
+  "health": 8,
   "speed": {
-    "road": 700,
-    "offRoad": 700,
+    "road": 925,
+    "offRoad": 925,
     "rotation": 8
   },
   "armor": {

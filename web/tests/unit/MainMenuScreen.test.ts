@@ -8,80 +8,44 @@ vi.mock('../../src/api/ApiClient', () => ({
 }));
 
 describe('createMainMenuScreen', () => {
-  beforeEach(() => {
-    document.body.innerHTML = '';
-    vi.clearAllMocks();
+  const callbacks = {
+    onSkirmish: vi.fn(), onJoinGame: vi.fn(), onArmoury: vi.fn(), onSettings: vi.fn(),
+    onQuit: vi.fn(), onLogin: vi.fn(), onLogout: vi.fn(),
+  };
+  beforeEach(() => vi.clearAllMocks());
+
+  it('exposes a single readable title and a named navigation landmark for the six actions', () => {
+    const screen = createMainMenuScreen(callbacks);
+    screen.onEnter?.();
+    const title = screen.element.querySelector('h1');
+    expect(title?.textContent?.replace(/\s+/g, ' ')).toBe('STELLAR SIEGE');
+    const nav = screen.element.querySelector('nav[aria-label="Main menu"]');
+    expect(nav?.querySelectorAll('button')).toHaveLength(6);
+    expect(nav?.querySelector('button')?.getAttribute('aria-label')).toBe('Skirmish');
+    nav?.querySelector('button')?.click();
+    expect(callbacks.onSkirmish).toHaveBeenCalledOnce();
   });
 
-  it('renders the authenticated auth state with a logout label and visible identity', () => {
-    vi.mocked(isAuthenticated).mockReturnValue(true);
-    vi.mocked(getUsername).mockReturnValue('Lord-Commander');
-
-    const onSkirmish = vi.fn();
-    const onJoinGame = vi.fn();
-    const onArmoury = vi.fn();
-    const onSettings = vi.fn();
-    const onQuit = vi.fn();
-    const onLogout = vi.fn();
-
-    const screen = createMainMenuScreen({
-      onSkirmish,
-      onJoinGame,
-      onArmoury,
-      onSettings,
-      onQuit,
-      onLogout,
-    });
-
+  it.each([
+    { loggedIn: true, user: 'Lord-Commander', label: 'LOGOUT', action: callbacks.onLogout },
+    { loggedIn: false, user: null, label: 'LOGIN', action: callbacks.onLogin },
+  ])('shows $label and sets the matching identity and action on re-entry', ({ loggedIn, user, label, action }) => {
+    vi.mocked(isAuthenticated).mockReturnValue(loggedIn);
+    vi.mocked(getUsername).mockReturnValue(user);
+    const screen = createMainMenuScreen(callbacks);
     screen.onEnter?.();
     screen.onEnter?.();
 
-    const authBtn = screen.element.querySelector('#btn-auth') as HTMLButtonElement | null;
-    const identityEl = screen.element.querySelector('#user-identity') as HTMLElement | null;
+    const auth = screen.element.querySelector<HTMLButtonElement>('#btn-auth')!;
+    const identity = screen.element.querySelector('#user-identity')!;
+    expect(auth.textContent).toBe('✦ ' + label + ' ✦');
+    expect(auth.children).toHaveLength(2);
+    expect(auth.querySelectorAll('.btn-flourish')).toHaveLength(2);
+    expect(identity.classList.contains('visible')).toBe(loggedIn);
+    if (loggedIn) expect(identity.querySelector('.ident-name')?.textContent).toBe(user);
+    else expect(identity.textContent).toBe('');
 
-    expect(authBtn?.textContent).toBe('✦ LOGOUT ✦');
-    expect(authBtn?.children).toHaveLength(2);
-    expect(authBtn?.children[0]?.className).toBe('btn-flourish');
-    expect(authBtn?.children[1]?.className).toBe('btn-flourish');
-    expect(identityEl?.classList.contains('visible')).toBe(true);
-    expect(identityEl?.querySelector('.ident-name')?.textContent).toBe('Lord-Commander');
-
-    authBtn?.dispatchEvent(new MouseEvent('click'));
-    expect(onLogout).toHaveBeenCalledTimes(1);
-  });
-
-  it('renders the guest auth state with a login label and hidden identity', () => {
-    vi.mocked(isAuthenticated).mockReturnValue(false);
-    vi.mocked(getUsername).mockReturnValue(null);
-
-    const onSkirmish = vi.fn();
-    const onJoinGame = vi.fn();
-    const onArmoury = vi.fn();
-    const onSettings = vi.fn();
-    const onQuit = vi.fn();
-    const onLogin = vi.fn();
-
-    const screen = createMainMenuScreen({
-      onSkirmish,
-      onJoinGame,
-      onArmoury,
-      onSettings,
-      onQuit,
-      onLogin,
-    });
-
-    screen.onEnter?.();
-    screen.onEnter?.();
-
-    const authBtn = screen.element.querySelector('#btn-auth') as HTMLButtonElement | null;
-    const identityEl = screen.element.querySelector('#user-identity') as HTMLElement | null;
-
-    expect(authBtn?.textContent).toBe('✦ LOGIN ✦');
-    expect(authBtn?.children).toHaveLength(2);
-    expect(identityEl?.classList.contains('visible')).toBe(false);
-    expect(identityEl?.textContent).toBe('');
-
-    authBtn?.dispatchEvent(new MouseEvent('click'));
-    expect(onLogin).toHaveBeenCalledTimes(1);
+    auth.click();
+    expect(action).toHaveBeenCalledOnce();
   });
 });

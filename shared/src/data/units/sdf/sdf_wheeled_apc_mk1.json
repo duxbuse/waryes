@@ -3,7 +3,8 @@
   "name": "Wheeled APC Mk.I",
   "cost": 25,
   "icon": "assets/icons/categories/apc.png",
-  "health": 5,
+  "modelCount": 2,
+  "health": 10,
   "speed": {
     "road": 80,
     "offRoad": 50,
@@ -28,7 +29,7 @@
       "weaponId": "sdf_laser_rifle_pintle",
       "count": 1,
       "maxAmmo": 15,
-      "turretMounted": false
+      "turretMounted": true
     }
   ],
   "category": "INF",

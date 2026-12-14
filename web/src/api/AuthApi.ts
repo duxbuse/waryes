@@ -4,7 +4,7 @@
 
 import { apiFetch, setTokens, clearTokens } from './ApiClient';
 
-export interface PlayerProfile {
+interface PlayerProfile {
   id: string;
   username: string;
   displayName: string;
@@ -13,49 +13,26 @@ export interface PlayerProfile {
   losses: number;
 }
 
-export interface AuthResponse {
-  player: PlayerProfile;
-  accessToken: string;
-  refreshToken: string;
+type AuthResult = { success: true; player: PlayerProfile } | { success: false; error: string };
+
+export function register(username: string, email: string, password: string, displayName: string) {
+  return authenticate('register', { username, email, password, displayName });
 }
 
-export async function register(
-  username: string,
-  email: string,
-  password: string,
-  displayName: string,
-): Promise<{ success: true; player: PlayerProfile } | { success: false; error: string }> {
-  try {
-    const res = await apiFetch('/api/auth/register', {
-      method: 'POST',
-      body: JSON.stringify({ username, email, password, displayName }),
-    });
-
-    const data = await res.json();
-    if (!res.ok) {
-      return { success: false, error: data.error || 'Registration failed' };
-    }
-
-    setTokens(data.accessToken, data.refreshToken);
-    return { success: true, player: data.player };
-  } catch {
-    return { success: false, error: 'Network error' };
-  }
+export function login(username: string, password: string) {
+  return authenticate('login', { username, password });
 }
 
-export async function login(
-  username: string,
-  password: string,
-): Promise<{ success: true; player: PlayerProfile } | { success: false; error: string }> {
+async function authenticate(action: 'register' | 'login', form: Record<string, string>): Promise<AuthResult> {
   try {
-    const res = await apiFetch('/api/auth/login', {
+    const res = await apiFetch('/api/auth/' + action, {
       method: 'POST',
-      body: JSON.stringify({ username, password }),
+      body: JSON.stringify(form),
     });
-
     const data = await res.json();
     if (!res.ok) {
-      return { success: false, error: data.error || 'Login failed' };
+      const fallback = action === 'register' ? 'Registration failed' : 'Login failed';
+      return { success: false, error: data.error || fallback };
     }
 
     setTokens(data.accessToken, data.refreshToken);
@@ -78,15 +55,4 @@ export async function logout(): Promise<void> {
     // Best-effort logout
   }
   clearTokens();
-}
-
-export async function getProfile(): Promise<PlayerProfile | null> {
-  try {
-    const res = await apiFetch('/api/auth/me');
-    if (!res.ok) return null;
-    const data = await res.json();
-    return data.player;
-  } catch {
-    return null;
-  }
 }

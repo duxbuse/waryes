@@ -3,7 +3,8 @@
   "name": "Mech Infantry (Fusion)",
   "cost": 45,
   "icon": "assets/icons/units/vanguard/vanguard_infantry_fusion.png",
-  "health": 10,
+  "modelCount": 2,
+  "health": 16,
   "speed": {
     "road": 70,
     "offRoad": 50,
@@ -23,7 +24,7 @@
   "weapons": [
     {
       "weaponId": "vanguard_kinetic_rifle",
-      "count": 8,
+      "count": 2,
       "maxAmmo": 20,
       "turretMounted": false
     },

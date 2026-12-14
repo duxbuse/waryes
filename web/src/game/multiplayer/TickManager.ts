@@ -1,4 +1,0 @@
-/**
- * TickManager - Re-exported from shared package
- */
-export * from '@shared/multiplayer/TickManager';

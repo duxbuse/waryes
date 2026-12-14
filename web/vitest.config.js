@@ -8,7 +8,8 @@ export default defineConfig({
     include: ['tests/**/*.test.ts'],
     // Exclude Bun-specific tests (jsonSchema.test.ts uses bun:test)
     exclude: ['tests/jsonSchema.test.ts', 'node_modules/**'],
-    // Use single threaded mode for compatibility with bun
+    pool: 'threads',
+    poolOptions: { threads: { singleThread: true } },
     fileParallelism: false,
     // Verbose reporter for clear test output
     reporters: ['verbose'],

@@ -3,7 +3,8 @@
   "name": "HWT Missile",
   "cost": 35,
   "icon": "assets/icons/units/sdf/sdf_hwt_missile.png",
-  "health": 6,
+  "modelCount": 2,
+  "health": 8,
   "speed": {
     "road": 8,
     "offRoad": 6,

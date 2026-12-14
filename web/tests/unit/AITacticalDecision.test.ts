@@ -1,10 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import {
-  calculateCurvedFlankWaypoint,
-  identifyFlankingOpportunities,
   selectBestTarget,
-  type AIFlankView,
   type AITargetView,
 } from '@shared/simulation/AITacticalDecision';
 
@@ -23,19 +20,6 @@ const makeTarget = (
   maxHealth,
   category,
   combatTargetId,
-});
-
-const makeFlankUnit = (
-  id: string,
-  x: number,
-  z: number,
-  category: string,
-  speed: number,
-  forward: THREE.Vector3,
-): AIFlankView => ({
-  ...makeTarget(id, x, z, category),
-  speed,
-  forward,
 });
 
 describe('AITacticalDecision', () => {
@@ -100,43 +84,5 @@ describe('AITacticalDecision', () => {
     });
 
     expect(target?.id).toBe('focus-target');
-  });
-
-  it('builds flanking vectors and curved flank waypoints from fixed inputs', () => {
-    const opportunities = identifyFlankingOpportunities({
-      friendlyUnits: [
-        makeFlankUnit('rec-1', -20, 0, 'REC', 20, new THREE.Vector3(0, 0, -1)),
-        makeFlankUnit('hel-1', -24, 6, 'HEL', 28, new THREE.Vector3(0, 0, -1)),
-        makeFlankUnit('inf-1', -30, -8, 'INF', 10, new THREE.Vector3(0, 0, -1)),
-      ],
-      enemyUnits: [
-        makeFlankUnit('enemy-1', 50, 0, 'INF', 10, new THREE.Vector3(0, 0, 1)),
-        makeFlankUnit('enemy-2', 58, 6, 'TNK', 8, new THREE.Vector3(0, 0, 1)),
-        makeFlankUnit('enemy-3', 46, -4, 'ART', 8, new THREE.Vector3(0, 0, 1)),
-        makeFlankUnit('enemy-4', 200, 0, 'INF', 10, new THREE.Vector3(0, 0, 1)),
-      ],
-      getElevationAt: () => 12,
-    });
-
-    expect(opportunities).toHaveLength(1);
-    expect(opportunities[0]?.cluster).toHaveLength(3);
-    expect(opportunities[0]?.availableFlankers.map(unit => unit.id)).toEqual(['rec-1', 'hel-1']);
-
-    const flankPositions = opportunities[0]?.flankPositions;
-    expect(flankPositions?.center.x).toBeCloseTo(51.333, 3);
-    expect(flankPositions?.center.z).toBeCloseTo(0.667, 3);
-    expect(flankPositions?.left.y).toBe(12);
-    expect(flankPositions?.right.y).toBe(12);
-    expect(opportunities[0]?.priority).toBeGreaterThan(0);
-
-    const waypoint = calculateCurvedFlankWaypoint({
-      currentPosition: new THREE.Vector3(0, 0, 0),
-      flankPosition: new THREE.Vector3(80, 0, 0),
-      enemyCenter: new THREE.Vector3(20, 0, 0),
-      getElevationAt: () => 12,
-      flankWaypointDistance: 60,
-    });
-
-    expect(waypoint).toEqual(new THREE.Vector3(0, 12, 60));
   });
 });

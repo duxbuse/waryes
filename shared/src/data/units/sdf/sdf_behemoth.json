@@ -3,7 +3,7 @@
   "name": "Behemoth",
   "cost": 450,
   "icon": "assets/icons/units/sdf/sdf_behemoth.png",
-  "health": 12,
+  "health": 42,
   "speed": {
     "road": 70,
     "offRoad": 50,
@@ -28,31 +28,31 @@
       "weaponId": "sdf_behemoth_cannon",
       "count": 1,
       "maxAmmo": 10,
-      "turretMounted": false
+      "turretMounted": true
     },
     {
       "weaponId": "sdf_siege_mortar",
       "count": 1,
       "maxAmmo": 10,
-      "turretMounted": false
+      "turretMounted": true
     },
     {
       "weaponId": "sdf_auto_cannon_30mm_air",
       "count": 1,
       "maxAmmo": 10,
-      "turretMounted": false
+      "turretMounted": true
     },
     {
       "weaponId": "sdf_heavy_laser_cannon_tripod",
       "count": 2,
       "maxAmmo": 10,
-      "turretMounted": false
+      "turretMounted": true
     },
     {
       "weaponId": "sdf_heavy_auto_cannon_hull",
       "count": 3,
       "maxAmmo": 10,
-      "turretMounted": false
+      "turretMounted": true
     }
   ],
   "category": "TNK",

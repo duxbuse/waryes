@@ -1,28 +1,12 @@
 import { TEXTURE_CACHE_NAME } from '../../pwa/pwa';
-import { planTextureCache, type TextureCacheStatus } from './textureCachePlanner';
+import { withTextureCacheClearLock } from './textureCacheLocks';
+import { planTextureCache, readBrowserTextureCacheEntries, type TextureCacheStatus } from './textureCachePlanner';
 import {
-  TEXTURE_MANIFEST_FIXTURE,
+  TEXTURE_MANIFEST,
   TEXTURE_TIERS,
   type TextureManifest,
   type TextureTier,
 } from './textureManifest';
-
-export type TextureQualitySelection = 'recommended' | TextureTier;
-
-export interface TextureRecommendationSignals {
-  preference?: TextureQualitySelection | null | undefined;
-  connection?: {
-    saveData?: boolean;
-    effectiveType?: string | null;
-    downlink?: number | null;
-  } | null | undefined;
-  deviceMemory?: number | null | undefined;
-  storage?: {
-    usage?: number | null;
-    quota?: number | null;
-  } | null | undefined;
-  cachedTiers?: readonly TextureTier[] | null | undefined;
-}
 
 export interface TextureSettingsStorage {
   getItem(key: string): string | null;
@@ -31,26 +15,20 @@ export interface TextureSettingsStorage {
 }
 
 export interface TextureCacheClearEnvironment {
-  caches?: Pick<CacheStorage, 'delete'>;
+  caches?: Pick<CacheStorage, 'delete'> | undefined;
 }
 
 export interface TextureSettingsEnvironment {
-  caches?: Pick<CacheStorage, 'open'>;
+  caches?: Pick<CacheStorage, 'open'> | undefined;
   storage?: {
     estimate(): Promise<{ usage?: number; quota?: number } | undefined>;
-  };
-  connection?: {
-    saveData?: boolean;
-    effectiveType?: string | null;
-    downlink?: number | null;
-  } | null;
-  deviceMemory?: number | null;
+  } | undefined;
   storageAdapter?: TextureSettingsStorage;
+  selection?: TextureTier;
 }
 
 export interface TextureStorageSummary {
-  selection: TextureQualitySelection;
-  recommendedTier: TextureTier;
+  selection: TextureTier;
   activeTier: TextureTier;
   cacheHealth: TextureCacheStatus | 'unknown';
   approxDownloadedBytes: number;
@@ -65,28 +43,19 @@ export interface TextureCacheClearResult {
 }
 
 const STORAGE_KEY = 'stellarSiegeTextureSettings';
-const DEFAULT_RECOMMENDED_TIER: TextureTier = 'low';
-const MEDIUM_STORAGE_THRESHOLD = 80_000;
-const HIGH_STORAGE_THRESHOLD = 140_000;
+export const DEFAULT_TEXTURE_TIER: TextureTier = 'high';
+let sessionSelection: TextureTier | undefined;
 
-function getStorageAdapter(storageAdapter?: TextureSettingsStorage): TextureSettingsStorage | undefined {
-  if (storageAdapter) {
-    return storageAdapter;
-  }
-
-  if (typeof localStorage === 'undefined') {
+function getBrowserCacheStorage(): CacheStorage | undefined {
+  try {
+    return globalThis.caches;
+  } catch {
     return undefined;
   }
-
-  return localStorage;
 }
 
 function isTextureTier(value: unknown): value is TextureTier {
   return TEXTURE_TIERS.includes(value as TextureTier);
-}
-
-function isTextureQualitySelection(value: unknown): value is TextureQualitySelection {
-  return value === 'recommended' || isTextureTier(value);
 }
 
 function isFiniteNonNegativeNumber(value: unknown): value is number {
@@ -101,127 +70,40 @@ function formatBytes(bytes: number): string {
   return `${bytes.toLocaleString('en-US')} bytes`;
 }
 
-function getSelectionFromStorage(storageAdapter?: TextureSettingsStorage): TextureQualitySelection {
-  const storage = getStorageAdapter(storageAdapter);
-  if (!storage) {
-    return 'recommended';
-  }
-
+function getSelectionFromStorage(storageAdapter?: TextureSettingsStorage): TextureTier {
+  if (!storageAdapter && sessionSelection) return sessionSelection;
   try {
-    const raw = storage.getItem(STORAGE_KEY);
-    if (!raw) {
-      return 'recommended';
-    }
+    const raw = (storageAdapter ?? globalThis.localStorage)?.getItem(STORAGE_KEY);
+    if (!raw) return DEFAULT_TEXTURE_TIER;
 
-    const parsed = JSON.parse(raw) as { selection?: unknown } | unknown;
-    if (typeof parsed === 'object' && parsed !== null && isTextureQualitySelection((parsed as { selection?: unknown }).selection)) {
-      return (parsed as { selection: TextureQualitySelection }).selection;
+    const parsed = JSON.parse(raw) as { selection?: unknown } | null;
+    const selection = parsed?.selection;
+    if (selection === 'medium' || selection === 'recommended') {
+      saveSelectionToStorage(DEFAULT_TEXTURE_TIER, storageAdapter);
+      return DEFAULT_TEXTURE_TIER;
+    }
+    if (isTextureTier(selection)) {
+      return selection;
     }
   } catch {
-    return 'recommended';
+    // A new session can use the default without browser storage.
   }
 
-  return 'recommended';
+  return DEFAULT_TEXTURE_TIER;
 }
 
-function saveSelectionToStorage(selection: TextureQualitySelection, storageAdapter?: TextureSettingsStorage): void {
-  const storage = getStorageAdapter(storageAdapter);
-  if (!storage) {
-    return;
-  }
-
-  storage.setItem(STORAGE_KEY, JSON.stringify({ selection }));
-}
-
-function deriveCandidateTier(signals: TextureRecommendationSignals): TextureTier {
-  const connection = signals.connection;
-  const storage = signals.storage;
-  const deviceMemory = signals.deviceMemory;
-
-  if (!connection || connection.saveData) {
-    return DEFAULT_RECOMMENDED_TIER;
-  }
-
-  const effectiveType = (connection.effectiveType ?? '').toLowerCase();
-  if (effectiveType === 'slow-2g' || effectiveType === '2g' || effectiveType === '3g') {
-    return DEFAULT_RECOMMENDED_TIER;
-  }
-
-  if (isFiniteNonNegativeNumber(deviceMemory) && deviceMemory <= 2) {
-    return DEFAULT_RECOMMENDED_TIER;
-  }
-
-  if (!storage || !isFiniteNonNegativeNumber(storage.usage) || !isFiniteNonNegativeNumber(storage.quota)) {
-    return DEFAULT_RECOMMENDED_TIER;
-  }
-
-  const availableBytes = Math.max(0, storage.quota - storage.usage);
-  if (availableBytes < MEDIUM_STORAGE_THRESHOLD) {
-    return DEFAULT_RECOMMENDED_TIER;
-  }
-
-  if (availableBytes < HIGH_STORAGE_THRESHOLD) {
-    return 'medium';
-  }
-
-  if (!isFiniteNonNegativeNumber(connection.downlink) || connection.downlink < 5) {
-    return 'medium';
-  }
-
-  if (!isFiniteNonNegativeNumber(deviceMemory) || deviceMemory < 4) {
-    return 'medium';
-  }
-
-  return 'high';
-}
-
-function preferCachedTier(candidate: TextureTier, cachedTiers?: readonly TextureTier[] | null): TextureTier {
-  const cached = new Set(cachedTiers ?? []);
-  if (cached.has(candidate)) {
-    return candidate;
-  }
-
-  if (candidate === 'high' && cached.has('medium')) {
-    return 'medium';
-  }
-
-  if ((candidate === 'high' || candidate === 'medium') && cached.has('low')) {
-    return 'low';
-  }
-
-  return candidate;
-}
-
-async function readCachedEntriesFromBrowserCache(cache: Cache): Promise<Array<{ url: string; bytes: number; sha256?: string }>> {
-  const entries: Array<{ url: string; bytes: number; sha256?: string }> = [];
-  const requests = await cache.keys();
-
-  for (const request of requests) {
-    const response = await cache.match(request);
-    if (!response) {
-      continue;
+function saveSelectionToStorage(selection: TextureTier, storageAdapter?: TextureSettingsStorage): void {
+  try {
+    const storage = storageAdapter ?? globalThis.localStorage;
+    if (storage) {
+      storage.setItem(STORAGE_KEY, JSON.stringify({ selection }));
+      if (!storageAdapter) sessionSelection = undefined;
+      return;
     }
-
-    const bytesHeader = response.headers.get('x-texture-bytes');
-    let bytes = Number(bytesHeader);
-    if (!Number.isFinite(bytes) || bytes < 0) {
-      bytes = (await response.clone().arrayBuffer()).byteLength;
-    }
-
-    const record: { url: string; bytes: number; sha256?: string } = {
-      url: new URL(request.url).pathname,
-      bytes,
-    };
-
-    const sha256 = response.headers.get('x-texture-sha256');
-    if (sha256) {
-      record.sha256 = sha256;
-    }
-
-    entries.push(record);
+  } catch {
+    // Keep the player's selection for this session if browser storage is read-only.
   }
-
-  return entries;
+  if (!storageAdapter) sessionSelection = selection;
 }
 
 async function getAvailableBytes(environment: TextureSettingsEnvironment): Promise<number | undefined> {
@@ -241,122 +123,97 @@ async function getAvailableBytes(environment: TextureSettingsEnvironment): Promi
   }
 }
 
-export function loadTextureQualitySelection(storageAdapter?: TextureSettingsStorage): TextureQualitySelection {
+export function loadTextureQualitySelection(storageAdapter?: TextureSettingsStorage): TextureTier {
   return getSelectionFromStorage(storageAdapter);
 }
 
 export function saveTextureQualitySelection(
-  selection: TextureQualitySelection,
+  selection: TextureTier,
   storageAdapter?: TextureSettingsStorage
 ): void {
   saveSelectionToStorage(selection, storageAdapter);
 }
 
-export function resolveRecommendedTextureTier(signals: TextureRecommendationSignals): TextureTier {
-  if (signals.preference && signals.preference !== 'recommended' && isTextureTier(signals.preference)) {
-    return signals.preference;
+export function requestPersistentTextureStorage(): void {
+  try {
+    void globalThis.navigator?.storage?.persist?.().catch(() => undefined);
+  } catch {
+    // A denied persistence request does not prevent the current download.
   }
-
-  const candidate = deriveCandidateTier(signals);
-  return preferCachedTier(candidate, signals.cachedTiers);
 }
 
 export async function readTextureStorageSummary(
   environment: TextureSettingsEnvironment = {},
-  manifest: TextureManifest = TEXTURE_MANIFEST_FIXTURE,
+  manifest: TextureManifest = TEXTURE_MANIFEST,
   cacheName: string = TEXTURE_CACHE_NAME
 ): Promise<TextureStorageSummary> {
-  const selection = loadTextureQualitySelection(environment.storageAdapter);
-  const cacheHealthFallback: TextureCacheStatus | 'unknown' = 'unknown';
+  const selection = environment.selection ?? loadTextureQualitySelection(environment.storageAdapter);
+  const withoutCache: TextureStorageSummary = {
+    selection,
+    activeTier: selection,
+    cacheHealth: 'unknown',
+    approxDownloadedBytes: 0,
+    downloadProgressLabel: 'Texture cache status is unavailable.',
+    statusLabel: 'Texture cache status unavailable.',
+  };
 
   if (!environment.caches?.open) {
-    const recommendedTier = resolveRecommendedTextureTier({
-      preference: selection,
-      connection: environment.connection,
-      deviceMemory: environment.deviceMemory,
-      cachedTiers: [],
-    });
-
-    return {
-      selection,
-      recommendedTier,
-      activeTier: selection === 'recommended' ? recommendedTier : selection,
-      cacheHealth: cacheHealthFallback,
-      approxDownloadedBytes: 0,
-      downloadProgressLabel: 'Texture cache status is unavailable.',
-      statusLabel: 'Texture cache status unavailable.',
-    };
+    return withoutCache;
   }
 
   try {
     const cache = await environment.caches.open(cacheName);
-    const cachedEntries = await readCachedEntriesFromBrowserCache(cache);
-    const availableBytes = await getAvailableBytes(environment);
+    const [cachedEntries, availableBytes] = await Promise.all([
+      readBrowserTextureCacheEntries(cache),
+      getAvailableBytes(environment),
+    ]);
 
-    const cachedTiers = TEXTURE_TIERS.filter((tier) => {
-      const plan = planTextureCache(manifest, tier, cachedEntries, availableBytes);
-      return plan.downloadBytes === 0;
-    });
-
-    const recommendedTier = resolveRecommendedTextureTier({
-      preference: selection,
-      connection: environment.connection,
-      deviceMemory: environment.deviceMemory,
-      storage: availableBytes === undefined ? undefined : { usage: 0, quota: availableBytes },
-      cachedTiers,
-    });
-
-    const activeTier = selection === 'recommended' ? recommendedTier : selection;
-    const plan = planTextureCache(manifest, activeTier, cachedEntries, availableBytes);
+    const plan = planTextureCache(manifest, selection, cachedEntries, availableBytes);
 
     return {
       selection,
-      recommendedTier,
-      activeTier,
+      activeTier: selection,
       cacheHealth: plan.status,
       approxDownloadedBytes: plan.cachedBytes,
       downloadProgressLabel:
-        plan.status === 'warming'
-          ? `${formatBytes(plan.downloadBytes)} still queued.`
-          : plan.status === 'storage-limited'
-            ? 'Storage is too tight for the selected tier.'
-            : plan.status === 'incomplete'
-              ? 'Cache health is incomplete.'
-              : 'Texture cache is available.',
+        plan.downloadBytes === 0
+          ? 'Download complete.'
+          : `${formatBytes(plan.downloadBytes)} to download.`,
       statusLabel:
         plan.status === 'ready'
-          ? `Texture cache is available for ${formatTierLabel(activeTier)}.`
-          : plan.status === 'warming'
-            ? `Texture cache is warming for ${formatTierLabel(activeTier)}.`
-            : plan.status === 'storage-limited'
-              ? `Texture cache is storage-limited for ${formatTierLabel(activeTier)}.`
-              : `Texture cache is ${plan.status} for ${formatTierLabel(activeTier)}.`,
+          ? `${formatTierLabel(selection)} textures are saved for later visits.`
+          : plan.status === 'storage-limited'
+            ? `Free up browser storage to download ${formatTierLabel(selection)} textures.`
+            : `Apply to download ${formatTierLabel(selection)} textures.`,
     };
   } catch {
-    const recommendedTier = resolveRecommendedTextureTier({
-      preference: selection,
-      connection: environment.connection,
-      deviceMemory: environment.deviceMemory,
-      cachedTiers: [],
-    });
-
     return {
-      selection,
-      recommendedTier,
-      activeTier: selection === 'recommended' ? recommendedTier : selection,
+      ...withoutCache,
       cacheHealth: 'failed',
-      approxDownloadedBytes: 0,
       downloadProgressLabel: 'Texture cache status failed to load.',
       statusLabel: 'Texture cache status failed to load.',
     };
   }
 }
 
+export function readBrowserTextureStorageSummary(selection: TextureTier): Promise<TextureStorageSummary> {
+  return readTextureStorageSummary({
+    caches: getBrowserCacheStorage(),
+    storage: globalThis.navigator?.storage,
+    selection,
+  });
+}
+
+export async function getPreferredTextureTier(): Promise<TextureTier> {
+  return loadTextureQualitySelection();
+}
+
 export async function clearDownloadedTextureCache(
-  environment: TextureCacheClearEnvironment = {},
+  environment: TextureCacheClearEnvironment = { caches: getBrowserCacheStorage() },
   cacheName: string = TEXTURE_CACHE_NAME
 ): Promise<TextureCacheClearResult> {
-  if (!environment.caches?.delete) {
+  const caches = environment.caches;
+  if (!caches?.delete) {
     return {
       cacheName,
       deleted: false,
@@ -365,7 +222,7 @@ export async function clearDownloadedTextureCache(
   }
 
   try {
-    const deleted = await environment.caches.delete(cacheName);
+    const deleted = await withTextureCacheClearLock(cacheName, () => caches.delete(cacheName));
     return {
       cacheName,
       deleted,

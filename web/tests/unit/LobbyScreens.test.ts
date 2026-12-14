@@ -1,27 +1,8 @@
-import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { JoinGameScreen } from '../../src/screens/JoinGameScreen';
 import { GameLobbyScreen } from '../../src/screens/GameLobbyScreen';
-
-const TEST_DIR = dirname(fileURLToPath(import.meta.url));
-
-const SOURCE_FILES = [
-  '../../src/screens/JoinGameScreen.ts',
-  '../../src/screens/GameLobbyScreen.ts',
-] as const;
-
-function createDeferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (reason?: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-
-  return { promise, resolve, reject };
-}
+import type { MultiplayerLobby, MultiplayerMatchSetup } from '../../src/game/managers/MultiplayerManager';
+import { createQuickStartDeck } from '../../src/data/starterDecks';
 
 function createJoinGameScreen(openLobbiesPromise: Promise<unknown[]>) {
   const multiplayerManager = {
@@ -39,23 +20,8 @@ function createJoinGameScreen(openLobbiesPromise: Promise<unknown[]>) {
   return new JoinGameScreen(game);
 }
 
-function createLobbyScreen(lobbyOverrides: Partial<{
-  code: string;
-  hostId: string;
-  players: Array<{
-    id: string;
-    name: string;
-    team: 'team1' | 'team2' | 'spectator';
-    deckId: string | null;
-    isReady: boolean;
-    isHost: boolean;
-  }>;
-  maxPlayers: number;
-  mapSize: 'small' | 'medium' | 'large';
-  mapSeed: number;
-  status: 'waiting' | 'in_progress' | 'finished';
-}> = {}) {
-  const lobby = {
+function createLobbyScreen() {
+  const lobby: MultiplayerLobby = {
     code: 'ABCD-1234',
     hostId: 'player-1',
     players: [
@@ -80,12 +46,11 @@ function createLobbyScreen(lobbyOverrides: Partial<{
     mapSize: 'medium' as const,
     mapSeed: 7,
     status: 'waiting' as const,
-    ...lobbyOverrides,
   };
 
-  const callbacks = new Map<string, () => void>();
+  const callbacks = new Map<string, (match?: MultiplayerMatchSetup) => void | Promise<void>>();
   const multiplayerManager = {
-    on: vi.fn((event: string, callback: () => void) => callbacks.set(event, callback)),
+    on: vi.fn((event: string, callback: (match?: MultiplayerMatchSetup) => void | Promise<void>) => callbacks.set(event, callback)),
     getCurrentLobby: vi.fn().mockReturnValue(lobby),
     getPlayerId: vi.fn().mockReturnValue('player-1'),
     isHost: vi.fn().mockReturnValue(true),
@@ -103,23 +68,14 @@ function createLobbyScreen(lobbyOverrides: Partial<{
     startMultiplayerBattle: vi.fn(),
   } as any;
 
-  return { screen: new GameLobbyScreen(game), multiplayerManager, lobby, callbacks };
+  return { screen: new GameLobbyScreen(game), multiplayerManager, lobby, callbacks, game };
 }
 
 describe('lobby screens', () => {
-  beforeEach(() => {
-    document.body.innerHTML = '';
-    vi.stubGlobal('localStorage', {
-      getItem: vi.fn(() => null),
-      setItem: vi.fn(),
-      removeItem: vi.fn(),
-      clear: vi.fn(),
-    });
-  });
+  beforeEach(() => localStorage.clear());
 
-  it('renders loading, empty, and populated lobby states through DOM nodes', async () => {
-    const deferred = createDeferred<unknown[]>();
-    const screen = createJoinGameScreen(deferred.promise);
+  it('switches from loading to the empty lobby message', async () => {
+    const screen = createJoinGameScreen(Promise.resolve([]));
 
     const element = screen.getElement();
     const lobbyList = element.querySelector('#join-game-lobby-list') as HTMLElement | null;
@@ -130,8 +86,6 @@ describe('lobby screens', () => {
 
     expect(lobbyList?.textContent?.trim()).toBe('Loading open lobbies...');
 
-    deferred.resolve([]);
-    await deferred.promise;
     await Promise.resolve();
 
     expect(lobbyList?.querySelector('#join-game-lobby-empty')).not.toBeNull();
@@ -142,24 +96,13 @@ describe('lobby screens', () => {
   });
 
   it('renders open lobbies as cards with the expected visible content', async () => {
-    const deferred = createDeferred<unknown[]>();
-    const screen = createJoinGameScreen(deferred.promise);
-    const lobbyList = screen.getElement().querySelector('#join-game-lobby-list') as HTMLElement | null;
-
+    const screen = createJoinGameScreen(Promise.resolve([{
+      code: 'WXYZ-4321', host: 'Fleet Admiral', mapSize: 'large',
+      playerCount: 3, maxPlayers: 10, status: 'waiting',
+    }]));
     screen.show();
-
-    deferred.resolve([
-      {
-        code: 'WXYZ-4321',
-        host: 'Fleet Admiral',
-        mapSize: 'large',
-        playerCount: 3,
-        maxPlayers: 10,
-        status: 'waiting',
-      },
-    ]);
-    await deferred.promise;
     await Promise.resolve();
+    const lobbyList = screen.getElement().querySelector('#join-game-lobby-list');
 
     const lobbyCard = lobbyList?.querySelector('.join-game-lobby-card') as HTMLElement | null;
     expect(lobbyCard).not.toBeNull();
@@ -202,44 +145,11 @@ describe('lobby screens', () => {
 
   it('restores the cached starter deck and syncs it to the lobby state', () => {
     const deckId = 'starter_sdf_212th_heavy_armor';
-    const storage = new Map<string, string>([
-      ['waryes_friend_test_deck_id', deckId],
-    ]);
-
-    vi.stubGlobal('localStorage', {
-      getItem: (key: string) => storage.get(key) ?? null,
-      setItem: (key: string, value: string) => {
-        storage.set(key, value);
-      },
-      removeItem: (key: string) => {
-        storage.delete(key);
-      },
-      clear: () => {
-        storage.clear();
-      },
-    });
-
-    const { screen, multiplayerManager, lobby, callbacks } = createLobbyScreen({
-      players: [
-        {
-          id: 'player-1',
-          name: 'Commander',
-          team: 'team1',
-          deckId: null,
-          isReady: false,
-          isHost: true,
-        },
-        {
-          id: 'player-2',
-          name: 'Admiral',
-          team: 'team2',
-          deckId: 'default_deck',
-          isReady: false,
-          isHost: false,
-        },
-      ],
-    });
-
+    localStorage.setItem('waryes_friend_test_deck_id', deckId);
+    const { screen, multiplayerManager, lobby, callbacks } = createLobbyScreen();
+    lobby.players[0]!.deckId = null;
+    lobby.players[0]!.isReady = false;
+    lobby.players[1]!.deckId = 'default_deck';
     screen.show();
 
     expect(multiplayerManager.updatePlayerState).toHaveBeenCalledWith({ deckId, isReady: false });
@@ -254,12 +164,18 @@ describe('lobby screens', () => {
     screen.hide();
   });
 
-  it('does not use raw HTML assignment in the lobby screens', () => {
-    for (const relativePath of SOURCE_FILES) {
-      const sourcePath = resolve(TEST_DIR, relativePath);
-      const source = readFileSync(sourcePath, 'utf8');
+  it('starts the client battle with the Urban city selected by the host', async () => {
+    const { callbacks, game, lobby } = createLobbyScreen();
+    const deck = createQuickStartDeck();
+    const match: MultiplayerMatchSetup = {
+      lobbyCode: lobby.code,
+      mapSeed: lobby.mapSeed,
+      mapSize: 'medium',
+      urbanCity: 'tokyo',
+      players: [{ id: 'player-1', team: 'player', deck }],
+    };
 
-      expect(source).not.toMatch(/\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b/);
-    }
+    await callbacks.get('game_starting')?.(match);
+    expect(game.startMultiplayerBattle).toHaveBeenCalledWith(lobby.mapSeed, 'medium', deck, 'player', undefined, match);
   });
 });

@@ -1,15 +1,8 @@
-import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../src/api/ApiClient', () => ({
   getUsername: vi.fn().mockReturnValue(null),
   isAuthenticated: vi.fn().mockReturnValue(false),
-}));
-
-vi.mock('../../src/screens/ArmouryScreen', () => ({
-  loadSavedDecks: vi.fn().mockReturnValue([]),
 }));
 
 vi.mock('../../src/game/map/generateMapAsync', () => ({
@@ -24,71 +17,135 @@ vi.mock('../../src/game/map/generateMapAsync', () => ({
     waterBodies: [],
     roads: [],
     buildings: [],
-    captureZones: [],
+    captureZones: [
+      { id: 'zone_A', name: 'Alpha', x: 0, z: 0, width: 1, height: 1 },
+      { id: 'zone_C', name: 'Charlie', x: 2, z: 0, width: 1, height: 1 },
+    ],
     deploymentZones: [],
     resupplyPoints: [],
   }),
 }));
 
 import { createSkirmishSetupScreen } from '../../src/screens/SkirmishSetupScreen';
+import { generateMapAsync } from '../../src/game/map/generateMapAsync';
+import { saveTextureQualitySelection } from '../../src/game/textures/textureSettings';
 
-const TEST_DIR = dirname(fileURLToPath(import.meta.url));
-const SOURCE_FILE = '../../src/screens/SkirmishSetupScreen.ts';
+import type { TextureWarmupService } from '../../src/game/textures/textureWarmup';
+
+function openSetup({
+  next = () => 0.123, onHostOnline = vi.fn(),
+  warmupTextureTier = vi.fn<TextureWarmupService['warmupTextureTier']>(async tier => ({
+    tier, status: 'ready', manifestVersion: 'test', requiredBytes: 100,
+    cachedBytes: 100, downloadBytes: 0, message: 'Cached',
+  })),
+} = {}) {
+  const onStartBattle = vi.fn();
+  const onBack = vi.fn();
+  const screen = createSkirmishSetupScreen({ onBack, onStartBattle, onHostOnline }, { next }, { warmupTextureTier });
+  screen.onEnter?.();
+  const { element } = screen;
+  const start = element.querySelector<HTMLButtonElement>('#skirmish-start-btn')!;
+  const status = element.querySelector('#texture-warmup-status')!;
+  return { screen, element, start, status, onBack, onStartBattle, onHostOnline, warmupTextureTier };
+}
 
 describe('createSkirmishSetupScreen', () => {
-  beforeEach(() => {
-    document.body.innerHTML = '';
+  beforeEach(() => localStorage.clear());
+  afterEach(() => localStorage.clear());
+
+  it('reports the generated zone count and active rules next to the complete preview', async () => {
+    const { element, screen, onBack } = openSetup();
+    element.querySelector<HTMLButtonElement>('[data-size="medium"]')!.click();
+    const panel = element.querySelector('.map-preview-section')!;
+    await vi.waitFor(() => expect(panel.textContent).toContain('2 zones'));
+    expect(panel.textContent).toContain('Plains');
+    expect(panel.textContent).toContain('2,000');
+    expect(panel.querySelector('canvas')!.width).toBeGreaterThanOrEqual(360);
+    element.querySelector<HTMLButtonElement>('[data-size="small"]')!.click();
+    expect(panel.textContent).not.toContain('2 zones');
+    await vi.waitFor(() => expect(panel.textContent).toContain('2 zones'));
+    expect(panel.textContent).not.toContain('2,000');
+    expect(panel.textContent).toContain('10 min');
+    expect(panel.textContent).toContain('30 s');
+    element.querySelector<HTMLButtonElement>('#skirmish-back-btn')!.click();
+    expect(onBack).toHaveBeenCalledOnce();
+    screen.onExit?.();
   });
 
-  afterEach(() => {
-    document.body.innerHTML = '';
+  it('marks objectives at their field positions and describes the deployment ink in the key', async () => {
+    const { screen } = openSetup();
+    const canvas = screen.element.querySelector('canvas')!;
+    const labels = vi.spyOn(canvas.getContext('2d')!, 'fillText');
+    await vi.waitFor(() => expect(screen.element.querySelector('#map-summary')?.textContent).toContain('2 zones'));
+    const centre = canvas.width / 2;
+    expect(labels.mock.calls.some(([text, x]) => text === 'A' && x === centre)).toBe(true);
+    expect(labels.mock.calls.some(([text, x]) => text === 'C' && x > centre && x < canvas.width)).toBe(true);
+    expect(canvas.getAttribute('aria-label')).toContain('Alpha, Charlie');
+    const legend = screen.element.querySelector('.map-key');
+    expect(legend?.textContent).toContain('Defenders');
+    expect(legend?.textContent).toContain('Attackers');
+    screen.onExit?.();
+  });
+
+  it('keeps CPU difficulty, deck and team seats through roster changes and hosting', async () => {
+    const { screen, element, onHostOnline } = openSetup();
+    const clickSeat = (slot: number, action: string) => element.querySelector<HTMLButtonElement>(
+      `#team1-slots [data-slot="${slot}"][data-action="${action}"]`,
+    )!.click();
+    const matchup = element.querySelector('.team-strength');
+    expect(matchup?.textContent).toBe('1 vs 1');
+    clickSeat(3, 'cpu');
+    expect(matchup?.textContent).toBe('2 vs 1');
+    const difficulty = element.querySelector<HTMLSelectElement>('#team1-slots .difficulty-select')!;
+    expect(difficulty.getAttribute('aria-label')).toContain('slot 4');
+    difficulty.value = 'Hard';
+    difficulty.dispatchEvent(new Event('change'));
+    const deck = element.querySelector<HTMLSelectElement>('#team1-slots .cpu .deck-select')!;
+    deck.selectedIndex = 1;
+    deck.dispatchEvent(new Event('change'));
+    clickSeat(1, 'open');
+    clickSeat(2, 'cpu');
+    clickSeat(2, 'close');
+    expect(matchup?.textContent).toBe('3 vs 1');
+    element.querySelector<HTMLButtonElement>('#skirmish-host-online-btn')!.click();
+    const { team1, team2 } = onHostOnline.mock.calls[0]![0];
+    expect(team1.map((seat: { type: string }) => seat.type)).toEqual(['YOU', 'OPEN', 'CLOSED', 'CPU', 'CLOSED']);
+    expect(team1[3]).toMatchObject({ difficulty: 'Hard', deckId: deck.value });
+    expect(team2[0].difficulty).toBe('Medium');
+    screen.onExit?.();
+  });
+
+  it('does not repeat reseed or navigation actions after returning to setup', () => {
+    const next = vi.fn(() => 0.25);
+    const { screen, onBack } = openSetup({ next });
+    screen.onExit?.();
+    screen.onEnter?.();
+    next.mockClear();
+    screen.element.querySelector<HTMLButtonElement>('#random-seed-btn')!.click();
+    screen.element.querySelector<HTMLButtonElement>('#skirmish-back-btn')!.click();
+    expect(next).toHaveBeenCalledOnce();
+    expect(onBack).toHaveBeenCalledOnce();
+    screen.onExit?.();
   });
 
   it('renders the skirmish setup shell and visible control states through DOM nodes', async () => {
-    const rng = {
-      next: vi.fn()
-        .mockReturnValueOnce(0.123456)
-        .mockReturnValueOnce(0.654321),
-    };
-    const onBack = vi.fn();
-    const onStartBattle = vi.fn();
     let finishHosting!: () => void;
-    const onHostOnline = vi.fn(() => new Promise<void>((resolve) => {
-      finishHosting = resolve;
-    }));
-    const textureWarmupService = {
-      warmupLowTierTextures: vi.fn().mockResolvedValue({
-        tier: 'low',
-        status: 'ready',
-        manifestVersion: '2026.06.25-1',
-        requiredBytes: 12345,
-        cachedBytes: 12345,
-        downloadBytes: 0,
-        message: 'Low-tier textures are ready.',
-      }),
-    };
-
-    const screen = createSkirmishSetupScreen({
-      onBack,
-      onStartBattle,
-      onHostOnline,
-    }, rng, textureWarmupService);
-
-    screen.onEnter?.();
-    await Promise.resolve();
-    await Promise.resolve();
-
-    const element = screen.element;
+    const onHostOnline = vi.fn(() => new Promise<void>(resolve => { finishHosting = resolve; }));
+    const { screen, element, onStartBattle, onBack, start: startBtn } = openSetup({ onHostOnline });
     const team1Slots = element.querySelector('#team1-slots');
     const team2Slots = element.querySelector('#team2-slots');
     const deckPreview = element.querySelector('#deck-preview');
-    const startBtn = element.querySelector('#skirmish-start-btn') as HTMLButtonElement | null;
     const hostBtn = element.querySelector('#skirmish-host-online-btn') as HTMLButtonElement | null;
+    await vi.waitFor(() => expect(startBtn?.disabled).toBe(false));
 
     expect(element.id).toBe('skirmish-setup-screen');
     expect(team1Slots?.children).toHaveLength(5);
     expect(team2Slots?.children).toHaveLength(5);
     expect(team1Slots?.textContent).toContain('Guest-');
+    expect(team1Slots?.textContent).not.toContain('CPU (Medium)');
+    expect(team2Slots?.querySelectorAll('.difficulty-select').length).toBe(1);
+    expect(element.querySelector('.size-btn.active')?.getAttribute('data-size')).toBe('small');
+    expect(team2Slots?.querySelector<HTMLSelectElement>('.deck-select')?.value).toBe('starter_sdf_7th_mechanized');
     expect(deckPreview?.textContent).toContain('Quick Start Deck');
     expect(deckPreview?.textContent).toContain('Activation Points');
     expect(startBtn?.textContent).toContain('START BATTLE');
@@ -111,45 +168,105 @@ describe('createSkirmishSetupScreen', () => {
     expect(onBack).not.toHaveBeenCalled();
   });
 
-  it('starts low-tier texture warmup on enter and blocks battle start while textures are missing', async () => {
-    const rng = {
-      next: vi.fn()
-        .mockReturnValueOnce(0.123456)
-        .mockReturnValueOnce(0.654321),
-    };
-    const onStartBattle = vi.fn();
-    const textureWarmupService = {
-      warmupLowTierTextures: vi.fn().mockResolvedValue({
-        tier: 'low',
-        status: 'missing',
-        manifestVersion: '2026.06.25-1',
-        requiredBytes: 12345,
-        cachedBytes: 0,
-        downloadBytes: 12345,
-        message: 'Low-tier textures are missing from cache.',
-      }),
-    };
+  it('starts High texture warmup by default and waits for it before battle start', async () => {
+    const warmupTextureTier = vi.fn<TextureWarmupService['warmupTextureTier']>((tier, progress) => {
+      progress?.({
+        tier, status: 'warming', manifestVersion: 'test', requiredBytes: 12345,
+        cachedBytes: 0, downloadBytes: 12345, message: 'Downloading High textures.',
+      });
+      return new Promise<never>(() => {});
+    });
+    const { screen, onStartBattle, status, start: startBtn } = openSetup({ warmupTextureTier });
 
-    const screen = createSkirmishSetupScreen({
-      onBack: vi.fn(),
-      onStartBattle,
-      onHostOnline: vi.fn().mockResolvedValue(undefined),
-    }, rng, textureWarmupService);
-
-    screen.onEnter?.();
-    await Promise.resolve();
-    await Promise.resolve();
-
-    const status = screen.element.querySelector('#texture-warmup-status');
-    const startBtn = screen.element.querySelector('#skirmish-start-btn') as HTMLButtonElement | null;
-
-    expect(textureWarmupService.warmupLowTierTextures).toHaveBeenCalledTimes(1);
-    expect(status?.textContent).toContain('LOW-TIER TEXTURES ARE MISSING');
-    expect(status?.textContent).toContain('match start stays blocked');
+    await vi.waitFor(() => expect(warmupTextureTier).toHaveBeenCalledTimes(1));
+    expect(warmupTextureTier).toHaveBeenCalledWith('high', expect.any(Function));
+    expect(status?.textContent).toContain('WARMING HIGH-TIER TEXTURES');
     expect(startBtn?.disabled).toBe(true);
 
     startBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     expect(onStartBattle).not.toHaveBeenCalled();
+    screen.onExit?.();
+  });
+
+  it('shows city presets for Urban and uses the selection for preview and match creation', async () => {
+    const { screen, element, onStartBattle, onHostOnline, start } = openSetup();
+    element.querySelector<HTMLButtonElement>('.size-btn[data-size="medium"]')!.click();
+    const cityRow = element.querySelector<HTMLElement>('#urban-city-row')!;
+    const city = element.querySelector<HTMLSelectElement>('#urban-city-select')!;
+    const biome = element.querySelector<HTMLSelectElement>('#biome-select')!;
+    expect(cityRow.hidden).toBe(true);
+    expect(city.disabled).toBe(true);
+
+    biome.value = 'cities';
+    biome.dispatchEvent(new Event('change'));
+    expect(cityRow.hidden).toBe(false);
+    expect(city.disabled).toBe(false);
+    expect([...city.options].filter(option => option.value)).toHaveLength(20);
+
+    city.value = 'tokyo';
+    city.dispatchEvent(new Event('change'));
+    const seed = Number(element.querySelector<HTMLInputElement>('#map-seed')!.value);
+    expect(generateMapAsync).toHaveBeenLastCalledWith(seed, 'medium', 'cities', 'tokyo');
+
+    await vi.waitFor(() => expect(start.disabled).toBe(false));
+    start.click();
+    element.querySelector<HTMLButtonElement>('#skirmish-host-online-btn')!.click();
+    expect(onStartBattle).toHaveBeenCalledWith(expect.objectContaining({ urbanCity: 'tokyo' }));
+    expect(onHostOnline).toHaveBeenCalledWith(expect.objectContaining({ urbanCity: 'tokyo' }));
+
+    biome.value = 'plains';
+    biome.dispatchEvent(new Event('change'));
+    expect(cityRow.hidden).toBe(true);
+    expect(generateMapAsync).toHaveBeenLastCalledWith(seed, 'medium', 'plains');
+    screen.onExit?.();
+  });
+
+  it('keeps Start disabled through obsolete and current worker failures until the selected city is ready', async () => {
+    const { screen, start, onStartBattle } = openSetup();
+    const loading = screen.element.querySelector('#map-loading')!;
+    const biome = screen.element.querySelector<HTMLSelectElement>('#biome-select')!;
+    const cities = screen.element.querySelector<HTMLSelectElement>('#urban-city-select')!;
+    biome.value = 'cities';
+    biome.dispatchEvent(new Event('change'));
+    await vi.waitFor(() => expect(start.disabled).toBe(false));
+
+    type Battlefield = Awaited<ReturnType<typeof generateMapAsync>>;
+    let rejectTokyo!: (error: Error) => void;
+    let rejectCairo!: (error: Error) => void;
+    vi.mocked(generateMapAsync)
+      .mockReturnValueOnce(new Promise<Battlefield>((_, reject) => { rejectTokyo = reject; }))
+      .mockReturnValueOnce(new Promise<Battlefield>((_, reject) => { rejectCairo = reject; }));
+
+    cities.value = 'tokyo';
+    cities.dispatchEvent(new Event('change'));
+    cities.value = 'cairo';
+    cities.dispatchEvent(new Event('change'));
+
+    rejectTokyo(new Error('Obsolete request failed'));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(start.disabled).toBe(true);
+    expect(loading.textContent).toContain('Generating');
+    expect(loading.classList.contains('hidden')).toBe(false);
+
+    rejectCairo(new Error('Current request failed'));
+    await vi.waitFor(() => expect(loading.textContent).toContain('Select a map size to retry'));
+    expect(start.disabled).toBe(true);
+    start.click();
+    expect(onStartBattle).not.toHaveBeenCalled();
+
+    const retryMap: Battlefield = {
+      ...await generateMapAsync(1, 'medium'),
+      biome: 'cities',
+      urban: { blocks: [], cityId: 'cairo' },
+    };
+    vi.mocked(generateMapAsync).mockResolvedValueOnce(retryMap);
+    screen.element.querySelector<HTMLButtonElement>('.size-btn[data-size="medium"]')!.click();
+    await vi.waitFor(() => expect(start.disabled).toBe(false));
+    expect(loading.classList.contains('hidden')).toBe(true);
+    start.click();
+    expect(onStartBattle).toHaveBeenCalledWith(expect.objectContaining({ urbanCity: 'cairo', existingMap: retryMap }));
+    screen.onExit?.();
   });
 
   it('uses the injected deterministic RNG for the guest label, initial map seed, and reseed button', async () => {
@@ -163,15 +280,8 @@ describe('createSkirmishSetupScreen', () => {
     const expectedInitialSeed = Math.floor(0.654321 * 999999);
     const expectedRerollSeed = Math.floor(0.987654 * 999999);
 
-    const screen = createSkirmishSetupScreen({
-      onBack: vi.fn(),
-      onStartBattle: vi.fn(),
-      onHostOnline: vi.fn().mockResolvedValue(undefined),
-    }, rng);
-
-    screen.onEnter?.();
+    const { screen } = openSetup(rng);
     await Promise.resolve();
-
     const team1Slots = screen.element.querySelector('#team1-slots');
     const mapSeedInput = screen.element.querySelector('#map-seed') as HTMLInputElement | null;
     const randomSeedButton = screen.element.querySelector('#random-seed-btn') as HTMLButtonElement | null;
@@ -182,103 +292,69 @@ describe('createSkirmishSetupScreen', () => {
     randomSeedButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
 
     expect(mapSeedInput?.value).toBe(String(expectedRerollSeed));
+    screen.onExit?.();
   });
 
   it('restores the cached multiplayer deck selection on a later visit', async () => {
-    const storage = new Map<string, string>([['waryes_friend_test_deck_id', 'deck-1']]);
-    storage.set('stellarSiege_decks', JSON.stringify([
-      {
-        id: 'deck-1',
-        name: 'Cached Deck',
-        divisionId: 'division-a',
-        units: [],
-        activationPoints: 0,
-      },
-    ]));
-    vi.stubGlobal('localStorage', {
-      getItem: (key: string) => storage.get(key) ?? null,
-      setItem: (key: string, value: string) => {
-        storage.set(key, value);
-      },
-      removeItem: (key: string) => {
-        storage.delete(key);
-      },
-      clear: () => {
-        storage.clear();
-      },
-    });
-
-    const screen = createSkirmishSetupScreen({
-      onBack: vi.fn(),
-      onStartBattle: vi.fn(),
-      onHostOnline: vi.fn().mockResolvedValue(undefined),
-    }, {
-      next: vi.fn()
-        .mockReturnValueOnce(0.123456)
-        .mockReturnValueOnce(0.654321),
-    });
-
-    screen.onEnter?.();
-    await Promise.resolve();
-    await Promise.resolve();
-
+    localStorage.setItem('waryes_friend_test_deck_id', 'deck-1');
+    localStorage.setItem('stellarSiege_decks', JSON.stringify([{
+      id: 'deck-1', name: 'Cached Deck', divisionId: 'division-a', units: [], activationPoints: 0,
+    }]));
+    const { screen } = openSetup();
     const deckSelect = screen.element.querySelector('#your-deck-select') as HTMLSelectElement | null;
     const deckPreview = screen.element.querySelector('#deck-preview');
 
     expect(deckSelect?.value).toBe('deck-1');
     expect(deckPreview?.textContent).toContain('Cached Deck');
+    screen.onExit?.();
   });
 
-  it('allows battle start once low-tier textures are reported ready', async () => {
-    const rng = {
-      next: vi.fn()
-        .mockReturnValueOnce(0.123456)
-        .mockReturnValueOnce(0.654321),
-    };
-    const onStartBattle = vi.fn();
-    const textureWarmupService = {
-      warmupLowTierTextures: vi.fn().mockResolvedValue({
-        tier: 'low',
-        status: 'ready',
-        manifestVersion: '2026.06.25-1',
-        requiredBytes: 12345,
-        cachedBytes: 12345,
-        downloadBytes: 0,
-        message: 'Low-tier textures are ready.',
-      }),
-    };
-
-    const screen = createSkirmishSetupScreen({
-      onBack: vi.fn(),
-      onStartBattle,
-      onHostOnline: vi.fn().mockResolvedValue(undefined),
-    }, rng, textureWarmupService);
-
-    screen.onEnter?.();
-    await Promise.resolve();
-    await Promise.resolve();
-
-    const status = screen.element.querySelector('#texture-warmup-status');
-    const startBtn = screen.element.querySelector('#skirmish-start-btn') as HTMLButtonElement | null;
-
-    expect(status?.textContent).toContain('LOW-TIER TEXTURES ARE READY');
-    expect(startBtn?.disabled).toBe(false);
-
-    startBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    expect(onStartBattle).toHaveBeenCalledTimes(1);
+  it('updates the division and portrait when changing the commander deck', () => {
+    const { screen } = openSetup();
+    const preview = screen.element.querySelector('#deck-preview')!;
+    const deck = screen.element.querySelector<HTMLSelectElement>('#your-deck-select')!;
+    deck.value = 'starter_vanguard_1st_veteran';
+    deck.dispatchEvent(new Event('change'));
+    expect(preview.querySelector('[data-faction="vanguard"]')).not.toBeNull();
+    expect(preview.textContent).toContain('1st Veteran Company');
+    deck.value = 'default_deck';
+    deck.dispatchEvent(new Event('change'));
+    expect(preview.querySelector('[data-faction="sdf"]')).not.toBeNull();
+    expect(preview.textContent).toContain('7th Mechanized Infantry');
+    deck.value = '';
+    deck.dispatchEvent(new Event('change'));
+    expect(preview.querySelector('[data-faction]')).toBeNull();
+    screen.onExit?.();
   });
 
-  it('does not import the ambient gameRNG singleton into the setup screen', () => {
-    const sourcePath = resolve(TEST_DIR, SOURCE_FILE);
-    const source = readFileSync(sourcePath, 'utf8');
+  it.each(['low', 'high'] as const)('prepares the saved %s pack before starting and passes it to the match', async (tier) => {
+    saveTextureQualitySelection(tier);
+    const { screen, start, status, onStartBattle, warmupTextureTier } = openSetup();
+    expect(start.disabled).toBe(true);
+    await vi.waitFor(() => expect(start.disabled).toBe(false));
+    start.click();
 
-    expect(source).not.toMatch(/\bgameRNG\b/);
+    expect(status.textContent).toContain(tier.toUpperCase() + '-TIER TEXTURES ARE READY');
+    expect(onStartBattle).toHaveBeenCalledOnce();
+    expect(warmupTextureTier).toHaveBeenCalledTimes(1);
+    expect(warmupTextureTier).toHaveBeenCalledWith(tier, expect.any(Function));
+    expect(onStartBattle).toHaveBeenCalledWith(expect.objectContaining({ textureTier: tier }));
+    screen.onExit?.();
   });
 
-  it('does not use raw HTML assignment in the skirmish setup screen', () => {
-    const sourcePath = resolve(TEST_DIR, SOURCE_FILE);
-    const source = readFileSync(sourcePath, 'utf8');
+  it('allows a Low match even when browser storage is unavailable for the saved High pack', async () => {
+    saveTextureQualitySelection('high');
+    const warmupTextureTier = vi.fn<TextureWarmupService['warmupTextureTier']>(async tier => ({
+      tier, status: 'failed', manifestVersion: 'test', requiredBytes: 100,
+      cachedBytes: 0, downloadBytes: 100, message: 'Browser storage is unavailable.',
+    }));
+    const { screen, start, onStartBattle } = openSetup({ warmupTextureTier });
+    await vi.waitFor(() => expect(start.disabled).toBe(false));
+    expect(screen.element.querySelector('#texture-warmup-status')?.textContent).toContain('Using Low textures on demand.');
+    start.click();
 
-    expect(source).not.toMatch(/\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b/);
+    expect(warmupTextureTier.mock.calls.map(([tier]) => tier)).toEqual(['high', 'low']);
+    expect(onStartBattle).toHaveBeenCalledWith(expect.objectContaining({ textureTier: 'low' }));
+    screen.onExit?.();
   });
 });

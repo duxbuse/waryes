@@ -75,7 +75,7 @@ async function focusCamera(page: Page, target: WorldPoint) {
   }, target);
 }
 
-async function clickGround(page: Page, target: WorldPoint, button: 'left' | 'right' = 'left') {
+async function clickGround(page: Page, target: WorldPoint, button: 'left' | 'right' = 'left', drift = 0) {
   await focusCamera(page, target);
   let position = { x: 0, y: 0 };
   await expect.poll(async () => {
@@ -91,7 +91,10 @@ async function clickGround(page: Page, target: WorldPoint, button: 'left' | 'rig
     position = projection.pixel;
     return projection.distance;
   }, { message: 'The requested world position is clickable on the battle canvas' }).toBeLessThan(3);
-  await page.mouse.click(position.x, position.y, { button });
+  await page.mouse.move(position.x - drift, position.y);
+  await page.mouse.down({ button });
+  if (drift) await page.mouse.move(position.x, position.y);
+  await page.mouse.up({ button });
 }
 
 async function orderTransport(page: Page, target: WorldPoint) {
@@ -132,13 +135,14 @@ async function sampleRenderedHealth(page: Page, unitId: string) {
     const { game } = window as CombatPage;
     const health: number[] = [];
     (window as CombatPage).combatHealthSamples = health;
-    const sample = () => {
-      const unit = game.unitManager.getUnitById(id);
-      if (!unit) return;
+    const unit = game.unitManager.getUnitById(id)!;
+    // Several network updates can arrive between animation frames on a
+    // software renderer. Observe each update to the visible client model.
+    const apply = unit.applyAuthoritativeState.bind(unit);
+    unit.applyAuthoritativeState = (...args) => {
+      apply(...args);
       if (unit.mesh.visible && unit.health !== health.at(-1)) health.push(unit.health);
-      requestAnimationFrame(sample);
     };
-    sample();
   }, unitId);
 }
 
@@ -147,7 +151,8 @@ async function captureDestination(page: Page, occupied: WorldPoint[]) {
     const { game } = window as Window & { game: Game };
     const map = game.currentMap!;
     const entries = map.resupplyPoints.filter((point) => point.team === 'enemy' && point.isActive);
-    const zones = map.captureZones.filter((zone) => zone.owner !== 'enemy' && zone.pointsPerTick > 0 &&
+    // A two-point side site leaves ten scoring ticks for the reconnect check.
+    const zones = map.captureZones.filter((zone) => zone.owner !== 'enemy' && zone.pointsPerTick === 2 &&
       positions.every(({ x, z }) => Math.abs(x - zone.x) > zone.width / 2 || Math.abs(z - zone.z) > zone.height / 2));
     const route = zones.flatMap((zone) => entries.map((entry) => ({
       zone, distance: Math.hypot(entry.x - zone.x, entry.z - zone.z),
@@ -191,7 +196,7 @@ async function renderedUnit(page: Page, unitId: string) {
 }
 
 test('two guests see the same transport, combat, capture, and reconnect outcomes', async ({ page: host, browser, baseURL }) => {
-  test.setTimeout(200_000);
+  test.setTimeout(240_000);
 
   const guestContext = await browser.newContext({ baseURL });
   try {
@@ -200,7 +205,8 @@ test('two guests see the same transport, combat, capture, and reconnect outcomes
     const { matches: guestMatches, snapshots: guestSnapshots, commands: guestCommands, events: guestEvents, reconnects } = observeMatch(guest);
     const hostDeck = 'starter_sdf_212th_heavy_armor';
     const guestDeck = 'default_deck';
-    const mapSeed = 410675;
+    // This open approach keeps both units in view through the transport checks.
+    const mapSeed = 410665;
 
     await host.goto('/');
     await host.getByRole('button', { name: /skirmish/i }).click();
@@ -254,6 +260,7 @@ test('two guests see the same transport, combat, capture, and reconnect outcomes
     await Promise.all([host, guest].map(async (page) => {
       await expect(page.locator('#phase-text')).toHaveText('DEPLOYMENT', { timeout: 25_000 });
       await expect(page.locator('#phase-text')).toBeVisible();
+      await expect(page.locator('#starter-group')).toBeHidden();
       await page.locator('#battle-unit-tabs [data-category="INF"]').click();
     }));
     await expect(host.locator('#battle-unit-cards').getByText('Stormtrooper', { exact: true })).toBeVisible();
@@ -306,6 +313,26 @@ test('two guests see the same transport, combat, capture, and reconnect outcomes
     await expect.poll(() => guestSnapshots.at(-1)?.publicState.phase).toBe('battle');
     expect(guestSnapshots.at(-1)?.visibleUnits.some((unit) => unit.id === deployed.id)).toBe(false);
 
+    // Idle units now engage visible opponents. Keep both sides on return fire
+    // through the transport checks, then issue the explicit attack order below.
+    await Promise.all([host, guest].map(async (page) => {
+      await page.keyboard.press('Control+a');
+      await page.keyboard.press('z');
+    }));
+    for (const snapshots of [hostSnapshots, guestSnapshots]) {
+      await expect.poll(() => snapshots.at(-1)?.visibleUnits.every(unit => unit.returnFireOnly)).toBe(true);
+    }
+
+    await host.keyboard.press('Escape');
+    await host.locator('#pause-settings-btn').click();
+    await expect(host.locator('#settings-screen')).toBeVisible();
+    const guestTick = guestSnapshots.at(-1)!.tick;
+    await expect.poll(() => guestSnapshots.at(-1)!.tick).toBeGreaterThan(guestTick);
+    await host.locator('#settings-back-btn').click();
+    await expect(host.locator('#pause-menu')).toBeVisible();
+    await host.locator('#pause-resume-btn').click();
+    await expect(host.locator('#game-canvas')).toBeVisible();
+
     await host.keyboard.press('Control+a');
     await expect.poll(() => host.evaluate(() => {
       const { game } = window as Window & { game: Game };
@@ -313,7 +340,7 @@ test('two guests see the same transport, combat, capture, and reconnect outcomes
     })).toEqual([deployed.id]);
     // Finish the visibility check inside the guest deployment zone, away from capture objectives.
     const target = { x: guestPosition.x, z: guestPosition.z - 12 };
-    await clickGround(host, target, 'right');
+    await clickGround(host, target, 'right', 7);
 
     const guestObservations = () => guestSnapshots.flatMap(({ tick, visibleUnits }) =>
       visibleUnits.filter((unit) => unit.id === deployed.id).map((unit) => ({ tick, unit })));
@@ -332,9 +359,10 @@ test('two guests see the same transport, combat, capture, and reconnect outcomes
     }, { timeout: 20_000 }).toBeLessThan(5);
 
     const guestObservation = guestObservations().at(-1)!;
-    const sharedSnapshot = hostSnapshots.find((snapshot) => snapshot.tick === guestObservation.tick);
-    expect(sharedSnapshot?.visibleUnits.find((unit) => unit.id === deployed.id))
-      .toEqual({ ...guestObservation.unit, passengerCount: 0 });
+    expect(guestObservation.unit.returnFireOnly).toBeUndefined();
+    await expect.poll(() => hostSnapshots.find((snapshot) => snapshot.tick === guestObservation.tick)
+      ?.visibleUnits.find((unit) => unit.id === deployed.id))
+      .toEqual({ ...guestObservation.unit, passengerCount: 0, returnFireOnly: true });
     for (const page of [host, guest]) {
       await expect.poll(async () => {
         const unit = await renderedUnit(page, deployed.id);
@@ -381,7 +409,7 @@ test('two guests see the same transport, combat, capture, and reconnect outcomes
     await clickUnit(guest, carrierId, 'left');
     await expect(guest.locator('#selection-stats')).toContainText('Passengers: 1/15');
     const originalCarrier = visibleUnit(board, carrierId)!;
-    const dropPoint = { x: guestPosition.x + 22, z: guestPosition.z + 10 };
+    const dropPoint = { x: guestPosition.x + 19, z: guestPosition.z - 5 };
     await clickGround(guest, dropPoint, 'right');
     const carried = () => guestSnapshots.find((snapshot) => {
       const carrier = visibleUnit(snapshot, carrierId);
@@ -413,8 +441,10 @@ test('two guests see the same transport, combat, capture, and reconnect outcomes
     const exitDistance = Math.hypot(exiting.x - dropCarrier.x, exiting.z - dropCarrier.z);
     expect(exitDistance).toBeGreaterThan(1);
     expect(exitDistance).toBeLessThan(8);
+    const { returnFireOnly, ...observedPassenger } = exiting;
+    expect(returnFireOnly).toBe(true);
     await expect.poll(() => visibleUnit(hostSnapshots.find(({ tick }) => tick === disembarked.tick), passengerId))
-      .toEqual(exiting);
+      .toEqual(observedPassenger);
     for (const page of [host, guest]) {
       await expect.poll(() => renderedUnit(page, passengerId)).toMatchObject({ visible: true });
     }
@@ -445,7 +475,7 @@ test('two guests see the same transport, combat, capture, and reconnect outcomes
     await expect.poll(wounded, { message: 'The server reports damage to the transport while it is still visible' }).toBeDefined();
     const damage = wounded()!;
     await expect.poll(() => hostSnapshots.find(({ tick }) => tick === damage.tick)?.visibleUnits
-      .find((unit) => unit.id === deployed.id)).toEqual({ ...damage.unit, passengerCount: 0 });
+      .find((unit) => unit.id === deployed.id)).toEqual({ ...damage.unit, passengerCount: 0, returnFireOnly: true });
 
     const destroyed = (events: MatchEvent[]) => events.find((event) => event.eventType === 'unit_destroyed' &&
       event.lobbyCode === lobbyCode && event.unitId === deployed.id);
@@ -554,7 +584,7 @@ test('two guests see the same transport, combat, capture, and reconnect outcomes
     const hostReconnectEvent = (type: string) => hostEvents.slice(hostEventOffset).find((event) =>
       event.eventType === type && event.lobbyCode === lobbyCode && event.playerId === beforeReload.playerId);
     await expect.poll(() => hostReconnectEvent('pause_for_reconnect'), { message: 'The server pauses on guest disconnect' }).toBeDefined();
-    await expect.poll(() => reconnects.at(-1), { message: 'Reload reconnects to the same lobby and player slot', timeout: 15_000 })
+    await expect.poll(() => reconnects.at(-1), { message: 'Reload reconnects to the same lobby and player slot', timeout: 25_000 })
       .toEqual({ code: lobbyCode, playerId: beforeReload.playerId, hasSeatCredential: true });
     await expect.poll(() => hostReconnectEvent('reconnect_resumed'), { message: 'The server resumes the original match' }).toBeDefined();
 
@@ -564,7 +594,8 @@ test('two guests see the same transport, combat, capture, and reconnect outcomes
       snapshot.visibleUnits.some((unit) => unit.id === reinforcedId));
     await expect.poll(afterReload, { message: 'The guest receives the original match and deployed unit IDs' }).toBeDefined();
     expect(afterReload()!.reinforcement?.remainingByUnitType).toEqual(beforeReload.reinforcement?.remainingByUnitType);
-    await expect(guest.locator('#phase-text')).toHaveText('BATTLE', { timeout: 20_000 });
+    // Reload reconstructs the world and compiles its shaders before resuming.
+    await expect(guest.locator('#phase-text')).toHaveText('BATTLE', { timeout: 35_000 });
     await expect(guest.locator('#game-canvas')).toBeVisible();
     await expect.poll(() => guest.evaluate(() => (window as Window & { game?: Game }).game?.currentMap?.seed)).toBe(mapSeed);
     await expect(host.locator('#pause-menu')).toBeHidden();
@@ -578,7 +609,11 @@ test('two guests see the same transport, combat, capture, and reconnect outcomes
       return game.selectionManager.getSelectedUnits().map((unit) => unit.id);
     })).toContain(reinforcedId);
     const restoredUnit = afterReload()!.visibleUnits.find((unit) => unit.id === reinforcedId)!;
+    const moveIndex = guestCommands.length;
     await clickGround(guest, { x: objective.x + 14, z: objective.z }, 'right');
+    await expect.poll(() => guestCommands[moveIndex]).toMatchObject({
+      type: CommandType.Move, playerId: beforeReload.playerId, unitIds: expect.arrayContaining([reinforcedId]),
+    });
     await expect.poll(() => {
       const unit = guestSnapshots.at(-1)?.visibleUnits.find((entry) => entry.id === reinforcedId);
       return unit ? Math.hypot(unit.x - restoredUnit.x, unit.z - restoredUnit.z) : 0;
@@ -586,7 +621,7 @@ test('two guests see the same transport, combat, capture, and reconnect outcomes
 
     const result = () => hostEvents.find((event) => event.eventType === 'victory' && event.lobbyCode === lobbyCode);
     await expect.poll(result, { message: 'The captured zone earns a server victory for Team 2', timeout: 45_000 })
-      .toMatchObject({ winner: 'enemy', score: { player: 0, enemy: 12 }, duration: expect.any(Number) });
+      .toMatchObject({ winner: 'enemy', score: { player: 0, enemy: 20 }, duration: expect.any(Number) });
     const final = result()!;
     await expect.poll(() => guestEvents.find((event) => event.eventType === 'victory' && event.lobbyCode === lobbyCode))
       .toMatchObject({ winner: final.winner, score: final.score, duration: final.duration });

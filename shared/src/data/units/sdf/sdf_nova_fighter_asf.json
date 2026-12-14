@@ -3,7 +3,8 @@
   "name": "Nova Fighter Asf",
   "cost": 150,
   "icon": "assets/icons/units/sdf/sdf_nova_fighter_asf.png",
-  "health": 5,
+  "modelCount": 2,
+  "health": 10,
   "speed": {
     "road": 800,
     "offRoad": 800,
