@@ -1,0 +1,48 @@
+//! Metre coordinates relative to the road crossing. Keep the track beds
+//! and the gap under the overhead walk open to ground movement.
+use super::*;
+
+pub fn west_sheds(west: f32) -> impl Iterator<Item = (f32, f32, f32)> {
+    [-76., -45., 76.].into_iter().flat_map(move |z| {
+        let end = if z > 0. { -430. } else { -484. };
+        let width = (end - west - 65.) / 3.;
+        (0..3).map(move |i| (west + 30. + (i as f32 + 0.5) * width, z, width))
+    })
+}
+
+pub fn loading_bays(east: f32) -> impl Iterator<Item = (usize, f32)> {
+    (0..((east - 385.) / 120.) as usize).map(|i| (i, 350. + i as f32 * 120.))
+}
+
+pub fn hall_half_width(kind: Settlement) -> f32 {
+    if kind == Settlement::Exchange {
+        140.
+    } else {
+        75.
+    }
+}
+
+impl Building {
+    pub(super) fn station(&self, mut emit: impl FnMut(Point, Point, f32)) {
+        let [w, d] = self.size;
+        let crossing = Vec2::from(self.pos) + vec2(-w / 14., d * 3. / 7.);
+        let at = |x, y| (crossing + vec2(x, y)).to_array();
+        let half = hall_half_width(self.settlement);
+        emit(at(-235., -50.), [half * 2., 29.], 20.);
+        for i in [-1., 0., 1.] {
+            emit(at(-235. + i * (half - 11.), -50.), [32., 41.], 27.);
+        }
+        for (x, z, width) in west_sheds(-3. * w / 7. + 22.) {
+            emit(at(x, z), [width - 12., 24.], 14.);
+        }
+        for (i, x) in loading_bays(4. * w / 7. - 22.) {
+            if self.settlement == Settlement::Steelworks && i % 2 == 0 {
+                for j in -2..=2 {
+                    emit(at(x + j as f32 * 20., -87.), [16.; 2], 32.);
+                }
+            } else {
+                emit(at(x, -87.), [104., 24.], 17.);
+            }
+        }
+    }
+}

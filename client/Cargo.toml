@@ -1,0 +1,21 @@
+[package]
+name = "stellar-siege"
+version = "0.3.8"
+edition = "2024"
+publish = false
+
+[dependencies]
+base64 = "0.22"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+isle-rules = { path = "../rules" }
+isle-net = { path = "../net" }
+bevy = { version = "=0.20.1", default-features = false, features = [
+    "std", "async_executor", "bevy_asset", "bevy_log", "multi_threaded",
+    "bevy_winit", "x11", "wayland", "system_clipboard", "default_font",
+    "bevy_pbr", "bevy_light", "bevy_core_pipeline", "bevy_render", "bevy_ui_render",
+    "png", "bevy_post_process", "tonemapping_luts", "zstd_rust", "keyboard", "mouse",
+] }
+
+[features]
+playtest = []

@@ -1,0 +1,12 @@
+[workspace]
+members = ["client", "rules", "net"]
+exclude = ["tools/iroh-test"]
+resolver = "3"
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+opt-level = 2
+codegen-units = 128
+strip = true

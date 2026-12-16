@@ -1,0 +1,1543 @@
+[
+  {
+    "id": "starter_sdf_7th_mechanized",
+    "name": "7th Mechanized Starter",
+    "description": "Bring Centurions in pairs. Dismount into cover, keep the vehicles behind the squads and rotate fresh infantry into contested zones.",
+    "groups": [
+      {
+        "name": "Iron column",
+        "cards": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ]
+      },
+      {
+        "name": "Fresh platoon",
+        "cards": [
+          0,
+          1,
+          2
+        ]
+      },
+      {
+        "name": "Rapid relief",
+        "cards": [
+          7,
+          11,
+          12
+        ]
+      }
+    ],
+    "division": "sdf_7th_mechanized",
+    "cards": [
+      {
+        "unit": "sdf_trooper_mech",
+        "quantity": 12,
+        "transport": "sdf_centurion_apc",
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_trooper",
+        "quantity": 12,
+        "transport": "sdf_centurion_apc",
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_engineer_mech",
+        "quantity": 4,
+        "transport": "sdf_centurion_apc",
+        "veterancy": 1
+      },
+      {
+        "unit": "sdf_scout_walker",
+        "quantity": 3,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "sdf_bastion_mbt_rotary",
+        "quantity": 3,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_skysweeper",
+        "quantity": 4,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_hwt_heavy_bolter_mech",
+        "quantity": 4,
+        "transport": "sdf_centurion_apc",
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_trooper_mech",
+        "quantity": 12,
+        "transport": "sdf_wheeled_apc_mk3",
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_bastion_mbt",
+        "quantity": 4,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_stormtrooper_mech",
+        "quantity": 4,
+        "transport": "sdf_centurion_apc",
+        "veterancy": 1
+      },
+      {
+        "unit": "sdf_trooper_mech",
+        "quantity": 12,
+        "transport": "sdf_centurion_apc",
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_hwt_missile_mech",
+        "quantity": 4,
+        "transport": "sdf_wheeled_apc_mk2",
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_militia_motorised",
+        "quantity": 8,
+        "transport": "sdf_wheeled_apc_mk1",
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_trooper_mech",
+        "quantity": 12,
+        "transport": "sdf_centurion_apc",
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_scout_walker",
+        "quantity": 3,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "sdf_bastion_mbt_hunter",
+        "quantity": 1,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_bastion_mbt",
+        "quantity": 4,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_skysweeper",
+        "quantity": 4,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_skysweeper",
+        "quantity": 3,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "sdf_tremor_cannon",
+        "quantity": 3,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "sdf_tremor_cannon",
+        "quantity": 3,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "sdf_field_gun_bombast",
+        "quantity": 4,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_field_gun_bombast",
+        "quantity": 3,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "sdf_falcon_gunship_rotary",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "sdf_falcon_gunship_rotary",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "sdf_nova_fighter_asf",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "sdf_nova_fighter_asf",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 1
+      }
+    ],
+    "emblem": ""
+  },
+  {
+    "id": "starter_sdf_212th_heavy_armor",
+    "name": "212th Heavy Armor Starter",
+    "description": "Send the Behemoth down one lane with a scout and an escort. Leave cheaper squads on captured ground while the armour moves on.",
+    "groups": [
+      {
+        "name": "Behemoth column",
+        "cards": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ]
+      },
+      {
+        "name": "Hold the flank",
+        "cards": [
+          1,
+          6
+        ]
+      },
+      {
+        "name": "Escort change",
+        "cards": [
+          3,
+          4,
+          7
+        ]
+      }
+    ],
+    "division": "sdf_212th_heavy_armor",
+    "cards": [
+      {
+        "unit": "sdf_stormtrooper_mech",
+        "quantity": 3,
+        "transport": "sdf_centurion_mk3",
+        "veterancy": 1
+      },
+      {
+        "unit": "sdf_trooper",
+        "quantity": 12,
+        "transport": "sdf_armored_transport",
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_behemoth",
+        "quantity": 3,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_scout_walker",
+        "quantity": 3,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "sdf_skysweeper",
+        "quantity": 4,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_bastion_mbt_hunter",
+        "quantity": 3,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_bastion_mbt_hunter",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "sdf_engineer_mech",
+        "quantity": 6,
+        "transport": "sdf_centurion_mk3",
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_trooper_mech",
+        "quantity": 6,
+        "transport": "sdf_centurion_mk3",
+        "veterancy": 1
+      },
+      {
+        "unit": "sdf_bastion_commander",
+        "quantity": 1,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_bastion_mbt_rotary",
+        "quantity": 3,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "sdf_bastion_mbt_siege",
+        "quantity": 3,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "sdf_bastion_mbt",
+        "quantity": 6,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_bastion_mbt",
+        "quantity": 6,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_bastion_mbt",
+        "quantity": 4,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "sdf_bastion_mbt_siege",
+        "quantity": 4,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_bastion_mbt_rotary",
+        "quantity": 4,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_scout_walker",
+        "quantity": 4,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_skysweeper",
+        "quantity": 3,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "sdf_skysweeper",
+        "quantity": 4,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_tremor_cannon",
+        "quantity": 3,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_barrage_launcher",
+        "quantity": 4,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_falcon_gunship_at",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_falcon_gunship_rotary",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_nova_fighter_asf",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_nova_fighter_strike",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      }
+    ],
+    "emblem": ""
+  },
+  {
+    "id": "starter_sdf_45th_siege",
+    "name": "45th Siege Starter",
+    "description": "Put observers in cover and anchor a crossing with truck infantry. Bring up the batteries, then send engineers to take the cleared ground.",
+    "groups": [
+      {
+        "name": "Siege train",
+        "cards": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ]
+      },
+      {
+        "name": "Observer and battery",
+        "cards": [
+          1,
+          2
+        ]
+      },
+      {
+        "name": "Street patrol",
+        "cards": [
+          6,
+          7
+        ]
+      }
+    ],
+    "division": "sdf_45th_siege",
+    "cards": [
+      {
+        "unit": "sdf_stormtrooper",
+        "quantity": 4,
+        "transport": "sdf_centurion_apc",
+        "veterancy": 1
+      },
+      {
+        "unit": "sdf_sniper_team",
+        "quantity": 3,
+        "transport": "sdf_transport_truck",
+        "veterancy": 1
+      },
+      {
+        "unit": "sdf_tremor_cannon",
+        "quantity": 3,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_barrage_launcher",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "sdf_hwt_missile",
+        "quantity": 6,
+        "transport": "sdf_transport_truck",
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_scout_walker",
+        "quantity": 4,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_bastion_mbt_siege",
+        "quantity": 6,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_hwt_heavy_bolter",
+        "quantity": 8,
+        "transport": "sdf_transport_truck",
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_engineer_mech",
+        "quantity": 4,
+        "transport": "sdf_centurion_apc",
+        "veterancy": 1
+      },
+      {
+        "unit": "sdf_mortar_team",
+        "quantity": 3,
+        "transport": "sdf_transport_truck",
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_trooper",
+        "quantity": 12,
+        "transport": "sdf_centurion_mk1",
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_command_squad",
+        "quantity": 2,
+        "transport": "sdf_armored_transport",
+        "veterancy": 1
+      },
+      {
+        "unit": "sdf_sniper_team",
+        "quantity": 3,
+        "transport": "sdf_transport_truck",
+        "veterancy": 1
+      },
+      {
+        "unit": "sdf_sniper_team",
+        "quantity": 2,
+        "transport": "sdf_transport_truck",
+        "veterancy": 2
+      },
+      {
+        "unit": "sdf_skysweeper",
+        "quantity": 6,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_skysweeper",
+        "quantity": 4,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "sdf_bastion_mbt_hunter",
+        "quantity": 3,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "sdf_bastion_mbt_hunter",
+        "quantity": 4,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_tremor_cannon",
+        "quantity": 3,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_tremor_cannon",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "sdf_barrage_launcher",
+        "quantity": 3,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_vortex_missile",
+        "quantity": 4,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_barrage_launcher",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "sdf_tremor_cannon",
+        "quantity": 3,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_tremor_cannon",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 1
+      }
+    ],
+    "emblem": ""
+  },
+  {
+    "id": "starter_sdf_101st_airborne",
+    "name": "101st Airborne Starter",
+    "description": "Use forward landers to claim a distant zone. Keep a Falcon in reserve to help the first squad that comes under pressure.",
+    "groups": [
+      {
+        "name": "First landing",
+        "cards": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ]
+      },
+      {
+        "name": "Second lift",
+        "cards": [
+          0,
+          1,
+          3
+        ]
+      },
+      {
+        "name": "Ground rescue",
+        "cards": [
+          2,
+          6
+        ]
+      }
+    ],
+    "division": "sdf_101st_airborne",
+    "cards": [
+      {
+        "unit": "sdf_stormtrooper_airborne",
+        "quantity": 4,
+        "transport": "sdf_grav_lander",
+        "veterancy": 1
+      },
+      {
+        "unit": "sdf_trooper_airborne",
+        "quantity": 12,
+        "transport": "sdf_grav_lander",
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_falcon_gunship_rotary",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_scout_walker",
+        "quantity": 3,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "sdf_rocket_team",
+        "quantity": 8,
+        "transport": "sdf_scout_carrier",
+        "veterancy": 1
+      },
+      {
+        "unit": "sdf_sniper_team",
+        "quantity": 2,
+        "transport": "sdf_scout_carrier",
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_engineer",
+        "quantity": 4,
+        "transport": "sdf_scout_carrier",
+        "veterancy": 1
+      },
+      {
+        "unit": "sdf_stormtrooper_airborne",
+        "quantity": 6,
+        "transport": "sdf_grav_lander",
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_trooper_airborne",
+        "quantity": 8,
+        "transport": "sdf_scout_carrier",
+        "veterancy": 1
+      },
+      {
+        "unit": "sdf_stormtrooper",
+        "quantity": 8,
+        "transport": "sdf_grav_lander",
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_command_squad",
+        "quantity": 3,
+        "transport": "sdf_scout_carrier",
+        "veterancy": 1
+      },
+      {
+        "unit": "sdf_bastion_mbt",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "sdf_scout_walker",
+        "quantity": 4,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_skysweeper",
+        "quantity": 6,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_vortex_missile",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_barrage_launcher",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_falcon_gunship_at",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_falcon_gunship_rotary",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_falcon_gunship_at",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_falcon_gunship_rotary",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_nova_fighter_interceptor",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_nova_fighter_bomber",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_nova_fighter_strike",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_nova_fighter_asf",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_skyfortress_bomber",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_nova_fighter_interceptor",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_nova_fighter_strike",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_nova_fighter_bomber",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "sdf_skyfortress_destroyer",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      }
+    ],
+    "emblem": ""
+  },
+  {
+    "id": "starter_vanguard_1st_veteran",
+    "name": "1st Veteran Starter",
+    "description": "Establish a strongpoint around the Fortress. Put elite squads in nearby cover and keep a walker free to rescue a threatened flank.",
+    "groups": [
+      {
+        "name": "Fortress guard",
+        "cards": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ]
+      },
+      {
+        "name": "Veteran relief",
+        "cards": [
+          0,
+          6
+        ]
+      },
+      {
+        "name": "Watch rotation",
+        "cards": [
+          1,
+          3,
+          7
+        ]
+      }
+    ],
+    "division": "vanguard_1st_veteran",
+    "cards": [
+      {
+        "unit": "vanguard_infantry_mech",
+        "quantity": 4,
+        "transport": "vanguard_heavy_ifv_mk3",
+        "veterancy": 2
+      },
+      {
+        "unit": "vanguard_recon",
+        "quantity": 3,
+        "transport": "vanguard_apc",
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_fortress_tank",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_skyguard",
+        "quantity": 4,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_infantry_fusion",
+        "quantity": 4,
+        "transport": "vanguard_heavy_ifv_mk1",
+        "veterancy": 2
+      },
+      {
+        "unit": "vanguard_iron_walker_assault",
+        "quantity": 3,
+        "transport": null,
+        "veterancy": 2
+      },
+      {
+        "unit": "vanguard_iron_walker_fusion",
+        "quantity": 3,
+        "transport": null,
+        "veterancy": 2
+      },
+      {
+        "unit": "vanguard_plasma_mortar",
+        "quantity": 4,
+        "transport": "vanguard_supply_transport",
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_infantry_ion_mech",
+        "quantity": 4,
+        "transport": "vanguard_heavy_ifv_mk2",
+        "veterancy": 2
+      },
+      {
+        "unit": "vanguard_heavy_support_auto",
+        "quantity": 6,
+        "transport": "vanguard_heavy_ifv_mk1",
+        "veterancy": 2
+      },
+      {
+        "unit": "vanguard_infantry_fusion_mech",
+        "quantity": 4,
+        "transport": "vanguard_heavy_ifv_mk3",
+        "veterancy": 2
+      },
+      {
+        "unit": "vanguard_heavy_support_laser",
+        "quantity": 3,
+        "transport": "vanguard_apc",
+        "veterancy": 2
+      },
+      {
+        "unit": "vanguard_command_skimmer",
+        "quantity": 1,
+        "transport": null,
+        "veterancy": 2
+      },
+      {
+        "unit": "vanguard_recon_sniper",
+        "quantity": 1,
+        "transport": "vanguard_apc",
+        "veterancy": 2
+      },
+      {
+        "unit": "vanguard_hunter_tank",
+        "quantity": 3,
+        "transport": null,
+        "veterancy": 2
+      },
+      {
+        "unit": "vanguard_exo_armor_shock",
+        "quantity": 4,
+        "transport": null,
+        "veterancy": 2
+      },
+      {
+        "unit": "vanguard_swift_skimmer_missile",
+        "quantity": 8,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_raven_hunter",
+        "quantity": 1,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_raven_dropship",
+        "quantity": 1,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_talon_strike",
+        "quantity": 1,
+        "transport": null,
+        "veterancy": 2
+      },
+      {
+        "unit": "vanguard_titan_dropship",
+        "quantity": 1,
+        "transport": null,
+        "veterancy": 1
+      }
+    ],
+    "emblem": ""
+  },
+  {
+    "id": "starter_vanguard_2nd_battle",
+    "name": "2nd Battle Motorised Starter",
+    "description": "Split the wheeled column across two roads. Use bikes to find an opening, then shift the reserve to whichever zone needs it.",
+    "groups": [
+      {
+        "name": "Flying column",
+        "cards": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ]
+      },
+      {
+        "name": "Road patrol",
+        "cards": [
+          0,
+          1,
+          2,
+          3
+        ]
+      },
+      {
+        "name": "Fast escort",
+        "cards": [
+          4,
+          5,
+          7
+        ]
+      }
+    ],
+    "division": "vanguard_2nd_battle",
+    "cards": [
+      {
+        "unit": "vanguard_infantry",
+        "quantity": 8,
+        "transport": "vanguard_apc_mk1",
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_recon_bike",
+        "quantity": 3,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_infantry_ion",
+        "quantity": 8,
+        "transport": "vanguard_storm_transport",
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_infantry_fusion",
+        "quantity": 8,
+        "transport": "vanguard_storm_transport",
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_hunter_tank",
+        "quantity": 6,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "vanguard_swift_skimmer_missile",
+        "quantity": 4,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_heavy_support_auto",
+        "quantity": 6,
+        "transport": "vanguard_storm_transport",
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_recon_bike",
+        "quantity": 3,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_infantry_mech",
+        "quantity": 4,
+        "transport": "vanguard_apc_mk3",
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_heavy_support_laser_mech",
+        "quantity": 3,
+        "transport": "vanguard_apc_mk3",
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_swift_skimmer_auto",
+        "quantity": 8,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_recon",
+        "quantity": 3,
+        "transport": "vanguard_apc",
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_hunter_tank_laser",
+        "quantity": 4,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_missile_tank",
+        "quantity": 4,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_iron_walker_fusion",
+        "quantity": 4,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_exo_armor_kinetic",
+        "quantity": 6,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_command_skimmer",
+        "quantity": 4,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_ion_battery",
+        "quantity": 3,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "vanguard_plasma_mortar",
+        "quantity": 4,
+        "transport": "vanguard_supply_transport",
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_plasma_mortar",
+        "quantity": 4,
+        "transport": "vanguard_apc",
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_raven_hunter",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "vanguard_talon_interceptor",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "vanguard_star_fighter",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "vanguard_talon_interceptor",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      }
+    ],
+    "emblem": ""
+  },
+  {
+    "id": "starter_vanguard_8th_assault",
+    "name": "8th Assault Starter",
+    "description": "Send jump squads after contested zones. Dismount early, move between pockets of cover and use a second team to keep up the pressure.",
+    "groups": [
+      {
+        "name": "Jump assault",
+        "cards": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ]
+      },
+      {
+        "name": "Fresh jump team",
+        "cards": [
+          0,
+          1,
+          3
+        ]
+      },
+      {
+        "name": "Overwatch",
+        "cards": [
+          2,
+          4,
+          6
+        ]
+      }
+    ],
+    "division": "vanguard_8th_assault",
+    "cards": [
+      {
+        "unit": "vanguard_jetpack_squad",
+        "quantity": 8,
+        "transport": "vanguard_storm_transport",
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_jetpack_assault",
+        "quantity": 4,
+        "transport": "vanguard_storm_transport",
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_exo_armor_shock",
+        "quantity": 6,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_swift_skimmer_fusion",
+        "quantity": 4,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_outrider",
+        "quantity": 3,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_raven_hunter",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "vanguard_plasma_mortar",
+        "quantity": 4,
+        "transport": "vanguard_storm_transport",
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_heavy_support_auto",
+        "quantity": 8,
+        "transport": "vanguard_apc",
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_infantry_ion",
+        "quantity": 8,
+        "transport": "vanguard_storm_transport",
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_infantry_fusion",
+        "quantity": 8,
+        "transport": "vanguard_apc",
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_hunter_tank_laser",
+        "quantity": 4,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_missile_tank",
+        "quantity": 8,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_hunter_tank",
+        "quantity": 4,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_recon_bike",
+        "quantity": 3,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_outrider",
+        "quantity": 4,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "vanguard_swift_skimmer_missile",
+        "quantity": 4,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_swift_skimmer_missile",
+        "quantity": 4,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_command_skimmer",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_raven_dropship",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "vanguard_raven_hunter",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "vanguard_raven_dropship",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "vanguard_raven_dropship",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "vanguard_talon_strike",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "vanguard_talon_interceptor",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "vanguard_star_fighter",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "vanguard_talon_strike",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "vanguard_talon_interceptor",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      }
+    ],
+    "emblem": ""
+  },
+  {
+    "id": "starter_vanguard_10th_scout",
+    "name": "10th Scout Starter",
+    "description": "Claim isolated zones with concealed scouts and skimmers. Break contact when heavier forces arrive and take an unguarded flag instead.",
+    "groups": [
+      {
+        "name": "Forward patrol",
+        "cards": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ]
+      },
+      {
+        "name": "Hidden observers",
+        "cards": [
+          0,
+          1,
+          2,
+          3
+        ]
+      },
+      {
+        "name": "Mobile screen",
+        "cards": [
+          5,
+          6,
+          7
+        ]
+      }
+    ],
+    "division": "vanguard_10th_scout",
+    "cards": [
+      {
+        "unit": "vanguard_infantry_recon",
+        "quantity": 3,
+        "transport": "vanguard_scout_skimmer",
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_recon",
+        "quantity": 3,
+        "transport": "vanguard_scout_skimmer",
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_recon_sniper",
+        "quantity": 2,
+        "transport": "vanguard_scout_skimmer",
+        "veterancy": 2
+      },
+      {
+        "unit": "vanguard_recon_bike",
+        "quantity": 3,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_outrider",
+        "quantity": 3,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_swift_skimmer_auto",
+        "quantity": 4,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_swift_skimmer_missile",
+        "quantity": 3,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_plasma_mortar",
+        "quantity": 4,
+        "transport": "vanguard_scout_skimmer",
+        "veterancy": 0
+      },
+      {
+        "unit": "vanguard_jetpack_squad",
+        "quantity": 2,
+        "transport": "vanguard_scout_skimmer",
+        "veterancy": 2
+      },
+      {
+        "unit": "vanguard_infantry_fusion",
+        "quantity": 2,
+        "transport": "vanguard_apc_mk1",
+        "veterancy": 2
+      },
+      {
+        "unit": "vanguard_infantry_ion",
+        "quantity": 2,
+        "transport": "vanguard_apc_mk1",
+        "veterancy": 2
+      },
+      {
+        "unit": "vanguard_infantry",
+        "quantity": 6,
+        "transport": "vanguard_apc_mk1",
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_swift_skimmer_fusion",
+        "quantity": 4,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_hunter_tank",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_hunter_tank_laser",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_exo_armor_kinetic",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 2
+      },
+      {
+        "unit": "vanguard_recon_sniper",
+        "quantity": 3,
+        "transport": "vanguard_apc",
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_recon_sniper",
+        "quantity": 3,
+        "transport": "vanguard_scout_skimmer",
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_recon_sniper",
+        "quantity": 2,
+        "transport": "vanguard_apc",
+        "veterancy": 2
+      },
+      {
+        "unit": "vanguard_swift_skimmer_missile",
+        "quantity": 4,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "vanguard_command_skimmer",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 1
+      },
+      {
+        "unit": "vanguard_raven_hunter",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "vanguard_raven_hunter",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "vanguard_raven_dropship",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "vanguard_talon_interceptor",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "vanguard_talon_strike",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "vanguard_star_fighter",
+        "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      }
+    ],
+    "emblem": ""
+  }
+]

@@ -1,0 +1,132 @@
+//! Stable IDs across authored and field-built cover. Even destroyed sites keep
+//! their slot, so an old order can never switch to a newly constructed site.
+use super::*;
+
+fn integrity(volume: f32) -> f32 {
+    (100. + 14. * volume.cbrt()).round()
+}
+
+pub(super) fn authored_integrity(size: Point, width: f32) -> f32 {
+    let scale = 10_000. / width;
+    integrity(size[0] * size[1] * scale * scale * 10.)
+}
+
+impl Defense {
+    fn size(self) -> Point {
+        if self.heavy { [6., 6.] } else { [8., 4.] }
+    }
+    pub fn max_hp(self) -> f32 {
+        let [width, depth] = self.size();
+        integrity(width * depth * 0.2)
+    }
+}
+
+impl Site {
+    pub fn contains(self, p: Point) -> bool {
+        let [x, z] = [p[0] - self.pos[0], p[1] - self.pos[1]];
+        let (sin, cos) = self.heading.sin_cos();
+        (x * sin - z * cos).abs() <= self.size[0] * 0.5
+            && (x * cos + z * sin).abs() <= self.size[1] * 0.5
+    }
+
+    // Check the front wall first, then the sides and rear.
+    pub(super) fn exit(self, map: &maps::Map) -> Option<Point> {
+        // District sizes describe the selection area. Leave through the
+        // landmark doorway, not the outer edge of a kilometre-wide town.
+        if !self.defensive {
+            return map.nearby_ground(self.pos);
+        }
+        let [w, d] = self.size;
+        let (front, side, a, b) = (d / 2. + 0.75, w / 2. + 0.75, w / 4., d / 4.);
+        let (sin, cos) = self.heading.sin_cos();
+        [
+            (0., front),
+            (-a, front),
+            (a, front),
+            (-side, 0.),
+            (side, 0.),
+            (0., -front),
+            (-side, b),
+            (side, b),
+            (-side, -b),
+            (side, -b),
+            (-a, -front),
+            (a, -front),
+        ]
+        .into_iter()
+        .map(|(x, z)| {
+            [
+                self.pos[0] + sin * x + cos * z,
+                self.pos[1] - cos * x + sin * z,
+            ]
+        })
+        .find(|&p| map.walkable(p))
+    }
+}
+
+impl UnitType {
+    pub(super) fn heavy_squad(&self) -> bool {
+        self.category == "INF"
+            && self
+                .weapons
+                .iter()
+                .any(|w| w.tags.iter().any(|tag| tag == "heavy"))
+    }
+    pub(super) fn entry_ticks(&self) -> u32 {
+        if self.heavy_squad() { 5 * HZ } else { 2 * HZ }
+    }
+}
+
+impl State {
+    pub fn building(&self, id: usize) -> Option<Site> {
+        let hp = *self.buildings.get(id)?;
+        let map = self.map();
+        if let Some(b) = map.buildings.get(id) {
+            return Some(Site {
+                pos: b.pos,
+                size: b.size,
+                heading: PI / 2.,
+                capacity: 2,
+                defensive: false,
+                heavy: false,
+                hp,
+                max_hp: authored_integrity(b.size, map.size),
+            });
+        }
+        let d = *self.defenses.get(id - map.buildings.len())?;
+        Some(Site {
+            pos: d.pos,
+            size: d.size(),
+            heading: d.heading,
+            capacity: if d.heavy { 1 } else { 2 },
+            defensive: true,
+            heavy: d.heavy,
+            hp,
+            max_hp: d.max_hp(),
+        })
+    }
+
+    pub fn building_at(&self, p: Point) -> Option<usize> {
+        let fixed = self.map().buildings.len();
+        (fixed..self.buildings.len())
+            .rev()
+            .chain(0..fixed)
+            .find(|&id| {
+                self.building(id)
+                    .is_some_and(|site| site.hp > 0. && site.contains(p))
+            })
+    }
+
+    pub(super) fn dig_in(&mut self, i: usize) {
+        let u = &mut self.units[i];
+        let defense = Defense {
+            pos: u.pos,
+            heading: u.heading,
+            heavy: u.data().heavy_squad(),
+        };
+        u.building = Some(self.buildings.len());
+        u.dug_in = true;
+        self.defenses.push(defense);
+        self.buildings.push(defense.max_hp());
+    }
+}

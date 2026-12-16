@@ -1,0 +1,350 @@
+use super::*;
+
+#[test]
+fn the_five_boards_serve_every_entry() {
+    assert_eq!(COUNT, 5);
+    for i in 0..COUNT {
+        let m = get(i);
+        assert!((6..=12).contains(&m.zones.len()));
+        for start in m.entries.iter().flatten() {
+            assert!(m.walkable(*start));
+            for zone in &m.zones {
+                assert!(m.walkable(zone.pos), "{} {}", m.name, zone.name);
+                for fast in [false, true] {
+                    let path = m.route(*start, zone.pos, fast);
+                    assert_eq!(
+                        path.last(),
+                        Some(&zone.pos),
+                        "{} {:?} -> {}",
+                        m.name,
+                        start,
+                        zone.name
+                    );
+                    let mut prev = *start;
+                    for &next in &path {
+                        assert!(
+                            m.segment_open(prev, next),
+                            "{} {:?} -> {:?}",
+                            m.name,
+                            prev,
+                            next
+                        );
+                        prev = next;
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn towns_stand_on_land_and_clear_of_traffic() {
+    let mut invalid = vec![];
+    for i in 0..COUNT {
+        let m = get(i);
+        for b in &m.buildings {
+            let scale = m.size / 100.;
+            let diagonal = length(b.size, [0., 0.]) * 0.5;
+            if m.road_distance(b.pos) < scale * ROAD_RADIUS + diagonal * 0.8
+                || m.shore(b.pos) < diagonal
+            {
+                invalid.push((m.name, b.pos.map(|v| v / scale)));
+            }
+        }
+    }
+    assert!(invalid.is_empty(), "{invalid:?}");
+}
+
+#[test]
+fn the_layouts_change_the_routes_and_scoring() {
+    for i in 0..COUNT {
+        let m = get(i);
+        assert!(m.buildings.len() >= 20);
+        assert!(m.groves.len() >= 8);
+        for other in (0..i).map(get) {
+            assert_ne!(m.roads, other.roads);
+            assert_ne!(
+                m.zones.iter().map(|z| z.points).collect::<Vec<_>>(),
+                other.zones.iter().map(|z| z.points).collect::<Vec<_>>()
+            );
+        }
+    }
+}
+
+// Keep the 10 km prototype available to tests without assigning a public map ID.
+fn black_isle_scales() -> [&'static Map; 2] {
+    static SMALL: OnceLock<Map> = OnceLock::new();
+    let small = SMALL.get_or_init(|| {
+        Map::read(
+            &atlas::Plate {
+                size: 10_000,
+                ..atlas::PLATES[0]
+            },
+            Some(0),
+        )
+    });
+    [small, get(0)]
+}
+
+#[test]
+fn river_orders_detour_to_crossings_and_refuse_open_water() {
+    for m in black_isle_scales() {
+        let at = |x, z| [x, z].map(|v| v * m.size / 100.);
+        let start = at(23., 13.);
+        let water = at(11., 13.);
+        assert!(!m.walkable(water));
+        assert!(m.route(start, water, false).is_empty());
+        assert!(m.route(start, at(-23., 13.), false).len() > 1);
+        assert!(m.clear_sight(at(-2.5, 0.), at(2.5, 0.)));
+        assert!(!m.clear_sight(at(-34., -21.), at(-34., -2.)));
+        assert!(!m.walkable([f32::NAN, 0.]));
+        assert!(m.route([0., 0.], [f32::INFINITY, 0.], true).is_empty());
+    }
+}
+
+#[test]
+fn intervening_roofs_block_sight_until_destroyed() {
+    for map in black_isle_scales() {
+        let at = |x, z| [x, z].map(|v| v * map.size / 100.);
+        let shrine = at(-4., -4.);
+        let west = at(-5.8, -4.);
+        let east = at(-2.2, -4.);
+        let north = at(-4., -5.6);
+        assert!(map.clear_sight(west, shrine));
+        assert!(map.clear_sight(shrine, east));
+        assert!(!map.clear_sight(west, east));
+        assert!(!map.clear_sight(east, west));
+        assert!(map.clear_sight(north, shrine));
+        assert!(!map.clear_sight(north, at(-4., -2.4)));
+        assert!(map.clear_sight_with(west, east, |id| map.buildings[id].pos != shrine));
+        assert!(map.clear_sight(at(-5.8, -2.35), at(-2.2, -2.35)));
+    }
+}
+
+#[test]
+fn no_peak_hides_the_ground_from_the_overhead_camera() {
+    for i in 0..COUNT {
+        let map = get(i);
+        let mut maximum: f32 = 0.;
+        for j in 0..map.samples.len() - SIDE {
+            maximum = maximum
+                .max((map.samples[j].y - map.samples[j + SIDE].y).abs() * 2. * MID / map.size);
+        }
+        assert!(maximum * 0.75 < 1.);
+    }
+}
+
+#[test]
+fn abbey_has_a_fast_route_to_its_southern_hamlet() {
+    let isle = get(0);
+    let start = [-4100., -2100.];
+    let end = [-4100., 1700.];
+    assert!(isle.paved(start) && isle.paved(end));
+    assert_eq!(isle.route(start, end, true), vec![end]);
+}
+
+#[test]
+fn secondary_roads_stay_on_land_and_stop_clear_of_buildings() {
+    for m in (0..COUNT).map(get) {
+        for (i, &edge) in m.secondary_roads.iter().enumerate() {
+            let [a, b] = edge;
+            assert!(length(a, b) > 100. && m.segment_open(a, b));
+            assert!(
+                !m.secondary_roads[..i]
+                    .iter()
+                    .any(|&earlier| earlier == edge || earlier == [b, a])
+            );
+            let steps = (length(a, b) / 20.).ceil() as usize;
+            for j in 0..=steps {
+                let p = interpolate(a, b, j as f32 / steps as f32);
+                assert!(
+                    m.paved(p) && m.shore(p) > 50.,
+                    "{} {edge:?} at {p:?}",
+                    m.name
+                );
+                for b in &m.buildings {
+                    assert!(
+                        (0..2).any(|k| (b.pos[k] - p[k]).abs() >= b.size[k] * 0.5 - 0.01),
+                        "{} {edge:?} enters {b:?}",
+                        m.name
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn each_town_has_multiple_exits_a_highway_connection_and_a_neighbour() {
+    for (id, plate) in atlas::PLATES.iter().enumerate() {
+        let map = get(id);
+        let mut links = std::collections::BTreeSet::new();
+        for chain in plate.lanes {
+            let towns = chain
+                .iter()
+                .filter_map(|&(x, z)| plate.towns.iter().position(|&(u, v, ..)| x == u && z == v))
+                .collect::<Vec<_>>();
+            for pair in towns.windows(2) {
+                let (a, b) = (pair[0], pair[1]);
+                assert!(
+                    links.insert((a.min(b), a.max(b))),
+                    "{} duplicates {a}–{b}",
+                    map.name
+                );
+            }
+        }
+        let mut counts = [0; 5];
+        for (id, site) in map.buildings.iter().enumerate() {
+            assert!(
+                links.iter().any(|&(a, b)| id == a || id == b),
+                "{} isolated {site:?}",
+                map.name
+            );
+            let exits = site.portals();
+            let count = exits
+                .iter()
+                .filter(|p| map.secondary_roads.iter().any(|edge| edge.contains(p)))
+                .count();
+            counts[count] += 1;
+            assert!(count >= 2, "{} single exit at {site:?}", map.name);
+
+            // Check the 22 metre wide highway pavement itself. Its navigation
+            // corridor extends far beyond the edges of the physical road.
+            assert!(
+                map.secondary_roads.iter().any(|&[a, b]| {
+                    if !exits.contains(&a) && !exits.contains(&b) {
+                        return false;
+                    }
+                    let steps = (length(a, b) / 20.).ceil() as usize;
+                    (0..=steps).any(|j| {
+                        let p = interpolate(a, b, j as f32 / steps as f32);
+                        map.roads.iter().any(|&road| offset(p, road) <= 11.)
+                    })
+                }),
+                "{} missing highway access at {site:?}",
+                map.name
+            );
+        }
+        let km = |roads: &[[Point; 2]]| {
+            roads
+                .iter()
+                .map(|&[a, b]| length(a, b) / 1000.)
+                .sum::<f32>()
+        };
+        println!(
+            "{} • {:.1} km main + {:.1} km secondary • {} town pairs • districts by exit count {counts:?}",
+            map.name,
+            km(&map.roads),
+            km(&map.secondary_roads),
+            links.len()
+        );
+    }
+}
+
+#[test]
+fn fast_orders_follow_the_west_bank_road_around_the_bend() {
+    let isle = get(0);
+    let abbey = isle.nearby_ground([-4000., -4000.]).unwrap();
+    let jetty = isle.nearby_ground([-3000., 23000.]).unwrap();
+    assert_eq!(isle.route(abbey, jetty, false).last(), Some(&jetty));
+    let fast = isle.route(abbey, jetty, true);
+    assert_eq!(fast.last(), Some(&jetty));
+    assert!(
+        fast.iter()
+            .any(|&p| p[0] < -4500. && p[1] > 14000. && !isle.road(p) && isle.paved(p))
+    );
+}
+
+#[test]
+fn place_names_are_unique_and_fit_the_inspector() {
+    let mut names = std::collections::HashSet::new();
+    for id in 0..COUNT {
+        for b in &get(id).buildings {
+            assert!(!b.name.trim().is_empty() && b.name.len() <= 17);
+            assert!(names.insert(b.name), "duplicate place name {}", b.name);
+        }
+    }
+}
+
+#[test]
+fn soldiers_cannot_walk_through_the_abbey() {
+    let map = get(0);
+    let west = [-5150., -4000.];
+    let east = [-2850., -4000.];
+    assert!(!map.walkable([-4000., -4000.]));
+    assert!(!map.segment_open(west, east));
+    for fast in [false, true] {
+        let path = map.route(west, east, fast);
+        assert_eq!(path.last(), Some(&east));
+        let mut a = west;
+        for b in path {
+            assert!(map.segment_open(a, b));
+            a = b;
+        }
+    }
+}
+
+#[test]
+fn coldwatch_has_two_high_points_with_a_saddle_between_them() {
+    let isle = get(0);
+    let at = |x: f32, z: f32| isle.height([x * 1000., z * 1000.]);
+    let peaks = at(-43., -37.).min(at(-29., -43.));
+    let pass = at(-36., -40.);
+    let flanks = at(-39., -47.).max(at(-33., -33.));
+    assert!(
+        peaks > pass + 500. && pass > flanks + 500.,
+        "lower summit {peaks}, pass {pass}, upper flank {flanks}"
+    );
+}
+
+#[test]
+fn ridge_faces_are_bounded_and_taper_to_water_on_every_board() {
+    for map in (0..COUNT).map(get) {
+        let spacing = map.size / (SIDE - 1) as f32;
+        let mut grade: f32 = 0.;
+        let mut highest: f32 = 0.;
+        let mut at = [0, 0];
+        for (i, s) in map.samples.iter().enumerate() {
+            assert!(s.y >= 0. && s.y.is_finite());
+            if s.shore <= 0. {
+                assert_eq!(s.y, 0.);
+            }
+            highest = highest.max(s.y);
+            for step in [1, SIDE] {
+                if step == 1 && i % SIDE == 0 {
+                    continue;
+                }
+                if i >= step {
+                    let slope = (map.samples[i - step].y - s.y).abs() / spacing;
+                    if slope > grade {
+                        grade = slope;
+                        at = [i % SIDE, i / SIDE];
+                    }
+                }
+            }
+        }
+        println!(
+            "PROFILE {} highest {highest:.1} m, max grade {grade:.3} at {at:?}",
+            map.name
+        );
+        assert!(highest > map.size * 0.03);
+        assert!(grade < 1.2, "{} near {at:?} has grade {grade}", map.name);
+    }
+}
+
+#[test]
+fn sight_samples_the_same_diagonal_as_the_rendered_mountains() {
+    for map in (0..COUNT).map(get) {
+        let spacing = map.size / (SIDE - 1) as f32;
+        for j in 0..SIDE - 1 {
+            for i in 0..SIDE - 1 {
+                let k = j * SIDE + i;
+                let centre = [i, j].map(|v| (v as f32 + 0.5 - MID) * spacing);
+                // Bevy draws the NW to SE diagonal through the cell centre.
+                let expected = (map.samples[k].y + map.samples[k + SIDE + 1].y) * 0.5;
+                let offset = (map.height(centre) - expected).abs();
+                assert!(offset < 0.02, "{} {centre:?} off by {offset} m", map.name);
+            }
+        }
+    }
+}

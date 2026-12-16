@@ -1,0 +1,771 @@
+//! Shared low-poly meshes. A small render pool retains the high-water mark
+//! across snapshots. Game IDs never double as indices into render storage.
+mod marks;
+mod models;
+use super::*;
+use bevy::{
+    asset::RenderAssetUsages,
+    camera::{ScalingMode, visibility::NoFrustumCulling},
+    light::{
+        CascadeShadowConfig, CascadeShadowConfigBuilder, DirectionalLightShadowMap, NotShadowCaster,
+    },
+    post_process::bloom::Bloom,
+    render::render_resource::PrimitiveTopology,
+};
+use marks::*;
+
+#[derive(Resource)]
+pub(super) struct Art {
+    chassis: Vec<Handle<Mesh>>,
+    paint: Handle<StandardMaterial>,
+    markings: Handle<Mesh>,
+    overlay: Entity,
+}
+pub(super) fn setup(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut mats: ResMut<Assets<StandardMaterial>>,
+) {
+    commands.spawn((
+        Camera3d::default(),
+        Projection::Orthographic(OrthographicProjection {
+            scaling_mode: ScalingMode::FixedHorizontal {
+                viewport_width: 100.,
+            },
+            ..OrthographicProjection::default_3d()
+        }),
+        Transform::from_xyz(0., 80., 60.).looking_at(Vec3::ZERO, Vec3::Y),
+        Bloom {
+            intensity: 0.17,
+            ..Bloom::OLD_SCHOOL
+        },
+        DistanceFog {
+            color: Color::srgba(0.23, 0.28, 0.37, 0.63),
+            directional_light_color: Color::NONE,
+            falloff: FogFalloff::Linear {
+                start: 95.,
+                end: 165.,
+            },
+            ..default()
+        },
+    ));
+    commands.insert_resource(GlobalAmbientLight {
+        color: Color::srgb(0.58, 0.68, 1.),
+        brightness: 405.,
+        ..default()
+    });
+    commands.spawn((
+        DirectionalLight {
+            color: Color::srgb(0.8, 0.86, 1.),
+            illuminance: 3900.,
+            shadow_maps_enabled: true,
+            ..default()
+        },
+        CascadeShadowConfigBuilder {
+            num_cascades: 1,
+            maximum_distance: 195.,
+            ..default()
+        }
+        .build(),
+        Transform::from_xyz(-55., 61., -41.).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
+    let mut chassis = vec![];
+    for team in 0..2 {
+        for kind in models::KINDS {
+            chassis.push(meshes.add(models::model(team, kind)));
+        }
+    }
+    for heavy in [false, true] {
+        for ruined in [false, true] {
+            chassis.push(meshes.add(models::earthwork(heavy, ruined)));
+        }
+    }
+    // The game can start in a menu. Keep a valid unlit vertex layout even
+    // before the first active field frame fills this buffer.
+    let mut overlay_mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all());
+    let mut initial = Marks::begin(&mut overlay_mesh);
+    initial.tri(Vec3::ZERO, Vec3::X, Vec3::Z, INK);
+    initial.finish(&mut overlay_mesh);
+    let markings = meshes.add(overlay_mesh);
+    let overlay = commands
+        .spawn((
+            Mesh3d(markings.clone()),
+            MeshMaterial3d(mats.add(StandardMaterial {
+                unlit: true,
+                cull_mode: None,
+                fog_enabled: false,
+                ..default()
+            })),
+            NoFrustumCulling,
+            NotShadowCaster,
+            Visibility::Hidden,
+        ))
+        .id();
+    commands.insert_resource(Art {
+        chassis,
+        paint: mats.add(StandardMaterial {
+            perceptual_roughness: 0.61,
+            ..default()
+        }),
+        markings,
+        overlay,
+    });
+}
+
+#[derive(Default)]
+pub(super) struct Pool {
+    slots: Vec<(Entity, usize)>,
+    visible: usize,
+    field: bool,
+    quality: Option<settings::Quality>,
+}
+
+impl Pool {
+    fn place(
+        &mut self,
+        commands: &mut Commands,
+        art: &Art,
+        count: usize,
+        kind: usize,
+        t: Transform,
+    ) {
+        if count == self.slots.len() {
+            let id = commands
+                .spawn((
+                    Mesh3d(art.chassis[kind].clone()),
+                    MeshMaterial3d(art.paint.clone()),
+                    t,
+                ))
+                .id();
+            self.slots.push((id, kind));
+        } else {
+            let (id, old) = self.slots[count];
+            let mut entity = commands.entity(id);
+            if kind != old {
+                entity.insert(Mesh3d(art.chassis[kind].clone()));
+                self.slots[count].1 = kind;
+            }
+            if count >= self.visible {
+                entity.insert(Visibility::Visible);
+            }
+            entity.insert(t);
+        }
+    }
+}
+
+fn role(u: &Unit) -> models::Kind {
+    models::classify(&catalog().units[u.kind])
+}
+
+/// At street level the wearing surface is above the terrain under it.
+/// The navigation road band includes verges, so measure the actual lane.
+fn vehicle_lift(g: &Game, p: Vec2) -> f32 {
+    let map = g.map();
+    let radius = terrain::PAVEMENT_METRES * 0.5;
+    let at_gate = map
+        .entries
+        .iter()
+        .flatten()
+        .any(|&[x, z]| (p.x - x) * x.signum() >= 0. && (p.y - z).abs() <= radius);
+    if at_gate || terrain::near_lane(map, p, false, 0.) {
+        return 0.4;
+    }
+    if terrain::near_lane(map, p, true, 0.) {
+        return 0.37;
+    }
+    if map.buildings.iter().any(|site| {
+        (p - Vec2::from(site.pos))
+            .abs()
+            .cmple(Vec2::from(site.size) * 0.5)
+            .all()
+    }) {
+        return 0.45;
+    }
+    0.
+}
+
+fn elevation(g: &Game, kind: models::Kind, p: Vec2) -> f32 {
+    if kind.altitude() > 0. || g.metres_per_pixel() > 3. {
+        kind.altitude()
+    } else {
+        vehicle_lift(g, p)
+    }
+}
+
+/// Picking and HUD tags follow the same vertical lift as the airframe.
+pub(super) fn unit_anchor(g: &Game, u: &Unit, p: Point) -> Vec2 {
+    g.project(p) - Vec2::Y * (0.6 * elevation(g, role(u), p.into()) / g.metres_per_pixel())
+}
+
+pub(super) fn label_gap(g: &Game, u: &Unit) -> f32 {
+    let kind = role(u);
+    let reach = if kind.altitude() > 0. { 3.75 } else { 2.8 };
+    (reach * kind.metres() / g.metres_per_pixel() + 3.).max(12.)
+}
+
+// Advance overlays along the eye ray, keeping the projected pixel fixed
+// even at street level. A fixed vertical lift would displace them uphill.
+const OVERLAY: Vec3 = vec3(0., 0.8, 0.6);
+
+struct Painter<'a> {
+    g: &'a Game,
+    ink: Marks,
+    pixel: f32,
+    visible: Rect,
+}
+impl<'a> Painter<'a> {
+    fn begin(g: &'a Game, mesh: &mut Mesh) -> Self {
+        let pixel = g.span() / g.size.x;
+        Self {
+            g,
+            ink: Marks::begin(mesh),
+            pixel,
+            visible: g.visible_world().inflate(24. * pixel),
+        }
+    }
+
+    fn ground(&self, p: Vec2) -> Vec3 {
+        vec3(p.x, terrain::surface(self.g, p), p.y)
+    }
+
+    fn symbol(&self, p: Vec2, size: f32) -> Base {
+        Base::flat(self.ground(p) + OVERLAY, size)
+    }
+
+    fn ground_rotation(&self, p: Vec2, k: f32, heading: f32) -> Quat {
+        let y = |p| self.ground(p).y;
+        let slope = |v| (y(p - v * k) - y(p + v * k)) / (2. * k);
+        let up = vec3(slope(Vec2::X), 1., slope(Vec2::Y)).normalize();
+        Quat::from_rotation_arc(Vec3::Y, up) * Quat::from_rotation_y(-heading)
+    }
+
+    fn orders(&mut self, u: &Unit, mut p: Vec2) {
+        let scale = self.g.scale();
+        let clock = self.g.state().tick as f32 / HZ as f32;
+        let mut segment = |dest: Point, color: Vec3| {
+            let end = Vec2::from(dest) * scale;
+            let start = p;
+            p = end;
+            let distance = start.distance(end);
+            if distance < 0.001 {
+                return;
+            }
+            // A 70 km path can span hundreds of screens. Keep the animated
+            // cadence tied to the whole leg, then emit just the visible dots.
+            let Some((lo, hi)) = clip(self.visible, start, end) else {
+                return;
+            };
+            let count = (distance / (15. * self.pixel)).ceil();
+            let phase = (clock * 1.6).fract();
+            for i in (lo * count).floor() as usize..(hi * count).ceil() as usize {
+                let at = start.lerp(end, (i as f32 + phase) / count);
+                let dot = self.ground(at) + OVERLAY;
+                self.ink.diamond(dot, 2.1 * self.pixel, color);
+            }
+        };
+        let order = u.orders.first().copied();
+        let color = match order {
+            Some(Command::AttackMove(_) | Command::Attack(_) | Command::AttackBuilding(_)) => {
+                vec3(2., 0.26, 0.1)
+            }
+            Some(Command::Fast(_)) => vec3(0.21, 1.34, 0.74),
+            Some(Command::Reverse(_)) => BONE,
+            _ => GOLD,
+        };
+        if u.path.is_empty()
+            && let Some(
+                Command::Move(p) | Command::Fast(p) | Command::AttackMove(p) | Command::Reverse(p),
+            ) = order
+        {
+            segment(p, color);
+        } else {
+            for node in &u.path {
+                segment(*node, color);
+            }
+        }
+        let end = self.symbol(p, 7. * self.pixel);
+        if !u.path.is_empty()
+            || matches!(
+                order,
+                Some(
+                    Command::Move(_)
+                        | Command::Fast(_)
+                        | Command::AttackMove(_)
+                        | Command::Reverse(_)
+                )
+            )
+        {
+            end.arc(&mut self.ink, 0.98, 0.26, 0.0..1., color);
+        }
+        for order in u.orders.iter().skip(1) {
+            if let Command::Move(pos)
+            | Command::Fast(pos)
+            | Command::AttackMove(pos)
+            | Command::Reverse(pos) = order
+            {
+                let target = self.symbol(Vec2::from(*pos) * scale, 7. * self.pixel);
+                target.arc(&mut self.ink, 0.67, 0.21, 0.0..1., BONE);
+            }
+        }
+    }
+
+    fn unit(&mut self, u: &Unit, p: Vec2, pip: f32, selected: bool) -> (usize, Transform) {
+        let class = role(u);
+        let k = class.metres() * self.g.scale();
+        let flying = class.altitude() > 0.;
+        let ground = self.ground(p);
+        let body =
+            ground + Vec3::Y * (elevation(self.g, class, p / self.g.scale()) * self.g.scale());
+        let face = Quat::from_rotation_y(-u.heading);
+        let rotation = if flying {
+            face
+        } else {
+            self.ground_rotation(p, k, u.heading)
+        };
+        // The flat command symbol has a minimum pixel size. The 3D model
+        // has fixed dimensions in metres, even inside a packed formation.
+        let distant = k * 3.7 < 8. * self.pixel || u.building.is_some();
+        let radius = if distant {
+            pip
+        } else {
+            k * if flying { 1.5 } else { 1.08 }
+        };
+        if flying && (body.y - ground.y) > 15. * self.pixel {
+            self.ink
+                .line(ground + OVERLAY, body + OVERLAY, self.pixel, INK);
+            self.symbol(p, 3. * self.pixel)
+                .arc(&mut self.ink, 1., 0.45, 0.0..1., TEAM[u.team]);
+        }
+        let base = Base {
+            p: body + OVERLAY,
+            x: face * Vec3::X * radius,
+            z: face * Vec3::Z * radius,
+        };
+        base.token(&mut self.ink, u, selected, distant, self.pixel);
+        if let Some((tick, to)) = u.shot
+            && self.g.state().tick.saturating_sub(tick) < 15
+        {
+            let a = body + Vec3::Y * k;
+            let b = self.ground(Vec2::from(to) * self.g.scale()) + Vec3::Y * k;
+            let t = (self.g.state().tick.saturating_sub(tick) as f32 / 11.).min(1.);
+            let fire = vec3(12., 4., 0.8);
+            let width = (0.10 * k).max(1.4 * self.pixel);
+            self.ink
+                .line(a.lerp(b, t), a.lerp(b, (t + 0.26).min(1.)), width, fire);
+            if t == 1. {
+                let life = (15 - (self.g.state().tick - tick)) as f32 / 4.;
+                for i in 0..5 {
+                    let spark = vec2((i as f32 * 1.26).cos(), (i as f32 * 1.26).sin());
+                    let v = vec3(spark.x, 0.6, spark.y) * k.max(2. * self.pixel) * (2.3 - life);
+                    self.ink.line(b + v * 0.27, b + v, width, fire * life);
+                }
+            }
+        }
+        let transform = Transform::from_translation(body)
+            .with_scale(Vec3::splat(k))
+            .with_rotation(rotation);
+        (models::KINDS.len() * u.team + class as usize, transform)
+    }
+}
+
+/// The two axes of a site are measured across and along its frontage.
+/// The models face +X with a common 3.94 unit width across Z.
+fn earthwork_scale(size: Point, heavy: bool, scale: f32) -> Vec3 {
+    let depth = if heavy { 3.42 } else { 2.01 };
+    let width = size[0] / 3.94;
+    vec3(size[1] / depth, width, width) * scale
+}
+
+// Slab intersection. Preserve the original segment parameter for dashes.
+fn clip(bounds: Rect, a: Vec2, b: Vec2) -> Option<(f32, f32)> {
+    let mut lo = 0_f32;
+    let mut hi = 1_f32;
+    for axis in 0..2 {
+        let d = b[axis] - a[axis];
+        let left = bounds.min[axis] - a[axis];
+        let right = bounds.max[axis] - a[axis];
+        if d == 0. {
+            if left > 0. || right < 0. {
+                return None;
+            }
+        } else {
+            let (u, v) = (left / d, right / d);
+            lo = lo.max(u.min(v));
+            hi = hi.min(u.max(v));
+        }
+    }
+    (lo < hi).then_some((lo, hi))
+}
+
+// Local buckets avoid a full pairwise scan when fitting a large group. Never
+// offset a miniature from its actual simulation and mouse-picking position.
+#[derive(Default)]
+struct Formation {
+    cells: HashMap<IVec2, Vec<(u32, Vec2)>>,
+}
+impl Formation {
+    fn cell(p: Vec2) -> IVec2 {
+        (p / 3.).floor().as_ivec2()
+    }
+    fn add(&mut self, id: u32, p: Vec2) {
+        self.cells.entry(Self::cell(p)).or_default().push((id, p));
+    }
+    fn size(&self, id: u32, p: Vec2, k: f32) -> f32 {
+        let at = Self::cell(p);
+        let mut closest = 9.;
+        for dz in -1..=1 {
+            for dx in -1..=1 {
+                if let Some(group) = self.cells.get(&(at + ivec2(dx, dz))) {
+                    for &(other, q) in group {
+                        if other != id {
+                            closest = f32::min(closest, p.distance_squared(q));
+                        }
+                    }
+                }
+            }
+        }
+        (closest.sqrt() * 0.266).clamp(0.54 * k, k)
+    }
+}
+
+pub(super) fn animate(
+    g: Res<Game>,
+    mut commands: Commands,
+    art: Res<Art>,
+    mut pool: Local<Pool>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut camera: Single<(Entity, &mut Transform, &mut Projection), With<Camera3d>>,
+    mut sun: Single<(&mut DirectionalLight, &mut CascadeShadowConfig)>,
+) {
+    let center = g.center();
+    let (id, pose, projection) = &mut *camera;
+    let quality = g.settings.quality;
+    if pool.quality != Some(quality) {
+        commands.insert_resource(DirectionalLightShadowMap {
+            size: quality.shadows(),
+        });
+        let mut view = commands.entity(*id);
+        view.insert(quality.msaa());
+        if let Some(max_mip_dimension) = quality.bloom() {
+            view.insert(Bloom {
+                max_mip_dimension,
+                intensity: 0.17,
+                ..Bloom::OLD_SCHOOL
+            });
+        } else {
+            view.remove::<Bloom>();
+        }
+        pool.quality = Some(quality);
+    }
+    if g.room == Room::Home {
+        // Open on the actual district, with a lower angle for the skyline.
+        let p = g.landmark();
+        let at = vec3(p.x, terrain::surface(&g, p) + 12. * g.scale(), p.y);
+        let eye = vec3(-0.48, 0.66, 0.84).normalize();
+        let mut title = Transform::from_translation(at + eye * 100.).looking_at(at, Vec3::Y);
+        title.translation -= *title.right() * g.span() * 222. / g.size.x;
+        **pose = title;
+    } else {
+        **pose = Transform::from_translation(vec3(center.x, 80., center.y + 60.))
+            .looking_to(-OVERLAY, Vec3::Y);
+    }
+    if let Projection::Orthographic(ref mut projection) = **projection {
+        projection.scaling_mode = ScalingMode::FixedHorizontal {
+            viewport_width: g.span(),
+        };
+    }
+    let (light, shadows) = &mut *sun;
+    if light.shadow_maps_enabled != g.settings.shadows {
+        light.shadow_maps_enabled = g.settings.shadows;
+    }
+    if light.shadow_maps_enabled {
+        // Orthographic rays stay parallel. Centre a single cascade on the
+        // relief in view instead of spending texels on the empty sky above.
+        let depth = if g.room == Room::Home {
+            100.
+        } else {
+            let mid = Vec2::from(g.ground(g.field_rect().center())) * g.scale();
+            (pose.translation - vec3(mid.x, terrain::surface(&g, mid), mid.y)).dot(OVERLAY)
+        };
+        let half = 0.15 + g.span().max(g.span() * g.size.y / g.size.x) * 0.9;
+        shadows.minimum_distance = (depth - half).max(0.1);
+        shadows.bounds[0] = (depth + half).min(195.);
+        // Bias is a world-space distance, so it too must shrink in close-up.
+        light.shadow_depth_bias = (g.span() * 0.45 / quality.shadows() as f32).min(0.02);
+    }
+    let mut count = 0;
+    if g.field_open() != pool.field {
+        pool.field = g.field_open();
+        commands.entity(art.overlay).insert(if pool.field {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        });
+    }
+    if pool.field {
+        let mut mesh = meshes.get_mut(&art.markings).expect("field markings");
+        let mut painter = Painter::begin(&g, &mut mesh);
+        let pip = 4. * painter.pixel;
+        painter.objectives();
+        let mut group = Formation::default();
+        let scale = g.scale();
+        let mut visible = vec![];
+        let margin = 20. + 16. / g.metres_per_pixel();
+        for u in g
+            .state()
+            .units
+            .iter()
+            .filter(|u| u.alive() && u.mounted.is_none())
+        {
+            let p = g.displayed.get(&u.id).copied().unwrap_or(u.pos.into());
+            let selected = g.selected.contains(&u.id);
+            if selected {
+                painter.orders(u, p * scale);
+            }
+            let projected = unit_anchor(&g, u, p.into());
+            if projected.min_element() < -margin || (g.size - projected).min_element() < -margin {
+                continue;
+            }
+            if u.building.is_none() {
+                group.add(u.id, p * scale);
+            }
+            visible.push((u, p * scale, selected));
+        }
+        for (u, p, selected) in visible {
+            let (kind, t) = painter.unit(u, p, group.size(u.id, p, pip), selected);
+            if u.building.is_some() || t.scale.x * 3.7 < 8. * painter.pixel {
+                continue;
+            }
+            pool.place(&mut commands, &art, count, kind, t);
+            count += 1;
+        }
+        // The footprint of an empty or ruined site still matches its hit box.
+        let state = g.state();
+        for id in g.map().buildings.len()..state.buildings.len() {
+            let Some(site) = state.building(id) else {
+                continue;
+            };
+            let projected = g.project(site.pos);
+            if projected.min_element() < -margin || (g.size - projected).min_element() < -margin {
+                continue;
+            }
+            let p = Vec2::from(site.pos) * scale;
+            let kind =
+                models::KINDS.len() * 2 + 2 * usize::from(site.heavy) + usize::from(site.hp <= 0.);
+            if site.size[0] * scale < painter.pixel * 6. {
+                let marker = painter.symbol(p, 3.5 * painter.pixel);
+                let color = if site.hp > 0. { BONE } else { INK };
+                for side in [-1., 1.] {
+                    painter.ink.line(
+                        marker.at(-1., side),
+                        marker.at(1., side),
+                        painter.pixel * 1.6,
+                        color,
+                    );
+                }
+                continue;
+            }
+            let t = Transform::from_translation(painter.ground(p))
+                .with_rotation(painter.ground_rotation(p, 2. * scale, site.heading))
+                .with_scale(earthwork_scale(site.size, site.heavy, scale));
+            pool.place(&mut commands, &art, count, kind, t);
+            count += 1;
+        }
+        if let Some(preview) = g.sight {
+            painter.optics(preview);
+        }
+        painter.ink.finish(&mut mesh);
+    }
+    for &(id, _) in pool.slots.iter().take(pool.visible).skip(count) {
+        commands.entity(id).insert(Visibility::Hidden);
+    }
+    pool.visible = count;
+}
+
+#[test]
+fn a_group_fits_its_spacing_but_can_still_be_inspected_at_zoom() {
+    let mut f = Formation::default();
+    f.add(1, vec2(0., 0.));
+    f.add(2, vec2(1.6, 0.));
+    f.add(3, vec2(4.9, 0.));
+    assert!(f.size(1, Vec2::ZERO, 0.69) < 0.45);
+    assert_eq!(f.size(3, vec2(4.9, 0.), 0.69), 0.69);
+    assert_eq!(f.size(1, Vec2::ZERO, 0.18), 0.18);
+}
+
+#[test]
+fn cycling_quality_updates_the_existing_camera_and_shadow_maps() {
+    let mut app = App::new();
+    app.init_resource::<Assets<Mesh>>()
+        .init_resource::<Assets<StandardMaterial>>()
+        .init_resource::<Game>()
+        .add_systems(Startup, setup)
+        .add_systems(Update, animate);
+    for _ in 0..5 {
+        app.update();
+        let world = app.world_mut();
+        let quality = world.resource::<Game>().settings.quality;
+        let (msaa, bloom) = world
+            .query_filtered::<(&Msaa, Option<&Bloom>), With<Camera3d>>()
+            .single(world)
+            .unwrap();
+        assert_eq!(*msaa, quality.msaa());
+        assert_eq!(bloom.map(|b| b.max_mip_dimension), quality.bloom());
+        assert_eq!(
+            world.resource::<DirectionalLightShadowMap>().size,
+            quality.shadows()
+        );
+        world
+            .resource_mut::<Game>()
+            .settings
+            .adjust(settings::QUALITY, 1);
+    }
+}
+
+#[test]
+fn a_carrier_keeps_the_same_length_in_metres_at_any_zoom() {
+    let mut g = Game {
+        room: Room::Practice,
+        ..Default::default()
+    };
+    g.view.connected = true;
+    let u = Unit {
+        kind: catalog()
+            .units
+            .iter()
+            .position(|kind| models::classify(kind) == models::Kind::Carrier)
+            .unwrap(),
+        ..Default::default()
+    };
+    let body = models::model(0, models::Kind::Carrier);
+    let hull = body
+        .attribute(Mesh::ATTRIBUTE_POSITION)
+        .unwrap()
+        .as_float3()
+        .unwrap();
+    let length = hull.iter().map(|p| p[0]).fold(f32::NEG_INFINITY, f32::max)
+        - hull.iter().map(|p| p[0]).fold(f32::INFINITY, f32::min);
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all());
+    let mut baseline = None;
+    for board in [0, 4] {
+        g.view.state.map_id = board;
+        for zoom in [1., 8., 100., 500.] {
+            g.zoom = zoom;
+            let mut painter = Painter::begin(&g, &mut mesh);
+            let (_, t) = painter.unit(&u, Vec2::ZERO, 4. * painter.pixel, false);
+            let metres = length * t.scale.x / g.scale();
+            assert!(
+                (8.0..=12.0).contains(&metres),
+                "board {board}, zoom {zoom}, length {metres} m"
+            );
+            assert!((metres - *baseline.get_or_insert(metres)).abs() < 0.01);
+        }
+    }
+}
+
+#[test]
+fn street_level_shadows_fit_the_ground_under_the_camera() {
+    let mut app = App::new();
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    g.settings.shadows = true;
+    g.zoom = g.zoom_for_width(300.);
+    g.focus_point([0., 0.]);
+    app.init_resource::<Assets<Mesh>>()
+        .init_resource::<Assets<StandardMaterial>>()
+        .insert_resource(g)
+        .add_systems(Startup, setup)
+        .add_systems(Update, animate);
+    app.update();
+    let world = app.world_mut();
+    let (light, range) = world
+        .query::<(&DirectionalLight, &bevy::light::CascadeShadowConfig)>()
+        .single(world)
+        .unwrap();
+    let g = world.resource::<Game>();
+    let depth = range.bounds[0] - range.minimum_distance;
+    assert!(depth < 2., "shadow depth covers {} m", depth / g.scale());
+    assert!(light.shadow_depth_bias / g.scale() < 0.5);
+}
+
+#[test]
+fn a_vehicle_follows_the_bridge_and_an_aircraft_keeps_its_anchor() {
+    let mut g = Game {
+        board: 3,
+        ..Default::default()
+    };
+    g.launch(Room::Practice);
+    g.zoom = g.zoom_for_width(300.);
+    let point = [0., -4000.];
+    g.focus_point(point);
+    let p = Vec2::from(point) * g.scale();
+    for (kind, expected_lift) in [(models::Kind::Carrier, 0.4), (models::Kind::Jet, 64.)] {
+        let u = Unit {
+            kind: catalog()
+                .units
+                .iter()
+                .position(|data| models::classify(data) == kind)
+                .unwrap(),
+            pos: point,
+            ..Default::default()
+        };
+        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all());
+        let mut painter = Painter::begin(&g, &mut mesh);
+        let (_, t) = painter.unit(&u, p, 4. * painter.pixel, false);
+        let lift = (t.translation.y - terrain::surface(&g, p)) / g.scale();
+        assert!(
+            (lift - expected_lift).abs() < 0.01,
+            "{kind:?} lift {lift} m"
+        );
+        let anchor = unit_anchor(&g, &u, point);
+        let expected = g.project(point) - Vec2::Y * (lift * 0.6 / g.metres_per_pixel());
+        assert!(anchor.distance(expected) < 0.02);
+    }
+}
+
+impl Painter<'_> {
+    fn optics(&mut self, sight: crate::sight::Preview) {
+        let scale = self.g.scale();
+        let centre = Vec2::from(sight.origin) * scale;
+        let pixel = self.pixel;
+        let mut ring = |r: f32, rgb: u32| {
+            let tint = Color::srgb_u8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8).to_linear();
+            let tint = vec3(tint.red, tint.green, tint.blue);
+            let sample =
+                |i| centre + Vec2::from_angle(i as f32 * std::f32::consts::TAU / 256.) * r * scale;
+            for i in 0..256 {
+                let a = sample(i);
+                let b = sample(i + 1);
+                if a.abs().max_element().max(b.abs().max_element()) > 50. {
+                    continue;
+                }
+                let lift = Vec3::Y * 0.004;
+                let start = self.ground(a) + lift;
+                let end = self.ground(b) + lift;
+                self.ink.line(start, end, pixel * 1.65, tint);
+            }
+        };
+        if sight.optics.is_some() {
+            ring(sight.radius, 0x72c8ff);
+        } else {
+            for (_, r, rgb) in crate::sight::RINGS {
+                ring(r, rgb);
+            }
+        }
+        let anchor = self.ground(centre) + Vec3::Y * 0.002;
+        for d in [Vec3::X, vec3(0., 0.6, -0.8)] {
+            self.ink.line(
+                anchor - d * pixel * 9.,
+                anchor + d * pixel * 9.,
+                pixel * 3.8,
+                INK,
+            );
+            self.ink.line(
+                anchor - d * pixel * 9.,
+                anchor + d * pixel * 9.,
+                pixel * 1.7,
+                Vec3::ONE,
+            );
+        }
+    }
+}

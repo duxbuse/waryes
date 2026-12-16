@@ -1,0 +1,16 @@
+{
+  "name": "Infantry Mortar",
+  "range": 5000,
+  "penetration": 180,
+  "damage": 100,
+  "suppression": 500,
+  "rateOfFire": 2,
+  "accuracy": 0.4,
+  "aimTime": 3,
+  "reloadTime": 10,
+  "salvoLength": 1,
+  "supplyCost": 50,
+  "id": "sdf_infantry_mortar",
+  "isAntiAir": false,
+  "canTargetGround": true
+}

@@ -1,0 +1,16 @@
+{
+  "name": "Earthshaker Cannon",
+  "range": 20000,
+  "penetration": 100,
+  "damage": 80,
+  "suppression": 400,
+  "rateOfFire": 3,
+  "accuracy": 0.3,
+  "aimTime": 8,
+  "reloadTime": 12,
+  "salvoLength": 1,
+  "supplyCost": 40,
+  "id": "sdf_howitzer_155mm",
+  "isAntiAir": false,
+  "canTargetGround": true
+}

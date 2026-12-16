@@ -1,0 +1,132 @@
+STELLAR SIEGE    /    CONQUEST    /    0.3.8
+Linux x86-64 development build   •   Ashfall
+
+Extract the archive. Run ./stellar-siege from the extracted folder.
+Use a recent Linux desktop with an up-to-date Vulkan driver. The game
+includes its maps, units and font. Sound uses pacat if available.
+Run STELLAR_SILENT=1 ./stellar-siege for silence.
+
+YOUR FIRST MATCH
+1. Select Skirmish. Start on Black Isle, a 100 km crossing fight. Choose
+   a deck and CPU difficulty, then Deploy vs CPU. The clock is stopped.
+2. Press P to buy and select a starter force. Or pick unit cards
+   and click deployment ground. Reset refunds the opening. Changing a deck
+   is possible before the first purchase, or after resetting.
+3. Deployment shows a 16 km sector. Shift+Tab inspects a unit. Press
+   Home to see all your units. Right-click a flag to plan a move.
+   Select other units to assign more flags. Press Enter to begin.
+4. Hold a flag area unopposed for three seconds. Once yours, it pays its
+   marked points every four seconds. Contested flags stop paying. Reach
+   the target or lead at 51 minutes. Allow about 45 minutes for a match.
+   An unbeatable lead ends it early. Close disputes can add 30 seconds.
+5. You have 1,500 credits at deployment and earn 200 each minute before
+   regulation ends. Click Plan wave. Choose cards or groups, pick
+   the gate and movement if needed and click destinations. Confirm sends
+   the whole wave when funded. Unspent credits carry over.
+6. After a match, review the tactical replay or vote to swap sides and
+   start a fresh deployment. Leaving the match clears the replay.
+
+On the field and minimap, clear ground is in team sight, dim ground has
+been explored and dark ground is unseen. Settings > Gameplay > Fog of war
+hides the shading when turned off. Hidden enemies stay hidden.
+
+The gold ruler shows horizontal distance. From a distance, coloured
+symbols mark unit positions. Up close, models and streets are visible.
+Fast moves favour the main highways and thinner local roads. Use the
+minimap to trace the links between towns. Only the marked crossings
+span water. Hold C over a pass to check sight along the slopes.
+
+Each district has one health pool, including its outlying farmsteads.
+When the district falls, occupants leave. Rubble blocks movement but
+no longer blocks sight. Trees keep their cover. Field defences have
+their own health. Roads, rail lines and water works do not take damage.
+
+Small green squares on the minimap mark farming villages. Tan squares
+mark regional towns and larger gold squares mark cities. With nothing
+selected, hover over a settlement on the map or minimap for its name
+and role. Click the minimap to travel there. Zoom in for the farm yards,
+shopping streets, industrial plants and rail terminals. Trains and
+farm equipment are scenery.
+
+Press F2 and choose Map key. Copper lines connect city rail yards and
+country loading platforms. Two lines continue beyond each map.
+Hover over a line to see where it goes. Rail bridges carry no ground units.
+Bright blue lakes on the minimap are reservoirs. Follow teal water mains
+from the treatment plants to the towns. Hover over a pipe for its source
+and destination or over a farming village for its house and field counts.
+Green areas mark national parks, protected forests and nature reserves.
+Look for the paths around the ranger stations. Woodland provides cover.
+
+Hold C over the map to preview ground visibility. Blue is visible.
+Red is blocked. With nothing selected, compare the five optics rings.
+With a selection, see the first unit's range. Stealth still affects spotting.
+
+Ground units move around tree trunks, houses and sheds. Click the road to
+travel into town. Infantry can occupy the district at its central landmark.
+Rubble stays solid. Air units can fly over these obstacles.
+
+The brass line marks the map edge. Shaded water blocks ground travel
+except at crossings. The deck moves below the map in tall windows.
+
+PLAY WITH FRIENDS
+Use this same build on all computers. The host runs the match. Keep the
+game open. You can play without an account or separate server.
+
+• For a duel use Host game. To choose a map or play up to 5v5, use
+  Skirmish → Edit teams. Hosting gives Ember seat 1 to a guest.
+  Add a CPU or a friend to extra seats on either side.
+• Choose Host online, or Host on LAN if everyone shares a local network.
+  Use Copy invite and send the complete SS3. code privately. Each friend
+  needs a different code. Unused codes expire after five minutes.
+• Guests copy their code and choose Paste invite & join or press Ctrl+V
+  at the menu. Everyone joins before deployment. Everyone presses Ready
+  to start. Pick your deck before buying any units.
+• Online sessions can start relayed, switch to Direct or stay relayed.
+  The host shows the slowest ping and reports Relay if any client uses it.
+  Keep both games open during brief interruptions. A connection loss
+  pauses the room and allows 30 seconds for automatic reconnection.
+  Exiting or missing the deadline ends the room. Forfeit concedes for
+  your entire team. All human players vote for a rematch.
+• Everyone joining a room must use the same version of Stellar Siege.
+
+CONTROLS
+Click or drag     Select units. Shift-click toggles. Shift-drag adds.
+Double-click      Select your available units of that type. Ctrl+A selects all.
+Tab / Shift+Tab   Cycle types in a mixed group / inspect the closest selection.
+Ctrl+digit        Save group. Tap the digit to recall, double-tap to centre.
+Right-click       Move or target an enemy. Hold Shift to queue.
+Right-drag        Draw a formation. Green markers preview destinations.
+                  Shift queues the release point instead.
+F / R / A         Hold while right-clicking for fast, reverse or attack move.
+                  A + right-click a building targets the structure.
+M / S             Normal movement / stop
+E / U             E unloads or leaves a building. U leaves a building.
+                  Right-click a friendly carrier with infantry to board.
+G / D             Occupy a building / dig in. Infantry can also right-click
+                  a building. Click a building to select your occupants.
+Z / H             Toggle return fire per unit / set the whole selection
+C                 Hold to see line of sight at the pointer, selection optional.
+L / Delete        Refund selected deployments before readying up.
+X                 Send an empty unarmed carrier back for a refund in battle.
+Ctrl+F1–F8        Choose a stocked category in deck order.
+Shift+F1–F12      Pick an available card from this page onward. F4–F12
+                  also work without Shift. Left-click places a card.
+                  Shift repeats placement. Right-click cancels.
+Wheel             Zoom over terrain, turn pages over the deck
+Home              Return to the whole battlefield
+WASD              Pan with no selection or while waiting after Ready.
+                  With units selected, W plans a wave during play and
+                  A, S and D give the orders listed above.
+Arrows            Pan with or without a selection. Middle drag also pans.
+Minimap           Click to focus, right-click to send the selection.
+Space             Pause solo play or replay
+F1 / Esc          Match menu. Esc also cancels placement.
+F2 / ? / F3       Field guide / controls / performance and GPU
+Replay            Click the timeline or seek 10 seconds with Left or Right.
+                  Click the replay time to cycle speed. Esc returns to results.
+
+THE ARMOURY
+Clone a starter to edit it. Choose its division, cards, transports, ranks
+and groups. Save to use it in your next battle. Simulate both sides tries
+the deck from each side of the map. Copy code and Import share SS1. deck
+codes. Decks and records are local. A deck code is separate from an invite.

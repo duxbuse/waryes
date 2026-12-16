@@ -1,0 +1,371 @@
+//! Five authored battlefields. The source coordinates in each plate are
+//! percentages of the width, with the origin at the centre. Gameplay always
+//! uses metres. Heights, roads, crossings and cover are shared with Bevy.
+use std::sync::OnceLock;
+
+mod atlas;
+pub mod districts;
+mod navigation;
+mod parks;
+mod railways;
+mod relief;
+mod roads;
+mod water;
+pub use parks::Park;
+pub use railways::{Extension, Railway, Route, Stop};
+pub use water::Reservoir;
+mod obstacles;
+mod sight;
+mod trees;
+pub use trees::{TRAIL_TREES, trail};
+#[cfg(test)]
+mod tests;
+
+pub type Point = [f32; 2];
+pub const COUNT: usize = 5;
+const STEP: usize = 2;
+const SIDE: usize = 100 * STEP + 1;
+const MID: f32 = (SIDE / 2) as f32;
+pub const ROAD_RADIUS: f32 = 0.95;
+// The routing lattice has one tile per percent. Allow a half tile to reach
+// the nearest node on a diagonal, plus clearance for bends within a town.
+const SECONDARY_RADIUS: f32 = 0.65;
+
+pub fn get(index: usize) -> &'static Map {
+    static MAPS: [OnceLock<Map>; COUNT] = [const { OnceLock::new() }; COUNT];
+    MAPS[index].get_or_init(|| Map::read(&atlas::PLATES[index], Some(index)))
+}
+
+#[derive(Debug)]
+pub struct Zone {
+    pub name: &'static str,
+    pub pos: Point,
+    pub size: Point,
+    pub points: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Style {
+    Hamlet,
+    Keep,
+    Foundry,
+    Block,
+    Shrine,
+    Tank,
+}
+/// Civilian land use. The original landmark style still determines the
+/// dimensions and the four entrances used by movement and garrisons.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Settlement {
+    Grain,
+    Orchard,
+    Dairy,
+    Market,
+    Mill,
+    Abbey,
+    Fortress,
+    Works,
+    Depot,
+    Exchange,
+    Steelworks,
+    Port,
+}
+
+impl Settlement {
+    pub fn is_farm(self) -> bool {
+        matches!(self, Self::Grain | Self::Orchard | Self::Dairy)
+    }
+    pub fn is_city(self) -> bool {
+        matches!(self, Self::Exchange | Self::Steelworks | Self::Port)
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Grain => "Grain village",
+            Self::Orchard => "Orchard village",
+            Self::Dairy => "Dairy village",
+            Self::Market => "Market town",
+            Self::Mill => "Mill town",
+            Self::Abbey => "Cathedral town",
+            Self::Fortress => "Garrison town",
+            Self::Works => "Industrial town",
+            Self::Depot => "Freight hub",
+            Self::Exchange => "Financial city",
+            Self::Steelworks => "Steel city",
+            Self::Port => "Freight city",
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct Building {
+    pub name: &'static str,
+    pub settlement: Settlement,
+    pub pos: Point,
+    pub size: Point,
+    pub style: Style,
+}
+impl Building {
+    /// Through-streets run one half block west and north of the landmark.
+    /// West, east, north, south, in world coordinates even for mirrored sites.
+    pub fn portals(&self) -> [Point; 4] {
+        let [x, z] = self.pos;
+        let [w, d] = self.size;
+        [
+            [x - w * 0.5, z - d / 14.],
+            [x + w * 0.5, z - d / 14.],
+            [x - w / 14., z - d * 0.5],
+            [x - w / 14., z + d * 0.5],
+        ]
+    }
+}
+
+#[derive(Debug)]
+pub struct Grove {
+    pub pos: Point,
+    pub radii: Point,
+}
+
+#[derive(Clone, Copy, Default, Debug)]
+struct Sample {
+    y: f32,
+    shore: f32,
+    road: f32,
+    secondary: f32,
+    cover: f32,
+}
+
+#[derive(Debug)]
+pub struct Map {
+    pub index: Option<usize>,
+    pub name: &'static str,
+    pub description: &'static str,
+    pub size: f32,
+    pub zones: Vec<Zone>,
+    pub buildings: Vec<Building>,
+    pub entries: [Vec<Point>; 2],
+    pub roads: Vec<[Point; 2]>,
+    /// Paved intercity roads and feeders, ending at the town portals.
+    pub secondary_roads: Vec<[Point; 2]>,
+    pub groves: Vec<Grove>,
+    pub parks: &'static [Park],
+    pub reservoirs: &'static [Reservoir],
+    railway: Railway,
+    plant_lanes: Vec<[glam::Vec2; 3]>,
+    samples: Vec<Sample>,
+    obstacles: obstacles::Obstacles,
+    graph: navigation::Graph,
+    skyline: sight::Skyline,
+}
+
+fn interpolate(a: Point, b: Point, t: f32) -> Point {
+    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+}
+fn length(a: Point, b: Point) -> f32 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
+}
+fn project(p: Point, [a, b]: [Point; 2]) -> Point {
+    let [x, z] = [b[0] - a[0], b[1] - a[1]];
+    let t = (((p[0] - a[0]) * x + (p[1] - a[1]) * z) / (x * x + z * z)).clamp(0., 1.);
+    interpolate(a, b, t)
+}
+fn offset(p: Point, edge: [Point; 2]) -> f32 {
+    let q = project(p, edge);
+    ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2)).sqrt()
+}
+fn smooth(x: f32) -> f32 {
+    let x = x.clamp(0., 1.);
+    x * x * (3. - 2. * x)
+}
+fn blob([x, z]: Point, [cx, cz]: Point, [rx, rz]: Point) -> f32 {
+    ((x - cx) / rx).powi(2) + ((z - cz) / rz).powi(2)
+}
+
+impl Map {
+    fn read(plate: &atlas::Plate, map_index: Option<usize>) -> Self {
+        let scale = plate.size as f32 / 100.;
+        let metres = |(x, z): (i16, i16)| [x as f32 * scale, z as f32 * scale];
+        let lines = |chain: &[(i16, i16)]| {
+            chain
+                .windows(2)
+                .map(|p| [metres(p[0]), metres(p[1])])
+                .collect::<Vec<_>>()
+        };
+        let water = plate
+            .water
+            .iter()
+            .flat_map(|(r, chain)| lines(chain).into_iter().map(|edge| (*r * scale, edge)))
+            .collect::<Vec<_>>();
+        let mut map = Self {
+            index: map_index,
+            name: plate.name,
+            parks: map_index.map_or(&[], parks::parks),
+            reservoirs: map_index.map_or(&[], water::reservoirs),
+            description: plate.description,
+            size: plate.size as f32,
+            zones: plate
+                .flags
+                .iter()
+                .map(|&(name, x, z, w, h, points)| Zone {
+                    name,
+                    pos: metres((x, z)),
+                    size: metres((w, h)),
+                    points,
+                })
+                .collect(),
+            entries: plate.gates.map(|g| g.map(metres).into()),
+            roads: plate.route.iter().flat_map(|c| lines(c)).collect(),
+            secondary_roads: Vec::new(),
+            buildings: plate
+                .towns
+                .iter()
+                .map(|&(x, z, style, settlement, name)| {
+                    let [w, d] = match style {
+                        Style::Hamlet => [1.68, 1.35],
+                        Style::Block => [2.35, 1.8],
+                        Style::Keep => [2.4, 2.4],
+                        Style::Foundry => [3.1, 2.05],
+                        Style::Shrine => [1.9, 2.8],
+                        Style::Tank => [2.15, 2.15],
+                    };
+                    Building {
+                        name,
+                        settlement,
+                        pos: metres((x, z)),
+                        size: [w * scale, d * scale],
+                        style,
+                    }
+                })
+                .collect(),
+            groves: plate
+                .groves
+                .iter()
+                .map(|&(x, z, w, h)| Grove {
+                    pos: metres((x, z)),
+                    radii: metres((w, h)),
+                })
+                .collect(),
+            railway: Railway::default(),
+            plant_lanes: Vec::new(),
+            samples: Vec::with_capacity(SIDE * SIDE),
+            obstacles: obstacles::Obstacles::default(),
+            graph: navigation::Graph::default(),
+            skyline: sight::Skyline::default(),
+        };
+
+        for chain in plate.lanes {
+            let nodes: Vec<_> = chain.iter().copied().map(metres).collect();
+            map.connect_towns(&nodes);
+        }
+        let mut streets = map.secondary_roads.clone();
+        for town in &map.buildings {
+            let [west, east, north, south] = town.portals();
+            streets.extend([[west, east], [north, south]]);
+        }
+
+        // Sample the fixed outlines once. The half-percent lattice supports
+        // constant-time terrain queries by large groups of moving units.
+        let heights = plate.relief.bake();
+        for j in 0..SIDE {
+            for i in 0..SIDE {
+                let p = [i, j].map(|n| (n as f32 - MID) / STEP as f32 * scale);
+                let road = map
+                    .roads
+                    .iter()
+                    .map(|&edge| offset(p, edge))
+                    .fold(map.size, f32::min);
+                let shore = water
+                    .iter()
+                    .map(|&(r, edge)| offset(p, edge) - r)
+                    .fold(map.size, f32::min);
+                let shore = water::shore(map.reservoirs, p, scale).min(shore);
+                let peak = heights[j * SIDE + i] * scale;
+                let y = peak * smooth(shore / (7. * scale));
+                let cover = map
+                    .groves
+                    .iter()
+                    .map(|g| smooth((1. - blob(p, g.pos, g.radii)) * 2.))
+                    .fold(0., f32::max)
+                    .max(parks::cover(map.parks, p, scale))
+                    * smooth((road / scale - 0.75) * 1.5)
+                    * smooth(shore / scale);
+                map.samples.push(Sample {
+                    y,
+                    shore,
+                    road,
+                    secondary: streets
+                        .iter()
+                        .map(|&edge| offset(p, edge))
+                        .fold(map.size, f32::min),
+                    cover,
+                });
+            }
+        }
+        if let Some(index) = map_index
+            && map.size >= 100_000.
+        {
+            map.railway = Railway::read(&map, index);
+            map.plant_lanes = map.plan_water_lanes();
+            map.obstacles = obstacles::Obstacles::read(&map, index);
+        } else {
+            // Scaled prototypes have the original landmark footprints only.
+            map.skyline = sight::Skyline::read(&map);
+        }
+        map.graph = navigation::Graph::read(&map);
+        map
+    }
+
+    fn cell(&self, p: Point) -> (usize, Point) {
+        let [x, z] = p.map(|v| (v * (2. * MID / self.size) + MID).clamp(0., 2. * MID));
+        let i = (x as usize).min(SIDE - 2);
+        let j = (z as usize).min(SIDE - 2);
+        (j * SIDE + i, [x - i as f32, z - j as f32])
+    }
+
+    fn value(&self, p: Point, get: impl Fn(Sample) -> f32) -> f32 {
+        let (index, [u, v]) = self.cell(p);
+        let pair = |k| {
+            let a = get(self.samples[k]);
+            a + (get(self.samples[k + 1]) - a) * u
+        };
+        let lo = pair(index);
+        lo + (pair(index + SIDE) - lo) * v
+    }
+
+    /// Plane of the terrain triangle under p. The mesh splits each quad
+    /// from northwest to southeast. Sight and draped scenery share this.
+    pub fn height(&self, p: Point) -> f32 {
+        let (index, [u, v]) = self.cell(p);
+        let along = if u > v { 1 } else { SIDE };
+        self.samples[index].y * (1. - u.max(v))
+            + self.samples[index + along].y * (u - v).abs()
+            + self.samples[index + SIDE + 1].y * u.min(v)
+    }
+    /// Negative in water, positive on land. Distances are in metres.
+    pub fn shore(&self, p: Point) -> f32 {
+        self.value(p, |s| s.shore)
+    }
+    pub fn road_distance(&self, p: Point) -> f32 {
+        self.value(p, |s| s.road)
+    }
+    pub fn road(&self, p: Point) -> bool {
+        self.road_distance(p) <= self.size / 100. * ROAD_RADIUS
+    }
+    /// Interpolated metres to a secondary road or through-street.
+    pub fn secondary_distance(&self, p: Point) -> f32 {
+        self.value(p, |s| s.secondary)
+    }
+    /// Fast orders prefer paved ground. Only the original arterials bridge water.
+    pub fn paved(&self, p: Point) -> bool {
+        self.road(p)
+            || (self.secondary_distance(p) <= self.size / 100. * SECONDARY_RADIUS
+                && self.shore(p) >= 0.)
+    }
+    pub fn cover(&self, p: Point) -> f32 {
+        self.value(p, |s| s.cover)
+    }
+    /// The supporting terrain only. Use walkable for unit placement, or
+    /// segment_open to test a move against the structures on top of it.
+    pub fn ground(&self, p: Point) -> bool {
+        p.iter().all(|v| v.abs() <= self.size * 0.5) && (self.shore(p) >= 0. || self.road(p))
+    }
+}

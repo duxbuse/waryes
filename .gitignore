@@ -4,27 +4,13 @@ claudecwd*
 null
 nul
 
-# Node.js / Web project
-web/node_modules/
-web/dist/
-web/.vite/
-web/coverage/
-web/playwright-report/
-web/test-results/
-web/public/config.js
-
-# Server
-server/node_modules/
-server/.env
-
-# Shared package
-shared/node_modules/
-shared/bun.lockb
+# Cargo builds and local catalogue tooling
+/target/
+__pycache__/
 
 # Environment files
 .env
 *.env.local
-docker-compose.override.yml
 
 # IDE
 .vscode/
@@ -34,8 +20,7 @@ docker-compose.override.yml
 .DS_Store
 Thumbs.db
 
-
-# Ralph artifacts
+# Local reviews and experiments
 .scratch/
 
 # Auto Claude generated files

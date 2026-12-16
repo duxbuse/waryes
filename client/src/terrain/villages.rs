@@ -1,0 +1,1326 @@
+//! The simulation owns the district and its garrison as one object. Its
+//! buildings, yard lights and streets use metre dimensions within that site.
+use super::*;
+mod architecture;
+mod farms;
+mod metropolis;
+mod plan;
+mod rail;
+use plan::*;
+
+const MORTAR: u32 = 0x706969;
+const STONE: u32 = 0x948479;
+const IRON: u32 = 0x413d49;
+const LIGHT: u32 = 0xff9c51;
+
+impl Board {
+    pub(super) fn towns(&self, destroyed: impl Fn(usize) -> bool) -> Geometry {
+        let mut geo = Geometry::default();
+        for (id, district) in self.map.buildings.iter().enumerate() {
+            let ruined = destroyed(id);
+            self.district(&mut geo, id, ruined, None);
+            self.landmark(&mut geo, district, id, ruined);
+            if district.settlement.is_farm() {
+                self.field_yards(&mut geo, id, ruined, None);
+            }
+        }
+        geo
+    }
+
+    // At map scale, follow each connected entrance into town. Unconnected
+    // branches stay at street width so a cul-de-sac can't suggest a route.
+    pub(super) fn chart_streets(&self, mut mark: impl FnMut([Vec2; 2])) {
+        let linked = |entrance: Vec2| {
+            self.map
+                .secondary_roads
+                .iter()
+                .flatten()
+                .any(|&p| Vec2::from(p).distance_squared(entrance * self.scale) < 0.01 * 0.01)
+        };
+        for id in 0..self.map.buildings.len() {
+            let plan = self.layout(id);
+            let avenue = plan.avenue;
+            let junction = avenue[3];
+            for start in plan.cross {
+                if linked(start) {
+                    mark([start, junction]);
+                }
+            }
+            for (start, path) in [(avenue[0], &avenue[..=3]), (avenue[7], &avenue[3..])] {
+                if linked(start) {
+                    for &pair in path.array_windows::<2>() {
+                        mark(pair);
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn town_details(
+        &self,
+        geo: &mut Geometry,
+        tile: IVec2,
+        destroyed: impl Fn(usize) -> bool,
+    ) {
+        self.farm_detail(geo, tile);
+        for (id, district) in self.map.buildings.iter().enumerate() {
+            // Outlying farms can be several tiles beyond the co-op.
+            if district.settlement.is_farm() {
+                self.field_yards(geo, id, destroyed(id), Some(tile));
+            }
+            let delta = Vec2::from(district.pos) / self.scale - (tile.as_vec2() * 2. + Vec2::ONE);
+            let half = Vec2::from(district.clearing()) / (2. * self.scale);
+            if delta.abs().cmple(half + Vec2::ONE).all() {
+                self.district(geo, id, destroyed(id), Some(tile));
+            }
+        }
+    }
+
+    fn district(&self, geo: &mut Geometry, id: usize, ruined: bool, detail: Option<IVec2>) {
+        let site = &self.map.buildings[id];
+        let settlement = site.settlement;
+        let layout = self.layout(id);
+        if settlement.is_city() {
+            self.railyard(geo, id, ruined, detail);
+        }
+        let in_tile = |p: Vec2| detail.is_none_or(|t| (p * 0.5).floor().as_ivec2() == t);
+        if detail.is_none() {
+            let [west, east] = layout.cross;
+            // A fixed perpendicular at each bend keeps the two end caps
+            // flush on the hillside, including the four intercity links.
+            let along = (east - west).normalize();
+            self.avenue(&mut geo.land, west, east, along.perp(), 0.5);
+            for pair in layout.avenue.windows(2) {
+                let dir = (pair[1] - pair[0]).perp().dot(along).signum();
+                self.avenue(&mut geo.land, pair[0], pair[1], along * dir, 0.54);
+            }
+        }
+        for (block_id, block) in layout.blocks.iter().chain(&layout.suburbs).enumerate() {
+            let Block {
+                kind, centre, size, ..
+            } = *block;
+            let seed = id * 41 + block_id;
+            if detail.is_some() && in_tile(centre) {
+                block.trees(self.scale, seed, |p, h| self.evergreen(&mut geo.land, p, h));
+            }
+            if kind == b'a' {
+                self.farmstead(geo, id, block, ruined, detail);
+                continue;
+            }
+            if detail.is_none() {
+                let paint = match kind {
+                    _ if ruined => 0x443c42,
+                    b'p' | b'+' if self.id == 3 => 0x9fabad,
+                    b'p' | b'+' => 0x455949,
+                    b'h' | b'm' => 0x73645e,
+                    b's' | b'f' | b't' | b'w' => 0x615659,
+                    b'x' => 0x484955,
+                    b'i' => 0x584944,
+                    b'v' => 0x847463,
+                    b'r' => self.paint.floor[seed % 3],
+                    b'o' => 0x5f636c,
+                    b'c' => 0x565749,
+                    _ => 0x514d56,
+                };
+                self.paving(
+                    &mut geo.land,
+                    block.edge,
+                    tint(paint, 0.9 + (seed % 4) as f32 * 0.048),
+                );
+            }
+            if matches!(kind, b'x' | b'i') {
+                self.metropolis(geo, block, settlement, seed, ruined, detail);
+                continue;
+            }
+            if kind == b'+' || kind == b'p' {
+                if !ruined && detail.is_some() && in_tile(centre) {
+                    if kind == b'+' {
+                        self.courtyard(geo, centre, size, site.style);
+                    } else {
+                        self.park(geo, centre, size, seed);
+                    }
+                }
+                continue;
+            }
+            block.plots(self.scale, seed, |p, lot, plot| {
+                if !in_tile(plot.centre) {
+                    return;
+                }
+                if detail.is_some() {
+                    // Garden trees, like street trees, remain solid after a collapse.
+                    plot.garden(p, lot, self.scale, |q, h| {
+                        self.evergreen(&mut geo.land, q, h)
+                    });
+                    if ruined {
+                        return;
+                    }
+                    self.yard(geo, p, lot, plot);
+                }
+                plot.outbuildings(p, lot, self.scale, |support| {
+                    self.structure(geo, support, ruined, detail.is_some());
+                });
+                if !ruined && matches!(plot.kind, b'm' | b'o' | b'h' | b'f' | b's') {
+                    self.special(geo, plot, detail.is_some());
+                } else {
+                    self.structure(geo, plot, ruined, detail.is_some());
+                }
+            });
+        }
+    }
+
+    fn avenue(&self, land: &mut Batch, a: Vec2, b: Vec2, across: Vec2, height: f32) {
+        let mut layer = |width, lift, shade| {
+            let offset = across * (width / (self.scale * 2.));
+            self.drape(
+                land,
+                [a - offset, a + offset, b + offset, b - offset],
+                height + lift,
+                shade,
+            );
+        };
+        layer(16., 0., 0x998875);
+        layer(13., 0.01, 0x44424a);
+        layer(0.45, 0.02, 0xc5ab7b);
+    }
+
+    fn paving(&self, land: &mut Batch, edge: [Vec2; 4], paint: u32) {
+        let apron = [vec2(1., 1.), vec2(1., -1.), vec2(-1., -1.), vec2(-1., 1.)];
+        let apron = std::array::from_fn(|i| edge[i] + apron[i] * (5. / self.scale));
+        for i in 0..4 {
+            let j = (i + 1) % 4;
+            self.drape(
+                land,
+                [edge[i], edge[j], apron[j], apron[i]],
+                0.45,
+                mix(0x37373e, self.paint.road, 0.14),
+            );
+        }
+        self.drape(land, apron, 0.45, paint);
+    }
+
+    fn park(&self, geo: &mut Geometry, p: Vec2, size: Vec2, seed: usize) {
+        let u = self.scale.recip();
+        let h = size * 0.5 - Vec2::splat(13. * u);
+        if !seed.is_multiple_of(3) {
+            let ring = |n: usize, radius: f32| {
+                let angle = std::f32::consts::TAU * n as f32 / 20.;
+                p + vec2(angle.cos(), -angle.sin()) * h * radius
+            };
+            // A promenade encircles an ornamental pool or wooded garden.
+            let pool = seed % 3 == 1;
+            for i in 0..20 {
+                let [a, b] = [i, i + 1].map(|j| ring(j, 0.55));
+                self.drape(
+                    &mut geo.land,
+                    [a, ring(i, 0.62), ring(i + 1, 0.62), b],
+                    0.72,
+                    0xa19079,
+                );
+                if pool {
+                    self.drape(
+                        &mut geo.land,
+                        [p, ring(i, 0.48), ring(i + 1, 0.48), p],
+                        0.7,
+                        0x324f60,
+                    );
+                }
+                if i % 5 == 0 {
+                    self.lamp(geo, ring(i, 0.63));
+                }
+            }
+            for sign in [-1., 1.] {
+                self.slab(
+                    &mut geo.land,
+                    p + Vec2::X * h.x * 0.81 * sign,
+                    vec2(h.x * 0.38, 7. * u),
+                    0xa19079,
+                );
+            }
+            return;
+        }
+        // Walks meet at a raised stone basin. Leave space between tree
+        // crowns for the paths, and preserve both approaches to the square.
+        self.slab(&mut geo.land, p, vec2(6. * u, h.y * 2.), 0x908372);
+        for side in [-1., 1.] {
+            self.slab(
+                &mut geo.land,
+                p + Vec2::X * side * (h.x + 3. * u) * 0.5,
+                vec2(h.x - 3. * u, 6. * u),
+                0x908372,
+            );
+            for corner in [-1., 1.] {
+                self.lamp(geo, p + vec2(side, corner) * (13. * u));
+            }
+        }
+        let base = point(p, self.surface(p));
+        geo.land
+            .taper(base - Vec3::Y * 7. * u, 11. * u, 11. * u, 9. * u, 8, STONE);
+        geo.land.taper(
+            base + Vec3::Y * 2. * u,
+            9. * u,
+            9. * u,
+            0.3 * u,
+            8,
+            self.paint.water,
+        );
+        geo.land
+            .taper(base + Vec3::Y * 2. * u, 2.5 * u, 0.55 * u, 14. * u, 4, IRON);
+    }
+    fn slab(&self, land: &mut Batch, centre: Vec2, size: Vec2, shade: u32) {
+        let corners = [vec2(-1., -1.), vec2(-1., 1.), vec2(1., 1.), vec2(1., -1.)]
+            .map(|v| centre + v * size * 0.5);
+        self.drape(land, corners, 0.70, shade);
+    }
+
+    fn lamp(&self, geo: &mut Geometry, at: Vec2) {
+        let u = self.scale.recip();
+        let base = point(at, self.surface(at));
+        geo.land.taper(base, 0.55 * u, 0.23 * u, 6.2 * u, 4, IRON);
+        geo.land.taper(
+            base + Vec3::Y * 6.1 * u,
+            1.05 * u,
+            0.,
+            1.15 * u,
+            4,
+            0x3c3036,
+        );
+        geo.fire.block(
+            base + Vec3::Y * 5.46 * u,
+            vec3(1.2, 1.45, 1.2) * u,
+            0xffb15b,
+        );
+    }
+
+    fn evergreen(&self, land: &mut Batch, at: Vec2, metres: f32) {
+        let h = metres / self.scale;
+        let base = point(at, self.surface(at));
+        land.taper(base, 0.042 * h, 0.033 * h, 0.47 * h, 4, 0x493d37);
+        land.taper(
+            base + Vec3::Y * (0.16 * h),
+            0.29 * h,
+            0.,
+            0.69 * h,
+            6,
+            self.paint.pine[0],
+        );
+        land.taper(
+            base + Vec3::Y * (0.45 * h),
+            0.22 * h,
+            0.,
+            0.55 * h,
+            6,
+            self.paint.pine[1],
+        );
+    }
+
+    // Use the slope of the actual street so short stone fences climb
+    // with the land and never become level, floating horizontal bars.
+    fn wall(&self, land: &mut Batch, from: Vec2, to: Vec2) {
+        let u = self.scale.recip();
+        let width = (to - from).normalize().perp() * 0.82 * u;
+        let [a, b, c, d] = [from - width, from + width, to + width, to - width]
+            .map(|v| point(v, self.surface(v) + 2.6 * u));
+        let down = Vec3::Y * 3.2 * u;
+        land.quad(a, b, c, d, STONE);
+        land.quad(b - down, c - down, c, b, 0x564f53);
+        land.quad(d - down, a - down, a, d, 0x564f53);
+        for p in [from, to] {
+            land.block(
+                point(p, self.surface(p) + 1.64 * u),
+                vec3(2.3, 3.55, 2.3) * u,
+                0x867c78,
+            );
+        }
+    }
+
+    fn courtyard(&self, geo: &mut Geometry, centre: Vec2, cell: Vec2, style: Style) {
+        let u = self.scale.recip();
+        let half = cell * 0.5 - Vec2::splat(7. * u);
+        let stone = &mut geo.land;
+        let paving = |stone: &mut Batch, size: Vec2, shade| {
+            let corners = [vec2(-1., -1.), vec2(-1., 1.), vec2(1., 1.), vec2(1., -1.)]
+                .map(|v| centre + v * size * 0.5);
+            self.drape(stone, corners, 0.76, shade);
+        };
+        paving(stone, vec2(17. * u, half.y * 2.), 0x968374);
+        paving(stone, vec2(half.x * 2., 16. * u), 0x968374);
+        paving(stone, half.min(Vec2::splat(110. * u)), 0x968374);
+        for sign in [-1., 1.] {
+            let at = |x, z| centre + vec2(x * sign, z);
+            let x = half.x * 0.94;
+            let z = half.y * 0.94;
+            for side in [-1., 1.] {
+                self.wall(stone, at(x, 10. * u * side), at(x, z * side));
+                self.wall(stone, at(11. * u, z * side), at(x, z * side));
+                let start = at(half.x * 0.23, z * side * 0.41);
+                let end = at(half.x * 0.23, z * side * 0.87);
+                self.wall(stone, start, end);
+                if style == Style::Shrine {
+                    // Memorial rows beside the abbey path.
+                    for j in 0..5 {
+                        for i in 0..4 {
+                            let p = at(
+                                x * (0.48 + i as f32 * 0.10),
+                                side * z * (0.16 + j as f32 * 0.055),
+                            );
+                            stone.block(
+                                point(p, self.surface(p) + 1.8 * u),
+                                vec3(2.4, 3.4, 1.2) * u,
+                                0x99908a,
+                            );
+                            stone.block(
+                                point(p, self.surface(p) + 2.7 * u),
+                                vec3(3.8, 0.68, 1.3) * u,
+                                0xb8b0aa,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        for side in [-1., 1.] {
+            for j in [-4, -3, -2, -1, 1, 2, 3, 4] {
+                self.lamp(geo, centre + vec2(side * 8.4 * u, half.y * 0.21 * j as f32));
+            }
+        }
+    }
+
+    // Service buildings, walks and forecourts follow the same local
+    // orientation as the main building. Leave space for arriving buses.
+    fn forecourt(&self, geo: &mut Geometry, lot: Vec2, plot: Plot) {
+        let u = self.scale.recip();
+        let orient = |x, y| {
+            if lot.y > lot.x {
+                vec2(y, x)
+            } else {
+                vec2(x, y)
+            }
+        };
+        let at = |x, y| plot.centre + orient(x, y) * u;
+        let edge = orient(lot.x, lot.y) * self.scale * 0.5;
+        let half = orient(plot.footprint.x, plot.footprint.y) * self.scale * 0.5;
+        let terminal = plot.kind == b's';
+        let mut rect = |x, z, w: f32, d: f32, h, paint| {
+            let (w, d) = (w * 0.5, d * 0.5);
+            let mut corners = [
+                at(x - w, z - d),
+                at(x - w, z + d),
+                at(x + w, z + d),
+                at(x + w, z - d),
+            ];
+            if lot.y > lot.x {
+                corners.swap(1, 3);
+            }
+            self.drape(&mut geo.land, corners, h, paint);
+        };
+        let side = edge.x - half.x;
+        let front = edge.y - half.y;
+        let curb = half.y + front * 0.39;
+        if terminal && front > 22. {
+            rect(0., curb, 2. * edge.x + 24., 12., 0.78, 0x403f49);
+            rect(0., curb, 2. * edge.x + 24., 0.52, 0.85, 0xc0a169);
+            let bays = (edge.x / 4.).floor() as i32 - 3;
+            if front > 35. {
+                rect(0., curb + 13., 8. * bays as f32 + 4., 13., 0.76, 0x464650);
+                for n in -bays..=bays {
+                    rect(n as f32 * 4., curb + 13., 0.3, 10., 0.81, 0x998f7f);
+                }
+            }
+        } else {
+            rect(0., 0., 17., edge.y * 2. + 24., 0.79, 0xa3927f);
+            rect(0., 0., edge.x * 2. + 24., 12., 0.78, 0x887b73);
+        }
+        if side < 34. {
+            return;
+        }
+        for sign in [-1., 1.] {
+            let x = sign * (half.x + side * 0.5);
+            rect(
+                x,
+                -edge.y * 0.14,
+                side * 0.81,
+                edge.y * 1.36,
+                0.77,
+                if terminal {
+                    0x6e6560
+                } else if self.id == 3 {
+                    0x98a2aa
+                } else {
+                    0x4c6251
+                },
+            );
+        }
+        for sign in [-1., 1.] {
+            let x = sign * (half.x + side * 0.5);
+            if !terminal {
+                for z in [-0.79, 0.79] {
+                    self.lamp(geo, at(12. * sign, edge.y * z));
+                }
+            } else {
+                for z in [-0.13, 0.11] {
+                    self.lamp(geo, at(x, edge.y * z));
+                }
+            }
+        }
+    }
+
+    fn yard(&self, geo: &mut Geometry, p: Vec2, lot: Vec2, plot: Plot) {
+        let u = self.scale.recip();
+        let h = lot * 0.5;
+        let v = plot.variant;
+        let garden = if self.id == 3 {
+            0x96a5b1
+        } else {
+            self.paint.floor[v % 3]
+        };
+        if matches!(plot.kind, b'h' | b's' | b'o' | b'm' | b'f' | b'k') {
+            let colour = match plot.kind {
+                b'h' | b'm' => 0x897567,
+                b'o' => 0x676875,
+                _ => 0x534e54,
+            };
+            self.slab(
+                &mut geo.land,
+                p,
+                lot - Vec2::splat(5. * u),
+                tint(colour, 0.94 + (v % 3) as f32 * 0.06),
+            );
+            if matches!(plot.kind, b'h' | b's' | b'k') {
+                self.forecourt(geo, lot, plot);
+            } else if plot.kind == b'm' {
+                self.stalls(geo, p, lot, plot);
+            }
+            let rotated = lot.y > lot.x;
+            let orient = |x, y| if rotated { vec2(y, x) } else { vec2(x, y) };
+            let edge = orient(h.x, h.y) - Vec2::splat(5. * u);
+            for sign in [-1., 1.] {
+                self.lamp(geo, p + orient(sign * edge.x, edge.y));
+            }
+            return;
+        }
+        let industrial = matches!(plot.kind, b't' | b'w');
+        let grade = if industrial { 0x63585c } else { garden };
+        let tone = 0.69 + 0.09 * (v % 4) as f32;
+        self.slab(
+            &mut geo.land,
+            p,
+            lot - Vec2::splat(6. * u),
+            tint(grade, tone),
+        );
+        let gate = p + Vec2::Y * (h.y - 2. * u);
+        let apron = plot.centre + Vec2::Y * plot.footprint.y * 0.5;
+        let dx = Vec2::X * (if industrial { 7. } else { 2.1 } * u);
+        self.drape(
+            &mut geo.land,
+            [apron - dx, gate - dx, gate + dx, apron + dx],
+            0.94,
+            0x968979,
+        );
+        if !v.is_multiple_of(4) {
+            let a = p - h + Vec2::splat(3.5 * u);
+            self.wall(&mut geo.land, a, a + Vec2::X * (lot.x - 7. * u));
+        }
+        let side = if v & 1 == 0 { 1. } else { -1. };
+        let corner = p + vec2(side * (h.x - 8. * u), h.y - 8. * u);
+        if industrial {
+            for i in 0..4 {
+                let q = corner - Vec2::X * side * i as f32 * 7. * u;
+                if (q - plot.centre)
+                    .abs()
+                    .cmple(plot.footprint * 0.5 + vec2(4., 2.) * u)
+                    .all()
+                {
+                    continue;
+                }
+                let size = vec3(5.8, 3.4, 2.7) * u;
+                geo.land.block(
+                    point(q, self.surface(q) + u * 2.),
+                    size,
+                    [0x735251, 0x555764, 0x95896d][(v + i) % 3],
+                );
+            }
+        }
+        if v.is_multiple_of(4) {
+            self.lamp(geo, p + vec2(h.x - 2. * u, h.y - 2. * u));
+        }
+    }
+
+    fn structure(&self, geo: &mut Geometry, plot: Plot, ruined: bool, detail: bool) {
+        let Plot {
+            centre,
+            footprint,
+            height,
+            kind,
+            variant,
+        } = plot;
+        let u = self.scale.recip();
+        let [w, d] = (footprint * 0.5).to_array();
+        let corners = [vec2(-w, -d), vec2(-w, d), vec2(w, d), vec2(w, -d)];
+        let ground = corners.map(|v| self.surface(centre + v));
+        let highest = ground.into_iter().fold(self.surface(centre), f32::max);
+        let lowest = ground.into_iter().fold(highest, f32::min);
+        let eaves = highest + height;
+        let foundation = lowest - u;
+        let span = eaves - foundation;
+        let crown = point(centre, eaves);
+        let ash = variant % 4;
+        let roof = if self.id == 3 && ash != 0 {
+            0xc5cbd6
+        } else {
+            [self.paint.roof, 0x503d45, 0x313b48, 0x655a55][ash]
+        };
+        let wall = [MORTAR, 0x867871, 0x787782, 0x58515b][variant % 4];
+        if ruined {
+            let base = point(centre, self.surface(centre) + u);
+            for n in 0..4 {
+                let next = (n + 1) % 4;
+                let rim = |i: usize| point(centre + corners[i], ground[i] + u);
+                geo.land.tri(
+                    rim(n),
+                    rim(next),
+                    base + Vec3::Y * height * 0.21,
+                    tint(IRON, 0.75 + 0.16 * n as f32),
+                );
+            }
+            return;
+        }
+        let pitched = matches!(kind, b'c' | b'w' | b'+');
+        if detail {
+            if kind == b't' {
+                for offset in [1., 5.] {
+                    geo.land.taper(
+                        crown - Vec3::Y * u * offset,
+                        w * 1.04,
+                        w * 1.04,
+                        0.55 * u,
+                        8,
+                        IRON,
+                    );
+                }
+            } else {
+                let front = crown + Vec3::Z * (d + 0.2 * u);
+                let accent = if kind == b'w' { tint(roof, 1.36) } else { IRON };
+                geo.land
+                    .block(front - Vec3::Y * 1.2 * u, vec3(w * 2., u, u), accent);
+                let floors = ((height / u - 2.) / 4.).floor().clamp(1., 8.) as usize;
+                for n in 0..floors {
+                    let sill = front - Vec3::Y * (3.5 + n as f32 * 4.) * u;
+                    for col in [-0.67, 0., 0.67] {
+                        let centre = sill + Vec3::X * w * col;
+                        let (batch, colour) = if (n + variant).is_multiple_of(3) && col >= 0. {
+                            (&mut geo.fire, LIGHT)
+                        } else {
+                            (&mut geo.land, 0x29232a)
+                        };
+                        let x = Vec3::X * 1.6 * u;
+                        let y = Vec3::Y * 1.7 * u;
+                        batch.quad(
+                            centre - x,
+                            centre + x,
+                            centre + x + y,
+                            centre - x + y,
+                            colour,
+                        );
+                    }
+                }
+                let top = crown + vec3(-w * 0.44, 0., -d * 0.36);
+                if pitched {
+                    geo.land.block(
+                        top + Vec3::Y * w * 0.2,
+                        vec3(1.8 * u, w * 0.6 + 4. * u, 1.8 * u),
+                        0x786465,
+                    );
+                } else {
+                    geo.land.block(
+                        top + Vec3::Y * 1.6 * u,
+                        vec3(w * 0.68, 3.2 * u, d * 0.53),
+                        MORTAR,
+                    );
+                }
+            }
+            return;
+        }
+
+        let stone = &mut geo.land;
+        if kind == b't' {
+            let r = w.min(d);
+            stone.taper(crown - Vec3::Y * span, r, r, span, 8, 0x8a7c78);
+            stone.taper(crown, r, 0.18 * r, r * 0.18, 8, 0x685867);
+        } else {
+            let tops = corners.map(|q| crown + point(q, 0.));
+            for n in 0..4 {
+                let a = tops[n];
+                let b = tops[(n + 1) % 4];
+                stone.quad(a - Vec3::Y * span, b - Vec3::Y * span, b, a, wall);
+            }
+            if pitched {
+                let ridge = crown + Vec3::Y * (w * 0.45).min(8. * u);
+                let a = ridge - Vec3::Z * d;
+                let b = ridge + Vec3::Z * d;
+                stone.quad(tops[0], tops[1], b, a, roof);
+                stone.quad(a, b, tops[2], tops[3], tint(roof, 0.82));
+                stone.tri(tops[1], tops[2], b, wall);
+                stone.tri(tops[3], tops[0], a, wall);
+            } else {
+                let [a, b, c, d] = tops;
+                stone.quad(a, b, c, d, roof);
+            }
+            if kind == b'w' && variant.is_multiple_of(4) {
+                let at = crown + vec3(0.7 * w, 0., -0.62 * d);
+                let chimney = 33. * u;
+                stone.taper(at, 4.9 * u, 2.3 * u, chimney, 6, IRON);
+                stone.taper(
+                    at + Vec3::Y * 29. * u,
+                    2.8 * u,
+                    2.7 * u,
+                    2.6 * u,
+                    6,
+                    0xa24b38,
+                );
+            }
+        }
+        if !variant.is_multiple_of(3) {
+            let at = crown + vec3(-0.33 * w, -height * 0.5, d + 0.5 * u);
+            let x = Vec3::X * 1.5 * u;
+            let y = Vec3::Y * 2. * u;
+            geo.fire.quad(at - x, at + x, at + x + y, at - x + y, LIGHT);
+        }
+    }
+
+    // Landmark meshes are modelled in local units. Fit each one into
+    // its plaza in metres, independent of the size of the district.
+    fn landmark(&self, g: &mut Geometry, building: &maps::Building, id: usize, destroyed: bool) {
+        let p = Vec2::from(building.pos) / self.scale;
+        let [w, d] = (Vec2::from(building.size) / self.scale).to_array();
+        let scale = building.landmark_scale() / self.scale;
+        let top = [vec2(w, d), vec2(-w, d), vec2(w, -d), vec2(-w, -d)]
+            .into_iter()
+            .map(|corner| self.surface(p + corner * scale * 0.5))
+            .fold(self.surface(p), f32::max);
+        let start = g.land.points.len();
+        let lit = g.fire.points.len();
+        let origin = Vec3::ZERO;
+        let stone = &mut g.land;
+        let lights = &mut g.fire;
+        let at = |x, y, z| origin + vec3(x, y, z);
+        stone.block(at(0., -1.36, 0.), vec3(w + 0.21, 2.72, d + 0.21), IRON);
+        stone.block(at(0., -0.03, 0.), vec3(w + 0.28, 0.09, d + 0.28), MORTAR);
+        if destroyed {
+            for (x, z, r) in [
+                (-0.33, -0.28, 0.21),
+                (0.18, -0.16, 0.29),
+                (0.35, 0.26, 0.17),
+                (-0.29, 0.31, 0.2),
+                (-0.03, 0.18, 0.26),
+            ] {
+                let stonework = at(x * w, 0., z * d);
+                stone.taper(
+                    stonework,
+                    r * w,
+                    r * w * 0.73,
+                    r * w * 0.49,
+                    5,
+                    tint(MORTAR, 0.62 + r),
+                );
+            }
+            stone.block(
+                at(-w * 0.4, 0.32, -d * 0.37),
+                vec3(w * 0.21, 0.64, 0.19),
+                IRON,
+            );
+        } else {
+            let roof = if self.id == 3 && id % 3 == 1 {
+                0xd0d0d4
+            } else if id % 4 == 1 {
+                0x524b58
+            } else {
+                self.paint.roof
+            };
+            match building.style {
+                Style::Keep => ruin::tower(stone, lights, origin, 0.44),
+                Style::Tank => {
+                    for (height, offset, radius, paint) in [
+                        (1.42, 0., 0.95, 0x786768),
+                        (0.12, 0.34, 1.02, IRON),
+                        (0.12, 1.22, 1.02, IRON),
+                        (0.1, 1.4, 1., STONE),
+                    ] {
+                        stone.taper(at(0., offset, 0.), radius, radius, height, 12, paint);
+                    }
+                    stone.taper(at(0., 1.49, 0.), 0.97, 0.29, 0.26, 12, 0x75666b);
+                    stone.taper(at(0., 1.7, 0.), 0.23, 0.23, 0.22, 8, IRON);
+                    stone.block(at(0.34, 0.87, 0.93), vec3(0.31, 1.51, 0.09), IRON);
+                    for i in 0..7 {
+                        stone.block(
+                            at(0.34, 0.19 + i as f32 * 0.21, 0.996),
+                            vec3(0.32, 0.06, 0.04),
+                            STONE,
+                        );
+                    }
+                    lights.taper(at(0., 1.9, 0.), 0.1, 0.1, 0.14, 6, LIGHT);
+                }
+                Style::Foundry => {
+                    stone.block(at(0., 0.68, 0.), vec3(w, 1.36, d), 0x776864);
+                    stone.block(at(0., 1.43, 0.), vec3(w + 0.08, 0.22, d + 0.12), IRON);
+                    for i in 0..3 {
+                        let row = at(i as f32 - 1., 1.64, -0.05);
+                        stone.block(row, vec3(0.84, 0.3, 1.75), tint(roof, 0.86));
+                        stone.block(row + vec3(0., 0.18, 0.), vec3(0.33, 0.09, 1.5), MORTAR);
+                    }
+                    for (x, h) in [(-1.08, 1.72), (-0.32, 1.31)] {
+                        let base = at(x, 1.7, -0.59);
+                        stone.taper(base, 0.28, 0.18, h, 8, IRON);
+                        stone.taper(base + Vec3::Y * (h - 0.23), 0.24, 0.24, 0.18, 8, 0xa2523b);
+                        lights.taper(base + Vec3::Y * h, 0.16, 0.16, 0.04, 8, LIGHT);
+                    }
+                    for x in [-0.92, 0., 0.92] {
+                        let base = at(x, 0.59, d * 0.5);
+                        stone.block(base, vec3(0.69, 1.19, 0.15), 0x39323a);
+                        for column in [-0.17, 0., 0.17] {
+                            lights.block(
+                                base + vec3(column, 0.43, 0.086),
+                                vec3(0.13, 0.12, 0.05),
+                                LIGHT,
+                            );
+                        }
+                    }
+                }
+                Style::Block => {
+                    let floors = if id.is_multiple_of(3) { 2 } else { 3 };
+                    let h = floors as f32 * 0.67;
+                    stone.block(at(0., h * 0.5, 0.), vec3(w, h, d), MORTAR);
+                    for i in 0..floors {
+                        let y = i as f32 * 0.67 + 0.39;
+                        stone.block(at(0., y + 0.22, 0.), vec3(w + 0.08, 0.09, d + 0.08), STONE);
+                        for x in [-0.8, -0.27, 0.27, 0.8] {
+                            let glass = if (x > 0.) == (i % 2 == 0) {
+                                &mut *lights
+                            } else {
+                                &mut *stone
+                            };
+                            glass.block(
+                                at(x, y, d * 0.5),
+                                vec3(0.15, 0.18, 0.05),
+                                if (x > 0.) == (i % 2 == 0) {
+                                    LIGHT
+                                } else {
+                                    IRON
+                                },
+                            );
+                        }
+                    }
+                    stone.block(at(0., h, 0.), vec3(w + 0.12, 0.17, d + 0.08), IRON);
+                    stone.block(at(0., h + 0.09, 0.), vec3(w - 0.14, 0.08, d - 0.18), roof);
+                    stone.block(at(-0.51, h + 0.22, -0.31), vec3(0.65, 0.32, 0.55), STONE);
+                }
+                Style::Hamlet | Style::Shrine => {
+                    let church = building.style == Style::Shrine;
+                    let h = if church { 1.76 } else { 0.87 };
+                    stone.block(at(0., h * 0.5, 0.), vec3(w, h, d), STONE);
+                    let r = w * 0.57;
+                    let l = d * 0.57;
+                    let ridge = if church { h + 1.02 } else { h + 0.62 };
+                    for sign in [-1., 1.] {
+                        let a = at(-r, h, sign * l);
+                        let b = at(r, h, sign * l);
+                        let c = at(0., ridge, sign * l);
+                        if sign > 0. {
+                            stone.tri(a, b, c, MORTAR)
+                        } else {
+                            stone.tri(a, c, b, MORTAR)
+                        }
+                        let outer = at(sign * r, h, sign * l);
+                        let inner = at(sign * r, h, -sign * l);
+                        stone.quad(
+                            outer,
+                            inner,
+                            at(0., ridge, -sign * l),
+                            at(0., ridge, sign * l),
+                            roof,
+                        );
+                        lights.block(
+                            at(sign * w * 0.29, h * 0.54, d * 0.5),
+                            vec3(0.13, 0.19, 0.05),
+                            LIGHT,
+                        );
+                        for z in [-0.24, 0.24] {
+                            lights.block(
+                                at(sign * w * 0.5, h * 0.54, z * d),
+                                vec3(0.03, 0.19, 0.13),
+                                LIGHT,
+                            );
+                        }
+                    }
+                    stone.block(at(0., 0.34, d * 0.5), vec3(0.33, 0.68, 0.08), IRON);
+                    for level in 0..3 {
+                        let dy = level as f32;
+                        stone.block(
+                            at(0., -0.39 - dy * 0.09, d * 0.5 + 0.12 + dy * 0.13),
+                            vec3(0.65, 0.77, 0.16),
+                            MORTAR,
+                        );
+                    }
+                    stone.block(at(0., ridge, 0.), vec3(0.13, 0.11, l * 2.11), IRON);
+                    for x in [-1., 1.] {
+                        stone.block(
+                            at(x * w * 0.49, h * 0.52, d * 0.48),
+                            vec3(0.14, h * 1.07, 0.16),
+                            MORTAR,
+                        );
+                    }
+                    if church {
+                        let belfry = at(0., ridge - 0.52, -0.57);
+                        stone.block(belfry + Vec3::Y * 0.5, vec3(0.78, 1.1, 0.78), MORTAR);
+                        stone.block(belfry + Vec3::Y * 1.02, vec3(0.94, 0.12, 0.94), STONE);
+                        stone.taper(belfry + Vec3::Y * 1.08, 0.69, 0.21, 0.83, 8, IRON);
+                        stone.taper(belfry + Vec3::Y * 1.91, 0.23, 0., 0.86, 8, roof);
+                        lights.block(belfry + vec3(0., 0.7, 0.41), vec3(0.13, 0.19, 0.04), LIGHT);
+                    } else {
+                        stone.block(at(-0.46, h + 0.36, -0.31), vec3(0.29, 0.78, 0.29), MORTAR);
+                        stone.block(at(-0.46, h + 0.75, -0.31), vec3(0.34, 0.12, 0.34), IRON);
+                    }
+                }
+            }
+        }
+        let centre = point(p, top + 1.5 / self.scale);
+        for vertices in [&mut g.land.points[start..], &mut g.fire.points[lit..]] {
+            for v in vertices {
+                *v = (centre + scale * Vec3::from(*v)).to_array();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_map_has_mixed_use_neighbourhoods() {
+        for id in 0..maps::COUNT {
+            let board = Board::new(id);
+            let mut uses = std::collections::BTreeSet::new();
+            for n in 0..board.map.buildings.len() {
+                let rows = board.plan(n);
+                uses.extend(rows.into_iter().flatten().copied());
+            }
+            for kind in b"mhsofpc" {
+                assert!(
+                    uses.contains(kind),
+                    "{} has no {} blocks",
+                    board.map.name,
+                    *kind as char
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn through_streets_are_paved_to_all_four_district_entrances() {
+        for index in 0..maps::COUNT {
+            let board = Board::new(index);
+            for (id, site) in board.map.buildings.iter().enumerate() {
+                let mut g = Geometry::default();
+                board.district(&mut g, id, false, None);
+                let paved = |p: Vec2| {
+                    g.land.points.as_chunks::<3>().0.iter().any(|tri| {
+                        let [a, b, c] = tri.map(Vec3::from);
+                        let lift = (a.y - board.surface(a.xz())) * board.scale;
+                        if !(0.48..0.63).contains(&lift) {
+                            return false;
+                        }
+                        let (a, b, c) = (a.xz(), b.xz(), c.xz());
+                        let signs = [(a, b), (b, c), (c, a)].map(|(l, r)| (r - l).perp_dot(p - l));
+                        signs.iter().all(|&s| s <= 1e-7)
+                    })
+                };
+                for entry in site.portals() {
+                    let p = Vec2::from(entry) / board.scale;
+                    assert!(paved(p), "{} site {id} missing {entry:?}", board.map.name);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn street_bends_are_paved_in_the_shared_rules() {
+        for index in 0..maps::COUNT {
+            let b = Board::new(index);
+            for id in 0..b.map.buildings.len() {
+                let layout = b.layout(id);
+                for pair in layout.avenue.windows(2).chain(layout.cross.windows(2)) {
+                    for step in 0..=12 {
+                        let p = b.pos(pair[0].lerp(pair[1], step as f32 / 12.));
+                        assert!(b.map.paved(p) && b.map.walkable(p));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn public_courts_have_amenities_on_either_side_of_the_anchor_building() {
+        let b = Board::new(1);
+        let centre = vec2(-3., -20.);
+        for kind in *b"hsk" {
+            let mut g = Geometry::default();
+            let plot = Plot {
+                kind,
+                centre,
+                footprint: vec2(0.09, 0.05),
+                height: 0.01,
+                variant: 0,
+            };
+            b.yard(&mut g, centre, vec2(0.30, 0.20), plot);
+            for side in [-1., 1.] {
+                assert!(
+                    g.land.points.iter().any(|&v| {
+                        let d = (Vec3::from(v).xz() - centre) * b.scale;
+                        (52.0..125.).contains(&(d.x * side)) && d.y.abs() < 80.
+                    }),
+                    "empty forecourt at {} side {side}",
+                    kind as char
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn plots_fit_their_blocks_and_leave_the_streets_open() {
+        let mut plans = std::collections::HashSet::new();
+        for index in 0..maps::COUNT {
+            let b = Board::new(index);
+            let mut plots = 0;
+            for (id, site) in b.map.buildings.iter().enumerate() {
+                plans.insert(b.plan(id));
+                let mut landmarks = 0;
+                for (n, block) in b.layout(id).blocks.iter().enumerate() {
+                    if block.kind == b'+' {
+                        landmarks += 1;
+                        assert!(Vec2::from(site.pos).distance(block.centre * b.scale) < 0.01);
+                    } else if block.kind != b'p' {
+                        block.plots(b.scale, id * 41 + n, |p, lot, plot| {
+                            assert!(plot.footprint.min_element() * b.scale > 10.);
+                            let extent = (plot.centre - p).abs() + plot.footprint * 0.5;
+                            assert!((extent + Vec2::splat(2. / b.scale)).cmple(lot * 0.5).all());
+                            let hull = (plot.centre - block.centre).abs() + plot.footprint * 0.5;
+                            assert!(
+                                (hull + Vec2::splat(12. / b.scale))
+                                    .cmple(block.size * 0.5)
+                                    .all()
+                            );
+                            plots += 1;
+                        });
+                    }
+                }
+                assert_eq!(landmarks, 1);
+            }
+            println!("{} • {plots} plots", b.map.name);
+        }
+        assert_eq!(plans.len(), 24);
+    }
+
+    #[test]
+    fn window_sizes_are_metres_on_every_battlefield() {
+        for id in 0..maps::COUNT {
+            let b = Board::new(id);
+            let live = b.towns(|_| false);
+            println!(
+                "{} • {} triangles at overview, {} emissive triangles",
+                b.map.name,
+                (live.land.points.len() + live.fire.points.len()) / 3,
+                live.fire.points.len() / 3
+            );
+            assert!(!live.fire.points.is_empty());
+            // Every landmark gets a human-scale model, even when its
+            // district extends for several kilometres around it.
+            for (n, site) in b.map.buildings.iter().enumerate() {
+                let mut g = Geometry::default();
+                b.landmark(&mut g, site, n, false);
+                let ext = g
+                    .land
+                    .points
+                    .iter()
+                    .map(|p| (Vec3::from(*p).xz() * b.scale - Vec2::from(site.pos)).abs())
+                    .fold(Vec2::ZERO, Vec2::max);
+                assert!(ext.max_element() < 42., "landmark exceeds 84 metres across");
+            }
+            let max_light_width = live
+                .fire
+                .points
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|t| {
+                    let a = Vec3::from(t[0]);
+                    let b = Vec3::from(t[1]);
+                    let c = Vec3::from(t[2]);
+                    a.distance(b).max(b.distance(c)).max(c.distance(a))
+                })
+                .fold(0., f32::max)
+                * b.scale;
+            assert!(
+                max_light_width < 4.,
+                "{} has a {max_light_width:.1} m light",
+                b.map.name
+            );
+        }
+    }
+
+    #[test]
+    fn streets_stay_on_the_hillside() {
+        for id in 0..maps::COUNT {
+            let b = Board::new(id);
+            let mut land = Batch::default();
+            for id in 0..b.map.buildings.len() {
+                for block in b.layout(id).blocks {
+                    b.paving(&mut land, block.edge, MORTAR);
+                }
+            }
+            for &[a, c, d] in land.points.as_chunks::<3>().0 {
+                let mid = (Vec3::from(a) + Vec3::from(c) + Vec3::from(d)) / 3.;
+                let offset = (mid.y - b.surface(mid.xz())) * b.scale;
+                assert!(
+                    (0.3..0.6).contains(&offset),
+                    "{} pavement is offset {offset:.2} m at {mid}",
+                    b.map.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_ruined_district_keeps_street_trees_without_lit_windows() {
+        let b = Board::new(0);
+        let tile = ivec2(-2, -2);
+        let mut live = Geometry::default();
+        b.town_details(&mut live, tile, |_| false);
+        assert!(!live.fire.points.is_empty() && !live.land.points.is_empty());
+        let mut destroyed = Geometry::default();
+        b.town_details(&mut destroyed, tile, |_| true);
+        assert!(destroyed.fire.points.is_empty());
+        assert!(!destroyed.land.points.is_empty());
+        assert!(destroyed.land.points.len() < live.land.points.len());
+    }
+
+    #[test]
+    fn abbey_avenue_has_lanterns_on_both_sides() {
+        let b = Board::new(0);
+        let mut lit = Geometry::default();
+        for x in [-3, -2] {
+            for z in [-3, -2] {
+                b.town_details(&mut lit, ivec2(x, z), |_| false);
+            }
+        }
+        for sign in [-1., 1.] {
+            let lights = lit
+                .fire
+                .points
+                .iter()
+                .map(|v| Vec3::from(*v).xz() * b.scale + Vec2::splat(4000.))
+                .filter(|p| (0.0..15.).contains(&(p.x * sign)) && (32.0..180.).contains(&p.y))
+                .count();
+            assert!(lights > 0);
+        }
+    }
+}
+
+#[test]
+fn distant_links_continue_past_the_district_boundary() {
+    let b = Board::new(4);
+    let mut g = Geometry::default();
+    b.chart(&mut g, 10); // 32 m per pixel
+    for (id, town) in b.map.buildings.iter().enumerate() {
+        let plan = b.layout(id);
+        for leg in [
+            [plan.cross[0], plan.avenue[3]],
+            [plan.cross[1], plan.avenue[3]],
+            [plan.avenue[0], plan.avenue[1]],
+            [plan.avenue[7], plan.avenue[6]],
+        ] {
+            let [a, c] = leg;
+            if !b
+                .map
+                .secondary_roads
+                .iter()
+                .flatten()
+                .any(|&p| Vec2::from(p).distance(a * b.scale) < 0.01)
+            {
+                continue;
+            }
+            let p = a.lerp(c, 0.5);
+            assert!(
+                g.land.points.as_chunks::<3>().0.iter().any(|tri| {
+                    let [a, b, c] = tri.map(|v| Vec3::from(v).xz());
+                    [(a, b), (b, c), (c, a)]
+                        .iter()
+                        .all(|&(l, r)| (r - l).perp_dot(p - l) <= 1e-7)
+                }),
+                "missing town link at {:?} near {:?}",
+                p,
+                town.pos
+            );
+        }
+    }
+}
+
+#[test]
+fn farm_centres_are_small_and_cities_have_separate_employment_districts() {
+    let isle = Board::new(0);
+    let city = Board::new(1);
+    let village = isle.layout(1);
+    assert!(
+        village.blocks.len() <= 9,
+        "{} paved blocks in a farming village",
+        village.blocks.len()
+    );
+    assert!(village.blocks.iter().any(|b| b.kind == b'a'));
+    let exchange = city.layout(38);
+    assert!(exchange.blocks.iter().any(|b| b.kind == b'x'));
+    assert!(exchange.blocks.iter().any(|b| b.kind == b'i'));
+}
+
+#[test]
+fn regional_centres_have_commerce_and_employment_between_village_and_city_scale() {
+    for map in 0..maps::COUNT {
+        let board = Board::new(map);
+        let mut counts = [0; 3];
+        let mut areas = [0.; 3];
+        for id in 0..board.map.buildings.len() {
+            let class = board.map.buildings[id].settlement;
+            let layout = board.layout(id);
+            let n = layout.blocks.len();
+            let uses = |kinds: &[u8]| {
+                layout
+                    .blocks
+                    .iter()
+                    .filter(|b| kinds.contains(&b.kind))
+                    .count()
+            };
+            let tier = if class.is_farm() {
+                assert!(
+                    (4..=9).contains(&n)
+                        && uses(b"a") >= 1
+                        && uses(b"v") == 1
+                        && uses(b"ixof") == 0
+                );
+                0
+            } else if class.is_city() {
+                let south =
+                    board.map.buildings[id].pos[1] + 2.5 * board.map.buildings[id].size[1] / 7.;
+                assert!(
+                    layout
+                        .blocks
+                        .iter()
+                        .flat_map(|b| b.edge)
+                        .all(|p| p.y * board.scale <= south + 0.02)
+                );
+                assert!(
+                    uses(b"x") >= 2 && uses(b"i") >= 2 && uses(b"mo") >= 3 && n >= 34,
+                    "{map} / {id} city has {n} blocks"
+                );
+                2
+            } else {
+                assert!(
+                    uses(b"mwf") >= 2 && uses(b"m") >= 1 && uses(b"wf") >= 1 && uses(b"xi") == 0,
+                    "{map} / {id} needs shops and industry"
+                );
+                assert!((12..=33).contains(&n), "{map} / {id} hub has {n} blocks");
+                1
+            };
+            counts[tier] += 1;
+            areas[tier] += layout
+                .blocks
+                .iter()
+                .map(|b| b.size.x * b.size.y * board.scale.powi(2) / 1e6)
+                .sum::<f32>();
+        }
+        assert!(counts.iter().all(|&n| n > 0));
+        let means = [0, 1, 2].map(|i| areas[i] / counts[i] as f32);
+        println!(
+            "{} | villages, hubs, cities {counts:?} | mean block areas in sq km {means:?}",
+            board.map.name
+        );
+        assert!(means[0] * 2. < means[1] && means[1] * 1.5 < means[2]);
+    }
+}
+
+#[test]
+fn city_neighbourhoods_fill_three_to_ten_core_areas() {
+    for map in 0..maps::COUNT {
+        let board = Board::new(map);
+        for (id, site) in board.map.buildings.iter().enumerate() {
+            if !site.settlement.is_city() {
+                continue;
+            }
+            let layout = board.layout(id);
+            for (i, b) in layout.blocks.iter().chain(&layout.suburbs).enumerate() {
+                let seed = id * 41 + i;
+                b.plots(board.scale, seed, |_, _, p| {
+                    assert!(
+                        !board.map.walkable(board.pos(p.centre)),
+                        "walkable structure in {}",
+                        site.name
+                    )
+                });
+                if matches!(b.kind, b'x' | b'i') {
+                    for lot in b.metropolitan_lots(board.scale, seed, site.settlement) {
+                        assert!(!board.map.walkable(board.pos(lot.centre)));
+                    }
+                }
+            }
+            for block in &layout.suburbs {
+                let full =
+                    Rect::from_center_size(block.centre * board.scale, block.size * board.scale);
+                assert!(!board.rail_intersects(full, 14.) && !board.water_lane_intersects(full));
+                for p in block.edge {
+                    assert!(board.shore(p) > 0.);
+                    assert!(board.map.park_at(board.pos(p)).is_none());
+                }
+            }
+            let area: f32 = layout
+                .blocks
+                .iter()
+                .chain(&layout.suburbs)
+                .map(|block| block.size.x * block.size.y * board.scale.powi(2))
+                .sum();
+            let multiple = area / (site.size[0] * site.size[1]);
+            let core: f32 = layout
+                .blocks
+                .iter()
+                .map(|block| block.size.x * block.size.y * board.scale.powi(2))
+                .sum();
+            println!(
+                "{} • {:.1} km² • {:.2}x core bounds • {:.2}x original built area • {} added blocks",
+                site.name,
+                area / 1e6,
+                multiple,
+                area / core,
+                layout.suburbs.len()
+            );
+            assert!((3.0..=10.0).contains(&(area / core)));
+            assert!(
+                (3.0..=10.0).contains(&multiple),
+                "{} only {multiple:.2}x",
+                site.name
+            );
+        }
+    }
+}
+
+#[test]
+fn street_trees_in_every_courtyard_are_solid() {
+    for index in 0..maps::COUNT {
+        let board = Board::new(index);
+        for id in 0..board.map.buildings.len() {
+            let layout = board.layout(id);
+            let court = layout.blocks.iter().find(|b| b.kind == b'+').unwrap();
+            let half = court.size * board.scale * 0.5 - 7.;
+            let p = court.centre * board.scale + vec2(half.x * 0.94 - 7., half.y * 0.94 * 0.8);
+            assert!(
+                !board.map.walkable(p.into()),
+                "walkable courtyard tree at {p}"
+            );
+        }
+    }
+}

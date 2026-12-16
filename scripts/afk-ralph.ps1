@@ -4,8 +4,9 @@
   [string]$ProgressPath = 'progress.txt',
   [int]$Iterations = 10,
   [string[]]$VerifyCommands = @(
-    'bun run typecheck',
-    'bun run test'
+    'cargo fmt --all --check',
+    'cargo clippy --release --locked --workspace --all-features --all-targets -- -D warnings',
+    'cargo test --release --locked --workspace --all-targets --all-features'
   ),
   [bool]$LlmReview = $true,
   [bool]$CommitOnValidated = $true,
@@ -1040,7 +1041,7 @@ function Invoke-VerificationCommands {
     [string]$RalphResult
   )
 
-  Push-Location (Join-Path $repoRoot 'web')
+  Push-Location -LiteralPath $repoRoot
   try {
     $commandIndex = 0
     foreach ($verifyCommand in $VerifyCommands) {
@@ -1238,7 +1239,7 @@ Command rules for this AFK wrapper:
 - Keep shell commands on one physical line; do not put line breaks inside quoted rg/search patterns.
 - Do not use pipelines, ForEach-Object, Select-Object, command substitution, or wildcard searches that can expand into generated output.
 - Prefer direct bounded commands such as rg --files path, rg -n pattern path, Get-Content -LiteralPath path -Raw, and focused test commands.
-- Do not search web/dist, node_modules, build artifacts, coverage, or generated bundles unless the issue explicitly requires that exact path.
+- Do not search target directories or generated packages unless the issue explicitly requires that exact path.
 - If a command is rejected as blocked by policy, or the session reports sandbox: read-only, stop immediately and output <promise>BLOCKED</promise> with the exact command and error.
 Do not mark any issue or PRD complete unless its acceptance criteria are actually verified.
 If tests cannot run because of sandboxing, permissions, policy blocking, read-only sandbox, or tool startup errors, do not mark complete; output <promise>BLOCKED</promise> with the exact command and error.

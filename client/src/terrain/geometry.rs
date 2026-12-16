@@ -1,0 +1,113 @@
+use bevy::{asset::RenderAssetUsages, prelude::*, render::render_resource::PrimitiveTopology};
+use std::f32::consts::TAU;
+#[derive(Default)]
+pub(super) struct Batch {
+    pub(super) points: Vec<[f32; 3]>,
+    normals: Vec<[f32; 3]>,
+    colors: Vec<[f32; 4]>,
+}
+impl Batch {
+    pub(super) fn mesh(self) -> Mesh {
+        Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::RENDER_WORLD,
+        )
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.points)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.colors)
+    }
+    pub(super) fn tri(&mut self, a: Vec3, b: Vec3, c: Vec3, rgb: u32) {
+        self.colored_tri(a, b, c, [rgb; 3]);
+    }
+    pub(super) fn colored_tri(&mut self, a: Vec3, b: Vec3, c: Vec3, colors: [u32; 3]) {
+        let normal = (b - a).cross(c - a).normalize_or_zero();
+        if normal == Vec3::ZERO {
+            return;
+        }
+        self.shaded_tri([a, b, c], colors, [normal; 3]);
+    }
+    pub(super) fn shaded_tri(&mut self, points: [Vec3; 3], colors: [u32; 3], normals: [Vec3; 3]) {
+        self.points.extend(points.map(|v| v.to_array()));
+        self.normals.extend(normals.map(|v| v.to_array()));
+        self.colors.extend(colors.map(|rgb| {
+            static CHANNEL: std::sync::OnceLock<[f32; 256]> = std::sync::OnceLock::new();
+            let lut = CHANNEL.get_or_init(|| {
+                std::array::from_fn(|n| Color::srgb_u8(n as u8, 0, 0).to_linear().red)
+            });
+            [
+                lut[(rgb >> 16) as u8 as usize],
+                lut[(rgb >> 8) as u8 as usize],
+                lut[rgb as u8 as usize],
+                1.,
+            ]
+        }));
+    }
+    pub(super) fn gradient(&mut self, a: Vec3, b: Vec3, c: Vec3, d: Vec3, start: u32, end: u32) {
+        self.colored_tri(a, b, c, [start, start, end]);
+        self.colored_tri(c, d, a, [end, end, start]);
+    }
+    pub(super) fn quad(&mut self, a: Vec3, b: Vec3, c: Vec3, d: Vec3, color: u32) {
+        self.tri(a, b, c, color);
+        self.tri(c, d, a, color);
+    }
+    pub(super) fn block(&mut self, p: Vec3, size: Vec3, color: u32) {
+        let s = size * 0.5;
+        let [a, b, c, d] = [(1., 1.), (1., -1.), (-1., -1.), (-1., 1.)]
+            .map(|(x, z)| p + Vec3::new(x * s.x, -s.y, z * s.z));
+        let h = Vec3::Y * size.y;
+        self.quad(a + h, b + h, c + h, d + h, color);
+        self.quad(a, d, c, b, color);
+        for (l, r) in [(a, b), (b, c), (c, d), (d, a)] {
+            self.quad(l, r, r + h, l + h, color);
+        }
+    }
+    // A pair of concentric rings forms the trunk, crown or rock. Radius zero
+    // at the top makes a pointed spire without an extra horizontal cap.
+    pub(super) fn taper(
+        &mut self,
+        base: Vec3,
+        bottom: f32,
+        top: f32,
+        h: f32,
+        n: usize,
+        color: u32,
+    ) {
+        let end = base + Vec3::Y * h;
+        let ring = |i: usize| {
+            let theta = TAU * (i % n) as f32 / n as f32;
+            let radial = Vec3::new(theta.cos(), 0., -theta.sin());
+            (base + radial * bottom, end + radial * top)
+        };
+        let (mut l, mut upper_l) = ring(0);
+        for i in 1..=n {
+            let (r, upper_r) = ring(i);
+            if h > 0. {
+                self.tri(l, r, upper_l, color);
+                if top > 0. {
+                    self.tri(upper_l, r, upper_r, color);
+                }
+            }
+            if top > 0. {
+                self.tri(end, upper_l, upper_r, color);
+            }
+            (l, upper_l) = (r, upper_r);
+        }
+    }
+}
+
+#[test]
+fn adjacent_faces_share_light_at_an_inland_crest() {
+    let board = super::Board::new(0);
+    let mut mesh = super::Geometry::default();
+    board.ground(&mut mesh);
+    let mut normals = mesh
+        .land
+        .points
+        .iter()
+        .zip(&mesh.land.normals)
+        .filter(|(p, _)| p[0] == -43. && p[2] == -37.)
+        .map(|(_, n)| Vec3::from(*n));
+    let first = normals.next().unwrap();
+    assert!(first.is_normalized() && first.y > 0.);
+    assert_eq!(normals.filter(|n| n.abs_diff_eq(first, 1e-5)).count(), 5);
+}

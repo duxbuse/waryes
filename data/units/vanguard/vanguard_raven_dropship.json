@@ -1,0 +1,54 @@
+{
+  "id": "vanguard_raven_dropship",
+  "name": "Raven Gunship",
+  "cost": 220,
+  "icon": "assets/icons/units/vanguard/vanguard_raven_dropship.png",
+  "health": 10,
+  "speed": {
+    "road": 400,
+    "offRoad": 400,
+    "rotation": 8
+  },
+  "armor": {
+    "front": 60,
+    "side": 60,
+    "rear": 50,
+    "top": 50
+  },
+  "fuel": 2000,
+  "autonomy": {
+    "road": 2000,
+    "offRoad": 2000
+  },
+  "optics": "Normal",
+  "stealth": "Poor",
+  "forwardDeploy": 0,
+  "weapons": [
+    {
+      "weaponId": "vanguard_rotary_assault_cannon",
+      "count": 1,
+      "maxAmmo": 20,
+      "turretMounted": false
+    },
+    {
+      "weaponId": "vanguard_hurricane_kinetic_array",
+      "count": 2,
+      "maxAmmo": 20,
+      "turretMounted": false
+    },
+    {
+      "weaponId": "vanguard_heavy_fusion_cannon",
+      "count": 1,
+      "maxAmmo": 10,
+      "turretMounted": false
+    }
+  ],
+  "category": "HEL",
+  "tags": [],
+  "isCommander": false,
+  "commanderAuraRadius": 0,
+  "transportCapacity": 0,
+  "canBeTransported": false,
+  "transportSize": 1,
+  "veterancyBonus": 0.1
+}

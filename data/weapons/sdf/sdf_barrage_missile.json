@@ -1,0 +1,19 @@
+{
+  "name": "Storm Eagle Rocket",
+  "range": 25000,
+  "penetration": 80,
+  "damage": 200,
+  "suppression": 500,
+  "rateOfFire": 4,
+  "accuracy": 0.35,
+  "aimTime": 6,
+  "reloadTime": 10,
+  "salvoLength": 4,
+  "supplyCost": 100,
+  "isGuided": true,
+  "projectileSpeed": 50,
+  "turn_speed": 90,
+  "id": "sdf_barrage_missile",
+  "isAntiAir": false,
+  "canTargetGround": true
+}
