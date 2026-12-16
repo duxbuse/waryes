@@ -13,6 +13,7 @@ interface GarrisonedBuildingVisuals {
   occupancyIndicator: THREE.Mesh | null;
   occupancyCanvas: HTMLCanvasElement | null;
   occupancyTexture: THREE.CanvasTexture | null;
+  integrity: number;
 }
 
 export class BuildingManager {
@@ -42,6 +43,7 @@ export class BuildingManager {
       occupancyIndicator: null,
       occupancyCanvas: null,
       occupancyTexture: null,
+      integrity: 100,
     };
     this.createOccupancyIndicator(visuals);
     this.buildingVisuals.set(building, visuals);
@@ -111,23 +113,7 @@ export class BuildingManager {
     context.fillStyle = 'rgba(0, 0, 0, 0.7)';
     context.fillRect(10, 10, 236, 108);
 
-    let borderColor = '#00aaff';
-    let hasPlayer = false;
-    let hasEnemy = false;
-    for (const unit of occupants) {
-      if (unit.team === 'player') hasPlayer = true;
-      if (unit.team === 'enemy') hasEnemy = true;
-    }
-
-    if (hasPlayer && hasEnemy) {
-      borderColor = '#ff8800';
-    } else if (hasPlayer) {
-      borderColor = '#0088ff';
-    } else if (hasEnemy) {
-      borderColor = '#ff0000';
-    }
-
-    context.strokeStyle = borderColor;
+    context.strokeStyle = occupants[0]?.team === 'player' ? '#0088ff' : '#ff0000';
     context.lineWidth = 3;
     context.strokeRect(10, 10, 236, 108);
 
@@ -135,7 +121,9 @@ export class BuildingManager {
     context.font = 'bold 48px Arial';
     context.textAlign = 'center';
     context.textBaseline = 'middle';
-    context.fillText(`${currentCount}/${maxCapacity}`, 128, 64);
+    context.fillText(`${currentCount}/${maxCapacity}`, 128, 54);
+    context.fillStyle = visuals.integrity < 30 ? '#ff8866' : '#e4ca98';
+    context.fillRect(24, 89, 208 * visuals.integrity / 100, 12);
 
     visuals.occupancyTexture.needsUpdate = true;
   }
@@ -148,24 +136,7 @@ export class BuildingManager {
       return;
     }
 
-    let hasPlayer = false;
-    let hasEnemy = false;
-
-    for (const unit of occupants) {
-      if (unit.team === 'player') hasPlayer = true;
-      if (unit.team === 'enemy') hasEnemy = true;
-    }
-
-    let color: THREE.Color;
-    if (hasPlayer && hasEnemy) {
-      color = new THREE.Color(0xff8800);
-    } else if (hasPlayer) {
-      color = new THREE.Color(0x0088ff);
-    } else {
-      color = new THREE.Color(0xff0000);
-    }
-
-    visuals.garrisonedMaterial.color.copy(color);
+    visuals.garrisonedMaterial.color.setHex(occupants[0]!.team === 'player' ? 0x0088ff : 0xff0000);
     visuals.mesh.material = visuals.garrisonedMaterial;
 
     if (visuals.occupancyIndicator) {
@@ -174,14 +145,24 @@ export class BuildingManager {
     }
   }
 
-  updateAuthoritativeGarrison(unit: Unit, buildingId?: string): void {
+  updateAuthoritativeGarrison(unit: Unit, buildingId?: string, integrity = 100): void {
     const building = buildingId === undefined ? null : this.sim.getBuildingById(buildingId) ?? null;
-    if (unit.garrisonedBuilding === building) return;
+    if (unit.garrisonedBuilding === building) {
+      const indicator = building && this.buildingVisuals.get(building);
+      if (indicator && indicator.integrity !== integrity) {
+        indicator.integrity = integrity;
+        this.updateOccupancyText(indicator);
+      }
+      return;
+    }
     this.removeOccupant(unit);
     if (!building || !this.sim.tryGarrison(unit, building)) return;
     unit.mesh.visible = false;
     const visuals = this.getOccupancyVisuals(building);
-    if (visuals) this.updateBuildingVisuals(visuals);
+    if (visuals) {
+      visuals.integrity = integrity;
+      this.updateBuildingVisuals(visuals);
+    }
   }
 
   removeOccupant(unit: Unit): void {
@@ -223,8 +204,8 @@ export class BuildingManager {
     this.buildingVisuals.delete(visuals.building);
   }
 
-  hasCapacity(building: Building): boolean {
-    return this.sim.hasCapacity(building);
+  hasCapacity(building: Building, team?: Unit['team']): boolean {
+    return this.sim.hasCapacity(building, team);
   }
 
   getOccupants(building: Building): Unit[] {

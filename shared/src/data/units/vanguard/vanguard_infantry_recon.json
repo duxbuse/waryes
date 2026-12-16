@@ -6,8 +6,8 @@
   "modelCount": 2,
   "health": 10,
   "speed": {
-    "road": 70,
-    "offRoad": 50,
+    "road": 18,
+    "offRoad": 15,
     "rotation": 8
   },
   "armor": {
@@ -20,7 +20,7 @@
   "autonomy": null,
   "optics": "Good",
   "stealth": "Medium",
-  "forwardDeploy": 0,
+  "forwardDeploy": 2000,
   "weapons": [
     {
       "weaponId": "vanguard_kinetic_rifle",

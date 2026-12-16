@@ -12,6 +12,7 @@
  */
 
 import * as THREE from 'three';
+import { isWideMap } from '@shared/data/mapSizes';
 import type { ClientGameContext } from '../../core/ClientGameContext';
 import { landscapeBackdrop } from '../map/landscapeBackdrop';
 import { MAX_CAPTURE_ZONES } from '../map/TerrainZoneShader';
@@ -119,7 +120,7 @@ export class FogOfWarRenderer {
         mapWidth: { value: map.width },
         mapHeight: { value: map.height },
         groundY: { value: map.baseElevation ?? 0 },
-        maxFogOpacity: { value: 0.53 },
+        maxFogOpacity: { value: isWideMap(map.size) ? 0.30 : 0.53 },
         inverseViewProjection: { value: new THREE.Matrix4() },
         numCaptureZones: { value: this.numCaptureZones },
         captureZoneBounds: { value: this.captureZoneBounds },

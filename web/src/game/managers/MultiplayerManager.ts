@@ -12,7 +12,7 @@ import { ACTIVE_MATCH_KEY } from './activeMatchKey';
 
 import type { AuthoritativeStateSnapshot } from '@shared/multiplayer/AuthoritativeState';
 import type { UrbanCityId } from '@shared/maps/urban/urbanCityProfiles';
-import type { DeckData } from '../../data/types';
+import type { BiomeType, DeckData, MapSize } from '../../data/types';
 import { getAccessToken } from '../../api/ApiClient';
 import { WS_URL, API_URL } from '../../config';
 
@@ -23,6 +23,7 @@ export interface MultiplayerPlayer {
   name: string;
   team: 'team1' | 'team2' | 'spectator';
   deckId: string | null;
+  deckName?: string | null;
   isReady: boolean;
   isHost: boolean;
 }
@@ -32,9 +33,9 @@ export interface MultiplayerLobby {
   hostId: string;
   players: MultiplayerPlayer[];
   maxPlayers: number;
-  mapSize: 'small' | 'medium' | 'large';
+  mapSize: MapSize;
   mapSeed: number;
-  biome?: 'cities';
+  biome?: BiomeType;
   urbanCity?: UrbanCityId;
   status: 'waiting' | 'in_progress' | 'finished';
 }
@@ -43,7 +44,7 @@ export interface MultiplayerMatchSetup {
   lobbyCode: string;
   mapSeed: number;
   mapSize: MultiplayerLobby['mapSize'];
-  biome?: 'cities';
+  biome?: BiomeType;
   urbanCity?: UrbanCityId;
   players: Array<{ id: string; team: 'player' | 'enemy'; deck: DeckData }>;
 }
@@ -67,7 +68,7 @@ interface LobbySeat {
 export interface LobbyListItem {
   code: string;
   host: string;
-  mapSize: string;
+  mapSize: MapSize;
   playerCount: number;
   maxPlayers: number;
   status: string;
@@ -339,6 +340,7 @@ export class MultiplayerManager {
     deckId: string | null = null,
     mapSeed?: number,
     mapSelection: Pick<MultiplayerLobby, 'biome' | 'urbanCity'> = {},
+    customDeck?: DeckData,
   ): Promise<MultiplayerLobby> {
     await this.connect();
 
@@ -357,6 +359,7 @@ export class MultiplayerManager {
         playerName: this.playerName,
         mapSize,
         deckId,
+        customDeck,
         mapSeed,
         ...mapSelection,
       });
@@ -407,7 +410,7 @@ export class MultiplayerManager {
   /**
    * Update player state in lobby
    */
-  updatePlayerState(updates: { team?: 'team1' | 'team2' | 'spectator'; deckId?: string | null; isReady?: boolean }): void {
+  updatePlayerState(updates: { team?: 'team1' | 'team2' | 'spectator'; deckId?: string | null; customDeck?: DeckData; isReady?: boolean }): void {
     if (!this.currentLobby) return;
 
     this.send({
@@ -542,9 +545,10 @@ export class MultiplayerManager {
       case 'player_updated': {
         const player = this.currentLobby?.players.find((entry) => entry.id === message.playerId);
         if (player) {
-          const { team, deckId, isReady } = message.updates as Partial<MultiplayerPlayer>;
+          const { team, deckId, deckName, isReady } = message.updates as Partial<MultiplayerPlayer>;
           if (team !== undefined) player.team = team;
           if (deckId !== undefined) player.deckId = deckId;
+          if (deckName !== undefined) player.deckName = deckName;
           if (isReady !== undefined) player.isReady = isReady;
         }
         if (this.onPlayerUpdated) {

@@ -1,7 +1,7 @@
 {
   "id": "vanguard_apc_mk1",
-  "name": "APC Mk.I",
-  "cost": 20,
+  "name": "Wheeled APC Mk.I",
+  "cost": 15,
   "icon": "assets/icons/units/vanguard/vanguard_apc.png",
   "health": 10,
   "speed": {

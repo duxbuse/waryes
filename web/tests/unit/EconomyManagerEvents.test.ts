@@ -46,6 +46,12 @@ beforeEach(() => {
 });
 
 describe('Economy snapshots', () => {
+  it('offers every minute of reinforcements before the 100 km deadline', () => {
+    Object.assign(game, { currentMap: { size: 'xl' } });
+    manager.initialize([]);
+    expect(manager.wavesRemaining).toBe(99);
+  });
+
   it('applies authoritative score and capture-zone state from the server to the visible UI', () => {
     manager.applyAuthoritativeState({
       score: { player: 9, enemy: 3 },
@@ -72,6 +78,18 @@ describe('Economy snapshots', () => {
     expect(document.getElementById('score-red')?.textContent).toBe('3');
   });
 
+  it('shows the independent relay, countdown and result without changing zone ownership', () => {
+    const state = { score: {player:80,enemy:50}, captureZones: [] };
+    const relay = { x:10,z:1,width:20,height:20,phase:'warning' as const,seconds:20,held:0,contested:false,recovered:0 };
+    manager.applyAuthoritativeState({ ...state,relay });
+    expect(document.getElementById('relay-call')?.textContent).toContain('20s');
+    manager.applyAuthoritativeState({ ...state,relay:{...relay,phase:'resolved',side:'enemy',recovered:30} });
+    expect(document.getElementById('relay-call')?.textContent).toContain('Red recovered 30');
+    manager.applyAuthoritativeState(state);
+    expect(document.getElementById('relay-call')?.hidden).toBe(true);
+    expect(manager.getCaptureZones()).toHaveLength(1);
+  });
+
   it('keeps Team 2 capture red and shows the receiving player’s income and credits', () => {
     manager.applyAuthoritativeState({
       score: { player: 2, enemy: 7 },
@@ -82,7 +100,7 @@ describe('Economy snapshots', () => {
     expect(game.mapRenderer.updateAuthoritativeCaptureZone).toHaveBeenCalledWith('zone-1', 'enemy', 1, false);
     expect(document.getElementById('score-blue')?.textContent).toBe('2');
     expect(document.getElementById('score-red')?.textContent).toBe('7');
-    expect(document.getElementById('bar-income-value')?.textContent).toBe('+12/tick');
+    expect(document.getElementById('bar-income-value')?.textContent).toBe('+200 in 60s');
     expect(document.getElementById('bar-credits-value')?.textContent).toBe('275');
     expect(game.fogOfWarRenderer.updateCaptureZoneOwner).toHaveBeenCalledWith(0, true);
   });

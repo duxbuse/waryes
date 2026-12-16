@@ -1,12 +1,13 @@
 import { Vector3 } from 'three';
+import { isWideMap, MAX_PLAYABLE_ZONES, MIN_PLAYABLE_ZONES } from '@shared/data/mapSizes';
 import type { CaptureZone, GameMap } from '@shared/data/types';
 import { MapGenerator } from '@shared/maps/generation/MapGenerator';
 import { getGroundNavigation } from '@shared/simulation/GroundNavigation';
-import { getMatchRules, type MatchRules } from '@shared/simulation/MatchRules';
+import { getMatchRules, insideCaptureZone, totalValue, type MatchRules } from '@shared/simulation/MatchRules';
 
 export function auditMap(map: GameMap, overrides?: Partial<MatchRules>) {
   const nav = getGroundNavigation(map);
-  const rules = getMatchRules(map.size, overrides);
+  const rules = getMatchRules(map.size, overrides, map.captureZones);
   const issues: string[] = [];
   const starts = map.deploymentZones.map(d => ({
     team: d.team,
@@ -17,7 +18,7 @@ export function auditMap(map: GameMap, overrides?: Partial<MatchRules>) {
     let distance = Infinity;
     for (const { team: side, point } of starts) {
       if (side !== team) continue;
-      const route = nav.findPath(point, new Vector3(zone.x, 0, zone.z));
+      const route = nav.findPath(point, new Vector3(zone.objectiveX ?? zone.x, 0, zone.objectiveZ ?? zone.z));
       if (!route) continue;
       const length = route.reduce((sum, p, i) => {
         const previous = route[i - 1] ?? point;
@@ -28,13 +29,20 @@ export function auditMap(map: GameMap, overrides?: Partial<MatchRules>) {
     return Number.isFinite(distance) ? Math.round(distance) : null;
   }
 
+  const count = map.captureZones.length;
+  if (isWideMap(map.size) && (count < MIN_PLAYABLE_ZONES || count > MAX_PLAYABLE_ZONES)) {
+    issues.push(`expected ${MIN_PLAYABLE_ZONES}–${MAX_PLAYABLE_ZONES} objectives`);
+  }
   if (map.size === 'small' && map.captureZones.length !== 3) issues.push('expected three small objectives');
-  const scoreCeiling = map.captureZones.reduce((sum, zone) => sum + zone.pointsPerTick, 0)
-    * Math.floor(rules.durationSeconds / rules.tickSeconds);
+  const scoreCeiling = totalValue(map.captureZones) * Math.floor(rules.durationSeconds / rules.tickSeconds);
   if (rules.victoryPoints !== null && scoreCeiling < rules.victoryPoints) issues.push('score target exceeds the map ceiling');
 
   const objectives = map.captureZones.map((zone, i) => {
-    const { id, x, z, width, height, pointsPerTick } = zone;
+    const { id, x, z, width, height, pointsPerTick, objectiveX = x, objectiveZ = z } = zone;
+    if (!insideCaptureZone(zone, objectiveX, objectiveZ)) {
+      issues.push(`${id} excludes its flag`);
+    }
+    if (!Number.isSafeInteger(pointsPerTick) || pointsPerTick <= 0) issues.push(`${id} has invalid VP`);
     if (Math.abs(x) + width / 2 > map.width / 2 || Math.abs(z) + height / 2 > map.height / 2) {
       issues.push(`${id} crosses the map boundary`);
     }
@@ -47,9 +55,9 @@ export function auditMap(map: GameMap, overrides?: Partial<MatchRules>) {
     const playerDistance = shortestRoute('player', zone);
     const enemyDistance = shortestRoute('enemy', zone);
     if (playerDistance === null || enemyDistance === null) issues.push(`${id} cannot be reached by both teams`);
-    return { id, x, z, width, height, pointsPerTick, playerDistance, enemyDistance };
+    return { id, x, z, objectiveX, objectiveZ, width, height, pointsPerTick, playerDistance, enemyDistance };
   });
-  return { seed: map.seed, size: map.size, biome: map.biome, scoreCeiling, objectives, issues };
+  return { seed: map.seed, size: map.size, biome: map.biome, victoryPoints: rules.victoryPoints, scoreCeiling, objectives, issues };
 }
 
 export function validateMaps(size: GameMap['size'], count: number, seed: number) {

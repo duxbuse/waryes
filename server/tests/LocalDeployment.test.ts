@@ -4,7 +4,9 @@ import { AuthoritativeGame, type SimulationEvent } from '@shared/simulation/Auth
 import { getUnitById, getWeaponById, loadGameData } from '../game/ServerDataLoader';
 import { SkirmishSimulation } from '@shared/simulation/SkirmishSimulation';
 import { MapGenerator } from '@shared/maps/generation/MapGenerator';
-import { createMoveCommand } from '@shared/multiplayer/CommandProtocol';
+import { CommandType, createMoveCommand } from '@shared/multiplayer/CommandProtocol';
+import { getStarterDeckByDivision } from '@shared/data/starterDecks';
+import { deploymentBounds } from '@shared/simulation/DeploymentZone';
 
 const map = new MapGenerator(42, 'small').generate();
 function createMatch() {
@@ -24,6 +26,50 @@ function createMatch() {
 }
 
 describe('local deployment transfer', () => {
+  it('measures forward deployment from each friendly edge for independent scouts and elite teams', async () => {
+    await loadGameData();
+    const zone = { team: 'player' as const, minZ: -47000, maxZ: -39000, minX: -5000, maxX: 5000 };
+    const sniper = getUnitById('vanguard_recon_sniper')!;
+    for (const id of ['sdf_scout_walker', 'vanguard_hunter_tank', 'vanguard_raven_hunter'])
+      expect(deploymentBounds(zone, getUnitById(id)).maxZ, id).toBe(-38000);
+    for (const id of ['vanguard_scout_skimmer', 'sdf_bastion_mbt', 'vanguard_raven_dropship'])
+      expect(deploymentBounds(zone, getUnitById(id)).maxZ, id).toBe(-39000);
+    expect(deploymentBounds(zone, getUnitById('vanguard_recon')).maxZ).toBe(-37000);
+    expect(deploymentBounds(zone, sniper).maxZ).toBe(-36000);
+    const enemy = { ...zone, team: 'enemy' as const, minZ: 39000, maxZ: 47000 };
+    expect(deploymentBounds(enemy, sniper).minZ).toBe(36000);
+    expect(deploymentBounds({ ...enemy, minZ: 1500 }, sniper).minZ).toBe(0);
+  });
+
+  it('uses the squad’s exact deployment limit for passengers riding the same Scout Skimmer', async () => {
+    await loadGameData();
+    const field = new MapGenerator(42, 'xl').generate();
+    const game = new AuthoritativeGame({ mapSeed: field.seed, mapSize: field.size, onEvent: () => {}, data: { getUnitById, getWeaponById } });
+    game.initialize(field);
+    game.setPlayerTeam('player', 'player');
+    game.registerPlayerEconomy('player', 'player');
+    game.registerPlayerDeck('player', getStarterDeckByDivision('vanguard_10th_scout')!);
+    const zone = field.deploymentZones.find(z => z.team === 'player')!;
+    const deploy = (unitType: string, extra: number) => game.receiveCommand({
+      type: CommandType.SpawnUnit, tick: game.getTick(), unitIds: [], playerId: 'player', unitType,
+      targetX: (zone.minX + zone.maxX) / 2, targetZ: zone.maxZ + extra,
+    });
+    try {
+      expect(deploy('vanguard_jetpack_squad', 1)).toBe(false);
+      expect(deploy('vanguard_recon', 2001)).toBe(false);
+      expect(deploy('vanguard_recon', 2000)).toBe(true);
+      game.advanceTicks(1);
+      const carrier = game.getAllUnits('player').find(u => !u.isMounted)!;
+      expect(carrier.unitType).toBe('vanguard_scout_skimmer');
+      expect(game.getPassengerCount(carrier)).toBe(1);
+      game.finishDeployment();
+      game.advanceTicks(1);
+      expect(deploy('vanguard_recon', 2000)).toBe(false);
+    } finally {
+      game.dispose();
+    }
+  });
+
   it('restores exactly the credits and cards left after deployment', () => {
     const { game } = createMatch();
     game.restoreDeployment('player', 25, { sdf_trooper: 1 });
@@ -50,10 +96,16 @@ describe('local simulation event stream', () => {
     await loadGameData();
     const local = new SkirmishSimulation({
       map: structuredClone(map),
-      players: [{ id: 'player', team: 'player', credits: 100, remaining: {} }],
+      players: [{ id: 'player', team: 'player', credits: 100, remaining: { sdf_trooper: 0 },
+        deck: { id:'mech', name:'Mech', divisionId:'sdf_7th_mechanized', activationPoints:1, units:[
+          {unitId:'sdf_trooper',quantity:1,veterancy:2,transportId:'sdf_centurion_apc'},
+        ] } }],
       units: [{ id: 'u1', ownerId: 'player', team: 'player', unitType: 'sdf_trooper', x: 0, z: 0, returnFireOnly: true }],
     }, { getUnitById, getWeaponById });
-    expect(local.snapshot().visibleUnits[0]?.returnFireOnly).toBe(true);
+    expect(local.snapshot().visibleUnits).toMatchObject([{
+      id: 'u1', unitType: 'sdf_centurion_apc', passengerTypes: ['sdf_trooper'], returnFireOnly: true,
+    }]);
+    expect(local.snapshot().reinforcement?.remainingByCard).toEqual([0]);
     local.game.dispose();
   });
 

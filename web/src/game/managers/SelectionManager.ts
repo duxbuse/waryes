@@ -9,7 +9,14 @@
 
 import type { Game } from '../../core/Game';
 import type { Unit } from '../units/Unit';
-import { getWeaponById } from '../../data/factions';
+import { getUnitById, getWeaponById } from '../../data/factions';
+import { CommandType } from '@shared/multiplayer/CommandProtocol';
+import { GamePhase } from '@shared/core/GamePhase';
+import { dismountHint, sightHint, sightLine } from '../../data/unitStats';
+
+function passengers(unit: Unit) {
+  return unit.passengerTypes?.map(id => getUnitById(id)?.name).join(', ');
+}
 
 function statMeter(label: string, value: number, max: number, text: string): string {
   return `<div class="strength">
@@ -237,7 +244,7 @@ export class SelectionManager {
     // Update header
     if (this.selectedUnits.length === 1) {
       const unit = this.selectedUnits[0]!;
-      this.selectionHeader.textContent = unit.name;
+      this.selectionHeader.textContent = unit.name + (unit.veterancy ? unit.veterancy === 2 ? ' · Elite' : ' · Veteran' : '');
     } else {
       this.selectionHeader.textContent = `${this.selectedUnits.length} units selected`;
     }
@@ -248,7 +255,7 @@ export class SelectionManager {
       const health = +unit.health.toFixed(1);
       const morale = Math.round(unit.morale);
       const weapons = unit.getWeapons();
-      const status = unit.isRouting ? 'Regrouping' : unit.resupplying ? 'Resupplying' :
+      const status = unit.returning ? 'Returning to entry' : unit.isRouting ? 'Regrouping' : unit.resupplying ? 'Resupplying' :
         unit.returnFireOnly ? 'Return fire only' : 'Ready';
       const output = unit.modelCount > 1 && weapons.length
         ? ` · ${+(100 * unit.survivors / unit.modelCount).toFixed(1)}% damage` : '';
@@ -261,6 +268,8 @@ export class SelectionManager {
       if (unit.health < unit.maxHealth && !unit.resupplying) {
         statsHtml += '<small>Stop inside a friendly supply ring for 4 seconds out of combat to recover.</small>';
       }
+      const mapSize = this.game.currentMap?.size;
+      if (unit.data) statsHtml += `<small title="${sightHint}">${sightLine(unit.data, mapSize)}</small>`;
 
       // Add transport/garrison status
       if (unit.isGarrisoned && unit.garrisonedBuilding) {
@@ -271,7 +280,11 @@ export class SelectionManager {
       // Check if unit is a transport with passengers
       if (unit.transportCapacity > 0) {
         const passengerCount = unit.passengerCount;
-        statsHtml += `<div class="order-state">Passengers: ${passengerCount}/${unit.transportCapacity}</div>`;
+        statsHtml += `<div class="order-state">${passengers(unit) || 'Passengers'} · ${passengerCount}/${unit.transportCapacity}</div>`;
+        for (const id of unit.passengerTypes ?? []) {
+          const squad = getUnitById(id);
+          if (squad) statsHtml += `<small title="${dismountHint}">On foot · ${sightLine(squad, mapSize)}</small>`;
+        }
       }
 
       // Add weapon stats
@@ -292,7 +305,8 @@ export class SelectionManager {
       let totalMaxHealth = 0;
 
       for (const unit of this.selectedUnits) {
-        const label = unit.data?.name ?? unit.unitType;
+        const riding = passengers(unit);
+        const label = (unit.data?.name ?? unit.unitType) + (riding ? ' + ' + riding : '');
         typeCounts.set(label, (typeCounts.get(label) || 0) + 1);
         totalHealth += unit.health;
         totalMaxHealth += unit.maxHealth;
@@ -306,6 +320,43 @@ export class SelectionManager {
 
       this.selectionStats.innerHTML = statsHtml;
     }
+    this.transportActions(this.selectionStats);
+  }
+
+  private transportActions(panel: HTMLElement) {
+    const vehicles = this.selectedUnits.filter(u => u.ownerId === 'player' && u.transportCapacity);
+    if (!vehicles.length) return;
+    if (this.game.phase !== GamePhase.Battle) {
+      if (vehicles.some(u => u.passengerCount)) panel.append('E to unload in battle');
+      return;
+    }
+    const button = (units: Unit[], type: CommandType, id: string, label: string, hint: string) => {
+      if (!units.length) return;
+      const button = document.createElement('button');
+      button.id = id;
+      button.textContent = label;
+      if (type === CommandType.Unload) button.title = dismountHint;
+      button.onclick = () => {
+        const sync = this.game.multiplayerBattleSync;
+        sync.sendCommandToAuthServer({
+          type, unitIds: units.map(u => u.id), tick: sync.getServerTick() + 2, playerId: this.game.getLocalPlayerId(),
+        });
+      };
+      const detail = document.createElement('small');
+      detail.textContent = hint;
+      const equipment = panel.querySelector('.equipment');
+      panel.insertBefore(button, equipment);
+      panel.insertBefore(detail, equipment);
+    };
+    const empty = vehicles.filter(u => !u.passengerCount && !u.getWeapons().length && !u.returning);
+    const value = (units: Unit[]) => units.reduce((sum,u) => sum + u.cost, 0) + ' cr';
+    const returning = vehicles.filter(u => u.returning);
+    button(vehicles.filter(u => u.passengerCount), CommandType.Unload, 'unload-transport', 'Unload · E',
+      'Select a squad and right-click a vehicle to board.');
+    button(empty, CommandType.SellTransport, 'sell-transport', 'Sell ' + empty.length + ' · ' + value(empty),
+      'Empty unarmed transports drive to the nearest entry. Refund on arrival.');
+    button(returning, CommandType.Stop, 'cancel-return', 'Stop return',
+      'Returning ' + returning.length + ' · ' + value(returning) + ' on arrival');
   }
 
   update(_dt: number): void {

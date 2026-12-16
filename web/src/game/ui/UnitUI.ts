@@ -26,7 +26,7 @@ export class UnitUI {
       });
       const ring = new THREE.Line(
         new THREE.BufferGeometry().setFromPoints(points),
-        new THREE.LineBasicMaterial({ color, linewidth: 2, transparent: true, opacity: 0.5, depthTest: false }),
+        new THREE.LineBasicMaterial({ color, linewidth: 2, transparent: true, opacity: 0.5, depthTest: false, fog: false }),
       );
       ring.renderOrder = 997;
       this.unit.mesh.add(ring);
@@ -69,10 +69,14 @@ export class UnitUI {
   update(): void {
     const { unit, game } = this;
     if (!unit.isSelected && !unit.passengerCount && !this.rings && !this.passengers) return;
-    const visible = !game.cameraController.isTacticalView && game.fogOfWarManager.isUnitVisible(unit);
+    const tactical = game.cameraController.isTacticalView;
+    const visible = (!tactical || unit.category === 'ART' || !!unit.data?.tags.includes('indirect_fire'))
+      && game.fogOfWarManager.isUnitVisible(unit);
     if (visible && unit.isSelected) this.rings ??= this.createRings();
-    if (this.rings) for (const ring of this.rings) ring.visible = visible && unit.isSelected;
-    if (!visible || !unit.passengerCount) {
+    if (this.rings) for (const ring of this.rings) {
+      ring.visible = visible && unit.isSelected && (!tactical || ring === this.rings[0]);
+    }
+    if (tactical || !visible || !unit.passengerCount) {
       if (this.passengers) this.passengers.visible = false;
       return;
     }

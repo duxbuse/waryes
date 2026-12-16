@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
+import { MAP_SIZES, PLAYABLE_MAP_SIZES } from '@shared/data/mapSizes';
 import type { CaptureZone } from '@shared/data/types';
-import { MatchClock, getMatchRules } from '@shared/simulation/MatchRules';
+import { MatchClock, getMatchRules, matchTickLimit } from '@shared/simulation/MatchRules';
 import { SimEconomyManager, countUnitsInZone } from '@shared/simulation/SimEconomyManager';
 
 function fixture(objectiveType: CaptureZone['objectiveType'] = 'radio_tower') {
@@ -17,6 +18,21 @@ function fixture(objectiveType: CaptureZone['objectiveType'] = 'radio_tower') {
 }
 
 describe('headless capture rules', () => {
+  it('awards the number printed on each flag and keeps the same time to win with six or twelve', () => {
+    for (const payouts of [[2, 2, 2, 2, 4, 4], [1, 2, 3, 1, 2, 3, 1, 2, 3, 1, 2, 3]]) {
+      const { zone } = fixture();
+      const zones = payouts.map((pointsPerTick, i) => ({ ...zone, id: String(i), pointsPerTick }));
+      const sim = new SimEconomyManager(getMatchRules('xl', {}, zones));
+      sim.initialize(zones, (_, side) => Number(side === 'player'));
+      sim.update(4);
+      expect(sim.getScore().player).toBe(payouts.reduce((a,b) => a+b));
+      sim.update(498 * 4);
+      expect(sim.getVictoryWinner()).toBeNull();
+      sim.update(4);
+      expect(sim.getVictoryWinner()).toBe('player');
+    }
+  });
+
   it('requires three continuous seconds without opposition and retains a claimed zone when vacated', () => {
     const { sim, teams, zone } = fixture();
     teams.add('player');
@@ -53,48 +69,33 @@ describe('headless capture rules', () => {
     expect(zone.owner).toBe('player');
   });
 
-  it('discounts one accepted reinforcement per player on the first depot capture only', () => {
+  it('banks nine equal income waves independently of scores, territory and overtime', () => {
     const { sim, teams } = fixture('supply_depot');
     sim.registerPlayer('ally', 'player');
     teams.add('player');
-    sim.update(3);
-    expect(sim.getReinforcementDiscount('host')).toBe(10);
-    expect(sim.getReinforcementDiscount('guest')).toBe(0);
-    expect(sim.spendReinforcement('host', 1520)).toBe(false);
-    expect(sim.spendReinforcement('host', 20)).toBe(true);
-    expect(sim.getCredits('host')).toBe(1490);
-    expect(sim.getReinforcementDiscount('ally')).toBe(10);
-    expect(sim.spendReinforcement('ally', 5)).toBe(true);
-    expect(sim.getCredits('ally')).toBe(1500);
-    teams.delete('player');
-    teams.add('enemy');
-    sim.update(3);
-    teams.delete('enemy');
-    teams.add('player');
-    sim.update(3);
-    expect(sim.getReinforcementDiscount('host')).toBe(0);
-    expect(sim.getReinforcementDiscount('ally')).toBe(0);
-    expect(sim.getReinforcementDiscount('guest')).toBe(10);
+    for (let i = 0; i < 3599; i++) sim.update(1/60);
+    expect(sim.getScore()).toEqual({player:42, enemy:0});
+    expect(sim.getCredits('host')).toBe(1500);
+    sim.update(1/60);
+    expect(sim.getCredits('host')).toBe(1700);
+    expect(sim.getCredits('guest')).toBe(1700);
+    expect(sim.spendCredits('guest', 55)).toBe(true);
+    sim.update(570);
+    expect(sim.getCredits('host')).toBe(3300);
+    expect(sim.getCredits('ally')).toBe(3300);
+    expect(sim.getCredits('guest')).toBe(3245);
   });
 
-  it('awards a supply cache once per team and depot income on each uncontested tick', () => {
+  it('scores a supply cache without awarding cash on capture, recapture or scoring ticks', () => {
     const { sim, teams } = fixture('supply_cache');
-    teams.add('player');
-    sim.update(3);
-    expect(sim.getCredits('host')).toBe(1520);
-    teams.delete('player');
-    teams.add('enemy');
-    sim.update(3);
-    expect(sim.getCredits('guest')).toBe(1530);
-    teams.delete('enemy');
-    teams.add('player');
-    sim.update(3);
-    expect(sim.getCredits('host')).toBe(1540);
-    const depot = fixture('supply_depot');
-    depot.teams.add('player');
-    depot.sim.update(4);
-    expect(depot.sim.getCredits('host')).toBe(1515);
-    expect(depot.sim.getScore().player).toBe(3);
+    for (const side of ['player','enemy','player']) {
+      teams.clear();
+      teams.add(side);
+      sim.update(4);
+    }
+    expect(sim.getScore()).toEqual({player:6, enemy:3});
+    expect(sim.getCredits('host')).toBe(1500);
+    expect(sim.getCredits('guest')).toBe(1500);
   });
 });
 
@@ -111,6 +112,19 @@ it('counts only live dismounted units, including positions on the edge of the ca
 });
 
 describe('match settings', () => {
+  it('allows one minute per kilometre, with a win at one third of all available points', () => {
+    for (const size of PLAYABLE_MAP_SIZES) {
+      const km = MAP_SIZES[size].width / 1000;
+      expect(getMatchRules(size)).toMatchObject({
+        durationSeconds: km * 60, victoryPoints: km * 90, overtimeSeconds: 30, waveSeconds: 60, waveCredits: 200,
+      });
+      expect(matchTickLimit(size)).toBe((km * 60 + 30) * 60);
+    }
+    expect(getMatchRules('xl', { durationSeconds: 300, victoryPoints: null })).toMatchObject({
+      durationSeconds: 300, victoryPoints: null,
+    });
+  });
+
   it('rejects invalid clock periods before starting a simulation', () => {
     expect(() => getMatchRules('small', { tickSeconds: 0 })).toThrow(RangeError);
     expect(() => getMatchRules('medium', { captureSeconds: -1 })).toThrow(RangeError);
@@ -119,6 +133,7 @@ describe('match settings', () => {
 
   it('uses a timed small map and configurable victory conditions on larger maps', () => {
     expect(getMatchRules('small').victoryPoints).toBeNull();
+    expect(matchTickLimit('small')).toBe(37800);
     expect(getMatchRules('medium').victoryPoints).toBe(2000);
     expect(getMatchRules('large', { victoryPoints: null, durationSeconds: 240 })).toMatchObject({
       victoryPoints: null, durationSeconds: 240,

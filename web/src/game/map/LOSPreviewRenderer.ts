@@ -11,18 +11,18 @@
 import * as THREE from 'three';
 import type { ClientGameContext } from '../../core/ClientGameContext';
 import type { Unit } from '../units/Unit';
-import { getVisionRadiusForOptics, visionScale, VISION_RADIUS } from '../../data/types';
+import { getVisionRadiusForOptics, type OpticsRating } from '../../data/types';
 import type { TerrainZoneShader } from './TerrainZoneShader';
 
 const LOS_TEXTURE_SIZE = 128;
 
 // Colour scale for optics threshold rings: Poor=red → Exceptional=green
-const RING_COLORS: Record<number, [number, number, number]> = {
-  2: [255, 51, 51],    // Poor – red
-  3: [255, 153, 51],   // Normal – orange
-  4: [255, 221, 51],   // Good – yellow
-  5: [153, 221, 51],   // Very Good – yellow-green
-  6: [51, 204, 51],    // Exceptional – green
+const RING_COLORS: Record<OpticsRating, [number, number, number]> = {
+  'Poor': [255, 51, 51],    // Poor – red
+  'Normal': [255, 153, 51],   // Normal – orange
+  'Good': [255, 221, 51],   // Good – yellow
+  'Very Good': [153, 221, 51],   // Very Good – yellow-green
+  'Exceptional': [51, 204, 51],    // Exceptional – green
 };
 
 export class LOSPreviewRenderer {
@@ -54,7 +54,7 @@ export class LOSPreviewRenderer {
     if (unit && unit.data) {
       this.previewRadius = getVisionRadiusForOptics(unit.data.optics, this.game.currentMap?.size);
     } else {
-      this.previewRadius = 300 * visionScale(this.game.currentMap?.size);
+      this.previewRadius = getVisionRadiusForOptics('Exceptional', this.game.currentMap?.size);
     }
 
     // Compute LOS blocking data and render to pixel buffer
@@ -72,12 +72,10 @@ export class LOSPreviewRenderer {
     // Pass optics threshold rings to shader for smooth GPU rendering
     if (!unit) {
       const rings: Array<{ radius: number; r: number; g: number; b: number }> = [];
-      const entries = Object.entries(VISION_RADIUS)
-        .map(([k, v]) => [Number(k), v] as [number, number])
-        .sort((a, b) => a[1] - b[1]);
-      for (const [opticsVal, r] of entries) {
-        const color = RING_COLORS[opticsVal] ?? [74, 158, 255];
-        rings.push({ radius: r * visionScale(this.game.currentMap?.size), r: color[0] / 255, g: color[1] / 255, b: color[2] / 255 });
+      for (const rating of Object.keys(RING_COLORS) as OpticsRating[]) {
+        const [r, g, b] = RING_COLORS[rating];
+        const radius = getVisionRadiusForOptics(rating, this.game.currentMap?.size);
+        rings.push({ radius, r: r / 255, g: g / 255, b: b / 255 });
       }
       this.terrainZoneShader.setLOSRings(rings);
     } else {

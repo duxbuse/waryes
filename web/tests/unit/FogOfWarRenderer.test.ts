@@ -75,6 +75,18 @@ const createContext = (): ClientGameContext =>
   }) as ClientGameContext;
 
 describe('FogOfWarRenderer', () => {
+  it('keeps unexplored ground legible on strategic maps without changing visibility data', () => {
+    const context = createContext();
+    context.currentMap!.size = 'xl';
+    const scene = new THREE.Scene();
+    const renderer = new FogOfWarRenderer(context, scene);
+    renderer.initialize();
+    const plane = scene.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+    expect(plane.material.uniforms.maxFogOpacity!.value).toBeLessThanOrEqual(0.34);
+    expect(context.fogOfWarManager.fogState!.every(pixel => pixel === 0)).toBe(true);
+    renderer.dispose();
+  });
+
   it('initializes and updates from a narrow client game context', () => {
     const context = createContext();
     const scene = new THREE.Scene();
@@ -162,16 +174,16 @@ describe('FogOfWarRenderer', () => {
   });
 });
 
-it('can display a change of owner on the fifteenth objective', () => {
+it('shows the twelfth objective and bounds extra fog slots', () => {
   const scene = new THREE.Scene();
   const renderer = new FogOfWarRenderer(createContext(), scene);
   renderer.initialize();
   try {
     renderer.setCaptureZones(Array.from({ length: 15 }, (_, x) => ({ x, z: 0, width: 10, height: 10 })));
-    renderer.updateCaptureZoneOwner(14, true);
+    renderer.updateCaptureZoneOwner(11, true);
     const plane = scene.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
-    expect(plane.material.uniforms.numCaptureZones!.value).toBe(15);
-    expect(plane.material.uniforms.captureZoneCaptured!.value[14]).toBe(1);
+    expect(plane.material.uniforms.numCaptureZones!.value).toBe(12);
+    expect(plane.material.uniforms.captureZoneCaptured!.value[11]).toBe(1);
   } finally {
     renderer.dispose();
   }

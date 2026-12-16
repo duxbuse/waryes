@@ -13,13 +13,36 @@ function createMockUnit(position: THREE.Vector3, team: Unit['team'] = 'player', 
 function createMockGame() {
   const units: Unit[] = [];
   const game = {
-    currentMap: { width: 1000, height: 1000 },
+    currentMap: { size: 'medium', width: 1000, height: 1000 },
     unitManager: { getAllUnits: (team?: Unit['team']) => team ? units.filter(unit => unit.team === team) : units },
   } as unknown as Game;
   return Object.assign(game, { units });
 }
 
 describe('Fog of war', () => {
+  it('moves vision between coarse cells when a unit crosses an edge by a few metres', () => {
+    const game = createMockGame();
+    Object.assign(game.currentMap!, { width: 125_000, height: 125_000 });
+    const manager = new FogOfWarManager(game);
+    const unit = createMockUnit(new THREE.Vector3(123, 0, 0), 'player', 'Poor');
+    game.units.push(unit);
+    manager.initialize();
+    manager.forceImmediateUpdate();
+    unit.position.x = 127;
+    manager.update(0);
+    expect(manager.isVisible(127, 0)).toBe(true);
+    expect(manager.getVisibilityState(0, 0)).toBe(VisibilityState.Explored);
+  });
+
+  it.each([10_000, 12_500, 15_000, 100_000, 125_000])('aligns both edges of the %i m board with a bounded fog texture', width => {
+    const game = createMockGame();
+    Object.assign(game.currentMap!, { width, height: width });
+    const manager = new FogOfWarManager(game);
+    manager.initialize();
+    expect(manager.gridWidth * manager.gridCellSize).toBe(width);
+    expect(manager.fogState!.length).toBeLessThanOrEqual(1_000_000);
+  });
+
   it('hides the enemy deployment while waiting for the worker’s first filtered snapshot', () => {
     const game = createMockGame();
     const manager = new FogOfWarManager(game);
@@ -33,6 +56,8 @@ describe('Fog of war', () => {
     expect(enemy.mesh.visible).toBe(false);
     snapshot.mockReturnValue({ visibleUnits: [enemy] });
     manager.forceImmediateUpdate();
+    expect(manager.isVisible(enemy.position.x, enemy.position.z)).toBe(false);
+    expect(manager.isUnitVisible(enemy)).toBe(true);
     expect(enemy.mesh.visible).toBe(true);
   });
 

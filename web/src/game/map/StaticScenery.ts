@@ -112,9 +112,10 @@ interface BuildingVisual {
  */
 export function addBuildingChunks(
   parent: THREE.Group, visuals: BuildingVisual[], resources: SurfaceResources,
-): void {
+): ((building: Building) => void) | undefined {
   if (!visuals.length) return;
   const chunks = new Map<string, BuildingVisual[]>();
+  const levels = new Map<Building, { model: THREE.Group; distant: THREE.InstancedMesh; index: number }>();
   for (const visual of visuals) {
     const { x, z } = visual.building;
     const key = Math.floor(x / CHUNK_WIDTH) + ',' + Math.floor(z / CHUNK_WIDTH);
@@ -134,6 +135,7 @@ export function addBuildingChunks(
     distant.name = 'rural-building-silhouettes';
     entries.forEach(({ building, model }, i) => {
       detail.add(model);
+      levels.set(building, { model, distant, index: i });
       transform.position.copy(model.position);
       transform.position.y += building.height * 0.5;
       transform.scale.set(building.width, building.height, building.depth);
@@ -151,4 +153,11 @@ export function addBuildingChunks(
     distant.position.copy(detail.position);
     parent.add(lod);
   }
+  return building => {
+    const level = levels.get(building);
+    if (!level) return;
+    level.model.visible = false;
+    level.distant.setMatrixAt(level.index, new THREE.Matrix4().makeScale(0, 0, 0));
+    level.distant.instanceMatrix.needsUpdate = true;
+  };
 }

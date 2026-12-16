@@ -6,11 +6,13 @@ import { findGridPath, gridToWorld, worldToGrid, type GridCoordinate, type GridP
 import { getTerrainElevation } from './TerrainElevation';
 import { getUrbanRiverAccess } from './UrbanRiverNavigation';
 import { createUrbanStreetRouter } from './UrbanStreetNavigation';
+import { createValleyCrossingCheck, hasValleyChannels } from './ValleyNavigation';
 
 export type GroundPoint = { x: number; z: number };
 
 export function hasRuralWater(map: GameMap | null): map is GameMap {
-  return !!map && map.size === 'small' && !map.urban && !map.countryside && !!map.waterBodies?.length;
+  return !!map && !map.urban && !map.countryside && !!map.waterBodies?.length &&
+    (map.size === 'small' || hasValleyChannels(map));
 }
 export interface GroundNavigator {
   contains(point: GroundPoint): boolean;
@@ -24,6 +26,8 @@ type Footprint = Pick<Building, 'x' | 'z' | 'width' | 'depth'> & { sin: number; 
 
 const MAX_ROUTE_ITERATIONS = 4096;
 const MAX_FALLBACK_ROUTES = 12;
+const LOCAL_RADIUS = 16;
+const localGrid = Array.from({ length: LOCAL_RADIUS * 2 + 1 }, () => Array<number>(LOCAL_RADIUS * 2 + 1).fill(1));
 const navigators = new WeakMap<GameMap, { ground: GroundNavigation; navigation: GroundNavigator }>();
 
 export function getGroundNavigation(map: GameMap): GroundNavigator {
@@ -52,6 +56,8 @@ class GroundNavigation implements GroundNavigator {
   private readonly urbanRoute: ReturnType<typeof createUrbanStreetRouter> | undefined;
   private readonly urbanRiver: ReturnType<typeof getUrbanRiverAccess>;
   private readonly ruralWater?: Uint8Array[];
+  private readonly valleyCrossing?: ReturnType<typeof createValleyCrossingCheck>;
+  private readonly valleyEdges?: Uint8Array;
   private readonly hasSettlementObjective: boolean;
   obstacleRevision = 0;
   private navGrid: number[][] | undefined;
@@ -60,9 +66,11 @@ class GroundNavigation implements GroundNavigator {
     this.columns = map.terrain[0]?.length ?? 0;
     this.rows = map.terrain.length;
     this.urbanRiver = getUrbanRiverAccess(map);
-    // The rural generator paints water on the terrain grid. Rasterize oriented
-    // decks on that same grid once so orders and movement share a crossing.
-    if (hasRuralWater(map)) {
+    if (hasValleyChannels(map)) {
+      this.valleyCrossing = createValleyCrossingCheck(map);
+      this.valleyEdges = new Uint8Array(4 * this.rows * this.columns);
+    } else if (hasRuralWater(map)) {
+      // Legacy compact maps paint their water directly on the terrain grid.
       const decks = map.bridges.map(b => ({ ...b, cos: Math.cos(b.angle), sin: Math.sin(b.angle) }));
       this.ruralWater = map.terrain.map((row, z) => Uint8Array.from(row, (tile, x) => {
         if (tile.type !== 'water' && tile.type !== 'river') return 0;
@@ -99,6 +107,7 @@ class GroundNavigation implements GroundNavigator {
     if (!footprint) return;
     this.buildingFootprints.delete(building);
     this.obstacleRevision++;
+    this.valleyEdges?.fill(0);
 
     const { start, end } = this.footprintBounds(footprint);
     for (let z = start.z; z <= end.z; z++) {
@@ -114,7 +123,7 @@ class GroundNavigation implements GroundNavigator {
 
   contains(point: GroundPoint): boolean {
     return this.isInsideMap(point) && this.urbanRiver?.contains(point) !== false &&
-      !this.isRuralWater(point) && !this.intersectsBuilding(point, point);
+      this.valleyCrossing?.(point, point) !== false && !this.isRuralWater(point) && !this.intersectsBuilding(point, point);
   }
 
   private isRuralWater(point: GroundPoint): boolean {
@@ -130,6 +139,10 @@ class GroundNavigation implements GroundNavigator {
   findPath(from: Vector3, to: Vector3): Vector3[] | null {
     if (!this.contains(from) || !this.contains(to)) return null;
     if (this.canTraverse(from, to)) return [to.clone()];
+    if (this.valleyCrossing) {
+      const nearby = this.localDetour(from, to);
+      if (nearby) return nearby;
+    }
     const streetRoute = this.urbanRoute?.(from, to);
     if (streetRoute) return streetRoute;
 
@@ -144,13 +157,14 @@ class GroundNavigation implements GroundNavigator {
       navGrid: this.navGrid,
       start,
       goal,
-      // A winding river can force a search around most of the 75 × 75 board.
-      maxIterations: this.ruralWater ? this.columns * this.rows : MAX_ROUTE_ITERATIONS,
+      // A winding river can force a search around most of the board.
+      maxIterations: this.ruralWater || this.valleyCrossing ? this.columns * this.rows : MAX_ROUTE_ITERATIONS,
       straightLineDistanceLimit: Math.hypot(this.columns, this.rows),
-      canTraverse: (a, b) => this.canTraverse(this.toWorld(a), this.toWorld(b)),
+      canTraverse: (a, b) => this.canTraverseGrid(a, b),
     };
     // Long approaches to rural settlements need to find a route within the same search budget.
-    if (this.hasSettlementObjective) options.heuristicWeight = 3;
+    if (this.valleyCrossing) options.heuristicWeight = 1.5;
+    else if (this.hasSettlementObjective) options.heuristicWeight = 3;
     const route = findGridPath(options) ?? (this.hasSettlementObjective
       ? findGridPath({ ...options, start: goal, goal: start })?.reverse()
       : undefined);
@@ -164,7 +178,46 @@ class GroundNavigation implements GroundNavigator {
     const waypoints = turns.map(point => this.groundPosition(this.toWorld(point)));
     if (waypoints[0]?.distanceToSquared(from) === 0) waypoints.shift();
     if (waypoints.at(-1)?.distanceToSquared(to) !== 0) waypoints.push(to.clone());
-    return waypoints;
+    return this.valleyCrossing ? this.shorten(from, waypoints) : waypoints;
+  }
+
+  private localDetour(from: Vector3, to: Vector3): Vector3[] | null {
+    // A single valley terrain tile can span a whole village. Rotate a small grid along
+    // the order so both endpoints are exact, even beside a wall or a bridge entrance.
+    const distance = Math.hypot(to.x - from.x, to.z - from.z);
+    if (distance > 120 || distance === 0) return null;
+    const steps = Math.min(LOCAL_RADIUS, Math.ceil(distance / 2.5));
+    const dx = (to.x - from.x) / steps, dz = (to.z - from.z) / steps;
+    const start = { x: LOCAL_RADIUS - Math.floor(steps / 2), z: LOCAL_RADIUS };
+    const goal = { x: start.x + steps, z: start.z };
+    const world = (p: GridCoordinate) => ({
+      x: from.x + dx * (p.x - start.x) - dz * (p.z - start.z),
+      z: from.z + dz * (p.x - start.x) + dx * (p.z - start.z),
+    });
+    const route = findGridPath({
+      navGrid: localGrid, start, goal,
+      canTraverse: (a, b) => {
+        const end = world(b);
+        return this.isInsideMap(end) && this.canTraverse(world(a), end);
+      },
+    });
+    if (!route) return null;
+    const points = route.slice(1, -1).map(p => this.groundPosition(world(p)));
+    points.push(to.clone());
+    return this.shorten(from, points);
+  }
+
+  private shorten(from: Vector3, waypoints: Vector3[]): Vector3[] {
+    // Remove grid turns only if the entire new leg clears both banks and every footprint.
+    const result: Vector3[] = [];
+    let anchor = from;
+    for (let i = 1; i < waypoints.length; i++) {
+      if (this.canTraverse(anchor, waypoints[i]!)) continue;
+      anchor = waypoints[i - 1]!;
+      result.push(anchor);
+    }
+    result.push(waypoints[waypoints.length - 1]!);
+    return result;
   }
 
   findNearestReachablePosition(from: Vector3, to: Vector3, maxRadius: number): Vector3 | null {
@@ -206,6 +259,16 @@ class GroundNavigation implements GroundNavigator {
     return candidates.find(({ world }) => this.canTraverse(point, world))?.grid;
   }
 
+  private canTraverseGrid(a: GridCoordinate, b: GridCoordinate): boolean {
+    const edges = this.valleyEdges;
+    if (!edges) return this.canTraverse(this.toWorld(a), this.toWorld(b));
+    // Cache each undirected edge once: east, southwest, south, southeast.
+    const first = Math.min(a.z * this.columns + a.x, b.z * this.columns + b.x);
+    const key = first * 4 + (a.z === b.z ? 0 : 2 + (b.x - a.x) * (b.z - a.z));
+    if (!edges[key]) edges[key] = this.canTraverse(this.toWorld(a), this.toWorld(b)) ? 1 : 2;
+    return edges[key] === 1;
+  }
+
   private canTraverse(from: GroundPoint, to: GroundPoint): boolean {
     const dx = to.x - from.x;
     const dz = to.z - from.z;
@@ -216,7 +279,7 @@ class GroundNavigation implements GroundNavigator {
     const fractions = [1];
     this.collectTileBoundaries(fractions, from.x, to.x, this.map.width);
     this.collectTileBoundaries(fractions, from.z, to.z, this.map.height);
-    if (this.map.countryside) {
+    if (this.map.countryside || this.valleyCrossing) {
       this.collectTileBoundaries(fractions, from.x + from.z, to.x + to.z, this.map.width + this.map.height);
     }
     fractions.sort((a, b) => a - b);
@@ -229,6 +292,7 @@ class GroundNavigation implements GroundNavigator {
       if (length < 1e-8) continue;
 
       const next = { x: from.x + dx * fraction, z: from.z + dz * fraction };
+      if (this.valleyCrossing?.(previous, next) === false) return false;
       if (this.ruralWater && this.isRuralWater({ x: (previous.x + next.x) / 2, z: (previous.z + next.z) / 2 })) return false;
       if (this.intersectsBuilding(previous, next)) return false;
 
@@ -274,7 +338,8 @@ class GroundNavigation implements GroundNavigator {
   }
 
   private groundPosition(point: GroundPoint): Vector3 {
-    return new Vector3(point.x, this.elevation(point.x, point.z), point.z);
+    const height = this.valleyCrossing ? getTravelElevation(this.map, point.x, point.z) : this.elevation(point.x, point.z);
+    return new Vector3(point.x, height, point.z);
   }
 
   private elevation(x: number, z: number): number {

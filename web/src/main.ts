@@ -59,8 +59,18 @@ async function main() {
     return createSettingsScreen({ onBack: () => game ? game.closeSettings() : home() }, service);
   });
   const armoury = registerOnce(async () => {
-    const { createArmouryScreen } = await import('./screens/ArmouryScreen');
-    return createArmouryScreen({ onBack: home, onSaveDeck: () => {} });
+    const [{ createArmouryScreen }, { setCachedFriendTestDeckId }, { DEFAULT_MAP_SIZE }] = await Promise.all([
+      import('./screens/ArmouryScreen'), import('./data/friendTestDecks'), import('@shared/data/mapSizes'),
+    ]);
+    return createArmouryScreen({
+      onBack: home,
+      onSaveDeck: deck => setCachedFriendTestDeckId(deck.id),
+      onTestDeck: deck => open(async () => {
+        const engine = await runtime();
+        await engine.startSkirmish(deck, DEFAULT_MAP_SIZE, 45, [{ type: 'YOU', difficulty: 'Medium' }],
+          [{ type: 'CPU', difficulty: 'Medium', deckId: 'starter_vanguard_1st_veteran' }]);
+      }, 'Preparing test battle…'),
+    });
   });
 
   let multiplayer: MultiplayerManager | undefined;
@@ -108,12 +118,13 @@ async function main() {
       }, 'Preparing battlefield…'),
       onHostOnline: config => open(async () => {
         const manager = await online();
-        const { getBuiltInFriendTestDeckById, FRIEND_TEST_DEFAULT_DECK_ID } = await import('./data/starterDecks');
-        const deckId = getBuiltInFriendTestDeckById(config.deck?.id ?? '')?.id ?? FRIEND_TEST_DEFAULT_DECK_ID;
+        if (!config.deck) throw new Error('Select a deck before hosting');
+        const { lobbyDeckSelection } = await import('./data/friendTestDecks');
+        const { deckId, customDeck } = lobbyDeckSelection(config.deck);
         const mapSelection = config.urbanCity
           ? { urbanCity: config.urbanCity }
-          : config.biome === 'cities' ? { biome: 'cities' as const } : undefined;
-        await manager.createLobby(config.mapSize, deckId, config.mapSeed, mapSelection);
+          : config.biome ? { biome: config.biome } : undefined;
+        await manager.createLobby(config.mapSize, deckId, config.mapSeed, mapSelection, customDeck);
         if (screens.getCurrentScreen() === ScreenType.SkirmishSetup) screens.switchTo(ScreenType.GameLobby);
         else manager.leaveLobby();
       }, 'Creating online lobby…'),

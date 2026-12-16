@@ -5,9 +5,9 @@ import { getTravelElevation } from './BridgeTravelElevation';
 
 type DirectCheck = (from: GroundPoint, to: GroundPoint) => boolean;
 type Node = { point: GroundPoint; edges: Edge[] };
-type Edge = { a: Node; b: Node; length: number };
-type StreetEdge = Edge & { road: Road };
-type Attachment = { edge: StreetEdge; point: GroundPoint; offset: number };
+type Edge = { a: Node; b: Node; length: number; checkedRevision?: number };
+type Street = { edges: Edge[]; minX: number; maxX: number; minZ: number; maxZ: number };
+type Attachment = { edge: Edge; point: GroundPoint; offset: number };
 
 const joinTolerance = 1e-6;
 const maxApproachChecks = 12;
@@ -53,9 +53,9 @@ function findJunctions(map: GameMap): Map<Road, GroundPoint[]> {
   return junctions;
 }
 
-function streetNetwork(map: GameMap): StreetEdge[] {
+function streetNetwork(map: GameMap): Street[] {
   const nodes = new Map<string, Node>();
-  const edges: StreetEdge[] = [];
+  const streets: Street[] = [];
   const nodeAt = (point: GroundPoint) => {
     const key = `${Math.round(point.x / joinTolerance)},${Math.round(point.z / joinTolerance)}`;
     let node = nodes.get(key);
@@ -67,6 +67,8 @@ function streetNetwork(map: GameMap): StreetEdge[] {
   };
 
   for (const [road, junctions] of findJunctions(map)) {
+    const edges: Edge[] = [];
+    let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
     for (let i = 1; i < road.points.length; i++) {
       const start = road.points[i - 1]!;
       const end = road.points[i]!;
@@ -78,29 +80,47 @@ function streetNetwork(map: GameMap): StreetEdge[] {
       for (const point of [...stops.map(({ junction }) => junction), end]) {
         const b = nodeAt(point);
         if (a !== b) {
-          const edge = { a, b, length: distance(a.point, b.point), road };
+          const edge = { a, b, length: distance(a.point, b.point) };
           a.edges.push(edge);
           b.edges.push(edge);
           edges.push(edge);
+          minX = Math.min(minX, a.point.x, b.point.x);
+          minZ = Math.min(minZ, a.point.z, b.point.z);
+          maxX = Math.max(maxX, a.point.x, b.point.x);
+          maxZ = Math.max(maxZ, a.point.z, b.point.z);
         }
         a = b;
       }
     }
+    if (edges.length) streets.push({ edges, minX, minZ, maxX, maxZ });
   }
-  return edges;
+  return streets;
 }
 
-function nearestAttachments(edges: StreetEdge[], from: GroundPoint, accessible: (point: GroundPoint) => boolean): Attachment[] {
-  const nearest = new Map<Road, Attachment>();
-  for (const edge of edges) {
-    const { point } = projection(from, edge.a.point, edge.b.point);
-    const offset = distance(from, point);
-    if (offset >= (nearest.get(edge.road)?.offset ?? Infinity)) continue;
-    nearest.set(edge.road, { edge, point, offset });
+function nearestAttachments(streets: Street[], from: GroundPoint, accessible: (point: GroundPoint) => boolean): Attachment[] {
+  const candidates: Attachment[] = [];
+  for (const street of streets) {
+    // Once the shortlist fills, a street outside this square cannot improve it.
+    const limit = (candidates[maxApproachChecks - 1]?.offset ?? Infinity) + joinTolerance;
+    if (from.x < street.minX - limit || from.x > street.maxX + limit ||
+        from.z < street.minZ - limit || from.z > street.maxZ + limit) continue;
+    let nearest: Attachment | undefined;
+    for (const edge of street.edges) {
+      const { point } = projection(from, edge.a.point, edge.b.point);
+      const offset = distance(from, point);
+      if (offset < (nearest?.offset ?? Infinity)) nearest = { edge, point, offset };
+    }
+    if (!nearest) continue;
+    // Strict comparison preserves the original map order for equidistant roads.
+    let index = candidates.length;
+    while (index && nearest.offset < candidates[index - 1]!.offset) index--;
+    if (index < maxApproachChecks) {
+      candidates.splice(index, 0, nearest);
+      if (candidates.length > maxApproachChecks) candidates.pop();
+    }
   }
 
   const result: Attachment[] = [];
-  const candidates = [...nearest.values()].sort((a, b) => a.offset - b.offset).slice(0, maxApproachChecks);
   for (const candidate of candidates) {
     if (accessible(candidate.point)) result.push(candidate);
     if (result.length === maxAttachments) break;
@@ -165,24 +185,22 @@ function findRoute(start: Node, finish: Node, connections: Map<Node, Edge[]>, ed
 }
 
 export function createUrbanStreetRouter(map: GameMap, clear: DirectCheck, obstacleRevision = () => 0): (from: Vector3, to: Vector3) => Vector3[] | null {
-  const edges = streetNetwork(map);
-  const edgeResults = new WeakMap<Edge, number>();
+  const streets = streetNetwork(map);
   const edgeClear = (edge: Edge) => {
-    const revision = obstacleRevision();
-    const previous = edgeResults.get(edge);
     // Removing a building can open a blocked edge. Clear edges stay clear.
-    if (previous === Infinity) return true;
-    if (previous === revision) return false;
+    if (edge.checkedRevision === Infinity) return true;
+    const revision = obstacleRevision();
+    if (edge.checkedRevision === revision) return false;
     const accessible = clear(edge.a.point, edge.b.point);
-    edgeResults.set(edge, accessible ? Infinity : revision);
+    edge.checkedRevision = accessible ? Infinity : revision;
     return accessible;
   };
 
   return (from, to) => {
     const start: Node = { point: from, edges: [] };
     const finish: Node = { point: to, edges: [] };
-    const entries = nearestAttachments(edges, from, point => clear(from, point));
-    const exits = nearestAttachments(edges, to, point => clear(point, to));
+    const entries = nearestAttachments(streets, from, point => clear(from, point));
+    const exits = nearestAttachments(streets, to, point => clear(point, to));
     if (entries.length === 0 || exits.length === 0) return null;
 
     const connections = new Map<Node, Edge[]>();

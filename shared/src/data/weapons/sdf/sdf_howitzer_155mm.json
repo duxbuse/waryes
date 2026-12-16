@@ -1,6 +1,6 @@
 {
   "name": "Earthshaker Cannon",
-  "range": 12000,
+  "range": 20000,
   "penetration": 100,
   "damage": 80,
   "suppression": 400,

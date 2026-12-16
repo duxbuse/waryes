@@ -25,6 +25,33 @@ function summarize(object: THREE.Object3D): unknown {
   };
 }
 
+it('replaces subpixel scenery with one road layer while keeping objectives visible at strategic zoom', () => {
+  const renderer = new MapRenderer(new THREE.Scene(), 'cities');
+  const map = createMap(42);
+  map.size = 'xxl';
+  map.urban = { blocks: [] };
+  map.roads.push({ id: 'main', type: 'town', width: 6, points: [{ x: -12, z: 1 }, { x: 12, z: 1 }] });
+  const camera = new THREE.PerspectiveCamera();
+  try {
+    renderer.render(map);
+    const visibleAt = (height: number) => {
+      camera.position.y = height;
+      renderer.prepareFrame(camera);
+      const names: string[] = [];
+      renderer.getMapGroup().traverseVisible(object => names.push(object.userData.isZoneLabel ? 'label' : object.name));
+      return names;
+    };
+    expect(visibleAt(120)).toContain('urban-streets');
+    const far = visibleAt(100_000);
+    expect(far).toEqual(expect.arrayContaining(['label', 'terrain-chunk-0-0', 'overview-roads']));
+    expect(far).not.toContain('urban-streets');
+    expect(visibleAt(150)).not.toContain('overview-roads');
+    expect(visibleAt(150)).toContain('urban-streets');
+  } finally {
+    renderer.dispose();
+  }
+});
+
 it('renders the same city district objective tree for the same map seed', () => {
   const renderer = new MapRenderer(new THREE.Scene(), 'cities');
   const renderObjective = () => {
@@ -139,6 +166,12 @@ describe('MapRenderer static scenery', () => {
       expect(new THREE.Box3().setFromObject(roof).getSize(new THREE.Vector3()).x).toBeCloseTo(8, 0);
       expect(visibleMeshes(root, 1800)).toHaveLength(2);
       expect(visibleMeshes(root, 30)).toEqual(mixed);
+      renderer.showDestroyedBuilding(map.buildings[1]!);
+      expect(visibleMeshes(root, 30).some(mesh => mesh.parent?.userData.building === map.buildings[1])).toBe(false);
+      const distant = visibleMeshes(root, 1800)[0] as THREE.InstancedMesh;
+      const transform = new THREE.Matrix4();
+      distant.getMatrixAt(1, transform);
+      expect(transform.determinant()).toBe(0);
     } finally {
       renderer.dispose();
     }
@@ -170,7 +203,7 @@ describe('MapRenderer static scenery', () => {
   });
 });
 
-it.each([3, 9, 15])('allocates visible fill slots for all %i objectives', count => {
+it.each([3, 6, 9, 12])('allocates visible fill slots for all %i objectives', count => {
   const map = createMap(42);
   const { objectiveType: _, ...zone } = map.captureZones[0]!;
   map.captureZones = Array.from({ length: count }, (_, i) => ({ ...zone, id: 'zone-' + i }));
@@ -180,7 +213,9 @@ it.each([3, 9, 15])('allocates visible fill slots for all %i objectives', count 
     const shader = renderer.getTerrainZoneShader()!;
     const atlas = shader['captureAtlas'];
     expect(atlas.image.width).toEqual(count * 128);
-    expect(shader['uniforms'].numCaptureZones.value).toEqual(count);
+    const areas = renderer.getMapGroup().getObjectByName('capture-areas') as THREE.Mesh;
+    const attribute = areas.geometry.getAttribute('area');
+    expect(new Set(Array.from({ length: attribute.count }, (_, i) => attribute.getZ(i))).size).toBe(count);
     shader.updateFillAtlasSlot(count - 1, new Uint8Array(128 * 128 * 4).fill(192));
     expect(atlas.image.data.at(-1)).toEqual(192);
     expect(atlas.image.data[0]).not.toEqual(192);

@@ -1,6 +1,6 @@
 {
   "name": "Plasma Mortar",
-  "range": 2500,
+  "range": 5000,
   "penetration": 40,
   "damage": 30,
   "suppression": 300,

@@ -1,3 +1,5 @@
+import { sceneryScale } from '../sceneryScale';
+import { isWideMap } from '@shared/data/mapSizes';
 import { isUrbanRiverPoint } from '@shared/maps/urban/urbanRiver';
 import type { UrbanStreetscape } from '@shared/maps/urban/urbanStreetscapes';
 import { urbanRampLength } from '@shared/simulation/BridgeTravelElevation';
@@ -112,7 +114,8 @@ export function planUrbanParking(map: GameMap, style: ParkingStyle, groundAt: Te
 
     // Curb spaces are spaced on the full road, so small interpolation segments do not reset the parking rhythm.
     for (const side of (maximumSides === 2 ? [-1, 1] : [startsOnRight ? 1 : -1])) {
-      for (let slot = side === 1 ? 10.5 : 12.5; slot < length - 8; slot += map.size === 'large' ? 16 : 9.2) {
+      const spacing = isWideMap(map.size) ? 16 * sceneryScale(map) : 9.2;
+      for (let slot = side === 1 ? 10.5 : 12.5; slot < length - 8; slot += spacing) {
         const nominal = sampleCurb(parts, slot, 0.5);
         if (!nominal) continue;
         // Stagger neighbors within their own curb slots, keeping enough room between longer cars.

@@ -134,7 +134,16 @@ describe('ClientVisualLifecycle', () => {
     const lifecycle = new ClientVisualLifecycle(context, scene, factories);
 
     lifecycle.loadMap(mapA);
+    context.currentMap = mapA;
+    lifecycle.initializeFogOfWar();
+    lifecycle.initializeFogOfWar(); // Starting battle resets vision on the same terrain.
+    expect(fog.initialize).toHaveBeenCalledTimes(1);
+    expect(context.fogOfWarManager.initialize).toHaveBeenCalledTimes(2);
     lifecycle.loadMap(mapB, 'high');
+    context.currentMap = mapB;
+    lifecycle.initializeFogOfWar();
+    expect(fog.dispose).toHaveBeenCalledTimes(1);
+    expect(fog.initialize).toHaveBeenCalledTimes(2);
 
     expect(factories.createMapRenderer).toHaveBeenCalledTimes(2);
     expect(factories.createMapRenderer).toHaveBeenLastCalledWith(scene, mapB.biome, 'high');

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { STARTER_DECKS } from '@shared/data/starterDecks';
+import { deckId } from '../headless/match';
 import { schedule, Standings, tournamentRequest } from '../headless/tournament';
 
 const settings = tournamentRequest.parse({ action: 'tournament', seeds: [42, 43, 44], mapSize: 'medium' });
@@ -9,11 +10,15 @@ function result(i: number, outcome: string) {
   const m = duel[i]!;
   return {
     seed: m.seed, size: m.mapSize, finished: outcome !== 'budget', outcome, invalidPositionTicks: 0,
-    player: { deck: m.playerDeck, difficulty: m.difficulty }, enemy: { deck: m.enemyDeck, difficulty: m.difficulty },
+    player: { deck: deckId(m.playerDeck), difficulty: m.difficulty }, enemy: { deck: deckId(m.enemyDeck), difficulty: m.difficulty },
   };
 }
 
 describe('starter deck tournament', () => {
+  it('budgets regulation and overtime on the default map', () => {
+    const job = tournamentRequest.parse({ action: 'tournament', seeds: [45] });
+    expect(schedule(job)[0]).toMatchObject({ mapSize: 'xl', ticks: 361800 });
+  });
   it('pairs every distinct starter on both sides of each specified map', () => {
     const expected = new Set<string>();
     for (const seed of settings.seeds) {
@@ -34,8 +39,8 @@ describe('starter deck tournament', () => {
     standings.add(result(1, 'draw'));
     standings.add(result(2, 'draw'));
     expect(standings.summary()).toEqual([
-      { deck: duel[0]!.playerDeck, wins: 0, played: 3, winRate: 0, belowFloor: true },
-      { deck: duel[0]!.enemyDeck, wins: 1, played: 3, winRate: 33.3, belowFloor: false },
+      { deck: deckId(duel[0]!.playerDeck), wins: 0, played: 3, winRate: 0, belowFloor: true },
+      { deck: deckId(duel[0]!.enemyDeck), wins: 1, played: 3, winRate: 33.3, belowFloor: false },
     ]);
   });
 

@@ -33,11 +33,13 @@ import type {
   BiomeType,
   BiomeConfig,
 } from '../../data/types';
-import { MAP_SIZES, ROAD_WIDTHS, ELEVATION_CONFIGS, FEATURE_PARAMS } from '../../data/types';
+import { MAP_SIZES, mapProfile, isWideMap, captureZoneCount, ROAD_WIDTHS, ELEVATION_CONFIGS, FEATURE_PARAMS } from '../../data/types';
 import { BIOME_CONFIGS, selectBiomeFromSeed } from '../../data/biomeConfigs';
 import { SettlementGenerator } from './SettlementGenerator';
+import { generateRiverValley, valleyObjectives } from './RiverValley';
 import { generateUrbanMap } from './generateUrbanMap';
 import { placeRuralObjectives, planSmallObjectives } from './ObjectiveLayout';
+import { applyObjectiveTerrain } from './ObjectiveTerrain';
 import { generateCountrysideMap } from '@shared/maps/countryside/generateCountrysideMap';
 import { getUrbanCityProfile, type UrbanCityId, type UrbanCityProfile } from '@shared/maps/urban/urbanCityProfiles';
 
@@ -126,6 +128,7 @@ export class MapGenerator {
 
   // Water system data
   private waterBodies: WaterBody[] = [];
+  private readonly riverSegments = new WeakMap<WaterBody, Map<number, number[]>>();
   private bridges: RoadBridge[] = [];
   private readonly bridgesByRoad = new Map<string, RoadBridge[]>();
   private roadIdCounter = 0;
@@ -146,7 +149,7 @@ export class MapGenerator {
     this.size = size;
     this.rng = new SeededRandom(seed);
     this.urbanCity = urbanCity && getUrbanCityProfile(urbanCity);
-    this.useCountryside = !this.urbanCity && size === 'large' && (biomeOverride === undefined || biomeOverride === 'plains');
+    this.useCountryside = !this.urbanCity && size === 'large' && biomeOverride === 'plains';
 
     // Select biome - use override if provided, otherwise select from seed
     this.biome = this.urbanCity ? 'cities' : biomeOverride ?? selectBiomeFromSeed(seed);
@@ -170,22 +173,112 @@ export class MapGenerator {
     if (this.useCountryside) return generateCountrysideMap(this.seed);
     if (this.biome === 'cities') return generateUrbanMap(this.seed, this.size, this.urbanCity);
 
-    const map = this.generateRuralMap();
+    const count = captureZoneCount(this.size, this.seed);
+    const map = this.generateRuralMap(count);
     if (map) return map;
     // Keep both the advertised biome and seed on deterministic retries.
     for (const offset of [0x59732db1, 0x32415f17, 0x1968d505]) {
-      const retry = new MapGenerator(this.seed ^ offset, this.size, this.biome).generateRuralMap();
+      const retry = new MapGenerator(this.seed ^ offset, this.size, this.biome).generateRuralMap(count);
       if (retry) return { ...retry, seed: this.seed };
     }
     throw new Error(`No connected objective layout for ${this.size} ${this.biome} seed ${this.seed}`);
   }
 
-  private generateRuralMap(): GameMap | undefined {
-    const terrain = this.generateTerrainMap();
+  private generateRuralMap(count: number): GameMap | undefined {
+    const terrain = isWideMap(this.size) ? this.generateValleyMap(count) : this.generateTerrainMap();
+    if (!terrain) return;
     const map = this.size === 'small' ? this.populateSmallMap(terrain) : terrain;
     if (!placeRuralObjectives(map)) return;
     this.linkCaptureZonesToSettlements(map.captureZones);
+    if (isWideMap(map.size)) applyObjectiveTerrain(map);
     return map;
+  }
+
+  private generateValleyMap(count: number): GameMap | undefined {
+    this.initializeTerrain();
+    const { seed, size, biome, width, height, cellSize, terrain } = this;
+    const deploymentZones = this.generateDeploymentZones();
+    const valley = generateRiverValley(seed, width, biome, terrain, deploymentZones);
+    if (!valley) return;
+    const { landmarks, ...plan } = valley;
+    const captureZones = valleyObjectives(landmarks, count);
+    this.waterBodies = plan.waterBodies;
+    for (const river of this.waterBodies) this.indexRiver(river, river.width / 2 + 60);
+
+    // Leave the crest sites exposed. Around the lower sites build real streets
+    // and garrisonable buildings, keeping the road and objective entrances clear.
+    this.settlements = [];
+    this.settlementGenerator.reseed(seed);
+    const settle = (position: MapPoint, size: 'village' | 'town' | 'hamlet', angle: number) => {
+      const footprint = size === 'town' ? { radius: 170, buildingLimit: 42 }
+        : size === 'village' ? { radius: 108, buildingLimit: 20 } : { radius: 74, buildingLimit: 9 };
+      const settlement = this.settlementGenerator.generate(position, size, 'organic', angle, 1, {
+        minX: -width / 2, maxX: width / 2, minZ: -height / 2, maxZ: height / 2,
+      }, undefined, undefined, footprint);
+      // Keep the closest navigation column connected to the flag, even
+      // when one large-map cell contains an entire village.
+      const approach = (Math.floor((position.x + width / 2) / cellSize) + .5) * cellSize - width / 2;
+      settlement.buildings = settlement.buildings.filter(b => {
+        const radius = Math.hypot(b.width, b.depth) / 2;
+        if (size !== 'hamlet' && (Math.abs(b.x - approach) < radius + 5 ||
+          distance(b, position) < radius + 17)) return false;
+        if (plan.bridges.some(deck => Math.abs(b.x - deck.x) < deck.width / 2 + radius &&
+          Math.abs(b.z - deck.z) < deck.length / 2 + 20 + radius)) return false;
+        return !this.isBuildingOnWater(b) && !this.isBuildingOnRoad(b, plan.roads);
+      });
+      settlement.streets = settlement.streets.filter(road => road.points.every(p => !this.isOnWater(p.x, p.z)));
+      if (settlement.buildings.length >= 3) {
+        this.levelSite(position, settlement.radius);
+        this.settlements.push(settlement);
+      }
+    };
+    for (const { x, z, type, town } of landmarks) {
+      if (type === 'radio_tower') this.levelSite({ x, z }, 30);
+      else settle({ x, z }, town ? 'town' : 'village', Math.atan2(-z, -x));
+    }
+    // One minor settlement per long link, away from deployments and the wet banks.
+    for (const road of plan.roads) {
+      if (road.points.length < 4) continue;
+      const k = Math.floor(road.points.length / 2);
+      const a = road.points[k - 1]!, b = road.points[k]!;
+      const position = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
+      if (Math.abs(position.z) > height * .37 || this.getElevationAt(position.x, position.z) < cellSize * .25 ||
+        landmarks.some(q => distance(q, position) < width * .048) ||
+        this.settlements.some(s => distance(s.position, position) < width * .04)) continue;
+      settle(position, 'hamlet', Math.atan2(b.z - a.z, b.x - a.x) + Math.PI / 2);
+    }
+    const { settlements } = this;
+    const buildings = settlements.flatMap(site => site.buildings);
+    const roads = plan.roads.concat(settlements.flatMap(site => site.streets));
+    return {
+      seed, size, biome, width, height, cellSize, terrain, ...plan, captureZones, roads, settlements, buildings,
+      intersections: [], deploymentZones, entryPoints: this.generateEntryPoints(deploymentZones, roads),
+      resupplyPoints: this.generateResupplyPoints(deploymentZones, roads), baseElevation: 0,
+      maxElevation: Math.max(...terrain.map(row => Math.max(...row.map(cell => cell.elevation)))),
+    };
+  }
+
+  // Level all triangles under a site. Limit the cut into the hillside with
+  // a sloped shoulder and never raise the riverbed or a bridge landing.
+  private levelSite(p: MapPoint, radius: number) {
+    const step = this.cellSize;
+    const cx = (p.x + this.width / 2) / step, cz = (p.z + this.height / 2) / step;
+    const pad = radius / step + 1;
+    const limits = [];
+    let level = this.getElevationAt(p.x, p.z);
+    for (let z = Math.floor(cz - pad - 5); z <= cz + pad + 5; z++) {
+      for (let x = Math.floor(cx - pad - 5); x <= cx + pad + 5; x++) {
+        const cell = this.terrain[z]?.[x];
+        if (!cell) continue;
+        const margin = Math.max(0, Math.max(Math.abs(x - cx), Math.abs(z - cz)) - pad);
+        const rise = margin * step * .52;
+        if (cell.elevation === 0) level = Math.min(level, rise);
+        limits.push({ cell, rise });
+      }
+    }
+    for (const { cell, rise } of limits) {
+      cell.elevation = Math.max(level - rise, Math.min(level + rise, cell.elevation));
+    }
   }
 
   private generateTerrainMap(): GameMap {
@@ -275,7 +368,7 @@ export class MapGenerator {
     }
 
     for (let i = this.settlements.length; i < count; i++) {
-      const primary = i === 0 || (this.size === 'large' && i < 3);
+      const primary = i === 0;
       const preferred = primary && allowsTown && !smallMap ? 'town'
         : !primary && allowsHamlet && i % 2 === 1 ? 'hamlet' : 'village';
       const choices: RuralSettlementSize[] = preferred === 'town' ? ['town', 'village']
@@ -289,7 +382,7 @@ export class MapGenerator {
   private placeRuralSettlement(
     points: readonly MapPoint[], size: RuralSettlementSize, deployment: readonly DeploymentZone[], smallMap?: GameMap,
   ): boolean {
-    const [radius, buildingLimit] = RURAL_FOOTPRINTS[this.size][size];
+    const [radius, buildingLimit] = RURAL_FOOTPRINTS[mapProfile(this.size)][size];
     const candidates = points.flatMap(position => {
       const site = this.scoreRuralSite(position, radius, deployment, smallMap);
       return site ? [site] : [];
@@ -614,7 +707,7 @@ export class MapGenerator {
 
       if (nearestSettlement && nearestSettlement.captureZoneId !== 'zone_settlement') {
         nearestSettlement.captureZoneId = zone.id;
-        // Keep NATO phonetic callsign as primary name for clear comms
+        if (this.waterBodies[0]?.sectionStep) nearestSettlement.name = zone.name;
       }
     }
   }
@@ -651,7 +744,7 @@ export class MapGenerator {
       const dx = p2.x - p1.x;
       const dz = p2.z - p1.z;
       const length = Math.sqrt(dx * dx + dz * dz);
-      const numBuildings = Math.floor(length / 40);
+      const numBuildings = Math.floor(length / Math.max(40, this.cellSize * 2));
 
       for (let j = 0; j < numBuildings; j++) {
         const t = (j + 0.5) / numBuildings;
@@ -734,7 +827,7 @@ export class MapGenerator {
    * Generate terrain features (hills, mountains, valleys, etc.) based on map size
    */
   private generateTerrainFeatures(deploymentZones: DeploymentZone[]): void {
-    const config = ELEVATION_CONFIGS[this.size];
+    const config = ELEVATION_CONFIGS[mapProfile(this.size)];
 
     // Apply biome elevation feature weights (override base config)
     const featureChances = { ...config.featureChances };
@@ -922,7 +1015,7 @@ export class MapGenerator {
 
 
     // Also add some other terrain features for variety (hills, ridges, valleys)
-    const config = ELEVATION_CONFIGS[this.size];
+    const config = ELEVATION_CONFIGS[mapProfile(this.size)];
     const otherFeatureCount = Math.floor(this.rng.nextFloat(config.featureCount.min, config.featureCount.max + 1));
 
     for (let i = 0; i < otherFeatureCount; i++) {
@@ -1302,7 +1395,7 @@ export class MapGenerator {
 
   private generateElevation(): void {
     // Get map-specific elevation configuration
-    const config = ELEVATION_CONFIGS[this.size];
+    const config = ELEVATION_CONFIGS[mapProfile(this.size)];
     const octaves = 4;
     const persistence = 0.5;
 
@@ -1969,6 +2062,13 @@ export class MapGenerator {
       -this.height / 2 + margin + zoneDepth
     );
 
+    if (isWideMap(this.size)) {
+      // Equal travel distances to midfield even when the seed splits the start.
+      return zones.concat(zones.map(zone => ({
+        ...zone, team: 'enemy' as const, minZ: -zone.maxZ, maxZ: -zone.minZ,
+      })));
+    }
+
     // Enemy zones (top of map)
     createSections(
       'enemy',
@@ -2160,7 +2260,7 @@ export class MapGenerator {
     for (const [i, town] of significant.entries()) {
       const connection = this.findClosestPointOnRoad(town, mainRoad, avoid);
       if (connection.distance > town.radius && connection.distance < this.width / 2) {
-        const highway = this.size === 'small' || (this.size === 'large' && town.size === 'town');
+        const highway = this.size === 'small';
         connect(town, connection.point, highway ? 'highway' : 'town');
       }
 
@@ -2245,7 +2345,7 @@ export class MapGenerator {
       }
       if (!start || best <= 10) continue;
       if (town.layoutType === 'grid') {
-        const points = straightRoad(start, entry, Math.max(5, Math.ceil(best / 10)));
+        const points = straightRoad(start, entry, Math.max(5, Math.ceil(best / Math.max(10, this.cellSize))));
         streets.push({ id: `road_${this.roadIdCounter++}`, points, width: ROAD_WIDTHS[type], type });
       } else {
         streets.push(this.createRoadBetweenPoints(start, entry, type, avoid));
@@ -2815,7 +2915,7 @@ export class MapGenerator {
       for (let i = 0; i < pathWaypoints.length - 1; i++) {
         const segmentStart = pathWaypoints[i]!;
         const segmentEnd = pathWaypoints[i + 1]!;
-        const segmentPoints = straightRoad(segmentStart, segmentEnd, Math.max(3, Math.floor(distance(segmentStart, segmentEnd) / 20)));
+        const segmentPoints = straightRoad(segmentStart, segmentEnd, Math.max(3, Math.floor(distance(segmentStart, segmentEnd) / Math.max(20, this.cellSize))));
         // Skip first point of subsequent segments to avoid duplicates
         if (i > 0) segmentPoints.shift();
         allPoints.push(...segmentPoints);
@@ -2993,7 +3093,7 @@ export class MapGenerator {
 
     // Generate smooth curve through fixed control points using Catmull-Rom
     // Increase segment density for smoother, more natural-looking roads
-    const segmentsPerControl = Math.max(8, Math.floor(pathLength / (fixedControlPoints.length * 5)));
+    const segmentsPerControl = Math.max(8, Math.floor(pathLength / (fixedControlPoints.length * Math.max(5, this.cellSize))));
 
     for (let i = 0; i < fixedControlPoints.length - 1; i++) {
       const p0 = fixedControlPoints[Math.max(0, i - 1)]!;
@@ -3200,7 +3300,7 @@ export class MapGenerator {
       .sort((a, b) => Number(a.size === 'hamlet') - Number(b.size === 'hamlet')
         || Math.hypot(a.position.x, a.position.z) - Math.hypot(b.position.x, b.position.z));
     const buildings = settlements.flatMap(site => site.buildings);
-    const width = this.size === 'large' ? 130 : 82;
+    const width = 82;
     const height = width * 0.82;
     for (const settlement of settlements) {
       for (const offset of [17, 25, 33]) {
@@ -3256,6 +3356,13 @@ export class MapGenerator {
   }
 
   private generateCaptureZones(deploymentZones: DeploymentZone[], roads: readonly Road[]): CaptureZone[] {
+    // NATO phonetic alphabet for zone callsigns
+    const NATO_PHONETIC = [
+      'ALPHA', 'BRAVO', 'CHARLIE', 'DELTA', 'ECHO',
+      'FOXTROT', 'GOLF', 'HOTEL', 'INDIA', 'JULIET',
+      'KILO', 'LIMA', 'MIKE', 'NOVEMBER', 'OSCAR',
+    ];
+
     const sizeConfig = MAP_SIZES[this.size];
     const numZones = sizeConfig.zones;
     const zones: CaptureZone[] = [];
@@ -3287,13 +3394,6 @@ export class MapGenerator {
     const centerW = this.rng.nextFloat(100, 210);
     const centerH = this.rng.nextFloat(100, 210);
     const centerPos = settlementObjective ? undefined : this.findHighGroundPosition(0, 0, 100, centerW, centerH, deploymentZones);
-
-    // NATO phonetic alphabet for zone callsigns
-    const NATO_PHONETIC = [
-      'ALPHA', 'BRAVO', 'CHARLIE', 'DELTA', 'ECHO',
-      'FOXTROT', 'GOLF', 'HOTEL', 'INDIA', 'JULIET',
-      'KILO', 'LIMA', 'MIKE', 'NOVEMBER', 'OSCAR',
-    ];
 
     if (settlementObjective) {
       zones.push(settlementObjective);
@@ -3529,8 +3629,10 @@ export class MapGenerator {
 
   private generateNaturalTerrain(roads: Road[], buildings: Building[]): void {
     const roadFootprint = this.getRoadFootprint(roads);
-    // Scale forest count and size with map size
-    const mapScale = Math.max(this.width, this.height) / 300; // Base scale on 300m map
+    // Past 10 km, expand the groves with the grid instead of adding more of them.
+    const extent = Math.max(this.width, this.height);
+    const mapScale = Math.min(10000, extent) / 300;
+    const radiusScale = Math.sqrt(mapScale) * Math.max(1, extent / 10000);
 
     // Maximum forest radius scales with map size (about 8% of map dimension)
     // - 300m map: ~24m max radius
@@ -3547,8 +3649,6 @@ export class MapGenerator {
     // Scale min forests with map size (at least 1, but scaling up)
     const minForests = Math.floor(4 * forestDensity * Math.max(1, mapScale * 0.5));
 
-    // Remove cap, scale roughly linearly with map scale
-    // (4 + mapScale * 3) gives good base scaling, multiplied by density
     const maxForests = Math.floor((4 + mapScale * 3) * forestDensity);
 
     const numForests = this.rng.nextInt(minForests, Math.max(minForests + 1, maxForests));
@@ -3564,7 +3664,7 @@ export class MapGenerator {
       const centerZ = this.rng.nextFloat(-this.height / 2 + margin, this.height / 2 - margin);
       // Scale forest radius with map size, density, and biome size scale
       const baseRadius = this.rng.nextFloat(baseSizeMin, baseSizeMax);
-      const scaledRadius = baseRadius * Math.sqrt(mapScale) * this.biomeConfig.forestSizeScale;
+      const scaledRadius = baseRadius * radiusScale * this.biomeConfig.forestSizeScale;
       const radius = Math.min(scaledRadius, maxForestRadius);
 
       this.paintForest(centerX, centerZ, radius, roadFootprint, buildings);
@@ -3578,7 +3678,7 @@ export class MapGenerator {
         const centerZ = this.rng.nextFloat(-this.height / 2 + margin, this.height / 2 - margin);
         // Smaller scattered clusters, also capped, with biome size scale
         const clusterRadius = Math.min(
-          this.rng.nextFloat(10, 25) * Math.sqrt(mapScale) * this.biomeConfig.forestSizeScale,
+          this.rng.nextFloat(10, 25) * radiusScale * this.biomeConfig.forestSizeScale,
           maxForestRadius
         );
         this.paintForest(centerX, centerZ, clusterRadius, roadFootprint, buildings);
@@ -3613,8 +3713,16 @@ export class MapGenerator {
       directionalRadii.push(radius * multiplier);
     }
 
-    for (let z = 0; z < rows; z++) {
-      for (let x = 0; x < cols; x++) {
+    // Largest directional multiplier (1.4) plus both edge noise terms (0.23).
+    const extent = radius * 1.64;
+    const gridX = centerX + this.width / 2;
+    const gridZ = centerZ + this.height / 2;
+    const minX = Math.max(0, Math.floor((gridX - extent) / this.cellSize));
+    const minZ = Math.max(0, Math.floor((gridZ - extent) / this.cellSize));
+    const maxX = Math.min(cols - 1, Math.ceil((gridX + extent) / this.cellSize));
+    const maxZ = Math.min(rows - 1, Math.ceil((gridZ + extent) / this.cellSize));
+    for (let z = minZ; z <= maxZ; z++) {
+      for (let x = minX; x <= maxX; x++) {
         const worldX = (x * this.cellSize) - this.width / 2;
         const worldZ = (z * this.cellSize) - this.height / 2;
 
@@ -3817,7 +3925,7 @@ export class MapGenerator {
       } else if (water.type === 'river') {
         // Check distance to river path
         const halfWidth = water.width / 2;
-        for (let i = 0; i < water.points.length - 1; i++) {
+        for (const i of this.nearbySegments(water, x, z)) {
           const p1 = water.points[i]!;
           const p2 = water.points[i + 1]!;
           const dist = this.pointToSegmentDistance(x, z, p1.x, p1.z, p2.x, p2.z);
@@ -4048,7 +4156,11 @@ export class MapGenerator {
           const start = road.points[i - 1]!;
           const end = road.points[i]!;
           const point = this.nearDeploymentEdge(start.z, team) ? start : end;
-          if (this.nearDeploymentEdge(point.z, team)) candidates.push({ x: point.x, score: roadScore[road.type] });
+          // On wide maps the surveyed trunk roads start at the border.
+          // An inland bend is not a second entrance to the same highway.
+          if (isWideMap(this.size) ? point.z === z : this.nearDeploymentEdge(point.z, team)) {
+            candidates.push({ x: point.x, score: roadScore[road.type] });
+          }
         }
       }
 
@@ -4191,138 +4303,51 @@ export class MapGenerator {
     const cols = this.terrain[0]?.length ?? 0;
     const rows = this.terrain.length;
 
-    // Define smoothing radius in cells (roughly 3-5 cells)
-    const smoothRadius = Math.max(2, Math.ceil(15 / this.cellSize));
+    const radius = Math.max(2, Math.ceil(15 / this.cellSize));
+    const water: number[] = [];
+    const banks = new Set<number>();
+    const wet = (cell: TerrainCell) => cell.type === 'river' || cell.type === 'water';
 
-    // Pass 1: SPECIFIC smoothing for water beds (water-to-water only)
-    // This removes "mountain noise" from the river bed by ignoring non-water neighbors
-    for (let pass = 0; pass < 5; pass++) {
-      const bedElevations: (number | null)[][] = [];
-      for (let z = 0; z < rows; z++) {
-        bedElevations[z] = [];
-        for (let x = 0; x < cols; x++) {
-          const cell = this.terrain[z]![x]!;
-          const isWater = cell.type === 'river' || cell.type === 'water';
-
-          if (!isWater) {
-            bedElevations[z]![x] = null;
-            continue;
-          }
-
-          let waterTotal = 0;
-          let waterCount = 0;
-          // Use 5x5 kernel for more aggressive smoothing of bumpy terrain
-          for (let dz = -2; dz <= 2; dz++) {
-            for (let dx = -2; dx <= 2; dx++) {
-              const nz = z + dz;
-              const nx = x + dx;
-              if (nz >= 0 && nz < rows && nx >= 0 && nx < cols) {
-                const neighbor = this.terrain[nz]![nx]!;
-                const isNeighborWater = neighbor.type === 'river' || neighbor.type === 'water';
-                if (isNeighborWater) {
-                  waterTotal += neighbor.elevation;
-                  waterCount++;
-                }
-              }
-            }
-          }
-          bedElevations[z]![x] = waterCount > 0 ? waterTotal / waterCount : cell.elevation;
-        }
-      }
-      for (let z = 0; z < rows; z++) {
-        for (let x = 0; x < cols; x++) {
-          const val = bedElevations[z]?.[x];
-          if (val !== null && val !== undefined) {
-            // Never raise lake cells above 0 - prevents islands inside lakes
-            if (this.terrain[z]![x]!.type === 'water') {
-              this.terrain[z]![x]!.elevation = Math.min(0, val);
-            } else {
-              this.terrain[z]![x]!.elevation = val;
-            }
+    // Shorelines are fixed across passes. Visit their neighbourhood once.
+    for (let z = 0; z < rows; z++) {
+      for (let x = 0; x < cols; x++) {
+        if (!wet(this.terrain[z]![x]!)) continue;
+        water.push(z * cols + x);
+        for (let nz = Math.max(0, z - radius); nz <= Math.min(rows - 1, z + radius); nz++) {
+          for (let nx = Math.max(0, x - radius); nx <= Math.min(cols - 1, x + radius); nx++) {
+            banks.add(nz * cols + nx);
           }
         }
       }
     }
 
-    // Pass 2: General transition smoothing for banks (as before, but water is now cleaner)
-    const numPasses = 7;
-
-    for (let pass = 0; pass < numPasses; pass++) {
-      // Store new elevations to avoid modifying during iteration
-      const newElevations: number[][] = [];
-
-      for (let z = 0; z < rows; z++) {
-        newElevations[z] = [];
-        for (let x = 0; x < cols; x++) {
-          const cell = this.terrain[z]![x]!;
-          const isWater = cell.type === 'river' || cell.type === 'water';
-
-          // Check if this cell is near water
-          let nearWater = false;
-          if (isWater) {
-            nearWater = true;
-          } else {
-            for (let dz = -smoothRadius; dz <= smoothRadius && !nearWater; dz++) {
-              for (let dx = -smoothRadius; dx <= smoothRadius; dx++) {
-                const nz = z + dz;
-                const nx = x + dx;
-                if (nz >= 0 && nz < rows && nx >= 0 && nx < cols) {
-                  const neighbor = this.terrain[nz]![nx]!;
-                  if (neighbor.type === 'river' || neighbor.type === 'water') {
-                    nearWater = true;
-                    break;
-                  }
-                }
-              }
+    const next = new Float64Array(banks.size);
+    const smooth = (cells: number[], passes: number, bed: boolean) => {
+      const reach = bed ? 2 : 1;
+      for (let pass = 0; pass < passes; pass++) {
+        for (let i = 0; i < cells.length; i++) {
+          const x = cells[i]! % cols;
+          const z = Math.floor(cells[i]! / cols);
+          let total = 0, weights = 0;
+          for (let dz = -reach; dz <= reach; dz++) {
+            for (let dx = -reach; dx <= reach; dx++) {
+              const neighbour = this.terrain[z + dz]?.[x + dx];
+              if (!neighbour || (bed && !wet(neighbour))) continue;
+              const weight = bed ? 1 : dx || dz ? 1 / (1 + Math.sqrt(dx * dx + dz * dz)) : 2;
+              total += neighbour.elevation * weight;
+              weights += weight;
             }
           }
-
-          if (nearWater) {
-            // Smooth by averaging with neighbors (Gaussian-like blur)
-            let totalElevation = 0;
-            let totalWeight = 0;
-
-            for (let dz = -1; dz <= 1; dz++) {
-              for (let dx = -1; dx <= 1; dx++) {
-                const nz = z + dz;
-                const nx = x + dx;
-
-                if (nz >= 0 && nz < rows && nx >= 0 && nx < cols) {
-                  const neighbor = this.terrain[nz]![nx]!;
-
-                  // Weight: center has higher weight, corners have lower
-                  const dist = Math.sqrt(dx * dx + dz * dz);
-                  const weight = dist === 0 ? 2.0 : (1.0 / (1.0 + dist));
-
-                  totalElevation += neighbor.elevation * weight;
-                  totalWeight += weight;
-                }
-              }
-            }
-
-            let averagedElevation = totalWeight > 0 ? totalElevation / totalWeight : cell.elevation;
-
-            newElevations[z]![x] = averagedElevation;
-          } else {
-            // Not near water, keep original elevation
-            newElevations[z]![x] = cell.elevation;
-          }
+          next[i] = total / weights;
+        }
+        for (let i = 0; i < cells.length; i++) {
+          const cell = this.terrain[Math.floor(cells[i]! / cols)]![cells[i]! % cols]!;
+          cell.elevation = cell.type === 'water' ? Math.min(0, next[i]!) : next[i]!;
         }
       }
-
-      // Apply smoothed elevations to all cells involved
-      for (let z = 0; z < rows; z++) {
-        for (let x = 0; x < cols; x++) {
-          const cell = this.terrain[z]![x]!;
-          // Never raise lake/water cells above 0 - prevents islands appearing inside lakes
-          if (cell.type === 'water') {
-            cell.elevation = Math.min(0, newElevations[z]![x]!);
-          } else {
-            cell.elevation = newElevations[z]![x]!;
-          }
-        }
-      }
-    }
+    };
+    smooth(water, 5, true);
+    smooth([...banks], 7, false);
   }
 
   /**
@@ -4722,7 +4747,7 @@ export class MapGenerator {
     const length = Math.sqrt(dx * dx + dz * dz);
 
     // More points for smoother curves (every 5m instead of 20m)
-    const numPoints = Math.max(20, Math.floor(length / 5));
+    const numPoints = Math.max(20, Math.floor(length / Math.max(5, this.cellSize)));
     const perpX = -dz / length;
     const perpZ = dx / length;
 
@@ -4783,11 +4808,40 @@ export class MapGenerator {
     return points;
   }
 
+  // Bucket segments with enough padding for banks and the 60 m road clearance.
+  private indexRiver(river: WaterBody, margin: number): void {
+    const cells = new Map<number, number[]>();
+    for (let i = 0; i + 1 < river.points.length; i++) {
+      const a = river.points[i]!;
+      const b = river.points[i + 1]!;
+      const x0 = Math.floor((Math.min(a.x, b.x) - margin) / this.cellSize);
+      const x1 = Math.floor((Math.max(a.x, b.x) + margin) / this.cellSize);
+      const z0 = Math.floor((Math.min(a.z, b.z) - margin) / this.cellSize);
+      const z1 = Math.floor((Math.max(a.z, b.z) + margin) / this.cellSize);
+      for (let z = z0; z <= z1; z++) {
+        for (let x = x0; x <= x1; x++) {
+          const key = z * 1024 + x;
+          const bucket = cells.get(key);
+          if (bucket) bucket.push(i);
+          else cells.set(key, [i]);
+        }
+      }
+    }
+    this.riverSegments.set(river, cells);
+  }
+
+  private nearbySegments(river: WaterBody, x: number, z: number): readonly number[] {
+    const cell = Math.floor(z / this.cellSize) * 1024 + Math.floor(x / this.cellSize);
+    return this.riverSegments.get(river)?.get(cell) ?? [];
+  }
+
   private paintRiverToTerrain(river: WaterBody): void {
     const cols = this.terrain[0]?.length ?? 0;
     const rows = this.terrain.length;
     const halfWidth = (river.width ?? 10) / 2;
     const bankWidth = 12; // Width of sloped bank on each side
+
+    this.indexRiver(river, Math.max(60, halfWidth + bankWidth));
 
     // STEP 1: Calculate smooth elevation profile along river path
     // Sample terrain at each river point
@@ -4867,7 +4921,7 @@ export class MapGenerator {
         let closestSegment = 0;
         let closestT = 0;
 
-        for (let i = 0; i < river.points.length - 1; i++) {
+        for (const i of this.nearbySegments(river, worldX, worldZ)) {
           const p1 = river.points[i]!;
           const p2 = river.points[i + 1]!;
           const dist = this.pointToSegmentDistance(worldX, worldZ, p1.x, p1.z, p2.x, p2.z);
@@ -5201,7 +5255,7 @@ export class MapGenerator {
       const elevationProfile = this.calculateRoadElevationProfile(road);
 
       // Step 2: Apply the elevation profile to terrain
-      const sampleDistance = 5; // Sample every 5 meters for smoother grading
+      const sampleDistance = Math.max(5, this.cellSize / 2);
 
       for (let i = 0; i < road.points.length - 1; i++) {
         const p1 = road.points[i]!;
@@ -5226,7 +5280,7 @@ export class MapGenerator {
           if (road.id && this.bridgesByRoad.get(road.id)?.some(b => onBridge(b, px, pz, b.length * 0.7 / 2, 10))) continue;
 
           // Get smoothed road elevation from profile (not raw terrain)
-          const roadElevation = this.getRoadElevationFromProfile(px, pz, road.points, elevationProfile);
+          const roadElevation = elevationProfile[i]! + t * (elevationProfile[i + 1]! - elevationProfile[i]!);
 
           // Grade width based on road type
           const gradeWidth = road.type === 'interstate' ? 30 :
@@ -5322,10 +5376,9 @@ export class MapGenerator {
    * Used to prevent road embankments from overwriting river banks
    */
   private isPointNearRiver(x: number, z: number, threshold: number): boolean {
-    const rivers = this.waterBodies.filter(w => w.type === 'river');
-
-    for (const river of rivers) {
-      for (let i = 0; i < river.points.length - 1; i++) {
+    for (const river of this.waterBodies) {
+      if (river.type !== 'river') continue;
+      for (const i of this.nearbySegments(river, x, z)) {
         const p1 = river.points[i]!;
         const p2 = river.points[i + 1]!;
 
@@ -5354,11 +5407,12 @@ export class MapGenerator {
     const halfRoadWidth = roadWidth / 2;
 
     // Sample points perpendicular to the road
-    const numSamples = Math.ceil(gradeWidth / 2);
+    const step = Math.max(2, Math.min(gradeWidth, this.cellSize / 2));
+    const numSamples = Math.ceil(gradeWidth / step);
 
     for (let side = -1; side <= 1; side += 2) { // -1 for left, 1 for right
       for (let d = 0; d <= numSamples; d++) {
-        const dist = d * 2; // Every 2 meters
+        const dist = d * step;
         const worldX = centerX + perpX * dist * side;
         const worldZ = centerZ + perpZ * dist * side;
 

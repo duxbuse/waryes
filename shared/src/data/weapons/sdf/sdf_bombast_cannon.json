@@ -1,7 +1,7 @@
 {
   "id": "sdf_bombast_cannon",
   "name": "Bombast Cannon",
-  "range": 1500,
+  "range": 10000,
   "penetration": 150,
   "damage": 80,
   "suppression": 300,

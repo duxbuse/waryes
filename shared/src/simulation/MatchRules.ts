@@ -1,5 +1,8 @@
-import type { CaptureZone, MapSize, ObjectiveType } from '../data/types';
+import { isWideMap, MAP_SIZES } from '../data/mapSizes';
+import type { CaptureZone, MapSize } from '../data/types';
 import { GAME_CONSTANTS } from '../data/types';
+
+export const TICKS_PER_SECOND = 60;
 
 export interface MatchRules {
   readonly durationSeconds: number;
@@ -8,7 +11,8 @@ export interface MatchRules {
   readonly captureSeconds: number;
   readonly reinforcementProtectionSeconds: number;
   readonly tickSeconds: number;
-  readonly baseIncome: number;
+  readonly waveCredits: number;
+  readonly waveSeconds: number;
 }
 
 const conquest: MatchRules = {
@@ -18,7 +22,8 @@ const conquest: MatchRules = {
   captureSeconds: 3,
   reinforcementProtectionSeconds: 2,
   tickSeconds: GAME_CONSTANTS.TICK_DURATION,
-  baseIncome: GAME_CONSTANTS.INCOME_PER_TICK,
+  waveCredits: GAME_CONSTANTS.INCOME_PER_WAVE,
+  waveSeconds: GAME_CONSTANTS.WAVE_SECONDS,
 };
 
 export const MATCH_MODES = {
@@ -26,13 +31,31 @@ export const MATCH_MODES = {
   timedConquest: { ...conquest, victoryPoints: null },
 } as const;
 
-/** The score ceiling on a 300 m map is too low for the standard 2,000-point goal. */
-export function getMatchRules(size: MapSize, overrides: Partial<MatchRules> = {}): MatchRules {
-  const rules = { ...(size === 'small' ? MATCH_MODES.timedConquest : MATCH_MODES.conquest), ...overrides };
-  for (const key of ['durationSeconds', 'captureSeconds', 'tickSeconds'] as const) {
+export function totalValue(zones: readonly CaptureZone[]) {
+  return zones.reduce((sum, zone) => sum + zone.pointsPerTick, 0);
+}
+
+// Four home sites, four central sites and two isolated flags.
+const REFERENCE_BOARD_VP = 18;
+
+/** Full control for a third of regulation time wins, regardless of flag count. */
+export function getMatchRules(size: MapSize, overrides: Partial<MatchRules> = {}, zones?: readonly CaptureZone[]): MatchRules {
+  const scale = Math.max(1, MAP_SIZES[size].width / 10000);
+  const durationSeconds = conquest.durationSeconds * scale;
+  const boardValue = zones?.length ? totalValue(zones) : REFERENCE_BOARD_VP;
+  const target = isWideMap(size)
+    ? Math.round(durationSeconds * boardValue / (3 * conquest.tickSeconds))
+    : GAME_CONSTANTS.VICTORY_THRESHOLD;
+  const rules = {
+    ...conquest,
+    durationSeconds,
+    victoryPoints: size === 'small' ? null : target,
+    ...overrides,
+  };
+  for (const key of ['durationSeconds', 'captureSeconds', 'tickSeconds', 'waveSeconds'] as const) {
     if (!Number.isFinite(rules[key]) || rules[key] <= 0) throw new RangeError(`${key} must be positive`);
   }
-  for (const key of ['overtimeSeconds', 'reinforcementProtectionSeconds', 'baseIncome'] as const) {
+  for (const key of ['overtimeSeconds', 'reinforcementProtectionSeconds', 'waveCredits'] as const) {
     if (!Number.isFinite(rules[key]) || rules[key] < 0) throw new RangeError(`${key} must be nonnegative`);
   }
   if (rules.victoryPoints !== null && (!Number.isSafeInteger(rules.victoryPoints) || rules.victoryPoints < 1)) {
@@ -41,26 +64,13 @@ export function getMatchRules(size: MapSize, overrides: Partial<MatchRules> = {}
   return rules;
 }
 
-interface ObjectiveReward {
-  firstCapture: number;
-  extraIncome: number;
-  reinforcementDiscount?: number;
+export function matchTickLimit(size: MapSize): number {
+  const { durationSeconds, overtimeSeconds } = getMatchRules(size);
+  return (durationSeconds + overtimeSeconds) * TICKS_PER_SECOND;
 }
 
-const rewards: Partial<Record<ObjectiveType, ObjectiveReward>> = {
-  supply_cache: { firstCapture: 20, extraIncome: 0 },
-  supply_depot: { firstCapture: 0, extraIncome: 2, reinforcementDiscount: 10 },
-  processing_plant: { firstCapture: 0, extraIncome: 2 },
-  fuel_depot: { firstCapture: 0, extraIncome: 2, reinforcementDiscount: 10 },
-};
-const ordinaryReward: ObjectiveReward = { firstCapture: 0, extraIncome: 0 };
-
-export function objectiveReward(type?: ObjectiveType): Readonly<ObjectiveReward> {
-  return (type && rewards[type]) || ordinaryReward;
-}
-
-export function reinforcementCost(price: number, discount = 0): number {
-  return Math.max(0, price - discount);
+export function insideCaptureZone(zone: CaptureZone, x: number, z: number) {
+  return Math.abs(x - zone.x) <= zone.width / 2 && Math.abs(z - zone.z) <= zone.height / 2;
 }
 
 export function paysOut(zone: CaptureZone): boolean {
@@ -78,6 +88,15 @@ export class MatchClock {
 
   secondsRemaining(elapsed: number): number {
     return Math.max(0, Math.ceil(this.deadline - elapsed));
+  }
+
+  /** Even immediate control of every site through overtime must leave a possible tie. */
+  lockedWinner(elapsed: number, score: { player: number; enemy: number }, zones: readonly CaptureZone[], recovery: number) {
+    const { durationSeconds, overtimeSeconds, tickSeconds } = this.rules;
+    const ticks = Math.floor((durationSeconds + overtimeSeconds) / tickSeconds) - Math.floor(elapsed / tickSeconds);
+    const maximum = ticks * totalValue(zones) + recovery;
+    if (Math.abs(score.player - score.enemy) <= maximum) return null;
+    return score.player > score.enemy ? 'player' : 'enemy';
   }
 
   checkOvertime(elapsed: number, score: { player: number; enemy: number }, zones: readonly CaptureZone[]): void {

@@ -23,7 +23,7 @@ export function stripNormal(points: Point[], i: number): Point {
 }
 
 /** Round turns above 15 degrees with quadratic arcs, then subdivide long edges. */
-export function stripPath(points: Point[], width: number, kind: 'road' | 'river'): Point[] {
+export function stripPath(points: Point[], width: number, kind: 'road' | 'river', maxStep = MAX_STRIP_STEP): Point[] {
   if (points.length < 2) return points;
   const rounded = [points[0]!];
   const maxAngle = Math.PI / 2;
@@ -77,7 +77,7 @@ export function stripPath(points: Point[], width: number, kind: 'road' | 'river'
     const b = rounded[i]!;
     const dx = b.x - a.x;
     const dz = b.z - a.z;
-    const steps = Math.ceil(Math.sqrt(dx * dx + dz * dz) / MAX_STRIP_STEP);
+    const steps = Math.ceil(Math.sqrt(dx * dx + dz * dz) / maxStep);
     for (let j = 1; j < steps; j++) dense.push({ x: a.x + dx * (j / steps), z: a.z + dz * (j / steps) });
     dense.push(b);
   }

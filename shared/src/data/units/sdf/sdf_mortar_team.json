@@ -23,7 +23,7 @@
   "forwardDeploy": 0,
   "weapons": [
     {
-      "weaponId": "sdf_siege_mortar",
+      "weaponId": "sdf_infantry_mortar",
       "count": 1,
       "maxAmmo": 12,
       "turretMounted": false

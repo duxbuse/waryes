@@ -3,7 +3,8 @@ import * as THREE from 'three';
 import { GamePhase } from '@shared/core/GamePhase';
 import { CommandType, createAttackCommand, createMoveCommand, createQueueReinforcementCommand, serializeCommand } from '@shared/multiplayer/CommandProtocol';
 import type { GameCommand } from '@shared/multiplayer/CommandProtocol';
-import { GAME_CONSTANTS } from '@shared/data/types';
+import { DEFAULT_MAP_SIZE, GAME_CONSTANTS, MAP_SIZE_IDS } from '@shared/data/types';
+import { BIOME_CONFIGS } from '@shared/data/biomeConfigs';
 import type { DeckData } from '@shared/data/types';
 import { UnitCommand } from '@shared/simulation/SimUnit';
 import { getUnitById, loadGameData } from '../game/ServerDataLoader.ts';
@@ -109,7 +110,7 @@ describe('MultiplayerServer combat', () => {
     const { server } = createServerWithSockets();
     const session = await startStoppedMatch(server);
     const { game, lobbyCode } = session;
-    const attacker = spawnMatchUnit(game, 'attacker', 'player', -115, -115);
+    const attacker = spawnMatchUnit(game, 'attacker', 'player', -115, -115, 'sdf_centurion_apc');
     const target = spawnMatchUnit(game, 'target', 'enemy', -105, -115);
     const hidden = spawnMatchUnit(game, 'hidden', 'enemy', 120, 120);
     const sendAttack = (unitIds: string[], targetId: string, queue = false) => server.handleGameCommand(
@@ -174,6 +175,50 @@ describe('MultiplayerServer combat', () => {
 });
 
 describe('MultiplayerServer transports', () => {
+  it('only refunds an empty unarmed vehicle after it reaches the nearest friendly entry', async () => {
+    const { server } = createServerWithSockets();
+    const session = await startStoppedMatch(server);
+    const { game } = session;
+    const point = game.currentMap!.resupplyPoints.filter(p => p.team === 'player' && p.isActive).at(-1)!;
+    const x = point.x, z = point.z + 38;
+    const truck = spawnMatchUnit(game, 'truck', 'player', x, z, 'sdf_transport_truck');
+    const squad = spawnMatchUnit(game, 'squad', 'player', x, z, 'sdf_trooper');
+    const armed = spawnMatchUnit(game, 'armed', 'player', x + 20, z, 'sdf_centurion_apc');
+    const second = spawnMatchUnit(game, 'second', 'player', x - 20, z, 'sdf_transport_truck');
+    const host = 'host-1';
+    const sell = (id: string, playerId = host, type = CommandType.SellTransport) =>
+      game.receiveCommand({ type, playerId, unitIds: [id], tick: game.getTick() });
+    expect(sell(truck.id)).toBe(false);
+    finishDeployment(session);
+    expect(game.tryMount(squad, truck)).toBe(true);
+    expect(sell(truck.id)).toBe(false);
+    game.unloadAll(truck);
+    expect(sell(armed.id)).toBe(false);
+    expect(sell(squad.id)).toBe(false);
+    expect(sell(truck.id, 'guest-1')).toBe(false);
+    const before = game.getPlayerInventory(host);
+    expect(sell(truck.id)).toBe(true);
+    expect(sell(second.id)).toBe(true);
+    game.advanceTicks(10);
+    expect(session.getPlayerStateSnapshot(host).visibleUnits.find(u => u.id === truck.id)?.returning).toBe(true);
+    expect(truck.getCurrentCommand().target).toMatchObject({ x: point.x, z: point.z });
+    expect(game.getPlayerInventory(host)).toEqual(before);
+    expect(sell(truck.id)).toBe(false);
+    expect(game.tryMount(squad, truck)).toBe(false);
+    expect(sell(truck.id, host, CommandType.Stop)).toBe(true);
+    game.destroyUnit(second);
+    game.advanceTicks(240);
+    expect(game.getPlayerInventory(host)).toEqual(before);
+    expect(sell(truck.id)).toBe(true);
+    game.advanceTicks(240);
+    expect(game.getAllUnits('player')).not.toContain(truck);
+    expect(game.getPlayerInventory(host)).toEqual({ ...before, credits: before.credits + truck.cost });
+    expect(sell(truck.id)).toBe(false);
+    expect(game.tryMount(squad, truck)).toBe(false);
+    const observer = spawnMatchUnit(game, 'observer', 'enemy', point.x, point.z);
+    expect(game.canAutoEngage(observer, truck)).toBe(false);
+  });
+
   it('boards owned infantry, hides it while carried, and restores its original ID at the server unload position', async () => {
     const { server, hostWs, guestWs } = createServerWithSockets();
     const session = await startStoppedMatch(server);
@@ -271,6 +316,20 @@ describe('MultiplayerServer transports', () => {
 });
 
 describe('MultiplayerServer lobby validation', () => {
+  it('defaults omitted map sizes and accepts only known sizes and biomes from the wire', () => {
+    const { server } = createServerWithSockets();
+    expect(server.createLobby('host-1', 'Host One').lobby?.mapSize).toBe(DEFAULT_MAP_SIZE);
+    for (const value of [null, 42, 'toString', 'unknown', ['large']]) {
+      expect(server.createLobby('host-1', 'Host One', value).success).toBe(false);
+      expect(server.createLobby('host-1', 'Host One', 'xl', 'conn-host', 'host-deck', 42, { biome: value }).success).toBe(false);
+    }
+    for (const size of MAP_SIZE_IDS) expect(server.createLobby('host-1', 'Host One', size).lobby?.mapSize).toBe(size);
+    for (const { id: biome } of Object.values(BIOME_CONFIGS)) {
+      const { lobby } = server.createLobby('host-1', 'Host One', 'xxl', 'conn-host', 'host-deck', 42, { biome });
+      expect(lobby?.biome).toBe(biome);
+    }
+  });
+
   it('keeps each lobby seat on its recorded connection and rejects duplicate IDs', async () => {
     const { server, guestWs } = createServerWithSockets();
     const lobby = server.createLobby('host-1', 'Host One', 'small', 'conn-host', 'host-deck').lobby!;
@@ -302,14 +361,15 @@ describe('MultiplayerServer lobby validation', () => {
   });
 
   it.each([
-    ['Tokyo', { urbanCity: 'tokyo' as const }],
-    ['Melbourne', { biome: 'cities' as const }],
-  ] as const)('preserves %s through authoritative generation, match start, and reconnect', async (_name, selection) => {
+    ['Tokyo', 'small', { urbanCity: 'tokyo' }],
+    ['Melbourne', 'xl', { biome: 'cities' }],
+    ['Valley', 'large', { biome: 'plains' }],
+  ] as const)('preserves %s through authoritative generation, match start, and reconnect', async (_name, size, selection) => {
     const { server, hostWs, guestWs } = createServerWithSockets();
     expect(server.createLobby('host-1', 'Host One', 'small', 'conn-host', 'host-deck', 42, {
       urbanCity: 'missing-city',
     }).success).toBe(false);
-    const created = server.createLobby('host-1', 'Host One', 'small', 'conn-host', 'host-deck', 42, selection);
+    const created = server.createLobby('host-1', 'Host One', size, 'conn-host', 'host-deck', 42, selection);
     expect(created.success).toBe(true);
     const lobby = created.lobby!;
     expect(server.serializeLobby(lobby)).toMatchObject(selection);
@@ -322,11 +382,12 @@ describe('MultiplayerServer lobby validation', () => {
       expect(parseMessages(socket).find(message => message.type === 'game_starting')?.session).toMatchObject(selection);
     }
     const map = session.game.currentMap!;
-    expect(map.biome).toBe('cities');
     const biome = 'biome' in selection ? selection.biome : undefined;
+    expect(map.biome).toBe(biome ?? 'cities');
+    expect(map.size).toBe(size);
     const urbanCity = 'urbanCity' in selection ? selection.urbanCity : undefined;
     expect(map.urban?.cityId).toBe(urbanCity);
-    const browserMap = new MapGenerator(42, 'small', biome, urbanCity).generate();
+    const browserMap = new MapGenerator(42, size, biome, urbanCity).generate();
     expect(map.roads).toEqual(browserMap.roads);
     expect(map.bridges).toEqual(browserMap.bridges);
 
@@ -619,13 +680,13 @@ describe('MultiplayerServer player actions', () => {
     rejected('host-1', { ...stop, type: 99 as CommandType, tick: 4, unitIds: [] }, 'Command validation failed');
   });
 
-  it('applies the depot discount only to the next valid order and only for that player', async () => {
+  it('charges the full price at a captured depot and accepts orders as soon as the wave arrives', async () => {
     const { server } = createServerWithSockets();
     const session = await startStoppedMatch(server);
     const { game, lobbyCode } = session;
     const depot = game.getCaptureZones()[0]!;
     depot.objectiveType = 'supply_depot';
-    const unitType = 'sdf_trooper';
+    const unitType = 'sdf_scout_walker';
     spawnMatchUnit(game, 'occupant', 'player', depot.x, depot.z, unitType);
     game.restoreDeployment('host-1', getUnitById(unitType)!.cost - 10, { [unitType]: 2 });
     const friendly = game.currentMap!.resupplyPoints.find(point => point.team === 'player')!;
@@ -636,21 +697,23 @@ describe('MultiplayerServer player actions', () => {
     expect(order(friendly.id)).toBe(false);
     game.advanceTicks(180);
     expect(order('invalid-entry')).toBe(false);
-    expect(session.getPlayerStateSnapshot('guest-1').reinforcement?.reinforcementDiscount).toBeUndefined();
-    expect(session.getPlayerStateSnapshot('host-1').reinforcement?.reinforcementDiscount).toBe(10);
+    expect(order(friendly.id)).toBe(false);
+    game.advanceTicks(3420);
     expect(order(friendly.id)).toBe(true);
     game.advanceTicks(1);
     expect(session.getPlayerStateSnapshot('host-1').reinforcement).toEqual({
-      credits: 0, remainingByUnitType: { [unitType]: 1 },
+      credits: 190, remainingByUnitType: { [unitType]: 1 },
     });
-    expect(order(friendly.id)).toBe(false);
   });
 
   it('shares deck stock between deployment and serialized live reinforcement arrivals at a friendly entry', async () => {
     const host = 'host-1';
     const guest = 'guest-1';
-    const unitType = 'sdf_armored_transport';
-    const deck = { ...createDeck('limited-deck', 'limited'), units: [{ unitId: unitType, veterancy: 0, quantity: 3 }] };
+    const unitType = 'sdf_trooper';
+    const transportId = 'sdf_armored_transport';
+    const deck = { ...createDeck('limited-deck', 'limited'), units: [
+      { unitId: unitType, transportId, veterancy: 2, quantity: 3 },
+    ] };
     const { server } = createServerWithSockets({ resolveDeck: () => deck });
     const lobby = server.createLobby(host, 'Host One', 'small', 'conn-host', deck.id, 42).lobby!;
     expect(lobby.mapSeed).toBe(42);
@@ -674,7 +737,7 @@ describe('MultiplayerServer player actions', () => {
     ).success;
 
     expect(order(friendly.id)).toBe(false);
-    expect(server.handleGameCommand(lobby.code, guest, serializeCommand({
+    const deploy = (unitType: string) => server.handleGameCommand(lobby.code, guest, serializeCommand({
       type: CommandType.SpawnUnit,
       tick: game.getTick(),
       playerId: guest,
@@ -682,41 +745,77 @@ describe('MultiplayerServer player actions', () => {
       unitType,
       targetX: (zone.minX + zone.maxX) / 2,
       targetZ: (zone.minZ + zone.maxZ) / 2,
-    }), 'conn-guest').success).toBe(true);
+    }), 'conn-guest').success;
+    expect(deploy(transportId)).toBe(false);
+    expect(deploy(unitType)).toBe(true);
     game.advanceTicks(1);
-    expect(session.getPlayerStateSnapshot(guest).deployment?.remainingByUnitType[unitType]).toBe(2);
+    const opening = session.getPlayerStateSnapshot(guest);
+    expect(opening.deployment?.remainingByCard).toEqual([2]);
+    expect(opening.visibleUnits).toMatchObject([{ unitType: transportId, passengerCount: 1, passengerTypes: [unitType] }]);
+    expect(game.getAllUnits('enemy').find(u => !u.isMounted)?.veterancy).toBe(0);
+    expect(game.getAllUnits('enemy').find(u => u.isMounted)?.veterancy).toBe(2);
 
     expect(server.handleDeploymentReady(lobby.code, host, 'conn-host')).toBe(true);
     expect(server.handleDeploymentReady(lobby.code, guest, 'conn-guest')).toBe(true);
     game.advanceTicks(1);
     expect(order(opposite.id)).toBe(false);
-    expect(order(friendly.id, 'sdf_trooper')).toBe(false);
+    expect(order(friendly.id, transportId)).toBe(false);
     expect(order(friendly.id)).toBe(true);
     expect(order(friendly.id)).toBe(true);
     game.advanceTicks(1);
 
-    const cost = getUnitById(unitType)!.cost;
+    const cost = getUnitById(unitType)!.cost + getUnitById(transportId)!.cost;
     expect(session.getPlayerStateSnapshot(guest).reinforcement).toEqual({
       credits: GAME_CONSTANTS.STARTING_CREDITS - 3 * cost,
-      remainingByUnitType: { [unitType]: 0 },
+      remainingByUnitType: { [unitType]: 0 }, remainingByCard: [0],
     });
     expect(session.getPlayerStateSnapshot(host).reinforcement?.credits).toBe(GAME_CONSTANTS.STARTING_CREDITS);
     expect(order(friendly.id)).toBe(false);
     game.advanceTicks(179);
-    expect(game.getAllUnits('enemy')).toHaveLength(1);
+    expect(session.getPlayerStateSnapshot(guest).visibleUnits).toHaveLength(1);
     game.advanceTicks(1);
-    expect(game.getAllUnits('enemy')).toHaveLength(2);
-    const first = game.getAllUnits('enemy')[1]!;
+    expect(session.getPlayerStateSnapshot(guest).visibleUnits).toHaveLength(2);
+    const first = game.getAllUnits('enemy').filter(u => !u.isMounted)[1]!;
+    expect(first.unitType).toBe(transportId);
+    expect(game.getPassengerCount(first)).toBe(1);
     expect(first.simPosition.x).toBe(friendly.x);
     expect(first.simPosition.z).toBe(friendly.z);
     expect(first.isFrozen).toBe(false);
     expect(first.spawnProtectionTimer).toBe(2);
     game.advanceTicks(179);
-    expect(game.getAllUnits('enemy')).toHaveLength(2);
+    expect(session.getPlayerStateSnapshot(guest).visibleUnits).toHaveLength(2);
     expect(first.simPosition.z).toBeLessThan(friendly.z);
     expect(first.hasSpawnProtection).toBe(false);
     game.advanceTicks(1);
-    expect(game.getAllUnits('enemy')).toHaveLength(3);
+    expect(session.getPlayerStateSnapshot(guest).visibleUnits).toHaveLength(3);
     expect(session.getPlayerStateSnapshot(host).visibleUnits).toEqual([]);
   });
+});
+
+it('validates per-seat local decks for host and guest before deployment without requiring database accounts', async () => {
+  const { server, hostWs } = createServerWithSockets({ resolveDeck: undefined });
+  const deck: DeckData = {
+    id: 'custom_1', name: 'Watch', divisionId: 'sdf_101st_airborne', activationPoints: 1,
+    units: [{ unitId: 'sdf_stormtrooper', veterancy: 1, quantity: 6, transportId: 'sdf_transport_truck' }],
+    groups: [{ name: 'First', cards: [0] }],
+  };
+  const forged = { ...deck, units: [{ ...deck.units[0]!, quantity: 99 }] };
+  const create = (value: DeckData) => server.createLobby('host-1', 'Host One', 'small', 'conn-host', deck.id, 45, {}, value);
+  expect(create(forged).success).toBe(false);
+  const lobby = create(deck).lobby!;
+  expect(server.serializeLobby(lobby).players[0]).not.toHaveProperty('customDeck');
+  const guest = { ...deck, name: 'Second watch', units: [{ ...deck.units[0]!, veterancy: 2, quantity: 4 }] };
+  server.joinLobby(lobby.code, 'guest-1', 'Guest One', 'conn-guest');
+  server.updatePlayerState(lobby.code, 'host-1', { isReady: true });
+  const select = (customDeck: DeckData) => server.updatePlayerState(lobby.code, 'guest-1',
+    { deckId: deck.id, customDeck, team: 'team2', isReady: true }, 'conn-guest');
+  expect(select(forged)).toBe(false);
+  expect(select({ ...guest, id: 'wrong' })).toBe(false);
+  expect(select(guest)).toBe(true);
+  expect((await server.startGame(lobby.code, 'host-1')).success).toBe(true);
+  const session = server.sessionManager.getSession(lobby.code)!;
+  session.game.stop();
+  expect(session.getMatchSetup().players.map(p => p.deck)).toEqual([deck, guest]);
+  expect(parseMessages(hostWs).find(row => row.type === 'player_updated' && row.playerId === 'guest-1').updates)
+    .not.toHaveProperty('customDeck');
 });

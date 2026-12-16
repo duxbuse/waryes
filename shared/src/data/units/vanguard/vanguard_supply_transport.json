@@ -1,7 +1,7 @@
 {
   "id": "vanguard_supply_transport",
   "name": "Supply Transport",
-  "cost": 30,
+  "cost": 15,
   "icon": "assets/icons/categories/truck.svg",
   "health": 10,
   "speed": {

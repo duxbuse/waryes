@@ -22,7 +22,7 @@
   },
   "optics": "Good",
   "stealth": "Poor",
-  "forwardDeploy": 0,
+  "forwardDeploy": 1000,
   "weapons": [
     {
       "weaponId": "vanguard_hunter_kinetic_cannon",

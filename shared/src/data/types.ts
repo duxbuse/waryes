@@ -1,3 +1,6 @@
+import { DEFAULT_MAP_SIZE, isWideMap, type MapSize, type mapProfile } from './mapSizes';
+export * from './mapSizes';
+
 /**
  * Core data types for Stellar Siege
  */
@@ -49,46 +52,21 @@ export interface AudioConfig {
 export type OpticsRating = 'Poor' | 'Normal' | 'Good' | 'Very Good' | 'Exceptional';
 export type StealthRating = 'None' | 'Poor' | 'Medium' | 'Good' | 'Exceptional';
 
-// Convert optics rating string to number (0-6)
-export function opticsToNumber(optics: OpticsRating): number {
-  const map: Record<OpticsRating, number> = {
-    'Poor': 2,
-    'Normal': 3,
-    'Good': 4,
-    'Very Good': 5,
-    'Exceptional': 6,
-  };
-  return map[optics] ?? 3;
-}
-
-// Vision radius (meters) indexed by numeric optics value
-export const VISION_RADIUS: Record<number, number> = {
-  2: 100,   // Poor
-  3: 150,   // Normal
-  4: 200,   // Good
-  5: 250,   // Very Good
-  6: 300,   // Exceptional
+// Maximum sight of an exposed target. Cover and stealth reduce detection independently.
+export const VISION_RADIUS: Record<OpticsRating, number> = {
+  Poor: 1200, Normal: 1500, Good: 1650, 'Very Good': 1800, Exceptional: 2000,
+};
+export const STEALTH_PENALTY: Record<StealthRating, number> = {
+  None: 0, Poor: 0.08, Medium: 0.25, Good: 0.48, Exceptional: 0.75,
 };
 
-/** Keep separate fronts on the 300 m board. Preview, HUD and simulation share this scale. */
-export function visionScale(size?: MapSize): number {
-  return size === 'small' ? 0.2 : 1;
-}
+const compactSight: Record<OpticsRating, number> = {
+  Poor: 100, Normal: 150, Good: 200, 'Very Good': 250, Exceptional: 300,
+};
 
-export function getVisionRadiusForOptics(optics: OpticsRating, size?: MapSize): number {
-  return (VISION_RADIUS[opticsToNumber(optics)] ?? 150) * visionScale(size);
-}
-
-// Convert stealth rating string to number (0-5)
-export function stealthToNumber(stealth: StealthRating): number {
-  const map: Record<StealthRating, number> = {
-    'None': 0,
-    'Poor': 1,
-    'Medium': 2,
-    'Good': 3,
-    'Exceptional': 5,
-  };
-  return map[stealth] ?? 1;
+export function getVisionRadiusForOptics(optics: OpticsRating, size: MapSize = DEFAULT_MAP_SIZE): number {
+  if (isWideMap(size)) return VISION_RADIUS[optics] ?? VISION_RADIUS.Normal;
+  return (compactSight[optics] ?? compactSight.Normal) * (size === 'small' ? 0.2 : 1);
 }
 
 export interface WeaponData {
@@ -125,6 +103,8 @@ export interface UnitData {
   id: string;
   name: string;
   cost: number;
+  /** Extra metres from the initial deployment edge. Mounted squads use their own value. */
+  forwardDeploy?: number;
   category: UnitCategory;
   tags: string[];
   icon?: string;       // Path to unit icon (optional, auto-generated if not provided)
@@ -192,9 +172,18 @@ export interface DivisionData {
 
 export interface DeckUnit {
   unitId: string;
-  veterancy: number; // 0, 1, 2 (trained, hardened, elite)
+  veterancy: number; // 0, 1, 2 (trained, veteran, elite)
   quantity: number; // Number of units this card provides (default based on veterancy)
+  /** Required for a transportable squad. The division supplies the allowed mounts. */
   transportId?: string;
+}
+
+export const DECK_LIMITS = { name: 40, groupName: 32, description: 180, emblem: 16, groups: 4, cardsPerGroup: 8 } as const;
+
+export interface DeploymentGroup {
+  name: string;
+  /** Indices in DeckData.units. Deploy one unit from each selected card. */
+  cards: number[];
 }
 
 export interface DeckData {
@@ -203,10 +192,12 @@ export interface DeckData {
   divisionId: string;
   units: DeckUnit[];
   activationPoints: number;
+  groups?: DeploymentGroup[];
+  emblem?: string;
+  description?: string;
 }
 
 // Map Types
-export type MapSize = 'small' | 'medium' | 'large';
 
 export interface TerrainCell {
   type: TerrainType;
@@ -289,7 +280,7 @@ export interface ElevationConfig {
   featureCount: { min: number; max: number };  // Total major features
 }
 
-export const ELEVATION_CONFIGS: Record<MapSize, ElevationConfig> = {
+export const ELEVATION_CONFIGS: Record<ReturnType<typeof mapProfile>, ElevationConfig> = {
   small: {
     baseNoiseScale: 0.02,
     baseNoiseAmplitude: 3,
@@ -631,6 +622,8 @@ export type WaterBodyType = 'lake' | 'pond' | 'river';
 export interface WaterBody {
   id: string;
   type: WaterBodyType;
+  // Equally spaced cross-sections along X. The banks lie at z ± width/2.
+  sectionStep?: number;
   points: { x: number; z: number }[];  // Polygon vertices for lakes/ponds, path for rivers
   width: number;  // Width in meters (mainly for rivers, lakes use radius)
   radius?: number;  // For lakes/ponds - approximate size
@@ -756,7 +749,9 @@ export interface GameMap {
 // Game Constants
 export const GAME_CONSTANTS = {
   STARTING_CREDITS: 1500,
-  INCOME_PER_TICK: 10,
+  INCOME_PER_WAVE: 200,
+  WAVE_SECONDS: 60,
+  REINFORCEMENT_DELAY_SECONDS: 3,
   TICK_DURATION: 4, // seconds
   VICTORY_THRESHOLD: 2000,
   CAMERA_MIN_HEIGHT: 5,
@@ -772,10 +767,3 @@ export const GAME_CONSTANTS = {
   MIN_MOVEMENT_FOR_SLOPE_CHECK: 0.01, // Skip checks for tiny movements
   HELICOPTER_FLIGHT_ALTITUDE: 20, // meters above terrain
 } as const;
-
-// Map Size Configurations
-export const MAP_SIZES: Record<MapSize, { width: number; height: number; zones: number; towns: number }> = {
-  small: { width: 300, height: 300, zones: 3, towns: 3 },
-  medium: { width: 1000, height: 1000, zones: 9, towns: 6 },
-  large: { width: 10000, height: 10000, zones: 15, towns: 10 },
-};

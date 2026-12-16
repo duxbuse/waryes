@@ -1,7 +1,7 @@
 {
   "id": "sdf_vortex_missile_launcher",
   "name": "Vortex Missile Launcher",
-  "range": 3500,
+  "range": 35000,
   "penetration": 300,
   "damage": 200,
   "suppression": 600,

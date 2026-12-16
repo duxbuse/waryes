@@ -3,6 +3,9 @@
  */
 
 import { z } from 'zod';
+import { validateDeck, validateSavedDeck } from '@shared/data/deckRules';
+import * as data from '../game/ServerDataLoader';
+import { DECK_LIMITS, GAME_CONSTANTS } from '@shared/data/types';
 
 // Auth schemas
 export const registerSchema = z.object({
@@ -31,32 +34,32 @@ export const refreshSchema = z.object({
   refreshToken: z.string().min(1),
 });
 
-// Deck schemas
-export const createDeckSchema = z.object({
-  name: z.string().min(1).max(128),
+// Partial updates are validated against the complete saved deck in DeckService.
+const deckFields = z.object({
+  name: z.string().min(1).max(DECK_LIMITS.name),
   divisionId: z.string().min(1).max(64),
   units: z.array(z.object({
     unitId: z.string().min(1).max(64),
-    veterancy: z.number().int().min(0).max(3),
-    quantity: z.number().int().min(1).max(20),
-    transportId: z.string().max(64).optional(),
-  })).min(1).max(30),
+    veterancy: z.number().int().min(0).max(2),
+    quantity: z.number().int().positive(),
+    transportId: z.string().max(64).nullish(),
+  })).min(1).max(GAME_CONSTANTS.MAX_ACTIVATION_POINTS),
 });
 
-export const updateDeckSchema = createDeckSchema.partial();
+export const updateDeckSchema = deckFields.partial();
 
-export const importDecksSchema = z.object({
-  decks: z.array(z.object({
-    name: z.string().min(1).max(128),
-    divisionId: z.string().min(1).max(64),
-    units: z.array(z.object({
-      unitId: z.string().min(1).max(64),
-      veterancy: z.number().int().min(0).max(3),
-      quantity: z.number().int().min(1).max(20),
-      transportId: z.string().max(64).optional(),
-    })),
-  })).min(1).max(50),
+const checkedDeck = (validate: typeof validateDeck) => deckFields.transform((input, ctx) => {
+  const result = validate({ ...input, id: 'draft' }, data);
+  if (!result.deck) {
+    ctx.addIssue({ code: 'custom', message: result.error });
+    return z.NEVER;
+  }
+  const { name, divisionId, units, activationPoints } = result.deck;
+  return { name, divisionId, units, activationPoints };
 });
+
+export const createDeckSchema = checkedDeck(validateDeck);
+export const importDecksSchema = z.object({ decks: z.array(checkedDeck(validateSavedDeck)).min(1).max(50) });
 
 // Type exports
 export type RegisterInput = z.infer<typeof registerSchema>;

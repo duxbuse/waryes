@@ -8,7 +8,7 @@ import { playerSnapshot } from '@shared/simulation/playerSnapshot';
 
 import { AuthoritativeGame, type AuthoritativeGameMessage } from './AuthoritativeGame';
 import { GamePhase } from '@shared/core/GamePhase';
-import type { DeckData, GameMap } from '@shared/data/types';
+import type { BiomeType, DeckData, GameMap, MapSize } from '@shared/data/types';
 import type { UrbanCityId } from '@shared/maps/urban/urbanCityProfiles';
 import { CommandType, type GameCommand } from '@shared/multiplayer/CommandProtocol';
 import type {
@@ -34,8 +34,8 @@ export interface SessionPlayer {
 export interface GameSessionConfig {
   lobbyCode: string;
   mapSeed: number;
-  mapSize: 'small' | 'medium' | 'large';
-  biome?: 'cities';
+  mapSize: MapSize;
+  biome?: BiomeType;
   urbanCity?: UrbanCityId;
   players: SessionPlayer[];
   victoryPoints?: number;
@@ -45,7 +45,7 @@ export interface GameSessionConfig {
 export class GameSession {
   readonly lobbyCode: string;
   readonly mapSeed: number;
-  readonly mapSize: 'small' | 'medium' | 'large';
+  readonly mapSize: MapSize;
   private readonly biome: GameSessionConfig['biome'];
   private readonly urbanCity: UrbanCityId | undefined;
   readonly game: AuthoritativeGame;

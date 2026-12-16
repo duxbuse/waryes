@@ -41,12 +41,13 @@ describe('Urban neighborhood architecture', () => {
     expect(facade('industrial', 'high', warehouse).roofHeight).toBeGreaterThan(warehouse.height + 1);
   });
 
-  it('places market stalls at a skewed square’s edge and leaves its scoring area clear', () => {
+  it.each(['small', 'xl'] as const)('keeps market stalls clear of the objective on %s maps', size => {
     const parent = new THREE.Group();
     const resources: SurfaceResources = { materials: new Set(), textures: new Set() };
     const map = {
-      width: 100, height: 100, size: 'small', buildings: [],
-      captureZones: [{ x: 0, z: -8, width: 42, height: 7 }],
+      width: 100, height: 100, size, buildings: [],
+      captureZones: size === 'small' ? [{ x: 0, z: -8, width: 42, height: 7 }] :
+        [{ x: 0, z: 90, width: 500, height: 650, objectiveX: 0, objectiveZ: -8, objectiveType: 'supply_cache' }],
       urban: { blocks: [{ id: 'market', kind: 'plaza', neighborhood: 'old-town', minX: -25, minZ: -12, maxX: 25, maxZ: 12,
         outline: [{ x: -25, z: -12 }, { x: 25, z: -12 }, { x: 22, z: 12 }, { x: -22, z: 12 }] }] },
     } as GameMap;

@@ -4,6 +4,19 @@ import type { GameMap } from '../../src/data/types';
 import { renderUrbanSurfaces } from '../../src/game/map/urban/renderUrbanSurfaces';
 
 describe('Large urban street batches', () => {
+  it('keeps street and park geometry bounded as the board grows to 125 km', () => {
+    const root = new THREE.Group();
+    const map = {
+      size: 'xxl', seed: 46, width: 125_000, height: 125_000, intersections: [],
+      roads: [{ id: 'main', type: 'town', width: 6, points: [{ x: -62_500, z: 0 }, { x: 62_500, z: 0 }] }],
+      urban: { blocks: [{ kind: 'park', minX: 0, maxX: 4000, minZ: 4, maxZ: 4004 }] },
+    } as GameMap;
+    let samples = 0;
+    renderUrbanSurfaces(root, map, () => { samples++; return 0; }, 'low',
+      { materials: new Set(), textures: new Set() }, () => {});
+    expect(samples).toBeLessThan(10_000);
+  });
+
   it('draws neighbouring street chunks together at overview distance and shares the same geometry up close', () => {
     const root = new THREE.Group();
     const resources = { materials: new Set<THREE.Material>(), textures: new Set<THREE.Texture>() };

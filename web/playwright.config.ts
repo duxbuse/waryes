@@ -1,4 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
+import { graphicsLaunch } from './scripts/graphicsLaunch.mjs';
 
 /**
  * Playwright configuration for Stellar Siege E2E testing.
@@ -69,10 +70,11 @@ export default defineConfig({
       name: 'chromium',
       use: {
         ...devices['Desktop Chrome'],
-        // Use software WebGL so deployment can render on headless CI workers.
+        // Allow software fallback on CI workers without hardware WebGL.
         launchOptions: {
           executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
-          args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
+          env: { ...process.env, ...graphicsLaunch() },
+          args: ['--enable-gpu', '--enable-unsafe-swiftshader'],
         },
       },
     },
@@ -104,7 +106,7 @@ export default defineConfig({
       JWT_SECRET: 'playwright-local-fixture',
       REDIS_URL: '',
       // Give the reloaded software-rendered guest time to resume and issue a move.
-      VICTORY_POINTS: '20',
+      VICTORY_POINTS: '30',
       BATTLE_TIME_LIMIT_SECONDS: '180',
     },
     timeout: 120_000,

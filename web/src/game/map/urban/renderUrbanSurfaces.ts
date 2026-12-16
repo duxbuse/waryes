@@ -1,3 +1,5 @@
+import { sceneryScale } from '../sceneryScale';
+import { isWideMap } from '@shared/data/mapSizes';
 import * as THREE from 'three';
 import { getUrbanCityProfile } from '@shared/maps/urban/urbanCityProfiles';
 import { MELBOURNE_STREETSCAPE } from '@shared/maps/urban/urbanStreetscapes';
@@ -62,7 +64,8 @@ function addStreets(map: GameMap, sample: Sample, batch: Batch): void {
       byRoad.set(id, intersections);
     }
   }
-  const large = map.size === 'large';
+  const large = isWideMap(map.size);
+  const scale = sceneryScale(map);
   const bridges = new Map(map.urban?.river ? getBridgeTravelProfiles(map).map(bridge => [bridge.roadId, bridge]) : []);
   for (const road of map.roads) {
     if (road.type === 'bridge' || road.width <= 0) continue;
@@ -70,7 +73,7 @@ function addStreets(map: GameMap, sample: Sample, batch: Batch): void {
     const length = parts.at(-1)?.end ?? 0;
     const half = road.width / 2;
     const lanes = Math.max(1, Math.ceil(road.width / (large ? 8 : 4)));
-    const step = large ? 24 : 6;
+    const step = large ? 24 * scale : 6;
     const tint = road.type === 'dirt' ? 0x756e61 : road.width < 7 ? 0x676460 : 0x62666a;
     const bridge = road.id ? bridges.get(road.id) : undefined;
     const first = bridge && projectJunction(bridge.ends[0], parts)?.station;
@@ -152,7 +155,7 @@ function addStreets(map: GameMap, sample: Sample, batch: Batch): void {
       }
     }
     if (road.type === 'town' || road.type === 'dirt') continue;
-    for (let from = 3; from < length - 2; from += 11) {
+    for (let from = 3; from < length - 2; from += 11 * scale) {
       const to = Math.min(length, from + 3.4);
       if (projected.some(({ station, across }) => from < station + across + 4.8 && to > station - across - 4.8)) continue;
       paint('lane-marking', from, to, -0.078, 0.078, 0xc8c5b6);
@@ -453,8 +456,9 @@ function mountOverviewTreeTiles(group: THREE.Group, tiles: Iterable<OverviewTree
 function addStreetTrees(group: THREE.Group, map: GameMap, blocks: UrbanBlock[], groundAt: TerrainSampler,
   tier: TextureTier, resources: SurfaceResources, rectangle: AddRectangle, appearance: UrbanCityAppearance | undefined): void {
   const treeChunks = new Map<string, Tree[]>();
-  const large = map.size === 'large';
-  const cell = large ? 470 : 140;
+  const large = isWideMap(map.size);
+  const scale = sceneryScale(map);
+  const cell = large ? 470 * scale : 140;
   const city = map.urban?.cityId;
   const style = (city && getUrbanCityProfile(city)?.streetscape) || MELBOURNE_STREETSCAPE;
   const palm = style.trees === 'palm';
@@ -482,7 +486,7 @@ function addStreetTrees(group: THREE.Group, map: GameMap, blocks: UrbanBlock[], 
       if (kind === 'park') {
         const clearing = insetUrbanPolygon(clockwise, 4.7);
         const paths = parkPaths(block, insetUrbanPolygon(clockwise, 3.1));
-        const spacing = large ? 34 : 15;
+        const spacing = large ? 34 * scale : 15;
         for (let x = minX + 8; x < maxX - 6; x += spacing) {
           for (let z = minZ + 8; z < maxZ - 6; z += spacing) {
             const point = { x: x + 4 * landscapeRandom(map.seed, x | 0, z | 0), z: z + 4 * landscapeRandom(map.seed ^ 161, x | 0, z | 0) };
@@ -491,7 +495,7 @@ function addStreetTrees(group: THREE.Group, map: GameMap, blocks: UrbanBlock[], 
         }
       } else if (neighborhood === 'garden' || neighborhood === 'commercial'
         || (neighborhood === 'old-town' && blockIndex % 3 !== 2)) {
-        const spacing = large ? (sparse ? 54 : 38)
+        const spacing = large ? (sparse ? 54 : 38) * scale
           : neighborhood === 'garden' ? (sparse ? 22 : 15.5)
             : neighborhood === 'old-town' ? (sparse ? 29 : 22) : (sparse ? 27 : 19.5);
         let planting = spacing * 0.55;
@@ -515,7 +519,7 @@ function addStreetTrees(group: THREE.Group, map: GameMap, blocks: UrbanBlock[], 
     if (kind === 'park') {
       const middleX = (minX + maxX) / 2;
       const middleZ = (minZ + maxZ) / 2;
-      const spacing = large ? 34 : 15;
+      const spacing = large ? 34 * scale : 15;
       for (let x = minX + 8; x < maxX - 6; x += spacing) {
         for (let z = minZ + 8; z < maxZ - 6; z += spacing) {
           if (Math.abs(x - middleX) > 4.6 && Math.abs(z - middleZ) > 4.6) tree(x, z, true);
@@ -526,7 +530,7 @@ function addStreetTrees(group: THREE.Group, map: GameMap, blocks: UrbanBlock[], 
     } else if ((kind === 'mixed' || kind === 'residential') && blockIndex % 3 !== 1) {
       const north = blockIndex % 2 === 0;
       const span = north ? maxX - minX : maxZ - minZ;
-      for (let offset = 11; offset < span - 9; offset += large ? 30 : 20) {
+      for (let offset = 11; offset < span - 9; offset += large ? 30 * scale : 20) {
         tree(north ? minX + offset : minX + 1.06, north ? minZ + 1.06 : minZ + offset, false);
       }
     }
@@ -602,7 +606,7 @@ function addStreetTrees(group: THREE.Group, map: GameMap, blocks: UrbanBlock[], 
       crowns.position.copy(lod.position).negate();
       distant.position.copy(crowns.position);
       lod.addLevel(crowns, 0);
-      lod.addLevel(distant, large ? 410 : 210, 0.10);
+      lod.addLevel(distant, large ? 410 * scale : 210, 0.10);
       distant.visible = false;
       parent.add(lod);
     } else parent.add(crowns);
@@ -615,8 +619,9 @@ export function renderUrbanSurfaces(parent: THREE.Group, map: GameMap, groundAt:
   const blocks = map.urban?.blocks ?? [];
   const group = new THREE.Group();
   group.name = 'urban-streets';
-  const large = map.size === 'large';
-  const chunk = large ? 480 : 120;
+  const large = isWideMap(map.size);
+  const scale = sceneryScale(map);
+  const chunk = large ? 480 * scale : 120;
   const batches = new Map<Surface, Map<string, UrbanSurfaceChunk>>();
   const geometry = (surface: Surface, x: number, z: number) => {
     const bucket = large ? largeSurfaceBatch[surface] : surface;
@@ -634,7 +639,7 @@ export function renderUrbanSurfaces(parent: THREE.Group, map: GameMap, groundAt:
   };
   const sample = (x: number, z: number, y: number): Point3 => [x, groundAt(x, z) + y, z];
   const rectangle: AddRectangle = (surface, { minX, minZ, maxX, maxZ }, y, color) => {
-    const step = large ? 36 : 6;
+    const step = large ? 36 * scale : 6;
     for (let z = minZ; z < maxZ; z += step) {
       const z1 = Math.min(z + step, maxZ);
       for (let x = minX; x < maxX; x += step) {
@@ -647,7 +652,7 @@ export function renderUrbanSurfaces(parent: THREE.Group, map: GameMap, groundAt:
   };
   addStreets(map, sample, geometry);
   const appearance = getUrbanCityAppearance(map.urban?.cityId);
-  for (const block of blocks) addBlock(block, large ? 28 : 6, large ? 120 : 16, rectangle, sample, geometry, appearance);
+  for (const block of blocks) addBlock(block, large ? 28 * scale : 6, large ? 120 * scale : 16, rectangle, sample, geometry, appearance);
   addStreetTrees(group, map, blocks, groundAt, tier, resources, rectangle, appearance);
   const asphalt = createUrbanTexture(map.seed, tier, 'asphalt');
   const concrete = createUrbanTexture(map.seed, tier, 'concrete');

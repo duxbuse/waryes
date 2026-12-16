@@ -1,3 +1,5 @@
+import { sceneryScale } from '../sceneryScale';
+import { isWideMap } from '@shared/data/mapSizes';
 import * as THREE from 'three';
 import { getUrbanCityProfile } from '@shared/maps/urban/urbanCityProfiles';
 import { MELBOURNE_STREETSCAPE, type UrbanStreetscape } from '@shared/maps/urban/urbanStreetscapes';
@@ -83,7 +85,13 @@ export function renderUrbanFurniture(parent: THREE.Group, map: GameMap, groundAt
   const style = (city && getUrbanCityProfile(city)?.streetscape) || MELBOURNE_STREETSCAPE;
   if (map.roads?.length) renderUrbanParking(parent, map, groundAt, resources, tier, style);
   const chunks = new Map<string, Map<Shape, FurniturePiece[]>>();
-  const chunkSize = map.size === 'large' ? 360 : 150;
+  const chunkSize = isWideMap(map.size) ? 360 * sceneryScale(map) : 150;
+  // A wide district can contain several parks and markets. Keep the flag
+  // and any objective building clear while furnishing the rest of the area.
+  const clearances = isWideMap(map.size) ? map.captureZones.map(zone => {
+    const size = zone.objectiveType ? 24 : 10;
+    return { x: zone.objectiveX ?? zone.x, z: zone.objectiveZ ?? zone.z, width: size, height: size };
+  }) : map.captureZones;
   const high = tier === 'high';
   for (const [blockIndex, block] of (map.urban?.blocks ?? []).entries()) {
     const outline = block.outline;
@@ -120,7 +128,7 @@ export function renderUrbanFurniture(parent: THREE.Group, map: GameMap, groundAt
         if (corners.some(point => !polygonContains(outline, point))) continue;
         const reachX = Math.abs(tx) * halfWidth + Math.abs(nx) * halfDepth;
         const reachZ = Math.abs(tz) * halfWidth + Math.abs(nz) * halfDepth;
-        if (map.captureZones.some(zone => Math.abs(x - zone.x) < zone.width / 2 + reachX + 0.4
+        if (clearances.some(zone => Math.abs(x - zone.x) < zone.width / 2 + reachX + 0.4
           && Math.abs(z - zone.z) < zone.height / 2 + reachZ + 0.4)) continue;
         if (map.deploymentZones?.some(zone => x + reachX > zone.minX && x - reachX < zone.maxX
           && z + reachZ > zone.minZ && z - reachZ < zone.maxZ)) continue;

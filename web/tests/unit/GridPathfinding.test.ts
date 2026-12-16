@@ -41,4 +41,20 @@ describe('GridPathfinding', () => {
       goal: { x: 1, z: 1 },
     })).toBeNull();
   });
+
+  it('keeps the cheapest queued route first after repeated removals', () => {
+    const path = findGridPath({
+      navGrid: [
+        [1, 1, Infinity, 1, 1],
+        [1, 1, 1, 1, 1],
+        [1, 1, 1, 1, 1],
+        [1, 1, Infinity, Infinity, 1],
+        [1, Infinity, 1, 1, 1],
+      ],
+      start: { x: 0, z: 0 },
+      goal: { x: 4, z: 4 },
+    });
+    // Three diagonal and two axial steps around the barricade.
+    expect(path).toHaveLength(6);
+  });
 });

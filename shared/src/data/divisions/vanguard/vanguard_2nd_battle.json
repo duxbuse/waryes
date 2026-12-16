@@ -1,10 +1,10 @@
 {
   "id": "vanguard_2nd_battle",
-  "name": "2nd Battle Company (Tactical)",
+  "name": "2nd Battle Company (Motorised)",
   "factionId": "vanguard",
   "icon": "assets/icons/divisions/vanguard_2nd_battle.png",
-  "description": "Balanced force. Good mix of infantry, tanks and air support. The 'Jack of All Trades'.",
-  "playstyle": "Can adapt to any situation. Good at everything, master of none.",
+  "description": "Fast wheeled APCs carry a versatile mix of squads. Lighter armour and fewer replacements than a mechanised force.",
+  "playstyle": "Move quickly between objectives and dismount in cover before the heavier vehicles arrive.",
   "slotCosts": {
     "LOG": [
       1,
@@ -63,17 +63,6 @@
         "trained": 6,
         "veteran": 4,
         "elite": 2,
-        "legend": 0
-      }
-    },
-    {
-      "unitId": "vanguard_supply_transport",
-      "maxCards": 2,
-      "availability": {
-        "rookie": 16,
-        "trained": 12,
-        "veteran": 8,
-        "elite": 0,
         "legend": 0
       }
     },
@@ -186,11 +175,11 @@
         "vanguard_storm_transport"
       ],
       "availability": {
-        "trained": 12,
+        "trained": 8,
         "legend": 0,
         "rookie": 16,
-        "elite": 0,
-        "veteran": 8
+        "elite": 4,
+        "veteran": 6
       }
     },
     {
@@ -206,42 +195,6 @@
         "rookie": 16,
         "elite": 0,
         "veteran": 8
-      }
-    },
-    {
-      "unitId": "vanguard_apc_mk1",
-      "maxCards": 3,
-      "notes": "Light armed transport",
-      "availability": {
-        "trained": 12,
-        "legend": 0,
-        "rookie": 16,
-        "elite": 0,
-        "veteran": 8
-      }
-    },
-    {
-      "unitId": "vanguard_apc_mk3",
-      "maxCards": 1,
-      "notes": "Heavy armed transport",
-      "availability": {
-        "trained": 4,
-        "legend": 0,
-        "rookie": 0,
-        "elite": 2,
-        "veteran": 3
-      }
-    },
-    {
-      "unitId": "vanguard_storm_transport",
-      "maxCards": 2,
-      "notes": "Fast armed transport",
-      "availability": {
-        "trained": 8,
-        "legend": 0,
-        "rookie": 12,
-        "elite": 4,
-        "veteran": 6
       }
     },
     {
@@ -270,22 +223,22 @@
       "unitId": "vanguard_iron_walker_assault",
       "maxCards": 1,
       "availability": {
-        "trained": 12,
+        "trained": 6,
         "legend": 0,
         "rookie": 16,
-        "elite": 0,
-        "veteran": 8
+        "elite": 3,
+        "veteran": 4
       }
     },
     {
       "unitId": "vanguard_iron_walker_fusion",
       "maxCards": 1,
       "availability": {
-        "trained": 12,
+        "trained": 6,
         "legend": 0,
         "rookie": 16,
-        "elite": 0,
-        "veteran": 8
+        "elite": 3,
+        "veteran": 4
       }
     },
     {
@@ -302,9 +255,7 @@
     {
       "unitId": "vanguard_recon",
       "maxCards": 2,
-      "transportOptions": [
-        "vanguard_apc"
-      ],
+      "transportOptions": ["vanguard_supply_transport", "vanguard_apc"],
       "availability": {
         "trained": 4,
         "legend": 0,
@@ -317,11 +268,11 @@
       "unitId": "vanguard_missile_tank",
       "maxCards": 2,
       "availability": {
-        "trained": 12,
+        "trained": 6,
         "legend": 0,
         "rookie": 16,
-        "elite": 0,
-        "veteran": 8
+        "elite": 3,
+        "veteran": 4
       }
     },
     {
@@ -380,17 +331,6 @@
       }
     },
     {
-      "unitId": "vanguard_apc",
-      "maxCards": 2,
-      "availability": {
-        "trained": 12,
-        "legend": 0,
-        "rookie": 16,
-        "elite": 0,
-        "veteran": 8
-      }
-    },
-    {
       "unitId": "vanguard_recon_bike",
       "maxCards": 2,
       "availability": {
@@ -404,9 +344,7 @@
     {
       "unitId": "vanguard_recon_sniper",
       "maxCards": 1,
-      "transportOptions": [
-        "vanguard_apc"
-      ],
+      "transportOptions": ["vanguard_supply_transport", "vanguard_apc"],
       "availability": {
         "trained": 4,
         "legend": 0,
@@ -430,11 +368,11 @@
       "unitId": "vanguard_swift_skimmer_missile",
       "maxCards": 1,
       "availability": {
-        "trained": 12,
+        "trained": 6,
         "legend": 0,
         "rookie": 16,
-        "elite": 0,
-        "veteran": 8
+        "elite": 3,
+        "veteran": 4
       }
     },
     {
@@ -457,6 +395,20 @@
         "rookie": 3,
         "elite": 0,
         "veteran": 1
+      }
+    },
+    {
+      "unitId": "vanguard_heavy_support_laser_mech",
+      "maxCards": 1,
+      "transportOptions": [
+        "vanguard_apc_mk3"
+      ],
+      "availability": {
+        "rookie": 0,
+        "trained": 6,
+        "veteran": 3,
+        "elite": 1,
+        "legend": 0
       }
     }
   ]

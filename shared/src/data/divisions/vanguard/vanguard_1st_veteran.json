@@ -3,8 +3,8 @@
   "name": "1st Veteran Company (Elite)",
   "factionId": "vanguard",
   "icon": "assets/icons/divisions/vanguard_1st_veteran.png",
-  "description": "Exo-Armors, Veterans, Iron Walkers. Extremely low unit count.",
-  "playstyle": "High durability and firepower. Every loss is painful.",
+  "description": "Elite infantry and heavy IFVs with few replacement squads.",
+  "playstyle": "Preserve experienced teams and defend valuable ground.",
   "slotCosts": {
     "LOG": [
       1,
@@ -58,17 +58,6 @@
         "trained": 4,
         "veteran": 2,
         "elite": 1,
-        "legend": 0
-      }
-    },
-    {
-      "unitId": "vanguard_supply_transport",
-      "maxCards": 1,
-      "availability": {
-        "rookie": 12,
-        "trained": 8,
-        "veteran": 4,
-        "elite": 0,
         "legend": 0
       }
     },
@@ -142,8 +131,8 @@
         "trained": 12,
         "legend": 0,
         "rookie": 16,
-        "elite": 0,
-        "veteran": 8
+        "elite": 6,
+        "veteran": 9
       }
     },
     {
@@ -157,8 +146,8 @@
         "trained": 6,
         "legend": 0,
         "rookie": 0,
-        "elite": 3,
-        "veteran": 4
+        "elite": 4,
+        "veteran": 5
       }
     },
     {
@@ -187,8 +176,8 @@
         "trained": 6,
         "legend": 0,
         "rookie": 0,
-        "elite": 3,
-        "veteran": 4
+        "elite": 4,
+        "veteran": 5
       }
     },
     {
@@ -216,23 +205,20 @@
         "trained": 6,
         "legend": 0,
         "rookie": 0,
-        "elite": 3,
-        "veteran": 4
+        "elite": 4,
+        "veteran": 5
       }
     },
     {
       "unitId": "vanguard_heavy_support_auto",
       "maxCards": 1,
-      "transportOptions": [
-        "vanguard_apc",
-        "vanguard_heavy_ifv_mk1"
-      ],
+      "transportOptions": ["vanguard_heavy_ifv_mk1", "vanguard_apc", "vanguard_supply_transport"],
       "availability": {
         "trained": 12,
         "legend": 0,
         "rookie": 16,
-        "elite": 0,
-        "veteran": 8
+        "elite": 6,
+        "veteran": 9
       }
     },
     {
@@ -250,47 +236,9 @@
       }
     },
     {
-      "unitId": "vanguard_heavy_ifv_mk1",
-      "maxCards": 2,
-      "notes": "Light heavy IFV",
-      "availability": {
-        "trained": 8,
-        "legend": 0,
-        "rookie": 12,
-        "elite": 4,
-        "veteran": 6
-      }
-    },
-    {
-      "unitId": "vanguard_heavy_ifv_mk2",
-      "maxCards": 2,
-      "notes": "Medium heavy IFV",
-      "availability": {
-        "trained": 4,
-        "legend": 0,
-        "rookie": 0,
-        "elite": 2,
-        "veteran": 3
-      }
-    },
-    {
-      "unitId": "vanguard_heavy_ifv_mk3",
-      "maxCards": 1,
-      "notes": "Elite heavy IFV",
-      "availability": {
-        "trained": 2,
-        "legend": 0,
-        "rookie": 0,
-        "elite": 1,
-        "veteran": 1
-      }
-    },
-    {
       "unitId": "vanguard_recon",
       "maxCards": 1,
-      "transportOptions": [
-        "vanguard_apc"
-      ],
+      "transportOptions": ["vanguard_supply_transport", "vanguard_apc"],
       "availability": {
         "trained": 4,
         "legend": 0,
@@ -314,22 +262,22 @@
       "unitId": "vanguard_iron_walker_fusion",
       "maxCards": 2,
       "availability": {
-        "trained": 12,
+        "trained": 6,
         "legend": 0,
         "rookie": 16,
-        "elite": 0,
-        "veteran": 8
+        "elite": 3,
+        "veteran": 4
       }
     },
     {
       "unitId": "vanguard_iron_walker_assault",
       "maxCards": 1,
       "availability": {
-        "trained": 12,
+        "trained": 6,
         "legend": 0,
         "rookie": 16,
-        "elite": 0,
-        "veteran": 8
+        "elite": 3,
+        "veteran": 4
       }
     },
     {
@@ -358,19 +306,17 @@
       "unitId": "vanguard_titan_dropship",
       "maxCards": 1,
       "availability": {
-        "trained": 12,
+        "trained": 1,
         "legend": 0,
         "rookie": 16,
         "elite": 0,
-        "veteran": 8
+        "veteran": 1
       }
     },
     {
       "unitId": "vanguard_recon_sniper",
       "maxCards": 1,
-      "transportOptions": [
-        "vanguard_apc"
-      ],
+      "transportOptions": ["vanguard_supply_transport", "vanguard_apc"],
       "availability": {
         "trained": 2,
         "legend": 0,

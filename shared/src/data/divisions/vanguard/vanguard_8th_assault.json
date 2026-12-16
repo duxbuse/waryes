@@ -3,8 +3,8 @@
   "name": "8th Assault Company (Fast Attack)",
   "factionId": "vanguard",
   "icon": "assets/icons/divisions/vanguard_8th_assault.png",
-  "description": "Shock troops, fast attack, and close quarters combat. Hit and run, melee aggression.",
-  "playstyle": "Closing the distance quickly is key.",
+  "description": "Fast assault troops with jetpacks and armed wheeled transports. Limited heavy support.",
+  "playstyle": "Pressure opponents early and use jetpacks to stay mobile after dismounting.",
   "slotCosts": {
     "LOG": [
       1,
@@ -63,17 +63,6 @@
         "trained": 4,
         "veteran": 2,
         "elite": 1,
-        "legend": 0
-      }
-    },
-    {
-      "unitId": "vanguard_supply_transport",
-      "maxCards": 2,
-      "availability": {
-        "rookie": 16,
-        "trained": 12,
-        "veteran": 8,
-        "elite": 0,
         "legend": 0
       }
     },
@@ -182,30 +171,6 @@
       }
     },
     {
-      "unitId": "vanguard_storm_transport",
-      "maxCards": 3,
-      "notes": "Fast armed transport",
-      "availability": {
-        "trained": 8,
-        "legend": 0,
-        "rookie": 12,
-        "elite": 4,
-        "veteran": 6
-      }
-    },
-    {
-      "unitId": "vanguard_apc_mk1",
-      "maxCards": 3,
-      "notes": "Light armed transport",
-      "availability": {
-        "trained": 12,
-        "legend": 0,
-        "rookie": 16,
-        "elite": 0,
-        "veteran": 8
-      }
-    },
-    {
       "unitId": "vanguard_outrider",
       "maxCards": 4,
       "availability": {
@@ -220,11 +185,11 @@
       "unitId": "vanguard_swift_skimmer_fusion",
       "maxCards": 4,
       "availability": {
-        "trained": 12,
+        "trained": 6,
         "legend": 0,
         "rookie": 16,
-        "elite": 0,
-        "veteran": 8
+        "elite": 3,
+        "veteran": 4
       }
     },
     {
@@ -262,7 +227,7 @@
     },
     {
       "unitId": "vanguard_hunter_tank_laser",
-      "maxCards": 2,
+      "maxCards": 1,
       "availability": {
         "trained": 6,
         "legend": 0,
@@ -273,7 +238,7 @@
     },
     {
       "unitId": "vanguard_missile_tank",
-      "maxCards": 2,
+      "maxCards": 1,
       "availability": {
         "trained": 12,
         "legend": 0,
@@ -306,40 +271,40 @@
     },
     {
       "unitId": "vanguard_iron_walker_assault",
-      "maxCards": 2,
+      "maxCards": 1,
       "availability": {
-        "trained": 12,
+        "trained": 6,
         "legend": 0,
         "rookie": 16,
-        "elite": 0,
-        "veteran": 8
+        "elite": 3,
+        "veteran": 4
       }
     },
     {
       "unitId": "vanguard_swift_skimmer_auto",
       "maxCards": 3,
       "availability": {
-        "trained": 12,
+        "trained": 6,
         "legend": 0,
         "rookie": 16,
-        "elite": 0,
-        "veteran": 8
+        "elite": 3,
+        "veteran": 4
       }
     },
     {
       "unitId": "vanguard_swift_skimmer_missile",
       "maxCards": 2,
       "availability": {
-        "trained": 12,
+        "trained": 6,
         "legend": 0,
         "rookie": 16,
-        "elite": 0,
-        "veteran": 8
+        "elite": 3,
+        "veteran": 4
       }
     },
     {
       "unitId": "vanguard_hunter_tank",
-      "maxCards": 2,
+      "maxCards": 1,
       "availability": {
         "trained": 6,
         "legend": 0,
@@ -393,14 +358,17 @@
       }
     },
     {
-      "unitId": "vanguard_apc",
-      "maxCards": 3,
+      "unitId": "vanguard_heavy_support_auto_mech",
+      "maxCards": 1,
+      "transportOptions": [
+        "vanguard_storm_transport"
+      ],
       "availability": {
-        "trained": 12,
-        "legend": 0,
-        "rookie": 16,
-        "elite": 0,
-        "veteran": 8
+        "rookie": 0,
+        "trained": 4,
+        "veteran": 2,
+        "elite": 1,
+        "legend": 0
       }
     }
   ]

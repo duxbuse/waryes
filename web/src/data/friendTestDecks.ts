@@ -1,3 +1,5 @@
+import { validateSavedDeck } from '@shared/data/deckRules';
+import { getDivisionById, getUnitById } from './factions';
 import type { DeckData } from './types';
 import { getBuiltInFriendTestDeckById } from './starterDecks';
 
@@ -37,10 +39,9 @@ export function loadFriendTestSavedDecks(): DeckData[] {
       const parsed = JSON.parse(raw) as DeckData[];
       if (!Array.isArray(parsed)) continue;
 
-      for (const deck of parsed) {
-        if (deck && typeof deck.id === 'string') {
-          decksById.set(deck.id, deck);
-        }
+      for (const entry of parsed) {
+        const { deck } = validateSavedDeck(entry, { getDivisionById, getUnitById });
+        if (deck && !getBuiltInFriendTestDeckById(deck.id) && !decksById.has(deck.id)) decksById.set(deck.id, deck);
       }
     } catch {
       // Ignore malformed deck caches and keep scanning other known keys.
@@ -50,8 +51,12 @@ export function loadFriendTestSavedDecks(): DeckData[] {
   return Array.from(decksById.values());
 }
 
-export function resolveFriendTestDeck(deckId: string | null, savedDecks: DeckData[] = loadFriendTestSavedDecks()): DeckData | null {
+export function resolveFriendTestDeck(deckId: string | null, savedDecks?: DeckData[]): DeckData | null {
   if (!deckId) return null;
 
-  return getBuiltInFriendTestDeckById(deckId) ?? savedDecks.find((deck) => deck.id === deckId) ?? null;
+  return getBuiltInFriendTestDeckById(deckId) ?? (savedDecks ?? loadFriendTestSavedDecks()).find((deck) => deck.id === deckId) ?? null;
+}
+
+export function lobbyDeckSelection(deck: DeckData): { deckId: string; customDeck?: DeckData } {
+  return getBuiltInFriendTestDeckById(deck.id) ? { deckId: deck.id } : { deckId: deck.id, customDeck: deck };
 }

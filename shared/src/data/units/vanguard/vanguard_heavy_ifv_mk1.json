@@ -1,7 +1,7 @@
 {
   "id": "vanguard_heavy_ifv_mk1",
   "name": "Heavy IFV Mk.I",
-  "cost": 40,
+  "cost": 30,
   "icon": "assets/icons/units/vanguard/vanguard_apc.png",
   "health": 14,
   "speed": {

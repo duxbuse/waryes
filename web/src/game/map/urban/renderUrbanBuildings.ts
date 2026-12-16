@@ -1,3 +1,5 @@
+import { sceneryScale } from '../sceneryScale';
+import { isWideMap } from '@shared/data/mapSizes';
 import * as THREE from 'three';
 import { getUrbanCityProfile, type UrbanBuildingForm, type UrbanCityProfile } from '@shared/maps/urban/urbanCityProfiles';
 import { MELBOURNE_SHOP_SIGNS } from '@shared/maps/urban/urbanStreetscapes';
@@ -280,7 +282,9 @@ export function renderUrbanBuildings(parent: THREE.Group, map: GameMap, groundAt
   resources.textures.add(texture);
   resources.materials.add(material);
 
-  const chunkSize = map.size === 'large' ? 320 : 160;
+  const large = isWideMap(map.size);
+  const scale = sceneryScale(map);
+  const chunkSize = large ? 320 * scale : 160;
   const districtSpan = 5;
   const batches = new Map<string, BuildingBatch>();
   const districts = new Map<string, BuildingBatch[]>();
@@ -319,7 +323,7 @@ export function renderUrbanBuildings(parent: THREE.Group, map: GameMap, groundAt
         batch = { x: (column + 0.5) * chunkSize - map.width / 2, z: (row + 0.5) * chunkSize - map.height / 2,
           near: new THREE.Group(), far: new UrbanGeometry() };
         batches.set(key, batch);
-        if (map.size === 'large') {
+        if (large) {
           const districtKey = `${Math.floor(column / districtSpan)},${Math.floor(row / districtSpan)}`;
           const district = districts.get(districtKey);
           if (district) district.push(batch);
@@ -378,7 +382,7 @@ export function renderUrbanBuildings(parent: THREE.Group, map: GameMap, groundAt
     }
     lod.raycast = () => {};
     lod.addLevel(near, 0);
-    lod.addLevel(silhouette, map.size === 'large' ? 650 : 400, 0.10);
+    lod.addLevel(silhouette, large ? 650 * scale : 400, 0.10);
     target.add(lod);
   }
 

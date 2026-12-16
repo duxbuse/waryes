@@ -86,16 +86,10 @@ class BinaryHeap {
 
     while (true) {
       const left = 2 * idx + 1;
-      const right = 2 * idx + 2;
-      let smallest = idx;
-
-      if (left < length && data[left]!.f < data[smallest]!.f) {
-        smallest = left;
-      }
-      if (right < length && data[right]!.f < data[smallest]!.f) {
-        smallest = right;
-      }
-      if (smallest === idx) break;
+      if (left >= length) break;
+      const right = left + 1;
+      const smallest = right < length && data[right]!.f < data[left]!.f ? right : left;
+      if (node.f <= data[smallest]!.f) break;
 
       const swap = data[smallest]!;
       data[idx] = swap;
@@ -224,13 +218,13 @@ export function findGridPath(options: GridPathSearchOptions): GridCoordinate[] |
 
       const terrainCost = navGrid[nz]?.[nx] ?? Infinity;
       if (terrainCost === Infinity) continue;
-      if (options.canTraverse && !options.canTraverse(current, { x: nx, z: nz })) continue;
 
       const isDiagonal = offset.x !== 0 && offset.z !== 0;
       const moveCost = (isDiagonal ? 1.414 : 1.0) * terrainCost;
       const g = current.g + moveCost;
 
       if (g >= gScoreGrid[nIdx]!) continue;
+      if (options.canTraverse && !options.canTraverse(current, { x: nx, z: nz })) continue;
 
       const h = estimate(nx, nz);
       const f = g + h;

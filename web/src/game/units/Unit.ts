@@ -26,9 +26,13 @@ export class Unit {
   readonly mesh: THREE.Group;
   health: number;
   morale = 100;
+  veterancy = 0;
+  readonly cardIndex: number | undefined;
   isRouting = false;
   returnFireOnly = false;
   passengerCount = 0;
+  passengerTypes: readonly string[] | undefined;
+  returning = false;
   resupplying = false;
   firing?: FireAnimation;
   garrisonedBuilding: Building | null = null;
@@ -41,12 +45,18 @@ export class Unit {
 
   constructor(config: SpawnConfig & { id: string; name: string }, game: Game) {
     this.id = config.id;
+    this.veterancy = config.veterancy ?? 0;
+    this.cardIndex = config.cardIndex;
     this.name = config.name;
-    this.unitType = config.unitType;
+    this.unitType = config.transportId ?? config.unitType;
+    if (config.transportId) {
+      this.passengerTypes = [config.unitType];
+      this.passengerCount = 1;
+    }
     this.team = config.team;
     this.ownerId = config.ownerId ?? config.team;
     this.position = config.position.clone();
-    this.data = getUnitById(config.unitType) ?? null;
+    this.data = getUnitById(this.unitType) ?? null;
     this.health = this.maxHealth = this.data?.health ?? (config.unitType === 'tank' ? 100 : 50);
 
     // Create 3D mesh group
@@ -119,9 +129,12 @@ export class Unit {
     this.position.set(state.x, state.y, state.z);
     this.health = state.health;
     this.morale = state.morale;
+    this.veterancy = state.veterancy ?? 0;
     this.isRouting = state.isRouting ?? false;
     this.returnFireOnly = state.returnFireOnly ?? false;
     this.passengerCount = state.passengerCount ?? 0;
+    this.passengerTypes = state.passengerTypes;
+    this.returning = !!state.returning;
     this.resupplying = !!state.resupplying;
     if (!interpolate) {
       this.mesh.position.copy(this.position);

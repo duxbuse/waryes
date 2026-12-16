@@ -3,8 +3,8 @@
   "name": "10th Scout Company (Infiltration)",
   "factionId": "vanguard",
   "icon": "assets/icons/divisions/vanguard_10th_scout.png",
-  "description": "Recon, stealth, and ambiguity operations. Light Infantry. Map control, ambushes, and precision strikes.",
-  "playstyle": "Weak in a straight-up fight.",
+  "description": "Veteran scouts and fast skimmers have the widest forward deployment and a short reserve line.",
+  "playstyle": "Get into cover first. Avoid trading squads one for one against deeper reserves.",
   "slotCosts": {
     "LOG": [
       1,
@@ -68,17 +68,6 @@
       }
     },
     {
-      "unitId": "vanguard_supply_transport",
-      "maxCards": 1,
-      "availability": {
-        "rookie": 12,
-        "trained": 8,
-        "veteran": 4,
-        "elite": 0,
-        "legend": 0
-      }
-    },
-    {
       "unitId": "vanguard_plasma_mortar",
       "maxCards": 1,
       "transportOptions": [
@@ -96,9 +85,7 @@
     {
       "unitId": "vanguard_recon",
       "maxCards": 4,
-      "transportOptions": [
-        "vanguard_apc"
-      ],
+      "transportOptions": ["vanguard_scout_skimmer", "vanguard_apc"],
       "availability": {
         "trained": 4,
         "legend": 0,
@@ -110,9 +97,7 @@
     {
       "unitId": "vanguard_recon_sniper",
       "maxCards": 4,
-      "transportOptions": [
-        "vanguard_apc"
-      ],
+      "transportOptions": ["vanguard_scout_skimmer", "vanguard_apc"],
       "availability": {
         "trained": 4,
         "legend": 0,
@@ -128,11 +113,11 @@
         "vanguard_apc_mk1"
       ],
       "availability": {
-        "trained": 12,
+        "trained": 8,
         "legend": 0,
         "rookie": 16,
-        "elite": 0,
-        "veteran": 8
+        "elite": 4,
+        "veteran": 6
       }
     },
     {
@@ -153,20 +138,7 @@
       "unitId": "vanguard_infantry_fusion",
       "maxCards": 1,
       "transportOptions": [
-        "vanguard_apc_mk1"
-      ],
-      "availability": {
-        "trained": 4,
-        "legend": 0,
-        "rookie": 6,
-        "elite": 2,
-        "veteran": 3
-      }
-    },
-    {
-      "unitId": "vanguard_infantry_fusion",
-      "maxCards": 1,
-      "transportOptions": [
+        "vanguard_apc_mk1",
         "vanguard_scout_skimmer"
       ],
       "availability": {
@@ -181,20 +153,7 @@
       "unitId": "vanguard_infantry_ion",
       "maxCards": 1,
       "transportOptions": [
-        "vanguard_apc_mk1"
-      ],
-      "availability": {
-        "trained": 4,
-        "legend": 0,
-        "rookie": 6,
-        "elite": 2,
-        "veteran": 3
-      }
-    },
-    {
-      "unitId": "vanguard_infantry_ion",
-      "maxCards": 1,
-      "transportOptions": [
+        "vanguard_apc_mk1",
         "vanguard_scout_skimmer"
       ],
       "availability": {
@@ -221,49 +180,25 @@
       }
     },
     {
-      "unitId": "vanguard_scout_skimmer",
-      "maxCards": 3,
-      "notes": "Light scout transport",
-      "availability": {
-        "trained": 12,
-        "legend": 0,
-        "rookie": 16,
-        "elite": 0,
-        "veteran": 8
-      }
-    },
-    {
-      "unitId": "vanguard_apc_mk1",
-      "maxCards": 3,
-      "notes": "Light armed transport",
-      "availability": {
-        "trained": 12,
-        "legend": 0,
-        "rookie": 16,
-        "elite": 0,
-        "veteran": 8
-      }
-    },
-    {
       "unitId": "vanguard_swift_skimmer_auto",
       "maxCards": 4,
       "availability": {
-        "trained": 12,
+        "trained": 6,
         "legend": 0,
         "rookie": 16,
-        "elite": 0,
-        "veteran": 8
+        "elite": 3,
+        "veteran": 4
       }
     },
     {
       "unitId": "vanguard_swift_skimmer_missile",
       "maxCards": 2,
       "availability": {
-        "trained": 12,
+        "trained": 4,
         "legend": 0,
         "rookie": 16,
-        "elite": 0,
-        "veteran": 8
+        "elite": 2,
+        "veteran": 3
       }
     },
     {
@@ -312,18 +247,18 @@
     },
     {
       "unitId": "vanguard_hunter_tank",
-      "maxCards": 2,
+      "maxCards": 1,
       "availability": {
-        "trained": 6,
+        "trained": 3,
         "legend": 0,
         "rookie": 8,
-        "elite": 3,
-        "veteran": 4
+        "elite": 1,
+        "veteran": 2
       }
     },
     {
       "unitId": "vanguard_exo_armor_kinetic",
-      "maxCards": 2,
+      "maxCards": 1,
       "availability": {
         "trained": 4,
         "legend": 0,
@@ -345,13 +280,13 @@
     },
     {
       "unitId": "vanguard_hunter_tank_laser",
-      "maxCards": 2,
+      "maxCards": 1,
       "availability": {
-        "trained": 6,
+        "trained": 3,
         "legend": 0,
         "rookie": 8,
-        "elite": 3,
-        "veteran": 4
+        "elite": 1,
+        "veteran": 2
       }
     },
     {
@@ -385,17 +320,6 @@
         "rookie": 3,
         "elite": 0,
         "veteran": 1
-      }
-    },
-    {
-      "unitId": "vanguard_apc",
-      "maxCards": 3,
-      "availability": {
-        "trained": 12,
-        "legend": 0,
-        "rookie": 16,
-        "elite": 0,
-        "veteran": 8
       }
     }
   ]

@@ -51,11 +51,12 @@ export class PathRenderer {
     const halfWidth = planned ? 0.125 : 0.15;
     const px = (-dz * halfWidth) / (distance || 1);
     const pz = (dx * halfWidth) / (distance || 1);
-    const spacing = planned ? 3 : isDashed ? 2.25 : 2;
+    // Limit the cost of long orders per unit, retaining close-range detail.
+    const spacing = Math.max(planned ? 3 : isDashed ? 2.25 : 2, distance / 2048);
     const length = isDashed ? (spacing * 2) / 3 : spacing;
     const count = Math.max(1, Math.ceil(distance / spacing));
     const vertices = new Float32Array(count * 12);
-    const indices = count * 4 > 65535 ? new Uint32Array(count * 6) : new Uint16Array(count * 6);
+    const indices = new Uint16Array(count * 6);
     const pair = (offset: number, along: number) => {
       const t = Math.min(1, along / (distance || 1));
       const x = start.x + dx * t,

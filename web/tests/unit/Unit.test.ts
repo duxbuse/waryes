@@ -1,7 +1,11 @@
 import { beforeEach, describe, it, expect, vi } from 'vitest';
 import * as THREE from 'three';
 import { gameRNG } from '@shared/utils/DeterministicRNG';
+import { getVisionRadiusForOptics } from '@shared/data/types';
 import { Unit } from '../../src/game/units/Unit';
+import { getWeaponById } from '../../src/data/factions';
+import { SelectionManager } from '../../src/game/managers/SelectionManager';
+import { CommandType } from '@shared/multiplayer/CommandProtocol';
 import type { Game } from '../../src/core/Game';
 import { LAYERS } from '../../src/game/utils/LayerConstants';
 import { tacticalInks } from '../../src/game/rendering/tacticalPalette';
@@ -19,6 +23,49 @@ function bodyMesh(unit: Unit) {
 }
 
 describe('Unit rendering', () => {
+  it('distinguishes vehicle sight from the sight gained on dismount on this map', () => {
+    document.body.innerHTML = '<div id="selection-panel"><div id="selection-header"></div><div id="selection-stats"></div></div>';
+    const manager = new SelectionManager({
+      currentMap:{size:'xl'}, audioManager:{playSound:vi.fn()},
+    } as unknown as Game);
+    manager.initialize();
+    manager.setSelection([createUnit({unitType:'sdf_trooper', transportId:'sdf_transport_truck'})]);
+    const info = document.getElementById('selection-stats')!;
+    expect(info.textContent).toContain('up to ' + getVisionRadiusForOptics('Poor', 'xl') + ' m');
+    expect(info.textContent).toContain('On foot');
+    expect(info.textContent).toContain('up to ' + getVisionRadiusForOptics('Normal', 'xl') + ' m');
+    expect(info.querySelector('[title*="Stealth and cover"]')?.getAttribute('title')).toContain('Allies');
+    document.body.replaceChildren();
+  });
+
+  it('sells only empty unarmed vehicles, shows the deferred refund and allows cancellation', () => {
+    document.body.innerHTML = '<div id="selection-panel"><div id="selection-header"></div><div id="selection-stats"></div></div>';
+    const sendCommandToAuthServer = vi.fn();
+    const manager = new SelectionManager({
+      phase:'battle', audioManager:{playSound:vi.fn()}, getLocalPlayerId: () => 'local',
+      multiplayerBattleSync: {getServerTick: () => 1, sendCommandToAuthServer},
+    } as unknown as Game);
+    manager.initialize();
+    const truck = createUnit({ id: 'truck', unitType: 'sdf_transport_truck' });
+    const full = createUnit({ id:'full', unitType:'sdf_trooper', transportId:'sdf_transport_truck' });
+    const armed = createUnit({ id:'armed', unitType:'sdf_centurion_apc' });
+    manager.setSelection([full, armed]);
+    expect(document.getElementById('sell-transport')).toBeNull();
+    expect(document.getElementById('unload-transport')!.title).toContain('scouts in cover');
+    expect(document.getElementById('selection-stats')!.textContent).toContain('Trooper');
+    manager.setSelection([full, armed, truck]);
+    const sell = document.getElementById('sell-transport')!;
+    expect(sell.textContent).toContain('20 cr');
+    sell.click();
+    expect(sendCommandToAuthServer).toHaveBeenCalledWith(expect.objectContaining({ type:CommandType.SellTransport, unitIds:['truck'] }));
+    truck.returning = true;
+    manager.updateUI();
+    expect(document.getElementById('selection-stats')!.textContent).toContain('Returning');
+    document.getElementById('cancel-return')!.click();
+    expect(sendCommandToAuthServer).toHaveBeenLastCalledWith(expect.objectContaining({type:CommandType.Stop,unitIds:['truck']}));
+    document.body.replaceChildren();
+  });
+
   beforeEach(() => {
     const random = vi.spyOn(gameRNG, 'next').mockReturnValue(0.25);
     return () => random.mockRestore();
@@ -66,7 +113,29 @@ describe('Unit rendering', () => {
   });
 });
 
-it('creates range and passenger overlays only on demand and hides both in tactical view', () => {
+it.each(['sdf_tremor_cannon', 'sdf_mortar_team'])('shows only the selected %s primary range at tactical zoom', unitType => {
+  let visible = true;
+  const game = {
+    cameraController: { isTacticalView: true }, fogOfWarManager: { isUnitVisible: () => visible },
+  } as unknown as Game;
+  const unit = new Unit({ id: 'u', name: unitType, team: 'player', unitType, position: new THREE.Vector3() }, game);
+  const visibleRings = () => unit.mesh.children.filter(child => child instanceof THREE.Line && child.visible);
+  unit.setSelected(true);
+  unit.update(0);
+  expect(visibleRings()).toHaveLength(1);
+  const ring = visibleRings()[0] as THREE.Line;
+  expect(-ring.geometry.getAttribute('position').getZ(0)).toBe(getWeaponById(unit.getWeapons()[0]!.weaponId)!.range);
+  visible = false;
+  unit.update(0);
+  expect(visibleRings()).toHaveLength(0);
+  visible = true;
+  unit.setSelected(false);
+  unit.update(0);
+  expect(visibleRings()).toHaveLength(0);
+  unit.dispose();
+});
+
+it('creates APC range and passenger overlays only on demand and hides both in tactical view', () => {
   const cameraController = { isTacticalView: false };
   const game = {
     camera: new THREE.PerspectiveCamera(), cameraController, fogOfWarManager: { isUnitVisible: () => true },

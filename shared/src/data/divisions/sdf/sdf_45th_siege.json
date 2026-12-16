@@ -2,8 +2,8 @@
   "id": "sdf_45th_siege",
   "name": "45th Siege Regiment (Artillery)",
   "factionId": "sdf",
-  "description": "Massed Artillery, Static Defense, Entrenchment. Pounding the enemy to dust from afar before advancing.",
-  "playstyle": "Excellent at holding ground.",
+  "description": "Truck-borne infantry and deep artillery reserves. No aircraft and few armed transports.",
+  "playstyle": "Secure cover early, then use artillery to dislodge defenders.",
   "slotCosts": {
     "LOG": [
       1,
@@ -60,19 +60,9 @@
   },
   "roster": [
     {
-      "unitId": "sdf_transport_truck",
-      "maxCards": 2,
-      "availability": {
-        "rookie": 16,
-        "trained": 12,
-        "veteran": 8,
-        "elite": 0,
-        "legend": 0
-      }
-    },
-    {
       "unitId": "sdf_command_squad",
       "maxCards": 1,
+      "transportOptions": ["sdf_transport_truck", "sdf_armored_transport"],
       "availability": {
         "rookie": 0,
         "trained": 4,
@@ -88,7 +78,7 @@
         "trained": 3,
         "legend": 0,
         "rookie": 4,
-        "elite": 0,
+        "elite": 1,
         "veteran": 2
       }
     },
@@ -107,22 +97,22 @@
       "unitId": "sdf_vortex_missile",
       "maxCards": 1,
       "availability": {
-        "trained": 12,
+        "trained": 4,
         "legend": 0,
         "rookie": 16,
-        "elite": 0,
-        "veteran": 8
+        "elite": 2,
+        "veteran": 3
       }
     },
     {
       "unitId": "sdf_field_gun_bombast",
       "maxCards": 3,
       "availability": {
-        "trained": 12,
+        "trained": 6,
         "legend": 0,
         "rookie": 16,
-        "elite": 0,
-        "veteran": 8
+        "elite": 3,
+        "veteran": 4
       }
     },
     {
@@ -263,11 +253,11 @@
         "sdf_transport_truck"
       ],
       "availability": {
-        "trained": 12,
+        "trained": 8,
         "legend": 0,
         "rookie": 16,
-        "elite": 0,
-        "veteran": 8
+        "elite": 4,
+        "veteran": 6
       }
     },
     {
@@ -316,18 +306,6 @@
       }
     },
     {
-      "unitId": "sdf_centurion_mk1",
-      "maxCards": 2,
-      "notes": "Light armed transport",
-      "availability": {
-        "trained": 12,
-        "legend": 0,
-        "rookie": 16,
-        "elite": 0,
-        "veteran": 8
-      }
-    },
-    {
       "unitId": "sdf_bastion_mbt_siege",
       "maxCards": 2,
       "availability": {
@@ -342,11 +320,11 @@
       "unitId": "sdf_bastion_mbt",
       "maxCards": 2,
       "availability": {
-        "trained": 12,
+        "trained": 6,
         "legend": 0,
         "rookie": 16,
-        "elite": 0,
-        "veteran": 8
+        "elite": 3,
+        "veteran": 4
       }
     },
     {
@@ -364,22 +342,22 @@
       "unitId": "sdf_skysweeper",
       "maxCards": 2,
       "availability": {
-        "trained": 12,
+        "trained": 6,
         "legend": 0,
         "rookie": 16,
-        "elite": 0,
-        "veteran": 8
+        "elite": 3,
+        "veteran": 4
       }
     },
     {
       "unitId": "sdf_orbital_lance_strike",
       "maxCards": 1,
       "availability": {
-        "trained": 12,
+        "trained": 3,
         "legend": 0,
         "rookie": 16,
-        "elite": 0,
-        "veteran": 8
+        "elite": 1,
+        "veteran": 2
       }
     },
     {
@@ -402,17 +380,6 @@
         "rookie": 6,
         "elite": 2,
         "veteran": 3
-      }
-    },
-    {
-      "unitId": "sdf_centurion_apc",
-      "maxCards": 3,
-      "availability": {
-        "trained": 8,
-        "legend": 0,
-        "rookie": 12,
-        "elite": 4,
-        "veteran": 6
       }
     }
   ]

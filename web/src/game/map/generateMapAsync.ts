@@ -11,18 +11,29 @@ export function generateMapAsync(
   size: MapSize,
   biome?: BiomeType,
   urbanCity?: UrbanCityId,
+  signal?: AbortSignal,
 ): Promise<GameMap> {
   return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
     const worker = new Worker(workerUrl, { type: 'module' });
+    const stop = () => {
+      signal?.removeEventListener('abort', cancel);
+      worker.terminate();
+    };
+    const cancel = () => {
+      stop();
+      reject(signal?.reason);
+    };
+    signal?.addEventListener('abort', cancel);
 
     worker.onmessage = (e: MessageEvent<GameMap>) => {
+      stop();
       resolve(e.data);
-      worker.terminate();
     };
 
     worker.onerror = (e: ErrorEvent) => {
+      stop();
       reject(new Error(`Map generation failed: ${e.message}`));
-      worker.terminate();
     };
 
     worker.postMessage({ seed, size, biome, ...(urbanCity && { urbanCity }) });

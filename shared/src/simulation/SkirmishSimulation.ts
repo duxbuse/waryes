@@ -1,7 +1,10 @@
-import { Vector3 } from 'three';
-import type { GameMap } from '../data/types';
+import { requiresTransport } from '../data/deckRules';
+import { GAME_CONSTANTS, type DeckData, type GameMap } from '../data/types';
 import { GamePhase } from '../core/GamePhase';
-import { chooseReinforcement, planOrders, type Difficulty, type Personality } from '../ai/PlayerAI';
+import { ConquestPlan } from '../ai/ConquestPlan';
+import { TICKS_PER_SECOND, travelMetresPerSecond } from './MatchRules';
+import { relayTravelTime } from './LostTransmission';
+import { planWave, planOrders, waveETA, type Difficulty, type Personality } from '../ai/PlayerAI';
 import type { AuthoritativeMatchResult, AuthoritativeStateSnapshot } from '../multiplayer/AuthoritativeState';
 import { CommandType, type GameCommand } from '../multiplayer/CommandProtocol';
 import {
@@ -10,7 +13,6 @@ import {
   type SimulationImpact,
   type SimulationEvent,
 } from './AuthoritativeGame';
-import { reinforcementCost } from './MatchRules';
 import { playerSnapshot } from './playerSnapshot';
 
 export interface Commander {
@@ -18,6 +20,7 @@ export interface Commander {
   team: 'player' | 'enemy';
   difficulty?: Difficulty;
   divisionId?: string;
+  deck?: DeckData;
   personality?: Personality;
   credits: number;
   remaining: Record<string, number>;
@@ -30,6 +33,7 @@ export interface SkirmishSetup {
     team: Commander['team'];
     ownerId: string;
     unitType: string;
+    cardIndex?: number;
     x: number;
     z: number;
     returnFireOnly?: boolean;
@@ -51,9 +55,9 @@ export interface BattleFrame {
 /** Manual, fixed-step driver shared by the browser worker and headless balance runs. */
 export class SkirmishSimulation {
   readonly game: AuthoritativeGame;
+  private readonly strategies = new Map<string, ConquestPlan>();
   private readonly schedules = new Map<string, number>();
   private readonly owners = new Map<string, string>();
-  private pendingDiscount = 0;
   private result?: AuthoritativeMatchResult;
   private events: BattleEvent[] = [];
 
@@ -69,27 +73,23 @@ export class SkirmishSimulation {
       data,
       emitImpacts: presentation,
       onEvent: (message) => this.observe(message),
+      onPurchase: (id, cost) => {
+        if (presentation && id === 'player') this.events.push({ type: 'purchase', cost });
+      },
     });
     this.game.initialize(map);
     for (const p of players) {
+      if (p.difficulty) this.strategies.set(p.id, new ConquestPlan());
       this.game.setPlayerTeam(p.id, p.team);
       this.game.registerPlayerEconomy(p.id, p.team);
-      this.game.restoreDeployment(p.id, p.credits, p.remaining);
+      this.game.restoreDeployment(p.id, p.credits, p.remaining, p.deck);
     }
     for (const u of units) {
-      const unitData = data.getUnitById(u.unitType);
-      if (!unitData) throw new Error('Unknown deployed unit ' + u.unitType);
-      const unit = this.game.spawnUnit({
-        ...u,
-        name: unitData.name,
-        unitData,
-        position: new Vector3(u.x, this.game.getElevationAt(u.x, u.z), u.z),
-        maxHealth: unitData.health,
-        speed: unitData.speed.offRoad,
-        rotationSpeed: unitData.speed.rotation,
-      });
+      const unit = this.game.restoreUnit(u.ownerId, u.unitType, u.cardIndex, u.id, u.x, u.z);
       if (u.returnFireOnly) unit.setReturnFireOnly(true);
-      this.owners.set(u.id, u.ownerId);
+    }
+    if (presentation) {
+      for (const u of this.game.getAllUnits()) this.owners.set(u.id, u.ownerId);
     }
     this.game.finishDeployment();
     this.game.advanceTicks(1);
@@ -97,9 +97,6 @@ export class SkirmishSimulation {
 
   submit(command: GameCommand): boolean {
     const accepted = this.game.receiveCommand({ ...command, playerId: 'player' });
-    if (accepted && command.type === CommandType.QueueReinforcement) {
-      this.pendingDiscount = this.game.getPlayerInventory('player').reinforcementDiscount ?? 0;
-    }
     if (!accepted) this.events.push({ type: 'rejected', command: command.type });
     return accepted;
   }
@@ -114,45 +111,110 @@ export class SkirmishSimulation {
     }
   }
 
+  getStrategy(id: string) {
+    const plan = this.strategies.get(id);
+    return { strategy: plan?.mode, strategyReviews: plan?.reviews ?? 0 };
+  }
+
   private decide(p: Commander, difficulty: Difficulty): void {
     const tick = this.game.getTick();
-    const units = this.game
-      .getAllUnits(p.team)
-      .filter((u) => u.ownerId === p.id && !u.isMounted && !u.isGarrisoned);
+    const force = this.game.getAllUnits(p.team).filter(u => u.ownerId === p.id && !this.game.isReturning(u));
+    const units = force.filter(u => !u.isMounted && !u.isRouting && !u.isExiting);
+    const passengers = new Map<string, string[]>();
+    const mountedSupport = new Map<string, number>();
+    for (const squad of force) {
+      const ride = squad.mountedIn;
+      if (!ride) continue;
+      if (!passengers.has(ride.id)) passengers.set(ride.id, []);
+      passengers.get(ride.id)!.push(squad.id);
+      if (squad.indirect) mountedSupport.set(ride.id, squad.getMaxWeaponRange());
+    }
+    const strength = units.filter(u => u.data?.weapons.length || this.game.getPassengerCount(u)).length;
+    const points = this.setup.map.resupplyPoints.filter(r => r.team === p.team && r.isActive);
+    const zones = this.game.getCaptureZones();
+    const base = this.setup.map.deploymentZones.find(d => d.team === p.team);
+    const home = base ? zones.filter(z => Math.hypot(
+      Math.max(base.minX - z.x, z.x - base.maxX, 0), Math.max(base.minZ - z.z, z.z - base.maxZ, 0),
+    ) <= this.setup.map.width * .18) : [];
+    const time = this.game.getBattleSecondsElapsed();
+    const pending = this.game.getPendingReinforcements(p.id);
+    const regroup = time >= 60 && strength < 9 && zones.every(z => z.owner !== p.team);
+    const rally = regroup && pending.length && strength < 5 ? points[0] : undefined;
+    const relay = this.game.getSideObjective();
+    const score = this.game.getScore();
+    const behind = score[p.team] < score[p.team === 'player' ? 'enemy' : 'player'];
+    const enemies = this.game.getVisibleEnemyUnits(p.team);
+    const enemyGarrisons = enemies.flatMap(u => u.garrisonedBuilding ? [u.garrisonedBuilding] : []);
+    const intoWave = time % GAME_CONSTANTS.WAVE_SECONDS;
+    const strategy = this.strategies.get(p.id)!;
+    const inventory = points.length && intoWave === 0 ? this.game.getPlayerInventory(p.id) : undefined;
+    const deck = inventory && p.deck && { ...p.deck, units: p.deck.units.map((card, i) => ({
+      ...card, quantity: inventory.remainingByCard?.[i] ?? card.quantity,
+    })) };
+    const getUnit = (id: string) => this.game.getUnitData(id);
+    const travel = { size: this.setup.map.size, getRange: (id: string) => this.game.getWeaponData(id)?.range };
     const plan = planOrders({
       ...p,
-      difficulty,
-      zones: this.game.getCaptureZones(),
-      score: this.game.getScore(),
-      units: units
-        .filter((u) => !u.isRouting)
-        .map((u) => ({ id: u.id, ownerId: u.ownerId, speed: u.speed, x: u.simPosition.x, z: u.simPosition.z })),
-    });
-    this.schedules.set(p.id, tick + plan.nextDecisionTicks);
+      difficulty, time, secondsLeft: this.game.getBattleSecondsRemaining()!, rules: this.game.rules,
+      zones, home, rally, regroup, enemyGarrisons, buildings: this.setup.map.buildings, map: this.setup.map,
+      entries: inventory ? points : [], entryETA: inventory && deck && waveETA(deck, inventory.credits, getUnit, travel),
+      sideObjective: relay, score, enemies: enemies.map(u => u.simPosition),
+      units: units.map(u => ({
+        id: u.id, ownerId: u.ownerId, speed: u.speed, x: u.simPosition.x, z: u.simPosition.z,
+        category: u.data?.category, garrison: u.garrisonedBuilding, entering: u.garrisonTarget,
+        canBreach: enemyGarrisons.length > 0 && u.canAttackBuildings(),
+        carrier: u.transportCapacity > 0, loaded: passengers.has(u.id), passengerIds: passengers.get(u.id),
+        range: u.getMaxWeaponRange(), indirect: u.indirect, passengerSupportRange: mountedSupport.get(u.id) ?? 0,
+        returnFireOnly: u.returnFireOnly,
+        armed: !!u.data?.weapons.length, canRide: requiresTransport(u.data), destination: u.getCurrentCommand().target,
+      })),
+    }, strategy);
+    const untilWave = Math.round((GAME_CONSTANTS.WAVE_SECONDS - intoWave) * TICKS_PER_SECOND);
+    this.schedules.set(p.id, tick + Math.min(plan.nextDecisionTicks, untilWave));
     for (const order of plan.orders) this.game.receiveCommand({ ...order, tick });
     const objective = plan.objective;
     if (!objective) return;
     if (this.presentation && p.team === 'player' && plan.orders.length)
       this.events.push({ type: 'plan', playerId: p.id, objective: objective.name });
-    const inventory = this.game.getPlayerInventory(p.id);
-    const point = this.setup.map.resupplyPoints.find((r) => r.team === p.team && r.isActive);
-    if (!point || units.length >= 16) return;
-    const options = Object.keys(inventory.remainingByUnitType)
-      .filter((id) => inventory.remainingByUnitType[id]! > 0)
-      .map((id) => this.game.getUnitData(id))
-      .filter((u): u is NonNullable<typeof u> => !!u && reinforcementCost(u.cost, inventory.reinforcementDiscount) <= inventory.credits);
-    const next = chooseReinforcement(options, units, p.divisionId);
-    if (next)
+    if (!inventory || !plan.waveLimit) return;
+    const { credits, remainingByUnitType } = inventory;
+    const canSave = strength >= 5 && zones.some(z => z.owner === p.team) && strategy.mode !== 'urgent' && strategy.horizon > 120;
+    const x = objective.objectiveX ?? objective.x;
+    const z = objective.objectiveZ ?? objective.z;
+    const closest = (x: number, z: number) => {
+      const travel = (point: typeof points[number]) => Math.hypot(point.x - x, point.z - z);
+      return points.reduce((best, point) => travel(point) < travel(best) ? point : best);
+    };
+    const baseEntry = closest(x, z);
+    const wave = planWave(credits, remainingByUnitType, getUnit, [...force, ...pending],
+      p.divisionId, canSave, deck, {
+        distance: Math.hypot(baseEntry.x - x, baseEntry.z - z), secondsLeft: strategy.horizon,
+        ...travel, needs: plan.needs, limit: plan.waveLimit,
+      });
+    for (const [index, next] of wave.entries()) {
+      const mount = next.cardIndex === undefined ? undefined : deck?.units[next.cardIndex]?.transportId;
+      let entry = baseEntry, targetX = x, targetZ = z;
+      if (behind && relay && index === 0) {
+        const point = closest(relay.x, relay.z);
+        const speed = travelMetresPerSecond(this.game.getUnitData(mount ?? next.id)!.speed.road, this.setup.map.size);
+        const eta = Math.hypot(point.x - relay.x, point.z - relay.z) / speed + GAME_CONSTANTS.REINFORCEMENT_DELAY_SECONDS;
+        if (eta < Math.min(strategy.horizon, relayTravelTime(relay))) {
+          entry = point;
+          targetX = relay.x;
+          targetZ = relay.z;
+        }
+      }
+      const fightingCarrier = p.divisionId === 'sdf_7th_mechanized' && mount && this.game.getUnitData(mount)?.weapons.length;
       this.game.receiveCommand({
         type: CommandType.QueueReinforcement,
         playerId: p.id,
         tick,
-        unitIds: [point.id],
-        unitType: next.id,
-        targetX: objective.objectiveX ?? objective.x,
-        targetZ: objective.objectiveZ ?? objective.z,
-        moveType: 'attack',
+        unitIds: [entry.id],
+        unitType: next.id, targetX, targetZ,
+        ...(next.cardIndex !== undefined && { cardIndex: next.cardIndex }),
+        moveType: !fightingCarrier && requiresTransport(this.game.getUnitData(next.id)) ? 'normal' : 'attack',
       });
+    }
   }
 
   private observe(message: SimulationEvent): void {
@@ -165,18 +227,11 @@ export class SkirmishSimulation {
       };
     }
     if (!this.presentation || message.type !== 'tick_update') return;
-    for (const order of message.commands) {
-      if (order.type !== CommandType.QueueReinforcement || order.playerId !== 'player' || !order.unitType)
-        continue;
-      const unit = this.game.getUnitData(order.unitType);
-      if (unit) this.events.push({ type: 'purchase', cost: reinforcementCost(unit.cost, this.pendingDiscount) });
-      this.pendingDiscount = 0;
-    }
     for (const impact of message.impacts ?? []) this.events.push({ type: 'impact', ...impact });
     if (message.reinforcementArrived) {
       for (const team of ['player', 'enemy'] as const) {
         for (const unit of this.game.getAllUnits(team)) {
-          if (unit.ownerId === 'player' && !this.owners.has(unit.id))
+          if (unit.ownerId === 'player' && !unit.isMounted && !this.owners.has(unit.id))
             this.events.push({ type: 'arrival', id: unit.id });
           this.owners.set(unit.id, unit.ownerId);
         }

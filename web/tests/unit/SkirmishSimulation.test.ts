@@ -5,6 +5,8 @@ import { SkirmishSimulation, type SkirmishSetup } from '@shared/simulation/Skirm
 import { getUnitById, getWeaponById } from '@shared/data/gameData';
 import { planOrders } from '@shared/ai/PlayerAI';
 
+const mountedCost = getUnitById('sdf_trooper')!.cost + getUnitById('sdf_centurion_apc')!.cost;
+
 function setup(): SkirmishSetup {
   const map = new MapGenerator(42, 'small').generate();
   const units = (['player', 'enemy'] as const).map((team, i) => {
@@ -13,17 +15,20 @@ function setup(): SkirmishSetup {
       team,
       ownerId: i ? 'enemy1' : 'player',
       id: 'unit_' + (i + 1),
-      unitType: 'sdf_trooper',
+      unitType: 'sdf_trooper', cardIndex: 0,
       x: (zone.minX + zone.maxX) / 2,
       z: (zone.minZ + zone.maxZ) / 2,
     };
   });
+  const deck = { id: 'mech', name: 'Mech', divisionId: 'sdf_7th_mechanized', activationPoints: 1, units: [
+    { unitId: 'sdf_trooper', transportId: 'sdf_centurion_apc', quantity: 10, veterancy: 0 },
+  ] };
   return {
     map,
     units,
     players: [
-      { id: 'player', team: 'player', credits: 1480, remaining: { sdf_trooper: 9 } },
-      { id: 'enemy1', team: 'enemy', credits: 5, remaining: {}, difficulty: 'Easy' },
+      { id: 'player', team: 'player', deck, credits: 1500 - mountedCost, remaining: { sdf_trooper: 9 } },
+      { id: 'enemy1', team: 'enemy', deck, credits: 5, remaining: { sdf_trooper: 9 }, difficulty: 'Easy' },
     ],
   };
 }
@@ -33,7 +38,8 @@ describe('skirmish authority', () => {
     const initial = setup();
     const supply = initial.map.resupplyPoints.find(p => p.team === 'player' && p.isActive)!;
     const sim = new SkirmishSimulation(initial, { getUnitById, getWeaponById });
-    const unit = sim.game.getAllUnits('player')[0]!;
+    const [unit] = sim.game.unloadAll(sim.game.getAllUnits('player')[0]!);
+    if (!unit) throw Error('Squad was not mounted at deployment');
     unit.simPosition.set(supply.x, 0, supply.z);
     unit.applyAuthoritativeVitals(unit.maxHealth / 2, 100);
     const snapshot = () => sim.snapshot().visibleUnits.find(u => u.id === unit.id)!;
@@ -55,7 +61,7 @@ describe('skirmish authority', () => {
     const run = () => {
       const sim = new SkirmishSimulation(structuredClone(initial), { getUnitById, getWeaponById });
       const first = sim.snapshot();
-      expect(first.reinforcement).toEqual({ credits: 1480, remainingByUnitType: { sdf_trooper: 9 } });
+      expect(first.reinforcement).toEqual({ credits: initial.players[0]!.credits, remainingByCard: [9], remainingByUnitType: { sdf_trooper: 9 } });
       expect(first.visibleUnits.find((u) => u.id === 'unit_1')?.ownerId).toBe('player');
       const move = {
         type: CommandType.Move,
@@ -69,7 +75,7 @@ describe('skirmish authority', () => {
       expect(sim.submit(move)).toBe(true);
       sim.step(250);
       const snapshot = sim.snapshot();
-      expect(snapshot.reinforcement?.credits).toBeGreaterThan(1480);
+      expect(snapshot.reinforcement?.credits).toBe(initial.players[0]!.credits);
       expect(snapshot.visibleUnits[0]!.z).not.toBe(first.visibleUnits[0]!.z);
       return snapshot;
     };
@@ -117,11 +123,25 @@ it('records accepted local purchases even when a payout lands in the same frame'
   };
   expect(simulation.submit(order)).toBe(true);
   expect(simulation.submit({ ...order, unitType: 'not-in-deck' })).toBe(false);
-  simulation.step(245);
+  simulation.step(3600);
   const { events, snapshot } = simulation.frame();
-  expect(events.filter((e) => e.type === 'purchase')).toEqual([{ type: 'purchase', cost: 20 }]);
-  expect(snapshot.reinforcement?.credits).toBe(1470);
+  expect(events.filter((e) => e.type === 'purchase')).toEqual([{ type: 'purchase', cost: mountedCost }]);
+  expect(snapshot.reinforcement?.credits).toBe(1500 + 200 - 2 * mountedCost);
   expect(simulation.frame().events).toEqual([]);
+});
+
+it('spends the first 200-credit wave in one decision without overdrawing or duplicating stock', () => {
+  const initial = setup();
+  initial.players[1] = { ...initial.players[1]!, credits: 0, difficulty: 'Medium' };
+  const simulation = new SkirmishSimulation(initial, { getUnitById, getWeaponById });
+  simulation.step(3600);
+  expect(simulation.game.getPlayerInventory('enemy1').credits).toBe(200);
+  simulation.step(1);
+  expect(simulation.game.getPendingReinforcements('enemy1')).toHaveLength(3);
+  expect(simulation.game.getPlayerInventory('enemy1')).toMatchObject({
+    credits: 35, remainingByCard: [6], remainingByUnitType: { sdf_trooper: 6 },
+  });
+  simulation.game.dispose();
 });
 
 it('pressures the leading player on Hard while preserving one runner in each assigned group', () => {

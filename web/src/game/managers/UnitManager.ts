@@ -14,6 +14,9 @@ export interface SpawnConfig {
   team: 'player' | 'enemy';
   ownerId?: string; // 'player' for human, 'ally1', 'ally2', etc. for CPU allies
   unitType: string;
+  transportId?: string | undefined;
+  cardIndex?: number;
+  veterancy?: number;
   name?: string;
 }
 
@@ -31,7 +34,8 @@ export class UnitManager {
   spawnUnit(config: SpawnConfig): Unit {
     const id = config.id ?? `unit_${this.nextUnitId++}`;
 
-    const unit = new Unit({ ...config, id, name: config.name ?? `${config.unitType}_${id}` }, this.game);
+    const type = config.transportId ?? config.unitType;
+    const unit = new Unit({ ...config, id, name: config.name ?? getUnitById(type)?.name ?? type }, this.game);
     this.units.set(id, unit);
 
     // Register with instanced renderer for GPU batching
@@ -93,6 +97,7 @@ export class UnitManager {
         ...(name && { name }),
       });
       if (unit.isSelected && (unit.passengerCount !== (state.passengerCount ?? 0)
+        || unit.returning !== !!state.returning || unit.passengerTypes?.join() !== state.passengerTypes?.join()
         || unit.resupplying !== !!state.resupplying
         || unit.health !== state.health || Math.round(unit.morale) !== Math.round(state.morale)
         || unit.returnFireOnly !== !!state.returnFireOnly || unit.isRouting !== !!state.isRouting)) {
@@ -111,7 +116,7 @@ export class UnitManager {
         this.game.instancedUnitRenderer?.unregisterUnit(unit);
         this.game.instancedUnitRenderer?.registerUnit(unit);
       }
-      this.game.buildingManager?.updateAuthoritativeGarrison(unit, state.garrisonedBuildingId);
+      this.game.buildingManager?.updateAuthoritativeGarrison(unit, state.garrisonedBuildingId, state.garrisonIntegrity);
     }
     if (selectedDetailsChanged) this.game.selectionManager.updateUI();
   }

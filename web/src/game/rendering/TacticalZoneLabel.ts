@@ -1,6 +1,5 @@
 import * as THREE from 'three';
-import { objectiveReward } from '@shared/simulation/MatchRules';
-import type { CaptureZone } from '../../data/types';
+import { GAME_CONSTANTS, type CaptureZone } from '@shared/data/types';
 import { LAYERS } from '../utils/LayerConstants';
 import { tacticalInks } from './tacticalPalette';
 
@@ -12,8 +11,14 @@ export class TacticalZoneLabel extends THREE.Sprite {
   private readonly context: CanvasRenderingContext2D;
   private readonly title: string;
   private readonly payout: string;
+  private readonly shortTitle: string;
+  private readonly code: string;
+  private compact = false;
+  private owner: CaptureZone['owner'] = 'neutral';
+  private contested = false;
 
-  constructor(zone: Pick<CaptureZone, 'name' | 'pointsPerTick' | 'objectiveType'>) {
+  constructor(zone: Pick<CaptureZone, 'name' | 'pointsPerTick' | 'objectiveType'> & { id?: string },
+    caption?: string) {
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
@@ -36,13 +41,32 @@ export class TacticalZoneLabel extends THREE.Sprite {
     this.userData.isZoneLabel = true;
     this.context = canvas.getContext('2d')!;
     this.title = zone.name.toUpperCase();
-    const reward = objectiveReward(zone.objectiveType);
-    const bonus = reward.extraIncome ? ` · +${reward.extraIncome} cr` : reward.firstCapture ? ` · +${reward.firstCapture} once` : '';
-    this.payout = `+${zone.pointsPerTick} pts/4s${bonus}`;
-    this.setOwner('neutral', false);
+    const second = this.title.split(' ')[1];
+    this.code = second && !zone.id?.startsWith('zone_') ? this.title.slice(0, 2) + second[0] : this.title.slice(0, 1);
+    this.shortTitle = `${this.code} +${zone.pointsPerTick}`;
+    this.payout = caption ?? `+${zone.pointsPerTick} VP/${GAME_CONSTANTS.TICK_DURATION}s`;
+    this.paint();
+  }
+
+  setCompact(compact: boolean): void {
+    if (this.compact === compact) return;
+    this.compact = compact;
+    // Uncover the perimeter when the entire area is only a few pixels wide.
+    this.center.y = compact ? -0.18 : 0.22;
+    this.scale.set(compact ? (this.code.length > 1 ? 0.098 : 0.074) : 0.18, compact ? 0.046 : 0.075, 1);
+    this.updateMatrixWorld(true);
+    this.paint();
   }
 
   setOwner(owner: CaptureZone['owner'], contested: boolean): void {
+    if (this.owner === owner && this.contested === contested) return;
+    this.owner = owner;
+    this.contested = contested;
+    this.paint();
+  }
+
+  private paint(): void {
+    const { owner, contested } = this;
     const ctx = this.context;
     const ink = tacticalInks[owner];
     const center = width / 2;
@@ -84,6 +108,13 @@ export class TacticalZoneLabel extends THREE.Sprite {
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
+    if (this.compact) {
+      ctx.fillStyle = contested ? '#ffc066' : ink;
+      ctx.font = '700 94px Cinzel, serif';
+      ctx.fillText(contested ? this.code + ' !' : this.shortTitle, center, 66, width - 36);
+      this.material.map!.needsUpdate = true;
+      return;
+    }
     ctx.fillStyle = owner === 'neutral' ? '#fff1d6' : ink;
     ctx.font = '700 46px Cinzel, serif';
     ctx.fillText(this.title, center, 45, width - 54);

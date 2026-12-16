@@ -107,7 +107,7 @@ describe('authoritative battle clock', () => {
 });
 
 describe('shared capture and overtime', () => {
-  it('shows a three-second capture in progress and grants one bounded overtime for a live contest', () => {
+  it('grants a contested capture overtime and ends it as soon as the lead is secure', () => {
     const { game, map, results } = createGame(1, 2000);
     try {
       const { x, z } = map.captureZones[0]!;
@@ -125,10 +125,13 @@ describe('shared capture and overtime', () => {
       expect(state.battleSecondsRemaining).toBe(30);
       game.advanceTicks(120);
       expect(game.getPublicMatchState().captureZones[0]?.owner).toBe('player');
-      game.advanceTicks(1680);
+      // At 20 s the 10-point gap can close in two ticks. At 24 s only seven points remain.
+      game.advanceTicks(21 * 60 - 1);
+      expect(results()).toHaveLength(0);
+      game.advanceTicks(1);
       expect(results()).toHaveLength(1);
-      expect(results()[0]).toMatchObject({ eventType: 'time_limit', winner: 'player' });
-      expect(game.getBattleSecondsElapsed()).toBe(31);
+      expect(results()[0]).toMatchObject({ eventType: 'victory', winner: 'player', score: { player: 12, enemy: 0 } });
+      expect(game.getBattleSecondsElapsed()).toBe(24);
     } finally {
       game.dispose();
     }

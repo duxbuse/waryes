@@ -77,6 +77,9 @@ export function placeRuralObjectives(map: GameMap): boolean {
     if (map.size !== 'small' && Math.abs(zone.x) + zone.width / 2 < map.width / 2 &&
       Math.abs(zone.z) + zone.height / 2 < map.height / 2 && reachable(zone)) continue;
 
+    // A surveyed site belongs to its landmark. Retry the map if its approaches
+    // failed, rather than silently moving a flag to the next accessible field.
+    if (map.waterBodies[0]?.sectionStep) return false;
     const others = map.captureZones.filter(other => other !== zone);
     const choices = candidatesFor(map, zone, starts, others);
     // Bound the number of A* searches on disconnected or exceptionally steep seeds.

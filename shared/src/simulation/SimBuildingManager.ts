@@ -6,6 +6,7 @@
  */
 
 import * as THREE from 'three';
+import { requiresTransport } from '../data/deckRules';
 import type { Building } from '../data/types';
 import type { SimUnit } from './SimUnit';
 
@@ -17,7 +18,11 @@ export interface BuildingEvent {
   exitPosition?: THREE.Vector3;
 }
 
-type Occupant = Pick<SimUnit, 'data' | 'isMounted' | 'isGarrisoned' | 'health' | 'setGarrisonedIn'>;
+type Occupant = Pick<SimUnit, 'team' | 'data' | 'isMounted' | 'isGarrisoned' | 'health' | 'setGarrisonedIn'>;
+
+function maxIntegrity(building: Building) {
+  return Math.round(100 + 14 * Math.cbrt(building.width * building.depth * building.height));
+}
 
 /** The map and each visible snapshot share building IDs and spatial lookup. */
 export class BuildingIndex<T extends Occupant> {
@@ -107,13 +112,9 @@ export class BuildingIndex<T extends Occupant> {
 
   /** Attempt to garrison a unit in a building */
   tryGarrison(unit: T, building: Building): boolean {
-    if (unit.data?.category !== 'INF' || unit.isMounted || unit.isGarrisoned || unit.health <= 0) return false;
-    const occupants = this.garrisonOccupants.get(building);
-    if (!occupants) return false;
-
-    if (occupants.length >= building.garrisonCapacity) return false;
-
-    occupants.push(unit);
+    if (!requiresTransport(unit.data) || unit.isMounted || unit.isGarrisoned || unit.health <= 0) return false;
+    if (!this.hasCapacity(building, unit.team)) return false;
+    this.garrisonOccupants.get(building)!.push(unit);
     unit.setGarrisonedIn(building);
 
     return true;
@@ -132,10 +133,10 @@ export class BuildingIndex<T extends Occupant> {
   }
 
   /** Check if a building has capacity for more units */
-  hasCapacity(building: Building): boolean {
+  hasCapacity(building: Building, team?: Occupant['team']): boolean {
     const occupants = this.garrisonOccupants.get(building);
     if (!occupants) return false;
-    return occupants.length < building.garrisonCapacity;
+    return occupants.length < building.garrisonCapacity && (!team || !occupants.length || occupants[0]!.team === team);
   }
 
   /** Get occupants of a building */
@@ -189,11 +190,15 @@ export class SimBuildingManager extends BuildingIndex<SimUnit> {
     return this.destroyedIds;
   }
 
+  integrityPercent(building: Building): number {
+    const remaining = this.remainingIntegrity.get(building);
+    return remaining === undefined ? 100 : Math.max(1, Math.floor(100 * remaining / maxIntegrity(building)));
+  }
+
   damageBuilding(building: Building, damage: number): boolean {
     if (!this.buildingIds.has(building) || building.destroyed || !Number.isFinite(damage) || damage <= 0) return false;
 
-    const maximumIntegrity = Math.round(100 + 14 * Math.cbrt(building.width * building.depth * building.height));
-    const remaining = (this.remainingIntegrity.get(building) ?? maximumIntegrity) - damage;
+    const remaining = (this.remainingIntegrity.get(building) ?? maxIntegrity(building)) - damage;
     if (remaining > 0) {
       this.remainingIntegrity.set(building, remaining);
       return false;

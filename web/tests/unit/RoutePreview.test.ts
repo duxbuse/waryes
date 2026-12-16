@@ -1,8 +1,19 @@
 import { it, expect, vi } from 'vitest';
-import { Scene, Vector3 } from 'three';
+import { type Mesh, Scene, Vector3 } from 'three';
 import type { Game } from '../../src/core/Game';
 import { MultiplayerBattleSync } from '../../src/game/managers/MultiplayerBattleSync';
 import { PathRenderer } from '../../src/game/rendering/PathRenderer';
+
+it('bounds terrain samples for a 125 km order while preserving the exact destination', () => {
+  const scene = new Scene();
+  let samples = 0;
+  const renderer = new PathRenderer(scene, { getElevationAt: () => { samples++; return 0; } } as Game);
+  const unit = { id: 'one', ownerId: 'player', position: new Vector3(-62_500, 0, 0) } as any;
+  renderer.updatePathQueue(unit, [{ type: 'move', target: new Vector3(62_500, 0, 0) }]);
+  const position = (scene.children[0] as Mesh).geometry.getAttribute('position');
+  expect(position.getX(position.count - 1)).toBe(62_500);
+  expect(samples).toBeLessThanOrEqual(4097);
+});
 
 it('preserves queued order previews and skips paused clicks', () => {
   const scene = new Scene();

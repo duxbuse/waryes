@@ -1,7 +1,7 @@
 {
   "id": "sdf_wheeled_apc_mk3",
   "name": "Wheeled APC Mk.III",
-  "cost": 55,
+  "cost": 20,
   "icon": "assets/icons/categories/apc.png",
   "modelCount": 2,
   "health": 14,

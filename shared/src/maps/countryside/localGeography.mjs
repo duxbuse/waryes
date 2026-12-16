@@ -484,6 +484,8 @@ function placeObjective(region) {
       const fromEnd = length - fromStart;
       const fromBridge = road.to.endsWith('-west') ? fromEnd : fromStart;
       if (fromBridge < 205 || fromBridge > (region.layout ? 1850 : 615)) continue;
+      // Leave a separate approach between the market and nearby scoring junctions.
+      if (region.places.some(p => (p.kind === 'town' || p.kind === 'farm') && distance(p.point, road.points[i]) < 560)) continue;
       const west = Math.min(westFrom + fromStart, westTo + fromEnd);
       const east = Math.min(eastFrom + fromStart, eastTo + fromEnd);
       choices.push({ road, i, score: Math.abs(west - east) + (region.layout ? (west + east) * 0.14 : 0) });

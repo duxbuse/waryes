@@ -22,7 +22,7 @@ export function getTerrainElevation(map: GameMap | null, x: number, z: number): 
 
   const fx = gridX - x0;
   const fz = gridZ - z0;
-  if (map.countryside) {
+  if (map.countryside || map.waterBodies?.[0]?.sectionStep) {
     // The rendered terrain tiles split each quad from its northeast to southwest corner.
     if (fx + fz <= 1) {
       return cell00.elevation + (cell10.elevation - cell00.elevation) * fx + (cell01.elevation - cell00.elevation) * fz;

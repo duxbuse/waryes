@@ -6,8 +6,8 @@
   "modelCount": 2,
   "health": 16,
   "speed": {
-    "road": 70,
-    "offRoad": 50,
+    "road": 16,
+    "offRoad": 13,
     "rotation": 8
   },
   "armor": {

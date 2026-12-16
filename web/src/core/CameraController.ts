@@ -10,6 +10,7 @@
  */
 
 import * as THREE from 'three';
+import { MAP_SIZES } from '@shared/data/mapSizes';
 
 export interface CameraConfig {
   minHeight: number;
@@ -44,10 +45,9 @@ const DEFAULT_CONFIG: CameraConfig = {
 /**
  * Calculate camera configuration based on map size
  */
-function getMapScaledConfig(mapSize: number): Partial<CameraConfig> {
-  // Scale maxHeight to allow viewing entire map
-  // At 55 degree pitch, we need roughly height = mapSize * 0.7 to see whole map
-  const maxHeight = Math.max(150, mapSize * 0.7);
+function getMapScaledConfig(mapSize: number, wideMap: boolean): Partial<CameraConfig> {
+  // The near edge of a square board needs more room at the fixed 55° pitch.
+  const maxHeight = Math.max(150, mapSize * (wideMap ? 1 : 0.7));
 
   // Scale zoom speed proportionally (faster zoom for larger maps)
   const zoomSpeed = Math.max(10, mapSize * 0.02);
@@ -75,6 +75,8 @@ export class CameraController {
   // Target position for smooth movement
   private targetPosition: THREE.Vector3;
   private targetHeight: number;
+  private currentHeight: number;
+  private wideMap = false;
   private terrainElevation: ((x: number, z: number) => number) | undefined;
 
   // Fixed pitch angle (in radians) - looking down at 55 degrees
@@ -95,6 +97,7 @@ export class CameraController {
       camera.position.z
     );
     this.targetHeight = camera.position.y;
+    this.currentHeight = this.targetHeight;
 
     // Set initial fixed rotation
     this.camera.rotation.order = 'YXZ';
@@ -151,7 +154,9 @@ export class CameraController {
       const deltaY = event.clientY - this.lastDragPosition.y;
 
       // Move camera in world space (inverted for drag feel)
-      const speedMultiplier = this.getHeightSpeedMultiplier() * 0.5;
+      const speedMultiplier = this.wideMap
+        ? 2 * this.height * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) / window.innerHeight
+        : this.getHeightSpeedMultiplier() * 0.5;
       this.targetPosition.x -= deltaX * speedMultiplier;
       this.targetPosition.z -= deltaY * speedMultiplier;
 
@@ -187,15 +192,14 @@ export class CameraController {
     event.preventDefault();
 
     const zoomDelta = event.deltaY > 0 ? 1 : -1;
-    this.targetHeight += zoomDelta * this.config.zoomSpeed;
-    this.targetHeight = THREE.MathUtils.clamp(
-      this.targetHeight,
-      this.config.minHeight,
-      this.config.maxHeight
-    );
+    // Reversible proportional steps cover kilometres without skipping close detail.
+    this.setHeight(this.wideMap
+      ? (this.targetHeight + 20) * 1.3 ** zoomDelta - 20
+      : this.targetHeight + zoomDelta * this.config.zoomSpeed);
   }
 
   private getHeightSpeedMultiplier(): number {
+    if (this.wideMap) return Math.min(2, Math.max(30, this.height) / this.config.panSpeed);
     // Speed scales with camera height
     const heightRatio = this.height / this.config.maxHeight;
     return 0.5 + heightRatio * 1.5;
@@ -254,26 +258,14 @@ export class CameraController {
     // Smooth camera movement
     const smoothing = 1 - Math.pow(this.config.smoothing, dt);
 
-    // Calculate camera offset based on height and pitch angle
-    // Camera needs to be offset in Z to look at the target position at fixed angle
-    const zOffset = this.targetHeight / Math.tan(-this.PITCH_ANGLE);
-    const ground = this.terrainElevation?.(this.targetPosition.x, this.targetPosition.z) ?? 0;
-
-    this.camera.position.x = THREE.MathUtils.lerp(
-      this.camera.position.x,
-      this.targetPosition.x,
-      smoothing
-    );
-    this.camera.position.z = THREE.MathUtils.lerp(
-      this.camera.position.z,
-      this.targetPosition.z + zOffset,
-      smoothing
-    );
-    this.camera.position.y = THREE.MathUtils.lerp(
-      this.camera.position.y,
-      this.targetHeight + ground,
-      smoothing
-    );
+    // Follow the ground beneath the current focus, including intervening ridges.
+    const position = this.camera.position;
+    const slope = Math.tan(-this.PITCH_ANGLE);
+    const z = THREE.MathUtils.lerp(position.z - this.currentHeight / slope, this.targetPosition.z, smoothing);
+    this.currentHeight = THREE.MathUtils.lerp(this.currentHeight, this.targetHeight, smoothing);
+    position.x = THREE.MathUtils.lerp(position.x, this.targetPosition.x, smoothing);
+    position.z = z + this.currentHeight / slope;
+    position.y = this.currentHeight + (this.terrainElevation?.(position.x, z) ?? 0);
 
     // Keep fixed rotation (no lookAt - prevents dizzying rotation)
     this.camera.rotation.x = this.PITCH_ANGLE;
@@ -286,6 +278,7 @@ export class CameraController {
     this.targetPosition.x = x;
     this.targetPosition.z = z;
     if (immediate) {
+      this.currentHeight = this.targetHeight;
       const ground = this.terrainElevation?.(x, z) ?? 0;
       const zOffset = this.targetHeight / Math.tan(-this.PITCH_ANGLE);
       this.camera.position.set(x, this.targetHeight + ground, z + zOffset);
@@ -310,10 +303,7 @@ export class CameraController {
   }
 
   get height(): number {
-    if (!this.terrainElevation) return this.camera.position.y;
-    const { x, y, z } = this.camera.position;
-    const lookZ = z - this.targetHeight / Math.tan(-this.PITCH_ANGLE);
-    return Math.max(0, y - this.terrainElevation(x, lookZ));
+    return this.currentHeight;
   }
 
   get isTacticalView(): boolean {
@@ -342,9 +332,10 @@ export class CameraController {
 
     // Scale camera settings based on map size
     const mapSize = Math.max(mapWidth, mapHeight);
-    const scaledConfig = getMapScaledConfig(mapSize);
+    this.wideMap = mapSize >= MAP_SIZES.large.width;
+    const scaledConfig = getMapScaledConfig(mapSize, this.wideMap);
     Object.assign(this.config, scaledConfig);
-    if (useCountrysideControls) {
+    if (useCountrysideControls && !this.wideMap) {
       this.config.zoomSpeed = 35;
       this.config.panSpeed = 550;
       this.config.edgePanSpeed = 350;

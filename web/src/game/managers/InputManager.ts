@@ -13,6 +13,7 @@ import type { Game } from '../../core/Game';
 import { GamePhase } from '../../core/Game';
 import { showKeyboardShortcuts, hideKeyboardShortcuts } from '../../core/KeyboardShortcutsOverlay';
 import { CommandType } from '@shared/multiplayer/CommandProtocol';
+import { requiresTransport } from '@shared/data/deckRules';
 import type { Unit } from '../units/Unit';
 
 export interface InputState {
@@ -279,7 +280,7 @@ export class InputManager {
   private onKeyDown(event: KeyboardEvent): void {
     // Don't intercept keys when user is typing in a form field
     const tag = (event.target as HTMLElement)?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+    if (event.code !== 'F3' && (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT')) {
       return;
     }
 
@@ -555,8 +556,7 @@ export class InputManager {
 
       if (targetUnit?.team === 'player' && targetUnit.mesh.visible && targetUnit.transportCapacity > 0) {
         const passengerIds = selectedUnits.filter((unit) =>
-          unit.ownerId === 'player' && unit.category === 'INF' && unit.data?.canBeTransported &&
-          unit.transportCapacity === 0 && !unit.isGarrisoned,
+          unit.ownerId === 'player' && requiresTransport(unit.data) && !unit.isGarrisoned,
         ).map((unit) => unit.id);
         if (passengerIds.length > 0) {
           sync.sendMountCommand(passengerIds, targetUnit.id);
@@ -580,7 +580,7 @@ export class InputManager {
     if (this.game.phase !== GamePhase.Setup) return;
     if (targetUnit?.team === 'player' && targetUnit.transportCapacity > 0) {
       for (const unit of selectedUnits) {
-        if (unit.category === 'INF') this.game.queuePreOrder(unit.id, 'mount', targetUnit.position.clone(), targetUnit.id);
+        if (requiresTransport(unit.data)) this.game.queuePreOrder(unit.id, 'mount', targetUnit.position.clone(), targetUnit.id);
       }
       return;
     }
@@ -604,15 +604,24 @@ export class InputManager {
     const online = sync.isUsingAuthoritativeSync();
 
     if (this.state.movementModifiers.attackMove) {
-      if (building.urbanBlockId === undefined || this.game.phase !== GamePhase.Battle) return false;
+      if (this.game.phase !== GamePhase.Battle) return false;
       const attackers = units.filter(unit => unit.canAttackBuildings());
       if (attackers.length === 0) return false;
       sync.sendBuildingCommand(CommandType.Attack, attackers.map(unit => unit.id), id, queue);
       return true;
     }
 
-    const infantry = units.filter(unit => unit.category === 'INF' && !unit.isGarrisoned && !unit.isMounted);
-    if (infantry.length === 0 || !manager.hasCapacity(building)) return false;
+    // The snapshot exposes spotted occupants, but their meshes are hidden inside the building.
+    if (online && this.game.phase === GamePhase.Battle) {
+      const enemy = manager.getOccupants(building).find(unit => unit.team === 'enemy');
+      if (enemy) {
+        sync.sendAttackCommand(units.map(unit => unit.id), enemy.id, queue);
+        return true;
+      }
+    }
+
+    const infantry = units.filter(unit => requiresTransport(unit.data) && !unit.isGarrisoned && !unit.isMounted);
+    if (infantry.length === 0 || !manager.hasCapacity(building, infantry[0]!.team)) return false;
     if (online) sync.sendBuildingCommand(CommandType.Garrison, infantry.map(unit => unit.id), id);
     else if (this.game.phase === GamePhase.Setup && id !== undefined) {
       for (const unit of infantry) this.game.queuePreOrder(unit.id, 'garrison', point.clone(), id);

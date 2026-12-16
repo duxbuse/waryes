@@ -3,7 +3,6 @@
  *
  * Uses material.onBeforeCompile to tint terrain fragments for:
  * - Deployment zones (solid team-colored rectangles with borders)
- * - Capture zone fills (atlas-sampled animated fills)
  * - LOS preview (circular vision preview with blocked shadows)
  *
  * This eliminates floating PlaneGeometry overlays that cause parallax artifacts
@@ -11,10 +10,14 @@
  */
 
 import * as THREE from 'three';
-import { MAP_SIZES } from '../../data/types';
+import { MAX_PLAYABLE_ZONES } from '@shared/data/mapSizes';
+import type { GameMap } from '../../data/types';
+import { LAYERS } from '../utils/LayerConstants';
+import { fitPaddockTriangles } from './countryside/paddockDrape';
+import { sampleBiomeMeshElevation } from './biomes/biomeGround';
 
 const MAX_DEPLOYMENT_ZONES = 8;
-export const MAX_CAPTURE_ZONES = Math.max(...Object.values(MAP_SIZES).map(size => size.zones));
+export const MAX_CAPTURE_ZONES = MAX_PLAYABLE_ZONES;
 const CAPTURE_ATLAS_SLOT_SIZE = 128;
 const LOS_TEXTURE_SIZE = 128;
 const MAX_LOS_RINGS = 6;
@@ -31,8 +34,6 @@ export class TerrainZoneShader {
     deploymentZoneColors: { value: Float32Array };
     deploymentZonesVisible: { value: number };
 
-    numCaptureZones: { value: number };
-    captureZoneBounds: { value: Float32Array };
     captureZoneBorderColors: { value: Float32Array };
     captureZoneContested: { value: Float32Array };
     captureZoneFillAtlas: { value: THREE.DataTexture };
@@ -80,8 +81,6 @@ export class TerrainZoneShader {
       deploymentZoneColors: { value: new Float32Array(MAX_DEPLOYMENT_ZONES * 3) },
       deploymentZonesVisible: { value: 0.0 },
 
-      numCaptureZones: { value: 0 },
-      captureZoneBounds: { value: new Float32Array(MAX_CAPTURE_ZONES * 4) },
       captureZoneBorderColors: { value: new Float32Array(MAX_CAPTURE_ZONES * 3) },
       captureZoneContested: { value: new Float32Array(MAX_CAPTURE_ZONES) },
       captureZoneFillAtlas: { value: this.captureAtlas },
@@ -102,7 +101,7 @@ export class TerrainZoneShader {
   /**
    * Inject zone tinting into the terrain material's shader
    */
-  applyToMaterial(material: THREE.MeshStandardMaterial): void {
+  applyToMaterial(material: THREE.MeshStandardMaterial | THREE.MeshBasicMaterial): void {
     const self = this;
 
     material.onBeforeCompile = (shader) => {
@@ -112,13 +111,6 @@ export class TerrainZoneShader {
       shader.uniforms['deploymentZoneColors'] = self.uniforms.deploymentZoneColors;
       shader.uniforms['deploymentZonesVisible'] = self.uniforms.deploymentZonesVisible;
 
-      shader.uniforms['numCaptureZones'] = self.uniforms.numCaptureZones;
-      shader.uniforms['captureZoneBounds'] = self.uniforms.captureZoneBounds;
-      shader.uniforms['captureZoneBorderColors'] = self.uniforms.captureZoneBorderColors;
-      shader.uniforms['captureZoneContested'] = self.uniforms.captureZoneContested;
-      shader.uniforms['captureZoneFillAtlas'] = self.uniforms.captureZoneFillAtlas;
-      shader.uniforms['captureAtlasSlots'] = self.uniforms.captureAtlasSlots;
-
       shader.uniforms['losActive'] = self.uniforms.losActive;
       shader.uniforms['losCenter'] = self.uniforms.losCenter;
       shader.uniforms['losRadius'] = self.uniforms.losRadius;
@@ -126,8 +118,6 @@ export class TerrainZoneShader {
       shader.uniforms['numLosRings'] = self.uniforms.numLosRings;
       shader.uniforms['losRingRadii'] = self.uniforms.losRingRadii;
       shader.uniforms['losRingColors'] = self.uniforms.losRingColors;
-
-      shader.uniforms['zoneTime'] = self.uniforms.zoneTime;
 
       // --- Vertex shader injection ---
       // Add varying for world position
@@ -156,14 +146,6 @@ uniform vec4 deploymentZoneBounds[${MAX_DEPLOYMENT_ZONES}];
 uniform vec3 deploymentZoneColors[${MAX_DEPLOYMENT_ZONES}];
 uniform float deploymentZonesVisible;
 
-// Capture zone uniforms
-uniform int numCaptureZones;
-uniform vec4 captureZoneBounds[${MAX_CAPTURE_ZONES}];
-uniform vec3 captureZoneBorderColors[${MAX_CAPTURE_ZONES}];
-uniform float captureZoneContested[${MAX_CAPTURE_ZONES}];
-uniform sampler2D captureZoneFillAtlas;
-uniform float captureAtlasSlots;
-
 // LOS preview uniforms
 uniform float losActive;
 uniform vec2 losCenter;
@@ -172,9 +154,6 @@ uniform sampler2D losTexture;
 uniform int numLosRings;
 uniform float losRingRadii[${MAX_LOS_RINGS}];
 uniform vec3 losRingColors[${MAX_LOS_RINGS}];
-
-// Animation
-uniform float zoneTime;
 
 void main() {`
       );
@@ -189,6 +168,8 @@ void main() {`
 
   // 1. Deployment zones
   if (deploymentZonesVisible > 0.5) {
+    vec2 metresPerPixel = fwidth(fragXZ);
+    float border = max(0.72, 1.4 * max(metresPerPixel.x, metresPerPixel.y));
     for (int i = 0; i < ${MAX_DEPLOYMENT_ZONES}; i++) {
       if (i >= numDeploymentZones) break;
       vec4 bounds = deploymentZoneBounds[i]; // minX, minZ, maxX, maxZ
@@ -201,60 +182,16 @@ void main() {`
 
         vec3 zoneColor = deploymentZoneColors[i];
 
-        float stripe = 1.0 - smoothstep(0.09, 0.18, abs(fract((fragXZ.x + fragXZ.y) / 6.0) - 0.5));
-        bool corner = edgeDistX < 5.0 && edgeDistZ < 5.0;
-        float tint = edgeDist < 0.72 ? (corner ? 0.95 : 0.70) : 0.19 + stripe * 0.15;
+        // Screen-space hatching avoids moiré when several metres fit inside a pixel.
+        float stripe = 1.0 - smoothstep(0.09, 0.18, abs(fract((gl_FragCoord.x + gl_FragCoord.y) / 16.0) - 0.5));
+        bool corner = edgeDistX < 6.0 * border && edgeDistZ < 6.0 * border;
+        float tint = edgeDist < border ? (corner ? 0.95 : 0.70) : 0.19 + stripe * 0.15;
         gl_FragColor.rgb = mix(gl_FragColor.rgb, zoneColor, tint);
       }
     }
   }
 
-  // 2. Capture zones
-  for (int i = 0; i < ${MAX_CAPTURE_ZONES}; i++) {
-    if (i >= numCaptureZones) break;
-    vec4 bounds = captureZoneBounds[i]; // centerX, centerZ, width, height
-    float halfW = bounds.z * 0.5;
-    float halfH = bounds.w * 0.5;
-    float zMinX = bounds.x - halfW;
-    float zMaxX = bounds.x + halfW;
-    float zMinZ = bounds.y - halfH;
-    float zMaxZ = bounds.y + halfH;
-
-    if (fragXZ.x >= zMinX && fragXZ.x <= zMaxX &&
-        fragXZ.y >= zMinZ && fragXZ.y <= zMaxZ) {
-      // Compute UV into atlas slot
-      float u = (fragXZ.x - zMinX) / bounds.z;
-      float v = (fragXZ.y - zMinZ) / bounds.w;
-
-      // Keep the linear filter inside the current slot at both boundaries.
-      float margin = 0.5 / ${CAPTURE_ATLAS_SLOT_SIZE}.0;
-      float atlasU = (float(i) + clamp(u, margin, 1.0 - margin)) / captureAtlasSlots;
-      vec4 fillSample = texture2D(captureZoneFillAtlas, vec2(atlasU, v));
-
-      // Blend fill color onto terrain
-      if (fillSample.a > 0.01) {
-        gl_FragColor.rgb = mix(gl_FragColor.rgb, fillSample.rgb, fillSample.a * 0.6);
-      }
-
-      // Border
-      float edgeDistX = min(fragXZ.x - zMinX, zMaxX - fragXZ.x);
-      float edgeDistZ = min(fragXZ.y - zMinZ, zMaxZ - fragXZ.y);
-      float edgeDist = min(edgeDistX, edgeDistZ);
-      vec3 borderColor = captureZoneBorderColors[i];
-
-      if (edgeDist < 1.0) {
-        float borderAlpha = 0.6;
-        // Contested pulsing
-        if (captureZoneContested[i] > 0.5) {
-          borderAlpha = 0.5 + 0.5 * sin(zoneTime * 3.0 * 3.14159 * 2.0);
-        }
-        float borderBlend = (1.0 - edgeDist) * borderAlpha;
-        gl_FragColor.rgb = mix(gl_FragColor.rgb, borderColor, borderBlend);
-      }
-    }
-  }
-
-  // 3. LOS preview
+  // 2. LOS preview
   if (losActive > 0.5) {
     float dist = distance(fragXZ, losCenter);
     float ringMargin = 2.0;
@@ -331,43 +268,80 @@ void main() {`
 
   // --- Capture zones ---
 
-  setCaptureZones(zones: { id: string; x: number; z: number; width: number; height: number }[]): void {
-    const count = Math.min(zones.length, this.uniforms.captureAtlasSlots.value);
-    this.uniforms.numCaptureZones.value = count;
-
-    const bounds = this.uniforms.captureZoneBounds.value;
-    const borderColors = this.uniforms.captureZoneBorderColors.value;
-    const contested = this.uniforms.captureZoneContested.value;
-
+  /** Drape only the real contest rectangles on the terrain. One transparent
+   * batch keeps borders visible across tree crowns, bridge decks and water. */
+  createCaptureAreas(map: GameMap) {
+    const count = Math.min(map.captureZones.length, this.uniforms.captureAtlasSlots.value);
+    const grid = { x: -map.width / 2, z: -map.height / 2, stepX: map.cellSize, stepZ: map.cellSize };
+    const positions: number[] = [], areas: number[] = [];
     for (let i = 0; i < count; i++) {
-      const z = zones[i]!;
-      const base4 = i * 4;
-      bounds[base4] = z.x;      // centerX
-      bounds[base4 + 1] = z.z;  // centerZ
-      bounds[base4 + 2] = z.width;
-      bounds[base4 + 3] = z.height;
-
-      // Default border: white
-      const base3 = i * 3;
-      borderColors[base3] = 1.0;
-      borderColors[base3 + 1] = 1.0;
-      borderColors[base3 + 2] = 1.0;
-
-      contested[i] = 0.0;
+      const { x, z, width, height } = map.captureZones[i]!;
+      const left = x - width / 2, top = z - height / 2;
+      const a = { x: left, z: top }, b = { x: left + width, z: top };
+      const c = { x: left, z: top + height }, d = { x: left + width, z: top + height };
+      for (const triangle of fitPaddockTriangles([[a, c, b], [b, c, d]], grid)) {
+        for (const p of triangle) {
+          const h = sampleBiomeMeshElevation(map, Math.min(p.x, map.width / 2 - 0.001), Math.min(p.z, map.height / 2 - 0.001));
+          positions.push(p.x, h, p.z);
+          areas.push((p.x - left) / width, (p.z - top) / height, i);
+        }
+      }
     }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('area', new THREE.Float32BufferAttribute(areas, 3));
+    const material = new THREE.ShaderMaterial({
+      transparent: true, depthTest: false, depthWrite: false,
+      uniforms: this.uniforms,
+      vertexShader: `
+        attribute vec3 area;
+        varying vec3 vArea;
+        void main() {
+          vArea = area;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        varying vec3 vArea;
+        uniform vec3 captureZoneBorderColors[${MAX_CAPTURE_ZONES}];
+        uniform float captureZoneContested[${MAX_CAPTURE_ZONES}];
+        uniform sampler2D captureZoneFillAtlas;
+        uniform float captureAtlasSlots;
+        uniform float zoneTime;
+        void main() {
+          int slot = int(vArea.z + 0.5);
+          float margin = 0.5 / ${CAPTURE_ATLAS_SLOT_SIZE}.0;
+          vec2 uv = clamp(vArea.xy, margin, 1.0 - margin);
+          uv.x = (float(slot) + uv.x) / captureAtlasSlots;
+          vec4 fill = texture2D(captureZoneFillAtlas, uv);
+
+          // Widths in screen pixels, even at the far edge of a tilted view.
+          vec2 scale = 1.0 / max(vec2(0.000001), fwidth(vArea.xy));
+          vec2 sides = min(vArea.xy, 1.0 - vArea.xy) * scale;
+          float edge = min(sides.x, sides.y);
+          float detail = smoothstep(7.0, 38.0, min(scale.x, scale.y));
+          float corner = detail * (1.0 - smoothstep(7.0, 9.0, max(sides.x, sides.y)));
+          float width = 1.08 + 0.57 * detail + 1.1 * corner;
+          float stroke = 1.0 - smoothstep(width - 0.55, width + 0.45, edge);
+          float keyline = 1.0 - smoothstep(width + 0.15, width + 1.30, edge);
+          float pulse = captureZoneContested[slot] * (0.52 + 0.46 * sin(zoneTime * 5.0));
+          vec3 ink = mix(captureZoneBorderColors[slot], vec3(1.0, 0.73, 0.26), pulse);
+          vec3 color = mix(fill.rgb, vec3(0.078, 0.055, 0.039), keyline);
+          float opacity = mix(fill.a * (0.39 - 0.17 * detail), 0.76, keyline);
+          gl_FragColor = vec4(mix(color, ink, stroke), mix(opacity, 0.99, stroke));
+        }
+      `,
+    });
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.name = 'capture-areas';
+    mesh.renderOrder = 12; // Above roads and water, beneath orders, units and the shroud.
+    mesh.layers.set(LAYERS.RENDER_ONLY);
+    return mesh;
   }
 
-  updateCaptureBorderColor(index: number, color: THREE.Color): void {
-    if (index < 0 || index >= MAX_CAPTURE_ZONES) return;
-    const base3 = index * 3;
-    const colors = this.uniforms.captureZoneBorderColors.value;
-    colors[base3] = color.r;
-    colors[base3 + 1] = color.g;
-    colors[base3 + 2] = color.b;
-  }
-
-  updateCaptureContested(index: number, contested: boolean): void {
-    if (index < 0 || index >= MAX_CAPTURE_ZONES) return;
+  updateCaptureBorder(index: number, color: THREE.Color, contested: boolean): void {
+    if (index < 0 || index >= this.uniforms.captureAtlasSlots.value) return;
+    color.clone().convertLinearToSRGB().toArray(this.uniforms.captureZoneBorderColors.value, index * 3);
     this.uniforms.captureZoneContested.value[index] = contested ? 1.0 : 0.0;
   }
 
@@ -444,12 +418,6 @@ void main() {`
 
   setTime(t: number): void {
     this.uniforms.zoneTime.value = t;
-  }
-
-  // --- Capture zone index lookup ---
-
-  getCaptureZoneIndex(zoneId: string, zoneIds: string[]): number {
-    return zoneIds.indexOf(zoneId);
   }
 
   // --- Cleanup ---

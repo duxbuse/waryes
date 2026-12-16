@@ -1,3 +1,6 @@
+import { createQuickStartDeck, getStarterDeckById } from '../../src/data/starterDecks';
+import { DEFAULT_MAP_SIZE, PLAYABLE_MAP_SIZES, mapSizeLabel } from '@shared/data/mapSizes';
+import { getMatchRules } from '@shared/simulation/MatchRules';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../src/api/ApiClient', () => ({
@@ -18,8 +21,8 @@ vi.mock('../../src/game/map/generateMapAsync', () => ({
     roads: [],
     buildings: [],
     captureZones: [
-      { id: 'zone_A', name: 'Alpha', x: 0, z: 0, width: 1, height: 1 },
-      { id: 'zone_C', name: 'Charlie', x: 2, z: 0, width: 1, height: 1 },
+      { id: 'zone_A', name: 'Alpha', x: -0.25, z: 0, objectiveX: 0, width: 1, height: 1, pointsPerTick: 1 },
+      { id: 'zone_C', name: 'Charlie', x: 0.8, z: 0, width: 1, height: 1, pointsPerTick: 3 },
     ],
     deploymentZones: [],
     resupplyPoints: [],
@@ -53,18 +56,43 @@ describe('createSkirmishSetupScreen', () => {
   beforeEach(() => localStorage.clear());
   afterEach(() => localStorage.clear());
 
+  it('offers the playable sizes and keeps the default consistent from preview to play', async () => {
+    const { element, screen, start, onStartBattle, onHostOnline } = openSetup();
+    const sizes = [...element.querySelectorAll<HTMLButtonElement>('.size-btn')];
+    expect(sizes.map(button => button.textContent)).toEqual(PLAYABLE_MAP_SIZES.map(mapSizeLabel));
+    expect(sizes.filter(button => button.getAttribute('aria-pressed') === 'true').map(button => button.dataset.size)).toEqual([DEFAULT_MAP_SIZE]);
+    expect(generateMapAsync).toHaveBeenLastCalledWith(expect.any(Number), DEFAULT_MAP_SIZE, undefined, undefined, expect.any(AbortSignal));
+    const biome = element.querySelector<HTMLSelectElement>('#biome-select')!;
+    const plains = biome.querySelector('option[value="plains"]')!;
+    expect(biome.options[0]!.text).toBe('Auto (From Seed)');
+    await vi.waitFor(() => expect(start.disabled).toBe(false));
+    start.click();
+    expect(onStartBattle).toHaveBeenCalledWith(expect.objectContaining({ mapSize: DEFAULT_MAP_SIZE }));
+    sizes[0]!.click();
+    expect(plains.textContent).toBe('River countryside');
+    biome.value = 'plains';
+    biome.dispatchEvent(new Event('change'));
+    sizes[2]!.click();
+    expect(plains.textContent).toBe('Plains');
+    expect(generateMapAsync).toHaveBeenLastCalledWith(expect.any(Number), 'xxl', 'plains', undefined, expect.any(AbortSignal));
+    element.querySelector<HTMLButtonElement>('#skirmish-host-online-btn')!.click();
+    expect(onHostOnline).toHaveBeenCalledWith(expect.objectContaining({ mapSize: 'xxl', biome: 'plains' }));
+    screen.onExit?.();
+  });
+
   it('reports the generated zone count and active rules next to the complete preview', async () => {
     const { element, screen, onBack } = openSetup();
-    element.querySelector<HTMLButtonElement>('[data-size="medium"]')!.click();
     const panel = element.querySelector('.map-preview-section')!;
     await vi.waitFor(() => expect(panel.textContent).toContain('2 zones'));
     expect(panel.textContent).toContain('Plains');
-    expect(panel.textContent).toContain('2,000');
+    const rules = getMatchRules(DEFAULT_MAP_SIZE);
+    expect(panel.textContent).toContain('2,000 points');
+    expect(panel.textContent).toContain(rules.durationSeconds / 60 + ' min');
     expect(panel.querySelector('canvas')!.width).toBeGreaterThanOrEqual(360);
-    element.querySelector<HTMLButtonElement>('[data-size="small"]')!.click();
+    element.querySelector<HTMLButtonElement>('[data-size="large"]')!.click();
     expect(panel.textContent).not.toContain('2 zones');
     await vi.waitFor(() => expect(panel.textContent).toContain('2 zones'));
-    expect(panel.textContent).not.toContain('2,000');
+    expect(panel.textContent).toContain('200 points');
     expect(panel.textContent).toContain('10 min');
     expect(panel.textContent).toContain('30 s');
     element.querySelector<HTMLButtonElement>('#skirmish-back-btn')!.click();
@@ -80,9 +108,13 @@ describe('createSkirmishSetupScreen', () => {
     const centre = canvas.width / 2;
     expect(labels.mock.calls.some(([text, x]) => text === 'A' && x === centre)).toBe(true);
     expect(labels.mock.calls.some(([text, x]) => text === 'C' && x > centre && x < canvas.width)).toBe(true);
-    expect(canvas.getAttribute('aria-label')).toContain('Alpha, Charlie');
+    // Keep the gap between two close flags clear of numbers.
+    expect(labels.mock.calls.find(([text]) => text === '1')?.[1]).toBeLessThan(centre);
+    expect(labels.mock.calls.find(([text]) => text === '3')?.[1]).toBeGreaterThan(centre);
+    expect(canvas.getAttribute('aria-label')).toContain('Alpha (1 VP), Charlie (3 VP)');
     const legend = screen.element.querySelector('.map-key');
     expect(legend?.textContent).toContain('Defenders');
+    expect(legend?.textContent).toContain('VP / 4 s');
     expect(legend?.textContent).toContain('Attackers');
     screen.onExit?.();
   });
@@ -144,7 +176,7 @@ describe('createSkirmishSetupScreen', () => {
     expect(team1Slots?.textContent).toContain('Guest-');
     expect(team1Slots?.textContent).not.toContain('CPU (Medium)');
     expect(team2Slots?.querySelectorAll('.difficulty-select').length).toBe(1);
-    expect(element.querySelector('.size-btn.active')?.getAttribute('data-size')).toBe('small');
+    expect(element.querySelector('.size-btn.active')?.getAttribute('data-size')).toBe(DEFAULT_MAP_SIZE);
     expect(team2Slots?.querySelector<HTMLSelectElement>('.deck-select')?.value).toBe('starter_sdf_7th_mechanized');
     expect(deckPreview?.textContent).toContain('Quick Start Deck');
     expect(deckPreview?.textContent).toContain('Activation Points');
@@ -190,7 +222,7 @@ describe('createSkirmishSetupScreen', () => {
 
   it('shows city presets for Urban and uses the selection for preview and match creation', async () => {
     const { screen, element, onStartBattle, onHostOnline, start } = openSetup();
-    element.querySelector<HTMLButtonElement>('.size-btn[data-size="medium"]')!.click();
+    element.querySelector<HTMLButtonElement>('.size-btn[data-size="xl"]')!.click();
     const cityRow = element.querySelector<HTMLElement>('#urban-city-row')!;
     const city = element.querySelector<HTMLSelectElement>('#urban-city-select')!;
     const biome = element.querySelector<HTMLSelectElement>('#biome-select')!;
@@ -206,7 +238,7 @@ describe('createSkirmishSetupScreen', () => {
     city.value = 'tokyo';
     city.dispatchEvent(new Event('change'));
     const seed = Number(element.querySelector<HTMLInputElement>('#map-seed')!.value);
-    expect(generateMapAsync).toHaveBeenLastCalledWith(seed, 'medium', 'cities', 'tokyo');
+    expect(generateMapAsync).toHaveBeenLastCalledWith(seed, 'xl', 'cities', 'tokyo', expect.any(AbortSignal));
 
     await vi.waitFor(() => expect(start.disabled).toBe(false));
     start.click();
@@ -217,8 +249,24 @@ describe('createSkirmishSetupScreen', () => {
     biome.value = 'plains';
     biome.dispatchEvent(new Event('change'));
     expect(cityRow.hidden).toBe(true);
-    expect(generateMapAsync).toHaveBeenLastCalledWith(seed, 'medium', 'plains');
+    expect(generateMapAsync).toHaveBeenLastCalledWith(seed, 'xl', 'plains', undefined, expect.any(AbortSignal));
     screen.onExit?.();
+  });
+
+  it('stops obsolete preview workers when the map changes or setup closes', async () => {
+    const real = await vi.importActual<typeof import('../../src/game/map/generateMapAsync')>('../../src/game/map/generateMapAsync');
+    vi.mocked(generateMapAsync).mockImplementationOnce(real.generateMapAsync).mockImplementationOnce(real.generateMapAsync);
+    const terminate = vi.fn();
+    vi.stubGlobal('Worker', class { postMessage() {} terminate = terminate; });
+    try {
+      const { element, screen } = openSetup();
+      element.querySelector<HTMLButtonElement>('#random-seed-btn')!.click();
+      expect(terminate).toHaveBeenCalledOnce();
+      screen.onExit?.();
+      expect(terminate).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('keeps Start disabled through obsolete and current worker failures until the selected city is ready', async () => {
@@ -256,12 +304,12 @@ describe('createSkirmishSetupScreen', () => {
     expect(onStartBattle).not.toHaveBeenCalled();
 
     const retryMap: Battlefield = {
-      ...await generateMapAsync(1, 'medium'),
+      ...await generateMapAsync(1, 'xxl'),
       biome: 'cities',
       urban: { blocks: [], cityId: 'cairo' },
     };
     vi.mocked(generateMapAsync).mockResolvedValueOnce(retryMap);
-    screen.element.querySelector<HTMLButtonElement>('.size-btn[data-size="medium"]')!.click();
+    screen.element.querySelector<HTMLButtonElement>('.size-btn[data-size="xxl"]')!.click();
     await vi.waitFor(() => expect(start.disabled).toBe(false));
     expect(loading.classList.contains('hidden')).toBe(true);
     start.click();
@@ -296,20 +344,24 @@ describe('createSkirmishSetupScreen', () => {
   });
 
   it('restores the cached multiplayer deck selection on a later visit', async () => {
+    const { screen } = openSetup();
+    screen.onExit?.();
     localStorage.setItem('waryes_friend_test_deck_id', 'deck-1');
     localStorage.setItem('stellarSiege_decks', JSON.stringify([{
-      id: 'deck-1', name: 'Cached Deck', divisionId: 'division-a', units: [], activationPoints: 0,
+      ...createQuickStartDeck(), id: 'deck-1', name: 'Cached Deck', emblem: '✦ Star', description: 'Hold fast',
     }]));
-    const { screen } = openSetup();
+    screen.onEnter?.();
     const deckSelect = screen.element.querySelector('#your-deck-select') as HTMLSelectElement | null;
     const deckPreview = screen.element.querySelector('#deck-preview');
 
     expect(deckSelect?.value).toBe('deck-1');
-    expect(deckPreview?.textContent).toContain('Cached Deck');
+    expect(deckPreview?.textContent).toContain('✦ Cached Deck');
+    expect(deckPreview?.querySelector('p')?.textContent).toBe('Hold fast');
+    expect(deckSelect?.getAttribute('aria-describedby')).toBe(deckPreview?.id);
     screen.onExit?.();
   });
 
-  it('updates the division and portrait when changing the commander deck', () => {
+  it('updates the division, plan and portrait when changing the commander deck', () => {
     const { screen } = openSetup();
     const preview = screen.element.querySelector('#deck-preview')!;
     const deck = screen.element.querySelector<HTMLSelectElement>('#your-deck-select')!;
@@ -317,10 +369,13 @@ describe('createSkirmishSetupScreen', () => {
     deck.dispatchEvent(new Event('change'));
     expect(preview.querySelector('[data-faction="vanguard"]')).not.toBeNull();
     expect(preview.textContent).toContain('1st Veteran Company');
+    expect(preview.querySelector('p')?.textContent).toBe(getStarterDeckById(deck.value)?.description);
     deck.value = 'default_deck';
     deck.dispatchEvent(new Event('change'));
     expect(preview.querySelector('[data-faction="sdf"]')).not.toBeNull();
     expect(preview.textContent).toContain('7th Mechanized Infantry');
+    expect(preview.querySelector('p')?.textContent).toBe(createQuickStartDeck().description);
+    expect(preview.textContent).toMatch(/\d+ squads · \d+ infantry · \d+ armed carriers/);
     deck.value = '';
     deck.dispatchEvent(new Event('change'));
     expect(preview.querySelector('[data-faction]')).toBeNull();

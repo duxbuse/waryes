@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { requiresTransport } from '@shared/data/deckRules';
 import type { UnitData } from '@shared/data/types';
 import { getUnitModelGeometry } from '../../src/game/units/unitModelGeometry';
 import { resolveUnitModelProfile } from '../../src/game/units/unitModelProfiles';
@@ -91,6 +92,18 @@ describe('unit model profiles', () => {
     }
   });
 
+  it('grounds the motorised APCs on four axles and the heavy IFVs on continuous tracks', () => {
+    for (const id of ['vanguard_apc_mk1', 'vanguard_apc', 'vanguard_apc_mk3', 'vanguard_storm_transport',
+      'vanguard_heavy_ifv_mk1', 'vanguard_heavy_ifv_mk2', 'vanguard_heavy_ifv_mk3']) {
+      const p = model(id).getAttribute('position');
+      const contacts = new Set<string>();
+      for (let i = 0; i < p.count; i++) {
+        if (p.getY(i) < 0.001) contacts.add(`${Math.sign(p.getX(i))}/${p.getZ(i).toFixed(2)}`);
+      }
+      expect(contacts.size, id).toBe(id.includes('heavy') ? 4 : 8);
+    }
+  });
+
   it('leaves a clear lane between paired SDF vehicles and keeps independent models centred', () => {
     function gapAtCentre(id: string) {
       const profile = resolveUnitModelProfile({ category: 'TNK', unitDataId: id });
@@ -156,11 +169,13 @@ describe('unit model profiles', () => {
     expect(wingtip('sdf_nova_fighter_strike')).toBeLessThan(0);
   });
 
-  it('assigns an authored profile to every canonical roster entry', () => {
+  it('assigns profiles consistently and requires a carrier for every foot team', () => {
     expect(roster.length).toBeGreaterThan(0);
 
-    for (const { id, category } of roster) {
+    for (const unit of roster) {
+      const { id, category } = unit;
       const profile = resolveUnitModelProfile({ category, unitDataId: id });
+      expect(requiresTransport(unit), id).toBe(profile.textureCategory === 'INF');
       expect(resolveUnitModelProfile({ category: 'unknown', unitDataId: id }), id).toEqual(profile);
       expect(resolveUnitModelProfile({ category: 'AA', unitDataId: id }), id).toEqual(profile);
     }

@@ -11,9 +11,12 @@
 
 import { ConnectionLimits, RateLimiter } from './RateLimiter';
 import { GameSessionManager } from './game/GameSessionManager';
+import { customDeck } from './game/customDeck';
 import { loadGameData } from './game/ServerDataLoader';
 import { getBuiltInFriendTestDeckById } from '@shared/data/starterDecks';
-import type { DeckData, GameMap } from '@shared/data/types';
+import { BIOME_CONFIGS } from '@shared/data/biomeConfigs';
+import { DEFAULT_MAP_SIZE, MAP_SIZES, type MapSize } from '@shared/data/mapSizes';
+import type { BiomeType, DeckData, GameMap } from '@shared/data/types';
 import { getUrbanCityProfile, type UrbanCityId } from '@shared/maps/urban/urbanCityProfiles';
 import type { AuthoritativeStateSnapshot } from '@shared/multiplayer/AuthoritativeState';
 import { logger } from './logger';
@@ -26,6 +29,10 @@ import { randomBytes } from 'node:crypto';
 
 const DATABASE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PLAYER_ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
+
+function knownMapOption<T extends object>(options: T, value: unknown): value is keyof T {
+  return typeof value === 'string' && Object.hasOwn(options, value);
+}
 
 function canClaimPlayerId(playerId: unknown, authenticatedId: string | null): playerId is string {
   return typeof playerId === 'string' && PLAYER_ID_PATTERN.test(playerId) &&
@@ -45,6 +52,7 @@ interface Player {
   name: string;
   team: 'team1' | 'team2' | 'spectator';
   deckId: string | null;
+  customDeck?: DeckData;
   isReady: boolean;
   isHost: boolean;
   connectionId: string;
@@ -53,16 +61,16 @@ interface Player {
   resumeToken: string;
 }
 
-type LobbyPlayerUpdate = Partial<Pick<Player, 'team' | 'deckId' | 'isReady'>>;
+type LobbyPlayerUpdate = Partial<Pick<Player, 'team' | 'deckId' | 'isReady' | 'customDeck'>>;
 
 interface GameLobby {
   code: string;
   hostId: string;
   players: Map<string, Player>;
   maxPlayers: number;
-  mapSize: 'small' | 'medium' | 'large';
+  mapSize: MapSize;
   mapSeed: number;
-  biome?: 'cities';
+  biome?: BiomeType;
   urbanCity?: UrbanCityId;
   status: 'waiting' | 'in_progress' | 'finished';
   createdAt: number;
@@ -128,7 +136,7 @@ export class MultiplayerServer {
       if (!DATABASE_ID_PATTERN.test(deckId) || !DATABASE_ID_PATTERN.test(playerId)) return null;
 
       const result = await deckService.getDeck(deckId, playerId);
-      return result.deck ? this.normalizeDeckData(result.deck) : null;
+      return result.deck ? customDeck(result.deck).deck ?? null : null;
     };
 
     if (options.startCleanupTask ?? true) {
@@ -165,11 +173,12 @@ export class MultiplayerServer {
   createLobby(
     hostId: string,
     hostName: string,
-    mapSize: 'small' | 'medium' | 'large',
+    mapSize: unknown = DEFAULT_MAP_SIZE,
     connectionId?: string,
     deckId?: string | null,
     mapSeed?: number,
     mapSelection: { urbanCity?: unknown; biome?: unknown } = {},
+    localDeck?: unknown,
   ): { success: boolean; error?: string; lobby?: GameLobby } {
     // Validate player name
     const validation = this.validatePlayerName(hostName);
@@ -179,15 +188,21 @@ export class MultiplayerServer {
     if (mapSeed !== undefined && !Number.isSafeInteger(mapSeed)) {
       return { success: false, error: 'Map seed must be a safe integer' };
     }
+    if (!knownMapOption(MAP_SIZES, mapSize)) {
+      return { success: false, error: 'Unknown online map size' };
+    }
     const { urbanCity, biome } = mapSelection;
     const city = typeof urbanCity === 'string' ? getUrbanCityProfile(urbanCity) : undefined;
     if (urbanCity !== undefined && !city) {
       return { success: false, error: 'Unknown Urban city preset' };
     }
-    if (biome !== undefined && biome !== 'cities') {
+    if (biome !== undefined && !knownMapOption(BIOME_CONFIGS, biome)) {
       return { success: false, error: 'Unknown online map biome override' };
     }
 
+    const checked = localDeck === undefined ? undefined : customDeck(localDeck);
+    if (checked && (!checked.deck || checked.deck.id !== deckId))
+      return { success: false, error: checked.error ?? 'Deck selection does not match deck ID' };
     const code = this.generateGameCode();
     const lobbyConnectionId = connectionId ?? this.getConnectionIdForPlayer(hostId);
 
@@ -208,6 +223,7 @@ export class MultiplayerServer {
       id: hostId,
       name: hostName,
       team: 'team1',
+      ...(checked?.deck && { customDeck: checked.deck }),
       deckId: typeof deckId === 'string' && deckId.trim().length > 0 ? deckId : null,
       isReady: false,
       isHost: true,
@@ -336,11 +352,17 @@ export class MultiplayerServer {
     const player = lobby.players.get(playerId);
     if (!player || (connectionId !== undefined && (!player.connected || player.connectionId !== connectionId))) return false;
 
-    const confirmedUpdates: LobbyPlayerUpdate = {};
+    if (!updates || (updates.customDeck !== undefined && updates.deckId === undefined)) return false;
+    const confirmedUpdates: LobbyPlayerUpdate & { deckName?: string | null } = {};
     if (updates.team === 'team1' || updates.team === 'team2' || updates.team === 'spectator') {
       confirmedUpdates.team = updates.team;
     }
     if (updates.deckId !== undefined) {
+      // Retain the validated choice only for this seat. Local IDs can collide across devices.
+      const checked = updates.customDeck === undefined ? undefined : customDeck(updates.customDeck);
+      if (checked && (!checked.deck || checked.deck.id !== updates.deckId)) return false;
+      if (player.customDeck || checked) confirmedUpdates.deckName = checked?.deck?.name ?? null;
+      player.customDeck = checked?.deck;
       confirmedUpdates.deckId = typeof updates.deckId === 'string' ? updates.deckId : null;
     }
     if (typeof updates.isReady === 'boolean') {
@@ -416,7 +438,7 @@ export class MultiplayerServer {
         return { error: `Player ${player.name} has no selected deck` } as const;
       }
 
-      const deck = await this.resolveDeck(player.id, player.deckId).catch((error: unknown) => {
+      const deck = lobby.players.get(player.id)?.customDeck ?? await this.resolveDeck(player.id, player.deckId).catch((error: unknown) => {
         logger.error({ err: error, lobbyCode: code }, 'Failed to resolve selected deck');
         return null;
       });
@@ -774,6 +796,7 @@ export class MultiplayerServer {
       name: player.name,
       team: player.team,
       deckId: player.deckId,
+      ...(player.customDeck && { deckName: player.customDeck.name }),
       isReady: player.isReady,
       isHost: player.isHost,
     };
@@ -1055,7 +1078,7 @@ if (import.meta.main) {
               }
               const result = mpServer.createLobby(
                 data.playerId, data.playerName, data.mapSize, connectionId, data.deckId, data.mapSeed,
-                { biome: data.biome, urbanCity: data.urbanCity },
+                { biome: data.biome, urbanCity: data.urbanCity }, data.customDeck,
               );
               if (result.success && result.lobby) {
                 ws.send(JSON.stringify({

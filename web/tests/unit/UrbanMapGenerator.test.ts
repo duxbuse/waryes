@@ -1,11 +1,67 @@
 import { getGroundNavigation } from '@shared/simulation/GroundNavigation';
+import { getBuildingAccessPoints } from '@shared/simulation/BuildingAccess';
 import { isUrbanRiverPoint, sampleUrbanRiver } from '@shared/maps/urban/urbanRiver';
+import { getUrbanCityProfile } from '@shared/maps/urban/urbanCityProfiles';
 import { Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { generateUrbanMap } from '@shared/maps/generation/generateUrbanMap';
 import { MapGenerator } from '@shared/maps/generation/MapGenerator';
 
 describe('Urban battlefield generation', () => {
+  it.each([
+    [7, 6, 'dhaka'], [8, 7, 'buenos-aires'], [12, 8, 'sao-paulo'], [6, 9, 'tokyo'],
+    [42, 10, 'mexico-city'], [2, 11, 'dhaka'], [4, 12, 'tokyo'],
+  ] as const)('balances city seed %i across %i accessible squares in %s', (seed, count, city) => {
+    const map = generateUrbanMap(seed, 'xl', getUrbanCityProfile(city));
+    const { captureZones: squares } = map;
+    expect(squares).toHaveLength(count);
+    const [home, centralVP, isolated] = count <= 8 ? [2, 4, 6] : [1, 2, 3];
+    expect(squares[0]).toMatchObject({ id: 'urban-square-0', name: 'Central Square', pointsPerTick: centralVP });
+    if (count >= 7) expect(squares.find(s => s.name === 'Foundry Gate')?.pointsPerTick).toBe(isolated);
+    if (count >= 9) expect(squares.find(s => s.name === 'North Exchange')?.pointsPerTick).toBe(1);
+    const central = squares[0]!;
+    expect(map.settlements[0]!.focalPoint).toEqual({ x: central.objectiveX ?? central.x, z: central.objectiveZ ?? central.z });
+    const starts = map.deploymentZones.map(d => new Vector3((d.minX + d.maxX) / 2, 0, (d.minZ + d.maxZ) / 2));
+    const middle = (starts[0]!.z + starts[1]!.z) / 2;
+    if (count % 2) expect(Math.abs((central.objectiveZ ?? central.z) - middle)).toBeLessThan(0.04 * map.height);
+    const paired = squares.slice(count % 2);
+    expect(paired.filter(s => (s.objectiveZ ?? s.z) < middle)).toHaveLength(paired.length / 2);
+    const nav = getGroundNavigation(map);
+    for (const square of squares) {
+      expect([home, centralVP, isolated]).toContain(square.pointsPerTick);
+      const goal = new Vector3(square.objectiveX ?? square.x, 0, square.objectiveZ ?? square.z);
+      expect(Math.abs(goal.x - square.x)).toBeLessThanOrEqual(square.width / 2);
+      expect(Math.abs(goal.z - square.z)).toBeLessThanOrEqual(square.height / 2);
+      const distances = starts.map(start => {
+        const path = nav.findPath(start, goal);
+        expect(path?.at(-1), square.name).toEqual(goal);
+        return path!.reduce((sum, p, i) => sum + p.distanceTo(path![i - 1] ?? start), 0);
+      });
+      if (paired.includes(square)) expect(distances[0]! < distances[1]!, square.name).toBe(goal.z < middle);
+    }
+  });
+
+  it.each([
+    [42, 'generic', 'xl'], [4, 'seoul', 'xl'], [7, 'generic', 'large'], [42, 'generic', 'large'], [4, 'new-delhi', 'large'],
+    [2, 'dhaka', 'large'],
+  ] as const)('gives seed %i nearby garrisons on both approaches in %s (%s)', (seed, city, size) => {
+    const map = generateUrbanMap(seed, size, getUrbanCityProfile(city));
+    const { captureZones } = map;
+    const nav = getGroundNavigation(map);
+    expect(new Set(captureZones.map(s => s.width * s.height)).size).toBeGreaterThan(1);
+    expect(captureZones.some(s => s.x !== (s.objectiveX ?? s.x) || s.z !== (s.objectiveZ ?? s.z))).toBe(true);
+    for (const zone of captureZones) {
+      const flag = { x: zone.objectiveX ?? zone.x, z: zone.objectiveZ ?? zone.z };
+      for (const sign of [-1, 1]) {
+        const covered = map.buildings.some(b => b.garrisonCapacity > 0 && (b.z - flag.z) * sign > 0
+          && Math.hypot(b.x - flag.x, b.z - flag.z) <= 600
+          && Math.abs(b.x - zone.x) <= zone.width / 2 && Math.abs(b.z - zone.z) <= zone.height / 2
+          && getBuildingAccessPoints(b).some(p => nav.canMoveDirectly(flag, p)));
+        expect(covered, `${zone.name} from ${sign < 0 ? 'north' : 'south'}`).toBe(true);
+      }
+    }
+  });
+
   it.each([['small', 2], ['medium', 3], ['large', 4]] as const)('grounds the %s layout in one river with %i real crossings', (size, crossingCount) => {
     const map = generateUrbanMap(46, size);
     const river = map.urban?.river;

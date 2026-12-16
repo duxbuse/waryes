@@ -32,10 +32,10 @@ function battle() {
   game.initialize(map);
   game.finishDeployment();
   game.advanceTicks(1);
-  const spawn = (id: string, unitType: string, z: number) => {
+  const spawn = (id: string, unitType: string, z: number, team: 'player' | 'enemy' = 'player') => {
     const unitData = getUnitById(unitType)!;
     const unit = game.spawnUnit({
-      id, name: unitData.name, unitType, unitData, team: 'player', ownerId: 'host',
+      id, name: unitData.name, unitType, unitData, team, ownerId: team === 'player' ? 'host' : 'guest',
       position: new Vector3(0, 0, z), maxHealth: unitData.health, speed: 20, rotationSpeed: 10,
     });
     unit.setFrozen(false);
@@ -45,6 +45,30 @@ function battle() {
 }
 
 describe('Urban building lifecycle', () => {
+  it('allows the advertised specialist transport pair alongside infantry', () => {
+    const { game, spawn } = battle();
+    const transport = spawn('carrier', 'sdf_transport_truck', -12);
+    expect(game.tryMount(spawn('passenger', 'sdf_sniper_team', -12), transport)).toBe(true);
+    game.dispose();
+  });
+
+  it('reserves a garrison for the side that arrives first, including on rural maps', () => {
+    const { game, map, building, spawn } = battle();
+    delete map.urban;
+    delete building.urbanBlockId;
+    const first = spawn('one', 'sdf_trooper', -6);
+    const second = spawn('two', 'sdf_trooper', -6, 'enemy');
+    expect(game.tryGarrison(first, building)).toBe(true);
+    expect(game.tryGarrison(second, building)).toBe(false);
+    expect(game.receiveCommand({
+      type: CommandType.Garrison, playerId: 'guest', tick: 2, unitIds: [second.id], buildingId: '0',
+    })).toBe(false);
+    game.damageBuilding(building, 10_000);
+    expect(first.isGarrisoned).toBe(false);
+    expect(building.destroyed).toBe(true);
+    game.dispose();
+  });
+
   it('uses the rotated footprint for targeting and excludes a destroyed building from hit tests', () => {
     const manager = new SimBuildingManager(() => 0);
     const building = warehouse();
@@ -75,6 +99,7 @@ describe('Urban building lifecycle', () => {
     expect(game.serializeUnitState(squad).garrisonedBuildingId).toBe('0');
 
     game.damageBuilding(building, 1);
+    expect(game.serializeUnitState(squad).garrisonIntegrity).toBeLessThan(100);
     expect(building.destroyed).toBeFalsy();
     expect(navigation.canMoveDirectly(from, to)).toBe(false);
     game.damageBuilding(building, 10_000);

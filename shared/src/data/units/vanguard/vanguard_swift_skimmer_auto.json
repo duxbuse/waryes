@@ -22,7 +22,7 @@
   },
   "optics": "Good",
   "stealth": "Medium",
-  "forwardDeploy": 1,
+  "forwardDeploy": 1000,
   "weapons": [
     {
       "weaponId": "vanguard_heavy_auto_cannon",
@@ -36,7 +36,7 @@
   "isCommander": false,
   "commanderAuraRadius": 0,
   "transportCapacity": 0,
-  "canBeTransported": true,
+  "canBeTransported": false,
   "transportSize": 1,
   "veterancyBonus": 0.1
 }

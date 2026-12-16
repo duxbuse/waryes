@@ -9,6 +9,8 @@ server/dist
 *.png
 *.jpg
 .scratch/
+tools/iroh-test/target/
+native/target/
 **/.env
 **/.env.*
 *.env.local

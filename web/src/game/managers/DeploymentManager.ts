@@ -3,13 +3,17 @@
  */
 
 import * as THREE from 'three';
+import { WavePlanner, type PlannedOrder } from '../WavePlanner';
 import { starterGroup } from '../StarterGroup';
+import { getStarterOpening } from '@shared/data/starterDecks';
+import { deploymentCost } from '@shared/data/deckRules';
+import { deploymentBounds, forwardDeploymentPosition, forwardDeployRange, insideDeployment } from '@shared/simulation/DeploymentZone';
 import { CommandType } from '../multiplayer/CommandProtocol';
 import type { Game } from '../../core/Game';
 import type { DeckData, UnitData, DeploymentZone, UnitCategory } from '../../data/types';
 import { getUnitById } from '../../data/factions';
+import { dismountHint } from '../../data/unitStats';
 import { GAME_CONSTANTS } from '../../data/types';
-import { reinforcementCost } from '@shared/simulation/MatchRules';
 
 // Etched silhouettes paired with the category codes keep the rack compact.
 const categoryMarks: Record<UnitCategory, { label: string; path: string }> = {
@@ -25,6 +29,8 @@ const categoryMarks: Record<UnitCategory, { label: string; path: string }> = {
 
 export interface DeployableUnit {
   unitData: UnitData;
+  name: string;
+  cost: number;
   totalQuantity: number;      // Total units available from this card
   deployedCount: number;       // How many have been deployed
   deployedUnitIds: string[];  // IDs of all deployed units from this card
@@ -32,6 +38,7 @@ export interface DeployableUnit {
 
 // Grouped unit type for stacked display
 interface StackedUnitType {
+  index: number;
   unitData: UnitData;
   available: number;  // Count of undeployed units
   deployed: number;   // Count of deployed units
@@ -39,12 +46,17 @@ interface StackedUnitType {
 
 export class DeploymentManager {
   private readonly game: Game;
+  private readonly planner = new WavePlanner(orders => this.dispatch(orders));
+  private groups: NonNullable<DeckData['groups']> = [];
+  private opening: readonly number[] | undefined;
+  private cards: DeckData['units'] = [];
+  private variants = false;
+  private groupOrder: number[] = [];
   private deployableUnits: DeployableUnit[] = [];
   private selectedUnitIndex: number = -1;
   private selectedUnitTypeId: string | null = null;  // For multi-placement with shift
   private deploymentZones: DeploymentZone[] = [];
   private battleBarCategory: UnitCategory = 'INF';  // Category for the top unit bar
-  private previousDiscount = 0;
   private authoritativeCredits: number = GAME_CONSTANTS.STARTING_CREDITS;
 
   // Ghost preview mesh
@@ -61,23 +73,30 @@ export class DeploymentManager {
   }
 
   initialize(deck: DeckData, deploymentZones: DeploymentZone[]): void {
+    this.planner.reset();
+    this.waitingForReinforcementDestination = false;
+    this.groupOrder = [];
+    this.cards = deck.units;
+    this.groups = [...(deck.groups ?? [])];
+    this.opening = getStarterOpening(deck);
+    this.variants = !!this.groups.length || this.cards.some(c => c.veterancy || c.transportId);
     this.deploymentZones = deploymentZones;
+    this.previewPlacement();
     this.authoritativeCredits = GAME_CONSTANTS.STARTING_CREDITS;
-    this.previousDiscount = 0;
 
     // Create deployable units from deck
     this.deployableUnits = deck.units.map(deckUnit => {
-      const unitData = getUnitById(deckUnit.unitId);
-      if (!unitData) {
-        console.warn('[Deploy] Could not find unit data for:', deckUnit.unitId);
-      }
+      const unitData = getUnitById(deckUnit.unitId)!;
+      const transport = deckUnit.transportId && getUnitById(deckUnit.transportId);
       return {
-        unitData: unitData!,
+        unitData,
+        name: unitData.name + (transport ? ' + ' + transport.name : ''),
+        cost: deploymentCost(deckUnit, getUnitById),
         totalQuantity: deckUnit.quantity || 1,  // Use quantity from card, default to 1
         deployedCount: 0,                       // None deployed yet
         deployedUnitIds: [],                    // Empty array
       };
-    }).filter(du => du.unitData !== undefined);
+    });
 
     if (!this.placementInputBound) {
       const canvas = this.game.renderer.domElement;
@@ -89,13 +108,35 @@ export class DeploymentManager {
     }
   }
 
+  private variant(i: number) {
+    const c = this.cards[i]!;
+    return c.unitId + '/' + c.veterancy + '/' + (c.transportId ?? '');
+  }
+
+  private free(i: number) {
+    const card = this.deployableUnits[i]!;
+    if (card.unitData.transportCapacity) return 0;
+    return card.totalQuantity - card.deployedCount - this.planner.reserved(i);
+  }
+
+  get remainingByCard() {
+    return this.deployableUnits.map(card => card.totalQuantity - card.deployedCount);
+  }
+
+  private nextCopy(index: number): number {
+    const key = this.variant(index);
+    return this.deployableUnits.findIndex((_,i) => this.variant(i) === key && this.free(i) > 0);
+  }
+
   private getStackedUnitTypes(): StackedUnitType[] {
     const stacks = new Map<string, StackedUnitType>();
 
-    this.deployableUnits.forEach(du => {
-      const typeId = du.unitData.id;
+    this.deployableUnits.forEach((du,index) => {
+      if (du.unitData.transportCapacity) return;
+      const typeId = this.variant(index);
       if (!stacks.has(typeId)) {
         stacks.set(typeId, {
+          index,
           unitData: du.unitData,
           available: 0,
           deployed: 0,
@@ -104,12 +145,20 @@ export class DeploymentManager {
       const stack = stacks.get(typeId)!;
 
       // Sum up quantities from this card
-      const remainingFromCard = du.totalQuantity - du.deployedCount;
+      const remainingFromCard = Math.max(0, this.free(index));
+      if (!stack.available && remainingFromCard) stack.index = index;
       stack.available += remainingFromCard;
-      stack.deployed += du.deployedCount;
+      stack.deployed += du.totalQuantity - remainingFromCard;
     });
 
     return Array.from(stacks.values());
+  }
+
+  private previewPlacement(unit?: UnitData): void {
+    // The online guest's legal front is reversed, but friendly territory always uses the local colour.
+    const zones = this.deploymentZones.map(zone => ({ ...deploymentBounds(zone, unit, this.game.currentMap), team: 'player' as const }));
+    this.game.mapRenderer?.getTerrainZoneShader()?.setDeploymentZones(zones);
+    if (this.game.minimapRenderer) this.game.minimapRenderer.placementZones = zones;
   }
 
   private createGhostMesh(): void {
@@ -122,10 +171,11 @@ export class DeploymentManager {
 
     const du = this.deployableUnits[this.selectedUnitIndex];
     if (!du) return;
+    this.previewPlacement(du.unitData);
 
     // Create simple ghost mesh
     let geometry: THREE.BufferGeometry;
-    switch (du.unitData.category) {
+    switch (this.cards[this.selectedUnitIndex]?.transportId ? 'LOG' : du.unitData.category) {
       case 'TNK':
         geometry = new THREE.BoxGeometry(2, 1, 3);
         break;
@@ -248,50 +298,50 @@ export class DeploymentManager {
 
     if (index >= 0 && index < categoryUnits.length) {
       const unit = categoryUnits[index]!;
-      if (this.orderCost(unit.unitData) <= this.credits) {
-        this.queueUnitFromBar(unit.unitData.id);
+      if (this.planner.editing || this.deployableUnits[unit.index]!.cost <= this.credits) {
+        this.queueUnitFromBar(unit.index);
       }
     }
   }
 
   private isInDeploymentZone(x: number, z: number): boolean {
-    if (this.deploymentZones.length === 0) return false;
-
-    return this.deploymentZones.some(zone =>
-      x >= zone.minX &&
-      x <= zone.maxX &&
-      z >= zone.minZ &&
-      z <= zone.maxZ
-    );
+    const unit = this.deployableUnits[this.selectedUnitIndex]?.unitData;
+    return !!unit && this.deploymentZones.some(zone => insideDeployment(this.game.currentMap, zone, unit, x, z));
   }
 
-  deployStarterGroup(): number {
+  deployStarterGroup(group?: number[]): number {
     const zone = this.deploymentZones[0];
-    if (!zone || this.game.multiplayerBattleSync.isUsingAuthoritativeSync()) return 0;
-    const occupied = this.game.unitManager.getAllUnits('player').map(unit => unit.position);
-    const cards = this.deployableUnits.map(({ unitData, totalQuantity, deployedCount }) => ({
+    if (!zone || (!group && this.game.multiplayerBattleSync.isUsingAuthoritativeSync())) return 0;
+    const occupied = this.game.unitManager.getAllUnits().map(unit => unit.position);
+    const cards = this.deployableUnits.map(({ unitData, cost }, index) => ({
       category: unitData.category,
-      cost: unitData.cost,
-      available: totalQuantity - deployedCount,
+      cost,
+      available: this.free(index),
     }));
-    const plan = starterGroup(cards, this.credits, zone, (x, z) => {
+    const isOpen = (x: number, z: number) => {
       const cell = this.game.getTerrainAt(x, z);
       return !!cell && !['river', 'water', 'building'].includes(cell.type)
         && !occupied.some(p => Math.hypot(p.x - x, p.z - z) < 4);
-    });
-    for (const { index, x, z } of plan) {
-      this.deployUnit(index, new THREE.Vector3(x, this.game.getElevationAt(x, z), z));
+    };
+    const plan = starterGroup(cards, this.credits, zone, isOpen, group, this.opening);
+    for (const slot of plan) {
+      const unit = this.deployableUnits[slot.index]!.unitData;
+      const { x, z } = forwardDeploymentPosition(this.game.currentMap, zone, slot, unit, isOpen);
+      const position = new THREE.Vector3(x, this.game.getElevationAt(x, z), z);
+      occupied.push(position);
+      this.deployUnit(slot.index, position, 'group');
     }
+    if (plan.length) this.cancelPlacement();
     return plan.length;
   }
 
-  private deployUnit(index: number, position: THREE.Vector3, continueAfter: boolean = false): void {
+  private deployUnit(index: number, position: THREE.Vector3, continueAfter: boolean | 'group' = false): void {
     const du = this.deployableUnits[index];
     // Check if card has units available
-    if (!du || du.deployedCount >= du.totalQuantity) return;
+    if (!du || this.free(index) <= 0) return;
 
     // Check credits
-    if (du.unitData.cost > this.credits) return;
+    if (du.cost > this.credits) return;
 
     const unitTypeId = du.unitData.id;
 
@@ -303,6 +353,7 @@ export class DeploymentManager {
         playerId: this.game.getLocalPlayerId(),
         unitIds: [],
         unitType: unitTypeId,
+        ...(this.variants && {cardIndex:index}),
         targetX: position.x,
         targetZ: position.z,
       });
@@ -310,13 +361,15 @@ export class DeploymentManager {
       return;
     }
 
-    // Spawn the unit
+    // Only the loaded vehicle is visible. Its ID also receives setup orders.
+    const card = this.cards[index]!;
     const unit = this.game.unitManager.spawnUnit({
       position,
       team: 'player',
       ownerId: 'player',
       unitType: unitTypeId,
-      name: du.unitData.name,
+      transportId: card.transportId,
+      ...(this.variants && { cardIndex: index, veterancy: card.transportId ? 0 : card.veterancy }),
     });
 
     // Track deployment
@@ -324,23 +377,21 @@ export class DeploymentManager {
     du.deployedUnitIds.push(unit.id);
 
     // Deduct credits
-    this.game.economyManager.spendCredits(du.unitData.cost);
+    this.game.economyManager.spendCredits(du.cost);
+    if (continueAfter === 'group') return;
 
     // Check if we should continue placing more units of the same type
     if (continueAfter && this.selectedUnitTypeId) {
       // Check if current card still has units available
-      if (du.deployedCount < du.totalQuantity && du.unitData.cost <= this.credits) {
+      if (du.deployedCount < du.totalQuantity && du.cost <= this.credits) {
         // Continue with same card
         this.refreshAffordability();
         return;
       }
 
       // Find the next card with available units of the same type
-      const nextIndex = this.deployableUnits.findIndex(
-        d => d.unitData.id === this.selectedUnitTypeId && d.deployedCount < d.totalQuantity
-      );
-
-      if (nextIndex !== -1 && this.deployableUnits[nextIndex]!.unitData.cost <= this.credits) {
+      const nextIndex = this.nextCopy(index);
+      if (nextIndex !== -1 && this.deployableUnits[nextIndex]!.cost <= this.credits) {
         // Continue placing from next card
         this.selectedUnitIndex = nextIndex;
         this.refreshAffordability();
@@ -352,45 +403,46 @@ export class DeploymentManager {
     this.cancelPlacement();
   }
 
-  applyAuthoritativeInventory(credits: number, remainingByUnitType: Record<string, number>): void {
-    const discount = this.game.economyManager.reinforcementDiscount;
-    let changed = this.authoritativeCredits !== credits || this.previousDiscount !== discount;
-    this.previousDiscount = discount;
+  applyAuthoritativeInventory(credits: number, remainingByUnitType: Record<string, number>, byCard?: number[]): void {
+    let changed = this.authoritativeCredits !== credits;
     this.authoritativeCredits = credits;
     const remaining = new Map(Object.entries(remainingByUnitType));
 
-    // Keep unused copies on later cards, matching the order used when selecting a unit.
+    // A plain deck reports pooled stock. Allocate reserved copies first, then fill
+    // from the back so a direct purchase never consumes a plan's last copy.
+    const reserved = byCard ? undefined : this.planner.allocateReservedStock(this.deployableUnits, remaining);
     for (let index = this.deployableUnits.length - 1; index >= 0; index--) {
       const card = this.deployableUnits[index]!;
       const id = card.unitData.id;
       const remainingCopies = remaining.get(id) ?? 0;
-      const available = Math.min(card.totalQuantity, remainingCopies);
+      const held = reserved?.get(index) ?? 0;
+      const available = byCard?.[index] ?? Math.min(card.totalQuantity, remainingCopies + held);
       const deployed = card.totalQuantity - available;
-      remaining.set(id, remainingCopies - available);
+      remaining.set(id, remainingCopies + held - available);
       changed = changed || card.deployedCount !== deployed;
       card.deployedCount = deployed;
     }
 
     if (!changed) return;
-
-    const canOrder = (card: DeployableUnit, unitType: string | null | undefined) =>
-      card.unitData.id === unitType && card.deployedCount < card.totalQuantity && this.orderCost(card.unitData) <= credits;
+    this.planner.flush();
 
     if (this.isPlacingUnit) {
-      this.selectedUnitIndex = this.deployableUnits.findIndex((card) => canOrder(card, this.selectedUnitTypeId));
-      if (this.selectedUnitIndex === -1) this.cancelPlacement();
+      this.selectedUnitIndex = this.nextCopy(this.selectedUnitIndex);
+      if (this.selectedUnitIndex < 0 || this.deployableUnits[this.selectedUnitIndex]!.cost > credits)
+        this.cancelPlacement();
     }
-
-    if (this.waitingForReinforcementDestination) {
-      const unitType = this.deployableUnits[this.pendingReinforcementUnitIndex]?.unitData.id;
-      this.pendingReinforcementUnitIndex = this.deployableUnits.findIndex((card) => canOrder(card, unitType));
-      if (this.pendingReinforcementUnitIndex === -1) this.cancelReinforcementWait();
+    if (this.waitingForReinforcementDestination && !this.groupOrder.length) {
+      this.pendingReinforcementUnitIndex = this.nextCopy(this.pendingReinforcementUnitIndex);
+      if (this.pendingReinforcementUnitIndex < 0 ||
+          (!this.planner.editing && this.deployableUnits[this.pendingReinforcementUnitIndex]!.cost > credits))
+        this.cancelReinforcementWait();
     }
 
     this.refreshAffordability();
   }
 
   cancelPlacement(): void {
+    if (this.isPlacingUnit && this.game.phase === 'setup') this.previewPlacement();
     this.isPlacingUnit = false;
     this.selectedUnitIndex = -1;
     this.selectedUnitTypeId = null;
@@ -413,16 +465,10 @@ export class DeploymentManager {
       if (index < 0) continue;
       card.deployedUnitIds.splice(index, 1);
       card.deployedCount--;
-      this.game.economyManager.addPlayerCredits(card.unitData.cost);
+      this.game.economyManager.addPlayerCredits(card.cost);
       this.refreshAffordability();
       return;
     }
-  }
-
-  private orderCost(unit: UnitData): number {
-    return this.game.phase === 'battle'
-      ? reinforcementCost(unit.cost, this.game.economyManager.reinforcementDiscount)
-      : unit.cost;
   }
 
   private get credits(): number {
@@ -501,29 +547,43 @@ export class DeploymentManager {
       });
     });
 
+    unitBar.querySelector('#wave-orders')?.remove();
+    if (this.groups.length) this.renderGroups(unitTabs);
+    if (this.game.phase === 'battle') {
+      this.planner.render(unitTabs,unitBar,this.deployableUnits,this.credits,this.game.economyManager.wavesRemaining,() => {
+        this.cancelReinforcementWait();
+        this.renderBattleUnitBar();
+      });
+    }
+
     // Filter and render unit cards for current category (show all, gray out unavailable)
     unitCards.innerHTML = stackedByType
       .filter(stack => stack.unitData.category === this.battleBarCategory)
       .map(stack => {
         const allDeployed = stack.available === 0;
-        const price = this.orderCost(stack.unitData);
-        const tooExpensive = price > this.credits;
+        const rank = ['', ' · Vet', ' · Elite'][this.cards[stack.index]!.veterancy] ?? '';
+        const { name, cost: price } = this.deployableUnits[stack.index]!;
+        const transportId = this.cards[stack.index]!.transportId;
+        const range = this.game.phase === 'setup' ? forwardDeployRange(stack.unitData) : 0;
+        const forward = range ? '+' + range / 1000 + ' km' : '';
+        const tooExpensive = !this.planner.editing && price > this.credits;
 
         // Check if this unit type is selected (setup phase or battle phase reinforcement)
-        const isSetupPlacement = this.selectedUnitTypeId === stack.unitData.id && this.isPlacingUnit;
+        const isSetupPlacement = this.selectedUnitIndex === stack.index && this.isPlacingUnit;
         const isBattleReinforcement = this.waitingForReinforcementDestination &&
                                       this.pendingReinforcementUnitIndex !== -1 &&
-                                      this.deployableUnits[this.pendingReinforcementUnitIndex]?.unitData.id === stack.unitData.id;
+                                      this.pendingReinforcementUnitIndex === stack.index;
         const isSelected = isSetupPlacement || isBattleReinforcement;
 
         return `
           <button type="button" class="battle-unit-card ${allDeployed ? 'all-deployed' : ''} ${tooExpensive && !allDeployed ? 'too-expensive' : ''} ${isSelected ? 'selected' : ''}"
-               data-unit-type="${stack.unitData.id}"
+               data-card-index="${stack.index}" data-unit-type="${stack.unitData.id}"
                aria-pressed="${isSelected}" ${allDeployed || tooExpensive ? 'disabled' : ''}
-               aria-label="${stack.unitData.name}, ${price} credits, ${stack.available} available"
-               title="${stack.unitData.name} - ${price} credits${allDeployed ? ' (all deployed)' : ''}">
-            <span class="unit-name">${stack.unitData.name}</span>
-            <span class="unit-cost-row"><span class="unit-cost">${price}</span><span class="unit-count-badge ${allDeployed ? 'empty' : ''}">x${stack.available}</span></span>
+               aria-label="${name}${rank}, ${price} credits, ${stack.available} available${forward ? ', forward deployment ' + forward : ''}"
+               title="${name} - ${price} credits${forward ? ' · Forward deployment ' + forward : ''}${allDeployed ? ' (all deployed)' : ''}${transportId ? ' · E to unload. ' + dismountHint : ''}">
+            <span class="unit-name">${stack.unitData.name}${rank}</span>
+            ${transportId ? '<span class="unit-carrier">+ ' + getUnitById(transportId)!.name + '</span>' : ''}
+            <span class="unit-cost-row"><span class="unit-cost">${price}</span>${forward ? '<span class="forward-tag">' + forward + '</span>' : ''}<span class="unit-count-badge ${allDeployed ? 'empty' : ''}">x${stack.available}</span></span>
           </button>
         `;
       }).join('');
@@ -535,25 +595,40 @@ export class DeploymentManager {
         if (cardEl.classList.contains('too-expensive')) return;
         if (cardEl.classList.contains('all-deployed')) return;
 
-        const unitTypeId = cardEl.getAttribute('data-unit-type');
-        if (unitTypeId) {
-          this.queueUnitFromBar(unitTypeId);
-        }
+        this.queueUnitFromBar(Number(cardEl.dataset.cardIndex));
       });
     });
   }
 
-  /**
-   * Handle unit selection from the battle unit bar
-   * - Setup phase: Start ghost placement mode (click to place)
-   * - Battle phase: Enter waiting mode for destination click
-   */
-  private queueUnitFromBar(unitTypeId: string): void {
-    // Find the first card with available units of this type
-    const duIndex = this.deployableUnits.findIndex(
-      d => d.unitData.id === unitTypeId && d.deployedCount < d.totalQuantity
-    );
+  private renderGroups(tabs: HTMLElement) {
+    const select = document.createElement('select');
+    select.id = 'deployment-groups';
+    select.setAttribute('aria-label', 'Deploy a group');
+    select.add(new Option('Groups', ''));
+    for (const [i,g] of this.groups.entries()) {
+      const cost = g.cards.reduce((sum,index) => sum + this.deployableUnits[index]!.cost, 0);
+      const item = new Option(g.name + ' · ' + cost, String(i));
+      item.disabled = (!this.planner.editing && cost > this.credits) || g.cards.some(index => this.free(index) < 1);
+      select.add(item);
+    }
+    select.onchange = () => {
+      if (!select.value) return;
+      const group = this.groups[Number(select.value)]!;
+      if (this.game.phase === 'setup') {
+        this.cancelPlacement();
+        this.deployStarterGroup(group.cards);
+      } else {
+        this.queueUnitFromBar(group.cards[0]!);
+        this.groupOrder = group.cards;
+      }
+    };
+    tabs.prepend(select);
+  }
 
+  private queueUnitFromBar(duIndex: number): void {
+    this.groupOrder = [];
+    const unitTypeId = this.deployableUnits[duIndex]?.unitData.id;
+    if (!unitTypeId) return;
     if (duIndex === -1) {
       return;
     }
@@ -561,7 +636,7 @@ export class DeploymentManager {
     const du = this.deployableUnits[duIndex]!;
 
     // Check credits
-    if (this.orderCost(du.unitData) > this.credits) {
+    if (!this.planner.editing && du.cost > this.credits) {
       return;
     }
 
@@ -579,6 +654,24 @@ export class DeploymentManager {
     this.waitingForReinforcementDestination = true;
     this.pendingReinforcementUnitIndex = duIndex;
     this.renderBattleUnitBar();
+  }
+
+  private dispatch(orders: PlannedOrder[]): boolean {
+    const counts = new Map<number,number>();
+    let cost = 0;
+    for (const {index} of orders) {
+      const card = this.deployableUnits[index]!;
+      const n = (counts.get(index) ?? 0)+1;
+      counts.set(index,n);
+      cost += card.cost;
+      if (cost > this.credits || card.totalQuantity-card.deployedCount < n) return false;
+    }
+    for (const order of orders) {
+      const { index,point,x,z,move } = order;
+      const type = this.deployableUnits[index]!.unitData.id;
+      this.game.multiplayerBattleSync.sendQueueReinforcementCommand(point,type,x,z,move,...(this.variants ? [index] as const : []));
+    }
+    return true;
   }
 
   refreshAffordability(): void {
@@ -630,7 +723,7 @@ export class DeploymentManager {
     }
 
     const du = this.deployableUnits[this.pendingReinforcementUnitIndex];
-    if (!du || du.deployedCount >= du.totalQuantity || this.orderCost(du.unitData) > this.credits) {
+    if (!du || this.free(this.pendingReinforcementUnitIndex) <= 0 || (!this.planner.editing && du.cost > this.credits)) {
       this.cancelReinforcementWait();
       return;
     }
@@ -653,18 +746,18 @@ export class DeploymentManager {
       moveType = 'fast';
     }
 
-    const sync = this.game.multiplayerBattleSync;
-    sync.sendQueueReinforcementCommand(closestResupplyPoint.id, du.unitData.id, worldPos.x, worldPos.z, moveType);
+    const indices = this.groupOrder.length ? this.groupOrder : [this.pendingReinforcementUnitIndex];
+    const orders: PlannedOrder[] = indices.map(index => ({
+      index, point: closestResupplyPoint.id, x: worldPos.x, z: worldPos.z, move: moveType,
+    }));
+    if (this.planner.editing) this.planner.append(orders);
+    else this.dispatch(orders);
 
     // Check if shift is held for multi-placement
     const shiftHeld = this.game.inputManager.modifiers.shift;
-    if (shiftHeld) {
+    if (shiftHeld && !this.groupOrder.length && !this.planner.editing) {
       // Find next undeployed unit of the same type
-      const unitTypeId = du.unitData.id;
-      const nextUnitIndex = this.deployableUnits.findIndex(
-        d => d.unitData.id === unitTypeId && d.deployedCount < d.totalQuantity
-      );
-
+      const nextUnitIndex = this.nextCopy(this.pendingReinforcementUnitIndex);
       if (nextUnitIndex !== -1) {
         // Found another unit of same type, keep waiting for next placement
         this.pendingReinforcementUnitIndex = nextUnitIndex;
@@ -679,6 +772,7 @@ export class DeploymentManager {
    * Cancel waiting for reinforcement destination
    */
   cancelReinforcementWait(): void {
+    this.groupOrder = [];
     if (this.waitingForReinforcementDestination) {
       this.waitingForReinforcementDestination = false;
       this.pendingReinforcementUnitIndex = -1;

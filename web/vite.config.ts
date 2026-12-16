@@ -1,5 +1,6 @@
 import { defineConfig, type Plugin } from 'vite';
 import { dirname, resolve } from 'path';
+import { graphicsLaunch } from './scripts/graphicsLaunch.mjs';
 import { generateTextureManifest } from './scripts/generate-texture-manifest.mjs';
 import compactShaders from './scripts/compactThreeShader.mjs';
 import compressAssets from './scripts/compressAssets.mjs';
@@ -23,8 +24,13 @@ const moduleWorkers: Plugin = {
   },
 };
 
+function preferDedicatedGraphics() {
+  Object.assign(process.env, graphicsLaunch());
+}
+
 export default defineConfig({
   plugins: [
+    { name: 'graphics', configureServer: preferDedicatedGraphics, configurePreviewServer: preferDedicatedGraphics },
     { name: 'texture-manifest', buildStart: generateTextureManifest },
     moduleWorkers,
     compactShaders(),

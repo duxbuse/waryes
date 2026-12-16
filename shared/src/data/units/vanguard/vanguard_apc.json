@@ -1,7 +1,7 @@
 {
   "id": "vanguard_apc",
   "name": "APC Mk.II",
-  "cost": 30,
+  "cost": 20,
   "icon": "assets/icons/units/vanguard/vanguard_apc.png",
   "health": 12,
   "speed": {

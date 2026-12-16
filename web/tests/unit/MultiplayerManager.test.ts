@@ -74,7 +74,7 @@ describe('MultiplayerManager identity defaults', () => {
     expect(localStorageMock.setItem).not.toHaveBeenCalled();
   });
 
-  it.each([{}, { urbanCity: 'tokyo' as const }, { biome: 'cities' as const }])('includes the selected deck, seed, and optional Urban choice %o when creating a lobby', async selection => {
+  it.each([{}, { urbanCity: 'tokyo' as const }, { biome: 'cities' as const }, { biome: 'plains' as const }])('includes the selected deck, size, seed and optional biome or city %o when creating a lobby', async selection => {
     const localStorageMock = createLocalStorage({
       playerId: 'player_existing_123',
       playerName: 'Player Existing',
@@ -108,7 +108,7 @@ describe('MultiplayerManager identity defaults', () => {
 
     const manager = new MultiplayerManager(rng);
     await manager.connect();
-    const creation = manager.createLobby('small', 'deck-2', 42, selection);
+    const creation = manager.createLobby('xxl', 'deck-2', 42, selection);
     await Promise.resolve();
 
     const ws = (manager as any).ws as {
@@ -118,6 +118,7 @@ describe('MultiplayerManager identity defaults', () => {
     const message = JSON.parse(ws.sentMessages.at(-1) as string);
 
     expect(message.type).toBe('create_lobby');
+    expect(message.mapSize).toBe('xxl');
     expect(message.deckId).toBe('deck-2');
     expect(message.mapSeed).toBe(42);
     expect(message.urbanCity).toBe('urbanCity' in selection ? selection.urbanCity : undefined);

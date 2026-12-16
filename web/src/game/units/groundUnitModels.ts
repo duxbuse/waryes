@@ -52,9 +52,13 @@ function radialPod(model: UnitModelBuilder, x: number, y: number, z: number, siz
 }
 
 // A pointed prow flanked by two swept guards, echoing the infantry's pauldrons.
-function vanguardHull(model: UnitModelBuilder, width: number, length: number): void {
+function vanguardHull(model: UnitModelBuilder, width: number, length: number, drive: 'hover' | 'wheels' | 'tracks' = 'hover'): void {
   const w = width / 2;
   const d = length / 2;
+  if (drive === 'wheels') {
+    model.box(width * 0.87, 0.54, length * 0.74, 0, 0.66, -0.15, 'chassis');
+    wheels(model, width, [-1.94, -0.88, 0.53, 1.59]);
+  } else if (drive === 'tracks') tracks(model, width, length * 0.86);
   model.slab([
     [-0.6 * w, -0.78 * d], [0.6 * w, -0.78 * d], [0.62 * w, 0.45 * d],
     [0, d], [-0.62 * w, 0.45 * d],
@@ -63,8 +67,10 @@ function vanguardHull(model: UnitModelBuilder, width: number, length: number): v
   for (const side of [-1, 1]) {
     const outer = side * w;
     const x = outer * 0.72;
-    radialPod(model, x, 0.29, -d * 0.56, w * 0.27);
-    radialPod(model, x * 0.91, 0.29, d * 0.31, w * 0.26);
+    if (drive === 'hover') {
+      radialPod(model, x, 0.29, -d * 0.56, w * 0.27);
+      radialPod(model, x * 0.91, 0.29, d * 0.31, w * 0.26);
+    }
     model.slab([
       [outer * 0.45, -d * 0.7], [outer * 0.86, -d], [outer, -d * 0.38],
       [outer * 0.89, d * 0.34], [outer * 0.58, d * 0.81], [outer * 0.49, d * 0.08],
@@ -239,7 +245,7 @@ type CarrierMount = 'light' | 'cannon' | 'missile';
 function vanguardCarrier(model: UnitModelBuilder, hull: 'vanguard' | 'heavy' | 'storm', mount: CarrierMount): void {
   const heavy = hull === 'heavy';
   const length = heavy ? 5.9 : 5.42;
-  vanguardHull(model, heavy ? 4.84 : 4.42, length);
+  vanguardHull(model, heavy ? 4.84 : 4.42, length, heavy ? 'tracks' : 'wheels');
   model.troopBay(-length * 0.4, 0.82, length * 0.41);
   for (const side of [-1, 1]) {
     const x = side * (heavy ? 1.82 : 1.6);

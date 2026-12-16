@@ -22,7 +22,7 @@
   },
   "optics": "Good",
   "stealth": "Medium",
-  "forwardDeploy": 1,
+  "forwardDeploy": 1000,
   "weapons": [
     {
       "weaponId": "vanguard_typhoon_missile",

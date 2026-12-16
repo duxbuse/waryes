@@ -2,8 +2,8 @@
   "id": "sdf_212th_heavy_armor",
   "name": "212th Heavy Armored Regiment",
   "factionId": "sdf",
-  "description": "The Steamroller. Slow, methodical, and incredibly durable. Lacks subtlety.",
-  "playstyle": "Focus on Main Battle Tanks and Heavy Armor.",
+  "description": "The largest armoured reserve and a dedicated Bastion commander, backed by a smaller infantry contingent.",
+  "playstyle": "Hold a few objectives with transported squads while heavy armour concentrates on one flank.",
   "slotCosts": {
     "LOG": [
       1,
@@ -62,11 +62,11 @@
       "unitId": "sdf_bastion_mbt",
       "maxCards": 5,
       "availability": {
-        "trained": 12,
+        "trained": 6,
         "legend": 0,
         "rookie": 16,
-        "elite": 0,
-        "veteran": 8
+        "elite": 3,
+        "veteran": 4
       }
     },
     {
@@ -84,11 +84,11 @@
       "unitId": "sdf_bastion_mbt_siege",
       "maxCards": 3,
       "availability": {
-        "trained": 6,
+        "trained": 4,
         "legend": 0,
         "rookie": 8,
-        "elite": 3,
-        "veteran": 4
+        "elite": 2,
+        "veteran": 3
       }
     },
     {
@@ -96,11 +96,11 @@
       "maxCards": 4,
       "notes": "Anti-infantry variant",
       "availability": {
-        "trained": 6,
+        "trained": 4,
         "legend": 0,
         "rookie": 8,
         "elite": 2,
-        "veteran": 4
+        "veteran": 3
       }
     },
     {
@@ -117,10 +117,7 @@
     {
       "unitId": "sdf_trooper",
       "maxCards": 2,
-      "transportOptions": [
-        "sdf_centurion_mk1",
-        "sdf_transport_truck"
-      ],
+      "transportOptions": ["sdf_armored_transport", "sdf_centurion_mk1", "sdf_transport_truck"],
       "availability": {
         "trained": 12,
         "legend": 0,
@@ -222,38 +219,14 @@
       }
     },
     {
-      "unitId": "sdf_centurion_mk1",
-      "maxCards": 3,
-      "notes": "Light armed transport",
-      "availability": {
-        "trained": 12,
-        "legend": 0,
-        "rookie": 16,
-        "elite": 0,
-        "veteran": 8
-      }
-    },
-    {
-      "unitId": "sdf_centurion_mk3",
-      "maxCards": 2,
-      "notes": "Heavy armed IFV",
-      "availability": {
-        "trained": 4,
-        "legend": 0,
-        "rookie": 0,
-        "elite": 2,
-        "veteran": 3
-      }
-    },
-    {
       "unitId": "sdf_skysweeper",
       "maxCards": 3,
       "availability": {
-        "trained": 12,
+        "trained": 4,
         "legend": 0,
         "rookie": 16,
-        "elite": 0,
-        "veteran": 8
+        "elite": 2,
+        "veteran": 3
       }
     },
     {
@@ -269,20 +242,7 @@
     },
     {
       "unitId": "sdf_scout_walker",
-      "maxCards": 3,
-      "notes": "Ion variant",
-      "availability": {
-        "trained": 4,
-        "legend": 0,
-        "rookie": 6,
-        "elite": 2,
-        "veteran": 3
-      }
-    },
-    {
-      "unitId": "sdf_scout_walker",
       "maxCards": 2,
-      "notes": "Multilaser variant",
       "availability": {
         "trained": 4,
         "legend": 0,
@@ -311,30 +271,6 @@
         "rookie": 3,
         "elite": 0,
         "veteran": 1
-      }
-    },
-    {
-      "unitId": "sdf_armored_transport",
-      "maxCards": 4,
-      "notes": "Armored logistics",
-      "availability": {
-        "trained": 12,
-        "legend": 0,
-        "rookie": 16,
-        "elite": 0,
-        "veteran": 8
-      }
-    },
-    {
-      "unitId": "sdf_centurion_apc",
-      "maxCards": 3,
-      "notes": "Armed transport",
-      "availability": {
-        "trained": 8,
-        "legend": 0,
-        "rookie": 12,
-        "elite": 4,
-        "veteran": 6
       }
     },
     {
@@ -371,6 +307,17 @@
         "rookie": 3,
         "elite": 0,
         "veteran": 1
+      }
+    },
+    {
+      "unitId": "sdf_bastion_commander",
+      "maxCards": 1,
+      "availability": {
+        "rookie": 0,
+        "trained": 1,
+        "veteran": 0,
+        "elite": 0,
+        "legend": 0
       }
     }
   ]

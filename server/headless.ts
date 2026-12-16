@@ -4,12 +4,14 @@ import { parseArgs } from 'node:util';
 import { createInterface } from 'node:readline';
 import { z } from 'zod';
 import { GamePhase } from '@shared/core/GamePhase';
+import { getMatchRules } from '@shared/simulation/MatchRules';
 import { STARTER_DECKS } from '@shared/data/starterDecks';
 import { CommandType } from '@shared/multiplayer/CommandProtocol';
 import type { SkirmishSimulation } from '@shared/simulation/SkirmishSimulation';
 import { benchmark } from './headless/benchmark';
 import { validateMaps } from './headless/maps';
-import { createHeadlessSkirmish, mapSize, matchRequest, positive, request, runMatch, seed, sessionRequest } from './headless/match';
+import { loadGameData } from './game/ServerDataLoader';
+import { createHeadlessSkirmish, deckId, mapSize, matchRequest, positive, request, runMatch, seed, sessionRequest } from './headless/match';
 import { runTournament, tournamentRequest } from './headless/tournament';
 
 // SpawnUnit belongs to deployment. DigIn has no handler in the simulation.
@@ -22,10 +24,23 @@ Run bun run headless -- --record orders.ndjson to save inputs to a new file.
 Replay with bun run headless < orders.ndjson and redirect stdout to save replies.
 
 start_session auto-deploys both decks. The battle starts at tick 1.
-Defaults are seed 42, mapSize small, mode agent-vs-ai and difficulty Medium.
-Sizes are small, medium and large. AI difficulty is Easy, Medium or Hard.
+Defaults are seed 42, mapSize xl, mode agent-vs-ai and difficulty Medium.
+Conquest sizes are large (10 km), xl (100 km) and xxl (125 km).
+A held zone earns pointsPerTick VP every map.tickSeconds.
+Use objectiveX and objectiveZ to reach its flag. The rectangle is centred on x and z.
+Legacy small and medium fixtures are still accepted. AI difficulty is Easy, Medium or Hard.
 Set playerDeck and enemyDeck to default_deck or one of
 ${STARTER_DECKS.map(d => d.id).join(', ')}.
+
+For custom decks, supply an Armoury deck object instead of an ID in playerDeck,
+enemyDeck or the tournament decks array. Give each deck a distinct, non-starter ID.
+  {"action":"run_match","playerDeck":{"id":"watch","name":"Watch","divisionId":"sdf_101st_airborne","units":[{"unitId":"sdf_stormtrooper","veterancy":1,"quantity":6,"transportId":"sdf_transport_truck"}]}}
+
+Set transportId on each squad to a mount allowed by its division. A single card
+provides the squad and vehicle together. The squad arrives aboard the vehicle.
+Use passengerTypes in the owner snapshot and Unload on the vehicle ID.
+SellTransport returns an empty unarmed vehicle to a friendly entry for a refund.
+Stop cancels its return. Friendly units share sight of detected enemies.
 
 Use two-agent to control both sides or ai-vs-ai to observe them.
 Set playerId to player (default) or enemy on command, step or snapshot.
@@ -44,10 +59,10 @@ ${battleCommands.map(id => id + ' ' + CommandType[id]).join(', ')}
 Independent jobs leave any open session unchanged.
   {"action":"run_match","seed":42,"count":2,"ticks":600,"playerDifficulty":"Easy","enemyDifficulty":"Hard"}
   {"action":"tournament","seeds":[42,43],"workers":4}
-  {"action":"validate_maps","mapSize":"small","count":10}
+  {"action":"validate_maps","mapSize":"large","count":10}
   {"action":"benchmark","local":true}
 
-run_match plays AI vs AI for up to 37800 ticks by default. Each side can override
+run_match plays AI vs AI until the map’s time limit plus overtime by default. Each side can override
 difficulty. A count above 1 runs consecutive seeds and adds a batch summary.
 tournament mirrors each starter pairing on each seed with Medium AI. Supply decks
 to limit the field. Up to four workers run by default, capped by available CPUs.
@@ -106,11 +121,13 @@ class Session {
       this.match = match;
       this.mode = input.mode;
       const { width, height, biome, captureZones, resupplyPoints } = map;
+      const rules = getMatchRules(map.size, {}, captureZones);
       return {
         type: 'session_started', seed: map.seed, mapSize: map.size, mode: input.mode,
-        playerDeck: input.playerDeck, enemyDeck: input.enemyDeck, difficulty: input.difficulty,
+        playerDeck: deckId(input.playerDeck), enemyDeck: deckId(input.enemyDeck), difficulty: input.difficulty,
         playerDifficulty: players[0]!.difficulty, enemyDifficulty: players[1]!.difficulty,
-        map: { width, height, biome, captureZones, resupplyPoints }, snapshot: match.snapshot(),
+        map: { width, height, biome, captureZones, resupplyPoints,
+          tickSeconds: rules.tickSeconds, victoryPoints: rules.victoryPoints }, snapshot: match.snapshot(),
       };
     }
 
@@ -149,6 +166,7 @@ function openRecording(path: string) {
 
 async function run(record?: string) {
   const fd = record === undefined ? undefined : openRecording(record);
+  await loadGameData();
   const session = new Session();
   const reader = createInterface({ input: process.stdin, crlfDelay: Infinity, terminal: false });
   try {

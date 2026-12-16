@@ -1,0 +1,16 @@
+{
+  "id": "sdf_centurion_pulse",
+  "name": "Centurion Pulse Array",
+  "range": 1200,
+  "penetration": 28,
+  "damage": 7,
+  "suppression": 18,
+  "rateOfFire": 240,
+  "accuracy": 0.55,
+  "aimTime": 1,
+  "reloadTime": 4,
+  "salvoLength": 6,
+  "supplyCost": 4,
+  "isAntiAir": false,
+  "canTargetGround": true
+}

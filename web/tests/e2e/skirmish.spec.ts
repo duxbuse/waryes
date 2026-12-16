@@ -1,17 +1,21 @@
 import { expect, test, type Page } from '@playwright/test';
+import { DEFAULT_MAP_SIZE, MAP_SIZES, PLAYABLE_MAP_SIZES, mapSizeLabel } from '../../../shared/src/data/mapSizes';
 import type { Game } from '../../src/core/Game';
 
 type GameWindow = Window & { game: Game };
 
-async function openDeployment(page: Page): Promise<void> {
+async function openDeployment(page: Page, size: typeof PLAYABLE_MAP_SIZES[number] = DEFAULT_MAP_SIZE): Promise<void> {
   await page.goto('/');
   await page.getByRole('button', { name: /skirmish/i }).click();
-  await page.getByRole('button', { name: 'Small (300m)', exact: true }).click();
+  const choice = page.getByRole('button', { name: mapSizeLabel(size), exact: true });
+  if (size !== DEFAULT_MAP_SIZE) await choice.click();
+  await expect(choice).toHaveAttribute('aria-pressed', 'true');
   await page.locator('#map-seed').fill('42');
   await page.locator('#map-seed').press('Tab');
   await page.locator('#skirmish-start-btn').click();
-  await expect(page.locator('#phase-text')).toHaveText('DEPLOYMENT');
+  await expect(page.locator('#phase-text')).toHaveText('DEPLOYMENT', { timeout: 25_000 });
   await expect(page.locator('#loading-screen')).toBeHidden();
+  expect(await page.evaluate(() => (window as GameWindow).game.currentMap!.width)).toBe(MAP_SIZES[size].width);
 }
 
 async function deployTrooper(page: Page): Promise<void> {
@@ -92,7 +96,7 @@ test('Play Again starts a fresh deployment with no survivors or control groups f
 });
 
 test('starter group is paid, selected and playable in the tactical replay', async ({ page }) => {
-  await openDeployment(page);
+  await openDeployment(page, PLAYABLE_MAP_SIZES.find(size => size !== DEFAULT_MAP_SIZE));
   await page.locator('#starter-group').click();
   await expect(page.locator('#starter-group')).toBeHidden();
   const units = (await readUnits(page)).filter(u => u.owner === 'player');
@@ -114,19 +118,24 @@ test('starter group is paid, selected and playable in the tactical replay', asyn
   await expect(replay).toBeHidden();
 });
 
-test('deployment frames every objective without exposing CPU units or covering the scoreboard', async ({ page }) => {
-  await openDeployment(page);
+test('the largest map opens on deployment and its minimap reaches the centre without revealing enemy units', async ({ page }) => {
+  await openDeployment(page, PLAYABLE_MAP_SIZES[2]);
   await page.locator('#starter-group').click();
-  const info = await page.evaluate(() => {
+  await expect.poll(() => page.evaluate(() => {
     const {game} = window as GameWindow;
     const notice = document.querySelector('#ui-notifications')!.getBoundingClientRect();
     const score = document.querySelector('#objective-status')!.getBoundingClientRect();
-    const objectives = game.currentMap!.captureZones.map(zone => {
-      const p = game.camera.position.clone().set(zone.x, game.getElevationAt(zone.x, zone.z), zone.z).project(game.camera);
-      return Math.abs(p.x) < 0.9 && Math.abs(p.y) < 0.8;
-    });
-    return {objectives, clear:notice.top >= score.bottom,
+    const zone = game.currentMap!.deploymentZones.find(entry => entry.team === 'player')!;
+    const x = (zone.minX + zone.maxX) / 2;
+    const z = (zone.minZ + zone.maxZ) / 2;
+    const p = game.camera.position.clone().set(x, game.getElevationAt(x, z), z).project(game.camera);
+    return {framed: Math.abs(p.x) < 0.9 && Math.abs(p.y) < 0.8, clear:notice.top >= score.bottom,
       hidden:game.unitManager.getAllUnits('enemy').every(u=>!game.fogOfWarManager.isUnitVisible(u))};
-  });
-  expect(info).toEqual({objectives:[true,true,true],clear:true,hidden:true});
+  })).toEqual({framed:true,clear:true,hidden:true});
+  await page.locator('#minimap-canvas').click();
+  await expect.poll(() => page.evaluate(() => {
+    const { game } = window as GameWindow;
+    const { x, z } = game.cameraController.targetLookAt;
+    return Math.hypot(x, z) / game.currentMap!.width;
+  })).toBeLessThan(0.01);
 });

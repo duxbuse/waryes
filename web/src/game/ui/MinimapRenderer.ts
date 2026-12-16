@@ -12,11 +12,13 @@
 
 import * as THREE from 'three';
 import { GamePhase } from '@shared/core/GamePhase';
+import { isWideMap } from '@shared/data/mapSizes';
 import type { GameMap } from '../../data/types';
 import { BIOME_CONFIGS } from '../../data/biomeConfigs';
 import type { ClientGameContext } from '../../core/ClientGameContext';
 import { traceUrbanRiver } from '../map/urban/traceUrbanRiver';
 import { tacticalInks } from '../rendering/tacticalPalette';
+import { drawAtlasTerrain } from '../../screens/drawSkirmishMap';
 
 export class MinimapRenderer {
   private readonly game: ClientGameContext;
@@ -24,6 +26,7 @@ export class MinimapRenderer {
   private readonly ctx: CanvasRenderingContext2D;
 
   private map: GameMap | null = null;
+  placementZones: GameMap['deploymentZones'] = [];
   private pixelsPerMeter = 1;
   private offsetX = 0;
   private offsetY = 0;
@@ -83,51 +86,36 @@ export class MinimapRenderer {
     });
   }
 
-  private canvasCoordinates(e: MouseEvent) {
+  private worldCoordinates(e: MouseEvent) {
+    if (!this.map) return;
     const rect = this.canvas.getBoundingClientRect();
-    return {
-      x: (e.clientX - rect.left) * this.canvas.width / (rect.width || this.canvas.width),
-      y: (e.clientY - rect.top) * this.canvas.height / (rect.height || this.canvas.height),
-    };
+    const x = (e.clientX - rect.left) * this.canvas.width / (rect.width || this.canvas.width);
+    const y = (e.clientY - rect.top) * this.canvas.height / (rect.height || this.canvas.height);
+    const worldX = (x - this.offsetX) / this.pixelsPerMeter - this.map.width / 2;
+    const worldZ = (y - this.offsetY) / this.pixelsPerMeter - this.map.height / 2;
+    if (Math.abs(worldX) > this.map.width / 2 || Math.abs(worldZ) > this.map.height / 2) return;
+    return new THREE.Vector3(worldX, 0, worldZ);
   }
 
   private handleClick(e: MouseEvent): void {
-    if (!this.map) return;
-    const {x, y} = this.canvasCoordinates(e);
-
-    // Convert minimap coordinates to world coordinates
-    // Minimap pixel -> map local coords -> world coords (centered at 0,0)
-    const mapCenterX = this.map.width / 2;
-    const mapCenterZ = this.map.height / 2;
-    const worldX = (x - this.offsetX) / this.pixelsPerMeter - mapCenterX;
-    const worldZ = (y - this.offsetY) / this.pixelsPerMeter - mapCenterZ;
-
-    // Move camera to this position
-    this.game.cameraController.setPosition(worldX, worldZ);
+    const point = this.worldCoordinates(e);
+    if (!point) return;
+    if (isWideMap(this.map?.size)) this.game.cameraController.setPosition(point.x, point.z, true);
+    else this.game.cameraController.setPosition(point.x, point.z);
   }
 
   private handleRightClick(e: MouseEvent): void {
-    if (!this.map) return;
-
-    const {x, y} = this.canvasCoordinates(e);
-
-    // Convert minimap coordinates to world coordinates
-    // Minimap pixel -> map local coords -> world coords (centered at 0,0)
-    const mapCenterX = this.map.width / 2;
-    const mapCenterZ = this.map.height / 2;
-    const worldX = (x - this.offsetX) / this.pixelsPerMeter - mapCenterX;
-    const worldZ = (y - this.offsetY) / this.pixelsPerMeter - mapCenterZ;
-
-    // Issue move command to selected units
+    const target = this.worldCoordinates(e);
+    if (!target) return;
     const selectedUnits = this.game.selectionManager.getSelectedUnits();
     if (selectedUnits.length > 0) {
-      const target = new THREE.Vector3(worldX, 0, worldZ);
       this.game.unitManager.issueMoveCommand(selectedUnits, target, e.shiftKey);
     }
   }
 
   setMap(map: GameMap): void {
     this.map = map;
+    this.placementZones = map.deploymentZones.filter(zone => zone.team === 'player');
     this.calculateScale();
     this.applyBiomeColors(map.biome);
     this.terrainCacheDirty = true; // Invalidate terrain cache on new map
@@ -135,6 +123,7 @@ export class MinimapRenderer {
 
   clearMap(): void {
     this.map = null;
+    this.placementZones = [];
     this.terrainCacheDirty = true;
   }
 
@@ -196,8 +185,8 @@ export class MinimapRenderer {
       // Render terrain
       this.renderTerrain();
 
-      // Render buildings
-      this.renderBuildings();
+      // Wide maps include their settlement marks in the cached survey.
+      if (!isWideMap(this.map.size)) this.renderBuildings();
 
       // Render deployment zones (during setup phase)
       this.renderDeploymentZones();
@@ -242,11 +231,6 @@ export class MinimapRenderer {
   private rebuildTerrainCache(): void {
     if (!this.map) return;
 
-    const terrain = this.map.terrain;
-    const cellSize = this.map.cellSize;
-    const urban = this.map.urban;
-    const urbanRiver = urban?.river;
-
     // Create offscreen canvas matching the terrain area dimensions
     const cacheWidth = Math.ceil(this.map.width * this.pixelsPerMeter);
     const cacheHeight = Math.ceil(this.map.height * this.pixelsPerMeter);
@@ -260,6 +244,22 @@ export class MinimapRenderer {
     const cacheCtx = this.terrainCache.getContext('2d');
     if (!cacheCtx) return;
 
+    const wide = isWideMap(this.map.size);
+    if (wide) drawAtlasTerrain(cacheCtx, this.map, this.pixelsPerMeter, false);
+    else this.drawCompactTerrain(cacheCtx, this.map);
+
+    // Align wide tactical grid lines with the eight divisions on the briefing map.
+    const divisions = wide ? 8 : 6;
+    cacheCtx.fillStyle = '#efd7a514';
+    for (let i = 1; i < divisions; i++) {
+      cacheCtx.fillRect(Math.round(cacheWidth * i / divisions), 0, 1, cacheHeight);
+      cacheCtx.fillRect(0, Math.round(cacheHeight * i / divisions), cacheWidth, 1);
+    }
+  }
+
+  private drawCompactTerrain(cacheCtx: CanvasRenderingContext2D, map: GameMap): void {
+    const { terrain, cellSize, urban } = map;
+    const urbanRiver = urban?.river;
     for (let z = 0; z < terrain.length; z++) {
       for (let x = 0; x < terrain[z]!.length; x++) {
         const cell = terrain[z]![x]!;
@@ -282,7 +282,7 @@ export class MinimapRenderer {
     }
 
     if (urban) {
-      const { width, height, roads, bridges } = this.map;
+      const { width, height, roads, bridges } = map;
       const screenX = (x: number) => (x + width / 2) * this.pixelsPerMeter;
       const screenZ = (z: number) => (z + height / 2) * this.pixelsPerMeter;
       if (urbanRiver) {
@@ -318,12 +318,6 @@ export class MinimapRenderer {
       }
     }
 
-    // Print a faint survey grid once onto the static terrain.
-    cacheCtx.fillStyle = '#efd7a514';
-    for (let i = 1; i < 6; i++) {
-      cacheCtx.fillRect(Math.round(cacheWidth * i / 6), 0, 1, cacheHeight);
-      cacheCtx.fillRect(0, Math.round(cacheHeight * i / 6), cacheWidth, 1);
-    }
   }
 
   private renderBuildings(): void {
@@ -356,10 +350,7 @@ export class MinimapRenderer {
     const mapCenterX = this.map.width / 2;
     const mapCenterZ = this.map.height / 2;
 
-    for (const zone of this.map.deploymentZones) {
-      // Don't show enemy deployment zone - hidden by fog of war
-      if (zone.team === 'enemy') continue;
-
+    for (const zone of this.placementZones) {
       // Convert world coordinates to minimap coordinates
       const minX = (zone.minX + mapCenterX) * this.pixelsPerMeter;
       const minZ = (zone.minZ + mapCenterZ) * this.pixelsPerMeter;
@@ -369,8 +360,7 @@ export class MinimapRenderer {
       const width = maxX - minX;
       const height = maxZ - minZ;
 
-      // Determine color based on team
-      const color = zone.team === 'player' ? this.COLORS.friendly : this.COLORS.enemy;
+      const color = this.COLORS.friendly;
 
       // Draw deployment zone rectangle (semi-transparent fill)
       ctx.fillStyle = color + '30'; // 30 = ~19% opacity
@@ -383,6 +373,8 @@ export class MinimapRenderer {
     }
   }
 
+  relay: {x:number;z:number} | undefined;
+
   private renderCaptureZones(): void {
     if (!this.map) return;
 
@@ -390,25 +382,52 @@ export class MinimapRenderer {
     const mapCenterX = this.map.width / 2;
     const mapCenterZ = this.map.height / 2;
 
+    if (this.relay) {
+      ctx.save();
+      ctx.translate((this.relay.x+mapCenterX)*this.pixelsPerMeter, (this.relay.z+mapCenterZ)*this.pixelsPerMeter);
+      ctx.rotate(Math.PI/4);
+      ctx.fillStyle = '#ffcb70';
+      ctx.strokeStyle = '#181106';
+      ctx.fillRect(-5,-5,10,10);
+      ctx.strokeRect(-5,-5,10,10);
+      ctx.restore();
+    }
+    const wide = isWideMap(this.map.size);
     for (const zone of this.map.captureZones) {
-      // Convert world coordinates (centered at 0,0) to minimap coordinates
-      const x = (zone.x + mapCenterX) * this.pixelsPerMeter;
-      const z = (zone.z + mapCenterZ) * this.pixelsPerMeter;
-      const w = zone.width * this.pixelsPerMeter;
-      const h = zone.height * this.pixelsPerMeter;
+      const flagX = ((zone.objectiveX ?? zone.x) + mapCenterX) * this.pixelsPerMeter;
+      const flagZ = ((zone.objectiveZ ?? zone.z) + mapCenterZ) * this.pixelsPerMeter;
+      const visibleArea = Math.min(zone.width, zone.height) * this.pixelsPerMeter >= 6;
+      const x = visibleArea ? (zone.x + mapCenterX) * this.pixelsPerMeter : flagX;
+      const z = visibleArea ? (zone.z + mapCenterZ) * this.pixelsPerMeter : flagZ;
+      const w = visibleArea ? zone.width * this.pixelsPerMeter : 6;
+      const h = visibleArea ? zone.height * this.pixelsPerMeter : 6;
 
       // Determine color based on ownership
       let color = this.COLORS.neutral;
       if (zone.owner === 'player') color = this.COLORS.friendly;
       else if (zone.owner === 'enemy') color = this.COLORS.enemy;
 
-      // Draw zone rectangle
+      // Keylines separate ownership ink from roads and illuminated slopes.
+      if (wide) {
+        ctx.strokeStyle = '#100e0b';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(x - w / 2, z - h / 2, w, h);
+      }
       ctx.fillStyle = color + '40'; // Semi-transparent fill
       ctx.fillRect(x - w / 2, z - h / 2, w, h);
 
       ctx.strokeStyle = color;
       ctx.lineWidth = 2;
       ctx.strokeRect(x - w / 2, z - h / 2, w, h);
+      if (visibleArea && (flagX !== x || flagZ !== z)) {
+        ctx.beginPath();
+        ctx.arc(flagX, flagZ, 2, 0, Math.PI * 2);
+        ctx.fillStyle = color;
+        ctx.fill();
+        ctx.strokeStyle = '#100e0b';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
     }
   }
 
@@ -426,7 +445,7 @@ export class MinimapRenderer {
       // Convert world coordinates to minimap coordinates
       const x = (point.x + mapCenterX) * this.pixelsPerMeter;
       const y = (point.z + mapCenterZ) * this.pixelsPerMeter;
-      const radius = point.radius * this.pixelsPerMeter;
+      const radius = Math.max(4, point.radius * this.pixelsPerMeter);
 
       // Determine color based on team
       const color = point.team === 'player' ? this.COLORS.friendly : this.COLORS.enemy;
@@ -528,7 +547,7 @@ export class MinimapRenderer {
 
     // Calculate approximate viewport size based on camera height
     const fov = camera.fov * (Math.PI / 180);
-    const height = camera.position.y;
+    const height = this.game.cameraController.height;
     const viewportHeight = 2 * height * Math.tan(fov / 2);
     const viewportWidth = viewportHeight * camera.aspect;
 
@@ -540,8 +559,8 @@ export class MinimapRenderer {
     // Convert target position (world coords centered at 0,0) to minimap coords
     const x = (cameraTarget.x + mapCenterX) * this.pixelsPerMeter;
     const z = (cameraTarget.z + mapCenterZ) * this.pixelsPerMeter;
-    const w = viewportWidth * this.pixelsPerMeter;
-    const h = viewportHeight * this.pixelsPerMeter;
+    const w = Math.max(4, viewportWidth * this.pixelsPerMeter);
+    const h = Math.max(4, viewportHeight * this.pixelsPerMeter);
 
     const ctx = this.ctx;
 

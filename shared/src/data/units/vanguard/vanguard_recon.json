@@ -20,7 +20,7 @@
   "autonomy": null,
   "optics": "Very Good",
   "stealth": "Good",
-  "forwardDeploy": 500,
+  "forwardDeploy": 2000,
   "weapons": [
     {
       "weaponId": "vanguard_kinetic_carbine",
@@ -34,7 +34,7 @@
   "isCommander": false,
   "commanderAuraRadius": 0,
   "transportCapacity": 0,
-  "canBeTransported": false,
+  "canBeTransported": true,
   "transportSize": 1,
   "veterancyBonus": 0.1
 }

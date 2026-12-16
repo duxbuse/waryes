@@ -63,10 +63,10 @@ export class MultiplayerBattleSync {
 
     const inventory = snapshot.deployment ?? snapshot.reinforcement;
     this.game.economyManager?.applyAuthoritativeState?.(
-      snapshot.publicState, snapshot.team, inventory?.credits, inventory?.reinforcementDiscount,
+      snapshot.publicState, snapshot.team, inventory?.credits,
     );
     if (inventory) {
-      this.game.deploymentManager.applyAuthoritativeInventory(inventory.credits, inventory.remainingByUnitType);
+      this.game.deploymentManager.applyAuthoritativeInventory(inventory.credits, inventory.remainingByUnitType, inventory.remainingByCard);
     }
 
     this.game.applyAuthoritativeMatchState(snapshot);
@@ -194,7 +194,8 @@ export class MultiplayerBattleSync {
     unitType: string,
     targetX?: number,
     targetZ?: number,
-    moveType?: 'normal' | 'attack' | 'reverse' | 'fast' | null
+    moveType?: 'normal' | 'attack' | 'reverse' | 'fast' | null,
+    cardIndex?: number,
   ): void {
     const cmd = createQueueReinforcementCommand(
       this.getServerTick() + 2,
@@ -205,7 +206,7 @@ export class MultiplayerBattleSync {
       targetZ,
       moveType
     );
-
+    if (cardIndex !== undefined) cmd.cardIndex = cardIndex;
     this.sendCommandToAuthServer(cmd);
   }
 

@@ -24,6 +24,19 @@ function deploy(renderSeed: number) {
 }
 
 describe('AI deployment', () => {
+  it('opens an empty enemy side with a real deck, mounted infantry and reserves', () => {
+    const game = Object.create(Game.prototype);
+    const spawnUnit = vi.fn();
+    Object.assign(game, {
+      currentMap: { deploymentZones: [{ ...zone, team: 'enemy' }] },
+      commanders: new Map(), deploymentRng: new DeterministicRNG(13579),
+      getAIDeck: () => STARTER_DECKS[0], getElevationAt: () => 0, unitManager: { spawnUnit },
+    });
+    game.deployCPUs('enemy', []);
+    expect(game.commanders.get('enemy1').deck).toBe(STARTER_DECKS[0]);
+    expect(spawnUnit.mock.calls.some(([order]) => order.transportId)).toBe(true);
+  });
+
   it('chooses the fallback deck and positions independently of the render RNG', () => {
     const previous = gameRNG.getState();
     try {

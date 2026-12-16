@@ -3,9 +3,11 @@
  */
 
 import { eq, and } from 'drizzle-orm';
+import { validateSavedDeck } from '@shared/data/deckRules';
+import * as data from '../game/ServerDataLoader';
 import { db } from '../db/client';
 import { decks, deckUnits } from '../db/schema';
-import type { CreateDeckInput, ImportDecksInput } from '../validation/schemas';
+import { createDeckSchema, type CreateDeckInput, type ImportDecksInput, type UpdateDeckInput } from '../validation/schemas';
 
 export class DeckService {
   async listDecks(playerId: string) {
@@ -46,99 +48,43 @@ export class DeckService {
       .from(deckUnits)
       .where(eq(deckUnits.deckId, deckId));
 
-    return {
-      deck: {
-        id: deck.id,
-        name: deck.name,
-        divisionId: deck.divisionId,
-        activationPoints: deck.activationPoints,
-        units,
-      },
-    };
+    const { id, name, divisionId, activationPoints } = deck;
+    const saved = { id, name, divisionId, activationPoints, units };
+    const checked = validateSavedDeck(saved, data).deck;
+    // Preserve row IDs and keep invalid drafts editable until the player fixes them.
+    if (checked) {
+      saved.activationPoints = checked.activationPoints;
+      if (checked.units.length !== units.length)
+        saved.units = units.filter(row => !data.getUnitById(row.unitId)?.transportCapacity);
+    }
+    return { deck: saved };
   }
 
   async createDeck(playerId: string, input: CreateDeckInput) {
-    // Calculate activation points
-    const activationPoints = input.units.reduce(
-      (sum, u) => sum + u.quantity,
-      0,
-    );
-
-    if (activationPoints > 50) {
-      return { error: 'Deck exceeds 50 activation points' };
-    }
-
-    const [deck] = await db
-      .insert(decks)
-      .values({
-        playerId,
-        name: input.name,
-        divisionId: input.divisionId,
-        activationPoints,
-      })
-      .returning();
-
-    if (!deck) {
-      return { error: 'Failed to create deck' };
-    }
-
-    // Insert deck units
-    if (input.units.length > 0) {
-      await db.insert(deckUnits).values(
-        input.units.map((u) => ({
-          deckId: deck.id,
-          unitId: u.unitId,
-          veterancy: u.veterancy,
-          quantity: u.quantity,
-          transportId: u.transportId,
-        })),
-      );
-    }
-
-    return { deck: { id: deck.id, name: deck.name, divisionId: deck.divisionId, activationPoints } };
+    const { name, divisionId, activationPoints, units } = input;
+    return db.transaction(async tx => {
+      const [deck] = await tx.insert(decks).values({ playerId, name, divisionId, activationPoints }).returning();
+      if (!deck) return { error: 'Failed to create deck' };
+      await tx.insert(deckUnits).values(units.map(unit => ({ ...unit, deckId: deck.id })));
+      return { deck: { id: deck.id, name, divisionId, activationPoints } };
+    });
   }
 
-  async updateDeck(deckId: string, playerId: string, input: Partial<CreateDeckInput>) {
-    // Verify ownership
-    const [existing] = await db
-      .select({ id: decks.id })
-      .from(decks)
-      .where(and(eq(decks.id, deckId), eq(decks.playerId, playerId)))
-      .limit(1);
-
-    if (!existing) {
-      return { error: 'Deck not found' };
-    }
-
-    const updates: Record<string, unknown> = { updatedAt: new Date() };
-    if (input.name) updates.name = input.name;
-    if (input.divisionId) updates.divisionId = input.divisionId;
-
-    if (input.units) {
-      const activationPoints = input.units.reduce((sum, u) => sum + u.quantity, 0);
-      if (activationPoints > 50) {
-        return { error: 'Deck exceeds 50 activation points' };
+  async updateDeck(deckId: string, playerId: string, input: UpdateDeckInput) {
+    const existing = await this.getDeck(deckId, playerId);
+    if (!existing.deck) return { error: 'Deck not found' };
+    const checked = createDeckSchema.safeParse({ ...existing.deck, ...input });
+    if (!checked.success) return { error: checked.error.issues[0]?.message ?? 'Invalid deck' };
+    const { units, ...fields } = checked.data;
+    return db.transaction(async tx => {
+      await tx.update(decks).set({ ...fields, updatedAt: new Date() })
+        .where(and(eq(decks.id, deckId), eq(decks.playerId, playerId)));
+      if (input.units) {
+        await tx.delete(deckUnits).where(eq(deckUnits.deckId, deckId));
+        await tx.insert(deckUnits).values(units.map(unit => ({ ...unit, deckId })));
       }
-      updates.activationPoints = activationPoints;
-
-      // Replace all units
-      await db.delete(deckUnits).where(eq(deckUnits.deckId, deckId));
-      if (input.units.length > 0) {
-        await db.insert(deckUnits).values(
-          input.units.map((u) => ({
-            deckId,
-            unitId: u.unitId,
-            veterancy: u.veterancy,
-            quantity: u.quantity,
-            transportId: u.transportId,
-          })),
-        );
-      }
-    }
-
-    await db.update(decks).set(updates).where(eq(decks.id, deckId));
-
-    return { success: true };
+      return { success: true };
+    });
   }
 
   async deleteDeck(deckId: string, playerId: string) {
@@ -157,30 +103,8 @@ export class DeckService {
     const imported: string[] = [];
 
     for (const deckInput of input.decks) {
-      const activationPoints = deckInput.units.reduce((sum, u) => sum + u.quantity, 0);
-
-      const [deck] = await db
-        .insert(decks)
-        .values({
-          playerId,
-          name: deckInput.name,
-          divisionId: deckInput.divisionId,
-          activationPoints: Math.min(activationPoints, 50),
-        })
-        .returning();
-
-      if (deck && deckInput.units.length > 0) {
-        await db.insert(deckUnits).values(
-          deckInput.units.map((u) => ({
-            deckId: deck.id,
-            unitId: u.unitId,
-            veterancy: u.veterancy,
-            quantity: u.quantity,
-            transportId: u.transportId,
-          })),
-        );
-        imported.push(deck.id);
-      }
+      const result = await this.createDeck(playerId, deckInput);
+      if (result.deck) imported.push(result.deck.id);
     }
 
     return { imported: imported.length, deckIds: imported };

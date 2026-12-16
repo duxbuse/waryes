@@ -5,8 +5,8 @@
   "icon": "assets/icons/units/vanguard/vanguard_heavy_support_laser.png",
   "health": 10,
   "speed": {
-    "road": 70,
-    "offRoad": 50,
+    "road": 12,
+    "offRoad": 10,
     "rotation": 8
   },
   "armor": {

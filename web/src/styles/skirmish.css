@@ -230,7 +230,8 @@
     border-inline: 1px solid #c3a369a1;
   }
   .deck-portrait[data-faction="vanguard"] { background-position-x: right; }
-  .deck-identity { min-width: 0; margin-right: auto; }
+  .deck-identity { min-width: 0; margin-right: auto; padding-block: 4px; }
+  .deck-identity p { margin: 3px 0; font: 15px/1.15 var(--font-body); overflow-wrap: anywhere; }
   .deck-identity:first-child, .deck-preview .placeholder { align-self: center; margin-left: 12px; }
   .deck-identity span {
     display: block;
@@ -240,6 +241,7 @@
   }
   .division-name { font: 700 16px var(--font-heading); }
   .deck-name { font: 14px var(--font-mono); color: #dbc39c; }
+  .deck-motto { font: italic 14px var(--font-body); color: var(--bone); }
   .deck-info .value {
     display: block;
     margin-top: 2px;

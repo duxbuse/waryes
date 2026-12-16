@@ -26,8 +26,9 @@ vi.mock('../../src/data/factions', () => {
   ];
   const divisionA = {
     id: 'division-a', factionId: 'faction-a', name: 'Division A', slotCosts: { INF: [2, 4], TNK: [3] },
-    roster: units.map(({ id: unitId }) => ({
-      unitId, availability: { rookie: 0, trained: unitId === 'inf-1' ? 2 : 1, veteran: 0, elite: 0, legend: 0 },
+    roster: units.filter(u => !u.transportCapacity).map(({ id: unitId }) => ({
+      unitId, maxCards: 2, transportOptions: unitId === 'inf-2' ? ['truck-1', 'apc-1'] : [],
+      availability: { rookie: 0, trained: unitId === 'inf-1' ? 2 : 1, veteran: 0, elite: 0, legend: 0 },
     })),
   };
   const divisionB = { id: 'division-b', factionId: 'faction-b', name: 'Division B', roster: [], slotCosts: {} };
@@ -92,7 +93,7 @@ describe('createArmouryScreen', () => {
     expect(factionSelect?.options).toHaveLength(2);
     expect(divisionSelect?.options).toHaveLength(1);
     expect(categoryTabs).toHaveLength(8);
-    expect(unitCards).toHaveLength(3);
+    expect(unitCards).toHaveLength(2);
     expect(unitCards[0]?.textContent).toContain('Infantry Squad');
     expect(unitCards[0]?.textContent).toContain('Rifle');
     expect(statsContent?.textContent).toContain('Hover over a unit to see stats');
@@ -103,8 +104,7 @@ describe('createArmouryScreen', () => {
     const tnkTab = Array.from(categoryTabs).find((tab) => tab.textContent?.trim() === 'TNK') as HTMLElement | undefined;
     tnkTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
 
-    expect(element.querySelectorAll('#unit-library .unit-card')).toHaveLength(1);
-    expect(element.querySelector('#unit-library .unit-card')?.textContent).toContain('Transport Truck');
+    expect(element.querySelectorAll('#unit-library .unit-card')).toHaveLength(0);
 
     screen.onExit?.();
     expect(onBack).not.toHaveBeenCalled();
@@ -151,6 +151,11 @@ describe('createArmouryScreen', () => {
     const deckStrip = element.querySelector('#deck-strip-units') as HTMLElement | null;
     expect(deckStrip?.textContent).toContain('Rifle Team');
     expect(deckStrip?.textContent).toContain('Transport Truck');
+    expect(element.querySelector('#total-cost')?.textContent).toBe('125 cr');
+    expect(element.querySelector('#unit-count')?.textContent).toBe('0');
+    element.querySelector<HTMLButtonElement>('#db-groups-btn')!.click();
+    expect(element.querySelector('[data-group-card="0"]')?.textContent).toContain('125 cr');
+    expect(element.querySelector('[data-group-card="1"]')).toBeNull();
 
     element.querySelector('#db-load-btn')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     const savedDecks = element.querySelectorAll('#saved-decks-list .saved-deck-item');
@@ -167,17 +172,16 @@ describe('createArmouryScreen', () => {
     const click = (selector: string) => screen.element.querySelector<HTMLElement>(selector)!.click();
     click('.unit-card[data-unit-id="inf-1"]');
     expect(screen.element.querySelector('#ap-display')?.textContent).toBe('2');
-    click('[data-category="TNK"]');
-    click('.unit-card[data-unit-id="truck-1"]');
-    click('[data-category="INF"]');
-    click('.unit-card[data-unit-id="apc-1"]');
+    expect(screen.element.querySelector('#total-cost')?.textContent).toBe('90 cr');
+    click('.unit-card[data-unit-id="inf-2"]');
+    click('[data-transport-id="truck-1"]');
 
-    expect(screen.element.querySelector('#ap-used')?.textContent).toBe('9');
-    expect(screen.element.querySelector('#ap-display')?.textContent).toBe('9');
+    expect(screen.element.querySelector('#ap-used')?.textContent).toBe('6');
+    expect(screen.element.querySelector('#ap-display')?.textContent).toBe('6');
     click('#db-save-btn');
-    expect(onSaveDeck).toHaveBeenCalledWith(expect.objectContaining({ activationPoints: 9 }));
+    expect(onSaveDeck).toHaveBeenCalledWith(expect.objectContaining({ activationPoints: 6 }));
     click('[data-remove-unit="inf-1"]');
-    expect(screen.element.querySelector('#ap-display')?.textContent).toBe('5');
+    expect(screen.element.querySelector('#ap-display')?.textContent).toBe('2');
     screen.onExit?.();
   });
 
@@ -188,6 +192,21 @@ describe('createArmouryScreen', () => {
     screen.onEnter?.();
     screen.element.querySelector<HTMLElement>('.unit-card[data-unit-id="inf-1"]')!.click();
     expect(screen.element.querySelector('#ap-display')?.textContent).toBe('2');
+    screen.onExit?.();
+  });
+
+  it('keeps the inspected card when moving the pointer to Pin and comparing a second card', () => {
+    const screen = createArmouryScreen({ onBack: vi.fn(), onSaveDeck: vi.fn() });
+    screen.onEnter?.();
+    const get = (s: string) => screen.element.querySelector<HTMLElement>(s)!;
+    const first = get('.unit-card[data-unit-id="inf-1"]');
+    first.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    first.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
+    get('#pin-btn').click();
+    get('.unit-card[data-unit-id="inf-2"]').dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    expect(get('#pinned-stats').textContent).toContain('Infantry Squad');
+    expect(get('#stats-content').textContent).toContain('Rifle Team');
+    expect(get('#stats-content').textContent).toContain('45 → 55');
     screen.onExit?.();
   });
 });

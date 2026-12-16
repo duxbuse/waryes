@@ -1,3 +1,5 @@
+import { isWideMap, mapProfile } from '@shared/data/mapSizes';
+import { sceneryScale } from '../sceneryScale';
 import type { GameMap } from '../../../data/types';
 import { landscapeNoise, landscapeRandom } from '../countryside/landscape';
 import type { DecorationRule } from './detailProfile';
@@ -25,9 +27,17 @@ type ClearanceBucket = { roads: RouteSegment[]; blockers: Blocker[] };
 const CHUNK_SIZE = { small: 64, medium: 160, large: 400 };
 const CANDIDATES_PER_RULE = 300_000;
 const PLANTS_PER_RULE_CHUNK = 224;
-const CLEARANCE_CELL = 64;
 const ROAD_BUFFER = 1.5;
 const ROAD_VERGE = 13;
+const TILE_SIZE = 128;
+const TILE_RADIUS = 2;
+const SAMPLES_PER_SIDE = 10;
+export const LOCAL_PLANT_CAPACITY = ((2 * TILE_RADIUS + 1) * SAMPLES_PER_SIDE) ** 2;
+type Tile = { column: number; row: number; stride: number; clear: ReturnType<typeof createClearanceGrid> };
+
+export function isTree(form: DecorationRule['form']) {
+  return form === 'broadleaf' || form === 'conifer' || form === 'palm';
+}
 
 function segmentDistanceSquared(x: number, z: number, start: Point, end: Point) {
   const dx = end.x - start.x;
@@ -41,10 +51,11 @@ export function createClearanceGrid(map: GameMap, maxRadius: number) {
   const buckets = new Map<number, ClearanceBucket>();
   const west = -map.width / 2;
   const north = -map.height / 2;
-  const columns = Math.ceil(map.width / CLEARANCE_CELL);
-  const rows = Math.ceil(map.height / CLEARANCE_CELL);
-  const columnAt = (x: number) => Math.floor((x - west) / CLEARANCE_CELL);
-  const rowAt = (z: number) => Math.floor((z - north) / CLEARANCE_CELL);
+  const cell = 64 * sceneryScale(map);
+  const columns = Math.ceil(map.width / cell);
+  const rows = Math.ceil(map.height / cell);
+  const columnAt = (x: number) => Math.floor((x - west) / cell);
+  const rowAt = (z: number) => Math.floor((z - north) / cell);
 
   function register(left: number, top: number, right: number, bottom: number, add: (bucket: ClearanceBucket) => void) {
     const firstColumn = Math.max(0, columnAt(left));
@@ -184,32 +195,105 @@ function isSloped(map: GameMap, column: number, row: number, elevation: number) 
   return (east - west) ** 2 + (south - north) ** 2 >= (2 * map.cellSize * 0.19) ** 2;
 }
 
+// A single coarse terrain cell can contain a whole village. Follow the actual
+// street tangents, leaving irregular breaks between hedges and groups of trees.
+function streetMargins(map: GameMap, rule: DecorationRule, tile: Tile | undefined,
+  plant: (x: number, z: number, radius: number) => void) {
+  const tree = isTree(rule.form);
+  const size = tile ? TILE_SIZE * tile.stride : map.width;
+  const left = (tile?.column ?? 0) * size - map.width / 2;
+  const top = (tile?.row ?? 0) * size - map.height / 2;
+  const spacing = tree ? 10 : rule.radius[1] * 1.25;
+  for (const town of map.settlements) {
+    const reach = town.radius + 28;
+    if (town.position.x + reach < left || town.position.x - reach >= left + size ||
+        town.position.z + reach < top || town.position.z - reach >= top + size) continue;
+    for (const { points, width } of town.streets) {
+      for (let i = 1; i < points.length; i++) {
+        const a = points[i-1]!, b = points[i]!;
+        const dx = b.x - a.x, dz = b.z - a.z, length = Math.hypot(dx, dz);
+        const seed = map.seed ^ Math.imul(a.x, 7919) ^ Math.imul(b.z, 104729);
+        const side = landscapeRandom(seed, i, 0) < 0.5 ? -1 : 1;
+        if (landscapeRandom(seed, i, tree ? 1 : 2) > (tree ? 0.72 : 0.36)) continue;
+        for (let d = spacing / 2; d < length; d += spacing) {
+          const variation = landscapeRandom(seed, i, d);
+          const radius = rule.radius[0] + (rule.radius[1]-rule.radius[0]) * variation;
+          const offset = (tree ? side : -side) * (width/2 + rule.radius[1] + 2 + variation * (tree ? 12 : 0.7));
+          const x = a.x + (d*dx - offset*dz) / length;
+          const z = a.z + (d*dz + offset*dx) / length;
+          if (x < left || x >= left + size || z < top || z >= top + size) continue;
+          const cell = map.terrain[Math.floor((z+map.height/2)/map.cellSize)]?.[Math.floor((x+map.width/2)/map.cellSize)];
+          if (cell && cell.type !== 'water' && cell.type !== 'river' && cell.type !== 'building') plant(x, z, radius);
+        }
+      }
+    }
+  }
+}
+
 export function surveyBiomePlanting(
   map: GameMap,
   rules: readonly DecorationRule[],
   groundAt: (x: number, z: number) => number,
+  tile?: Tile,
 ): BiomePlantingChunk[] {
   if (!rules.length || !map.terrain.length) return [];
   const { width, height, cellSize, seed } = map;
-  const chunkSize = CHUNK_SIZE[map.size];
+  // Keep the 10 km board's budget of at most 25 × 25 batches per rule.
+  const chunkSize = CHUNK_SIZE[mapProfile(map.size)] * sceneryScale(map);
   const chunkColumns = Math.ceil(width / chunkSize);
   const edgeWidth = Math.min(15, cellSize);
   const relief = Math.max(1, map.maxElevation - map.baseElevation);
   const minimumSpacing = Math.sqrt(width * height / CANDIDATES_PER_RULE);
-  const isClear = createClearanceGrid(map, Math.max(...rules.map(rule => rule.radius[1])));
+  const isClear = tile?.clear ?? createClearanceGrid(map, Math.max(...rules.map(rule => rule.radius[1])));
+  const stride = tile?.stride ?? 1;
   const chunks: BiomePlantingChunk[] = [];
+  const gardens = isWideMap(map.size) && !map.urban && !map.countryside && stride <= 2;
+  const streetTree = rules.find(r => isTree(r.form) && r.zone === 'forest-edge') ?? rules.find(r => isTree(r.form));
+  const hedge = rules.find(r => r.form === 'shrub' && r.zone === 'roadside') ?? rules.find(r => r.form === 'shrub');
 
   for (const [index, rule] of rules.entries()) {
     const { zone } = rule;
     const ruleSeed = seed ^ Math.imul(index + 1, 0x27d4eb2d);
-    const spacing = Math.max(rule.spacing, minimumSpacing);
-    const columns = Math.ceil(width / spacing);
-    const rows = Math.ceil(height / spacing);
+    if (stride >= 4 && !isTree(rule.form)) continue;
+    // Use a world-aligned lattice. Zooming out samples a subset of the same plants.
+    const samples = Math.max(1, Math.min(SAMPLES_PER_SIDE, Math.floor(TILE_SIZE / rule.spacing)));
+    const spacing = tile ? TILE_SIZE / samples : Math.max(rule.spacing, minimumSpacing);
+    const firstColumn = tile ? tile.column * samples * stride : 0;
+    const firstRow = tile ? tile.row * samples * stride : 0;
+    const columns = Math.min(Math.ceil(width / spacing), tile ? firstColumn + samples * stride : Infinity);
+    const rows = Math.min(Math.ceil(height / spacing), tile ? firstRow + samples * stride : Infinity);
     const placements = new Map<number, { plants: BiomePlant[]; accepted: number }>();
-    for (let row = 0; row < rows; row++) {
+    const capacity = tile ? SAMPLES_PER_SIDE ** 2 : PLANTS_PER_RULE_CHUNK;
+    function plant(worldX: number, worldZ: number, radius: number, column: number, row: number, maturity: number) {
+      const x = worldX + width / 2, z = worldZ + height / 2;
+      if (x < radius || z < radius || x + radius > width || z + radius > height) return;
+      if (!isClear(worldX, worldZ, radius, zone === 'roadside')) return;
+      const elevation = groundAt(worldX, worldZ);
+      if (rule.maxElevation !== undefined && (elevation - map.baseElevation) / relief > rule.maxElevation) return;
+
+      const key = tile ? 0 : Math.floor(z / chunkSize) * chunkColumns + Math.floor(x / chunkSize);
+      let placement = placements.get(key);
+      if (!placement) {
+        placement = { plants: [], accepted: 0 };
+        placements.set(key, placement);
+      }
+      const candidate = placement.accepted++;
+      // Sample the whole chunk when above budget, including its street margins.
+      const slot = candidate < capacity ? candidate
+        : Math.floor(landscapeRandom(ruleSeed ^ 0x493fac, column, row) * (candidate + 1));
+      if (slot >= capacity) return;
+      const heightVariation = landscapeRandom(ruleSeed ^ 0xff18d, column, row) * (0.56 + 0.44 * maturity);
+      placement.plants[slot] = {
+        x: worldX, z: worldZ, elevation, radius,
+        height: rule.height[0] + (rule.height[1] - rule.height[0]) * heightVariation,
+        yaw: landscapeRandom(ruleSeed ^ 0x12cc17, column, row) * Math.PI * 2,
+        color: landscapeRandom(ruleSeed ^ 0x62a7e, column, row),
+      };
+    }
+    for (let row = firstRow; row < rows; row += stride) {
       const startZ = row * spacing;
       const sampleDepth = Math.min(spacing, height - startZ);
-      for (let column = 0; column < columns; column++) {
+      for (let column = firstColumn; column < columns; column += stride) {
         const startX = column * spacing;
         const sampleWidth = Math.min(spacing, width - startX);
         const coverage = sampleWidth * sampleDepth / (spacing * spacing);
@@ -223,7 +307,8 @@ export function surveyBiomePlanting(
         if (!cell || cell.type === 'water' || cell.type === 'river' || cell.type === 'building') continue;
 
         const forest = cell.type === 'forest';
-        const open = cell.type === 'field' || cell.type === 'hill';
+        // A coarse road cell spans hundreds of metres. The clearance grid checks the actual pavement.
+        const open = cell.type === 'field' || cell.type === 'hill' || (tile && cell.type === 'road');
         if (zone === 'forest' && !forest || zone === 'open' && !open) continue;
         if (zone === 'slope' && (!open && !forest || !isSloped(map, cellColumn, cellRow, cell.elevation))) continue;
         let forestMaturity = 1;
@@ -237,35 +322,57 @@ export function surveyBiomePlanting(
         const worldX = x - width / 2;
         const worldZ = z - height / 2;
         const patch = landscapeNoise(ruleSeed ^ 0xba8797, worldX, worldZ, Math.max(16, rule.spacing * 4));
+        if (tile && zone === 'open' && rule.form === 'rock' && patch < 0.66) continue;
         const density = rule.density * (forest ? 0.85 + 0.3 * patch : 0.42 + 0.88 * patch);
         if (acceptance > density * coverage * (0.65 + 0.35 * forestMaturity)) continue;
         const radius = rule.radius[0] + (rule.radius[1] - rule.radius[0]) * landscapeRandom(ruleSeed ^ 0x14726b, column, row);
-        if (x < radius || z < radius || x + radius > width || z + radius > height) continue;
-        if (!isClear(worldX, worldZ, radius, zone === 'roadside')) continue;
-        const elevation = groundAt(worldX, worldZ);
-        if (rule.maxElevation !== undefined && (elevation - map.baseElevation) / relief > rule.maxElevation) continue;
-
-        const key = Math.floor(z / chunkSize) * chunkColumns + Math.floor(x / chunkSize);
-        let placement = placements.get(key);
-        if (!placement) {
-          placement = { plants: [], accepted: 0 };
-          placements.set(key, placement);
-        }
-        const candidate = placement.accepted++;
-        // Sample the full chunk when it exceeds the cap, so forest does not stop at a scan row.
-        const slot = candidate < PLANTS_PER_RULE_CHUNK ? candidate
-          : Math.floor(landscapeRandom(ruleSeed ^ 0x493fac, column, row) * (candidate + 1));
-        if (slot >= PLANTS_PER_RULE_CHUNK) continue;
-        const heightVariation = landscapeRandom(ruleSeed ^ 0xff18d, column, row) * (0.56 + 0.44 * forestMaturity);
-        placement.plants[slot] = {
-          x: worldX, z: worldZ, elevation, radius,
-          height: rule.height[0] + (rule.height[1] - rule.height[0]) * heightVariation,
-          yaw: landscapeRandom(ruleSeed ^ 0x12cc17, column, row) * Math.PI * 2,
-          color: landscapeRandom(ruleSeed ^ 0x62a7e, column, row),
-        };
+        plant(worldX, worldZ, radius, column, row, forestMaturity);
       }
+    }
+    if (gardens && (rule === streetTree || rule === hedge)) {
+      streetMargins(map, rule, tile, (x, z, radius) => plant(x, z, radius, Math.floor(x), Math.floor(z), 1));
     }
     for (const { plants } of placements.values()) chunks.push({ rule, plants });
   }
   return chunks;
+}
+
+/** Keep just the five-by-five window under the tactical camera. Panning reuses overlapping tiles. */
+export function localPlanting(map: GameMap, rules: readonly DecorationRule[], groundAt: (x: number, z: number) => number) {
+  const clear = createClearanceGrid(map, Math.max(...rules.map(rule => rule.radius[1])));
+  let tiles = new Map<number, BiomePlantingChunk[]>();
+  let lastColumn = NaN, lastRow = NaN, lastStride = 0;
+  return (focus: Point, height: number) => {
+    const stride = 2 ** Math.max(0, Math.ceil(Math.log2(Math.max(1, height) / 215)));
+    const size = TILE_SIZE * stride;
+    const columns = Math.ceil(map.width / size);
+    const rows = Math.ceil(map.height / size);
+    const cx = Math.floor((focus.x + map.width / 2) / size);
+    const cz = Math.floor((focus.z + map.height / 2) / size);
+    if (lastColumn === cx && lastRow === cz && lastStride === stride) return;
+    if (lastStride !== stride) tiles.clear();
+    lastColumn = cx;
+    lastRow = cz;
+    lastStride = stride;
+    const next = new Map<number, BiomePlantingChunk[]>();
+    const detail = new Map<DecorationRule, BiomePlant[]>();
+    const silhouettes = new Map<DecorationRule, BiomePlant[]>();
+    for (let row = Math.max(0, cz - TILE_RADIUS); row <= Math.min(rows - 1, cz + TILE_RADIUS); row++) {
+      for (let column = Math.max(0, cx - TILE_RADIUS); column <= Math.min(columns - 1, cx + TILE_RADIUS); column++) {
+        const key = row * columns + column;
+        const chunks = tiles.get(key) ?? surveyBiomePlanting(map, rules, groundAt, { column, row, stride, clear });
+        next.set(key, chunks);
+        const outer = Math.abs(row - cz) === TILE_RADIUS || Math.abs(column - cx) === TILE_RADIUS;
+        for (const chunk of chunks) {
+          if (outer && chunk.rule.form === 'fern') continue;
+          const plants = (outer || stride >= 4) && isTree(chunk.rule.form) ? silhouettes : detail;
+          const batch = plants.get(chunk.rule);
+          if (batch) batch.push(...chunk.plants);
+          else plants.set(chunk.rule, [...chunk.plants]);
+        }
+      }
+    }
+    tiles = next;
+    return { detail, silhouettes };
+  };
 }

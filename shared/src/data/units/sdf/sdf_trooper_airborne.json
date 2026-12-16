@@ -20,7 +20,7 @@
   "autonomy": null,
   "optics": "Normal",
   "stealth": "Poor",
-  "forwardDeploy": 0,
+  "forwardDeploy": 1000,
   "weapons": [
     {
       "weaponId": "sdf_laser_rifle",

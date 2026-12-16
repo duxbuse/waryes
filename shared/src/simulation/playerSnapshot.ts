@@ -16,7 +16,11 @@ export function playerSnapshot(
         .filter((u) => u.health > 0 && !u.isMounted)
         .map((unit) => {
           const state = game.serializeUnitState(unit);
-          if (unit.transportCapacity > 0) state.passengerCount = game.getPassengerCount(unit);
+          if (unit.transportCapacity > 0) {
+            if (game.isReturning(unit)) state.returning = true;
+            state.passengerCount = game.getPassengerCount(unit);
+            if (state.passengerCount && unit.ownerId === playerId) state.passengerTypes = game.getPassengerTypes(unit);
+          }
           if (unit.resupplying) state.resupplying = true;
           if (unit.returnFireOnly) state.returnFireOnly = true;
           return state;

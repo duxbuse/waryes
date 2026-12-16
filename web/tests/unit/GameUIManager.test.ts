@@ -188,6 +188,11 @@ describe('GameUIManager', () => {
     expect(onTraversabilityToggle).toHaveBeenCalledWith(true);
     expect(onFpsOverlayToggle).toHaveBeenCalledWith(false);
 
+    ui.setDebugPanelVisible(true, 'ANGLE (NVIDIA, GeForce RTX 5070 Ti)');
+    expect(panel?.textContent).toContain('GeForce RTX 5070 Ti');
+    ui.setDebugPanelVisible(true, 'Mesa Intel Graphics');
+    expect(panel?.textContent).toContain('Mesa Intel Graphics');
+    expect(panel?.textContent).not.toContain('GeForce');
     ui.setDebugPanelVisible(false);
     expect(panel?.style.display).toBe('none');
   });

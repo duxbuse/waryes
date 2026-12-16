@@ -2,6 +2,7 @@
  * GameLobbyScreen - Multiplayer lobby where players prepare for battle
  */
 
+import { mapSizeLabel } from '@shared/data/mapSizes';
 import '../styles/lobby.css';
 import { createEl, div, divider, panelCorners } from '../ui/elements';
 import type { Game } from '../core/Game';
@@ -9,8 +10,9 @@ import { ScreenType } from '../core/ScreenManager';
 import type { MultiplayerMatchSetup, MultiplayerPlayer } from '../game/managers/MultiplayerManager';
 import { showConfirmDialog, showNotification } from '../core/UINotifications';
 import {
-  FRIEND_TEST_DEFAULT_DECK_ID,
   getCachedFriendTestDeckId,
+  loadFriendTestSavedDecks,
+  lobbyDeckSelection,
   resolveFriendTestDeck,
   setCachedFriendTestDeckId,
 } from '../data/friendTestDecks';
@@ -23,6 +25,7 @@ export class GameLobbyScreen {
   private readonly code = createEl('span', { id: 'lobby-code-value', className: 'code-value', text: '----' });
   private readonly team = createEl('select', { id: 'lobby-team-select' });
   private readonly deck = createEl('select', { id: 'lobby-deck-select' });
+  private readonly savedDecks = createEl('optgroup', { attrs: { label: 'My Decks' } });
   private readonly ready = createEl('button', { id: 'lobby-ready-btn', className: 'lobby-action-btn ready-btn' });
   private readonly start = createEl('button', {
     id: 'lobby-start-btn', className: 'lobby-action-btn start-btn', text: '⚜ START GAME ⚜', style: { display: 'none' },
@@ -47,6 +50,7 @@ export class GameLobbyScreen {
     const options = div('lobby-options',
       field('Team', this.team, teams),
       field('Deck', this.deck, [createQuickStartDeck(), ...STARTER_DECKS]));
+    this.deck.append(this.savedDecks);
     const row = div('teams-row', ...teams.map(({ id, name }) =>
       div('setup-section team-section', ...panelCorners(), createEl('h3', { text: name }),
         createEl('div', { id: 'lobby-' + id + '-slots', className: 'team-slots' }))));
@@ -71,10 +75,10 @@ export class GameLobbyScreen {
       }
     };
     this.deck.onchange = () => {
-      const deck = getBuiltInFriendTestDeckById(this.deck.value);
+      const deck = resolveFriendTestDeck(this.deck.value);
       if (deck && deck.id !== this.getCurrentPlayer()?.deckId) {
         setCachedFriendTestDeckId(deck.id);
-        game.multiplayerManager.updatePlayerState({ deckId: deck.id, isReady: false });
+        game.multiplayerManager.updatePlayerState({ ...lobbyDeckSelection(deck), isReady: false });
       }
     };
     this.ready.onclick = () => {
@@ -101,7 +105,7 @@ export class GameLobbyScreen {
       const player = players.find((entry) => entry.id === this.game.multiplayerManager.getPlayerId());
       if (!player) return;
 
-      showNotification(`Game starting! Map: ${mapSize}, Seed: ${mapSeed}`, 5000);
+      showNotification(`Game starting · ${mapSizeLabel(mapSize)} · Seed ${mapSeed}`, 5000);
       try {
         await this.game.startMultiplayerBattle(mapSeed, mapSize, player.deck, player.team, undefined, match);
       } catch (error) {
@@ -157,13 +161,16 @@ export class GameLobbyScreen {
     const currentPlayer = this.getCurrentPlayer();
     if (!currentPlayer) return;
 
-    const deckId = getBuiltInFriendTestDeckById(currentPlayer.deckId ?? '')?.id
-      ?? getBuiltInFriendTestDeckById(getCachedFriendTestDeckId() ?? '')?.id
-      ?? FRIEND_TEST_DEFAULT_DECK_ID;
-    setCachedFriendTestDeckId(deckId);
-    if (currentPlayer.deckId !== deckId) {
-      this.game.multiplayerManager.updatePlayerState({ deckId, isReady: false });
+    const saved = loadFriendTestSavedDecks();
+    this.savedDecks.replaceChildren(...saved.map(deck => new Option(deck.name, deck.id)));
+    this.savedDecks.hidden = saved.length === 0;
+    if (currentPlayer.deckId) {
+      setCachedFriendTestDeckId(currentPlayer.deckId);
+      return;
     }
+    const deck = resolveFriendTestDeck(getCachedFriendTestDeckId(), saved) ?? createQuickStartDeck();
+    setCachedFriendTestDeckId(deck.id);
+    this.game.multiplayerManager.updatePlayerState({ ...lobbyDeckSelection(deck), isReady: false });
   }
 
   private renderTeamSlots(players: MultiplayerPlayer[], currentPlayerId: string, isHost: boolean): DocumentFragment {
@@ -230,7 +237,7 @@ function createPlayerSlot(
   if (player.isHost) name.append(createEl('span', { className: 'host-badge', text: '(HOST)' }));
   if (isYou) name.append(createEl('span', { className: 'you-badge', text: 'YOU' }));
 
-  const deckLabel = player.deckId ? resolveFriendTestDeck(player.deckId)?.name ?? player.deckId : 'Not selected';
+  const deckLabel = player.deckId ? player.deckName ?? getBuiltInFriendTestDeckById(player.deckId)?.name ?? player.deckId : 'Not selected';
   const info = div('lobby-player-info', name, createEl('span', {
     className: 'lobby-player-deck', text: 'Deck: ' + deckLabel,
   }));

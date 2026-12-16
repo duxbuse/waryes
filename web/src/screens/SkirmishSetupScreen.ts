@@ -3,12 +3,14 @@
  */
 
 import { createEl, div } from '../ui/elements';
+import { DEFAULT_MAP_SIZE, mapSizeLabel, PLAYABLE_MAP_SIZES } from '@shared/data/mapSizes';
 import { getMatchRules } from '@shared/simulation/MatchRules';
 import { ScreenType, type Screen } from '../core/ScreenManager';
 import { getUrbanCityProfile, WORLD_URBAN_CITIES, type UrbanCityId } from '@shared/maps/urban/urbanCityProfiles';
 import type { GameMap, DeckData, MapSize, BiomeType } from '../data/types';
 import { STARTER_DECKS } from '../data/starterDecks';
 import { getDivisionById } from '../data/factions';
+import { dismountHint, infantryStrength } from '../data/unitStats';
 import { BIOME_CONFIGS } from '../data/biomeConfigs';
 import { getUsername, isAuthenticated } from '../api/ApiClient';
 import { drawSkirmishMap } from './drawSkirmishMap';
@@ -78,13 +80,15 @@ export function createSkirmishSetupScreen(
   // Default to Quick Start deck
   const guestId = Math.floor(rng.next() * 900) + 100;
   let selectedDeck: DeckData | null = resolveFriendTestDeck(getCachedFriendTestDeckId()) ?? createQuickStartDeck();
-  let mapSize: MapSize = 'small';
+  // Keep the timed multiplayer combat fixture out of normal builds and previews.
+  const compactFixture = import.meta.env.MODE === 'e2e' && new URLSearchParams(location.search).get('fixture') === 'compact';
+  let mapSize: MapSize = compactFixture ? 'small' : DEFAULT_MAP_SIZE;
   let mapSeed = Math.floor(rng.next() * 999999);
   let selectedBiome: BiomeType | undefined = undefined;  // undefined = auto-select from seed
   let selectedUrbanCity: UrbanCityId | undefined;
   let generatedMap: GameMap | null = null;
   let isGeneratingMap = false;
-  let currentGenerationId = 0; // Track generation requests to discard stale results
+  let previewController: AbortController | undefined;
   let textureWarmupState: TextureWarmupState | undefined;
   let preparedTextureTier: TextureTier | undefined;
   let textureNotice: string | undefined;
@@ -141,17 +145,12 @@ export function createSkirmishSetupScreen(
 
   function buildSizeButtons(): HTMLDivElement {
     const container = createDiv('size-buttons');
-    const sizes: Array<{ size: MapSize; label: string }> = [
-      { size: 'small', label: 'Small (300m)' },
-      { size: 'medium', label: 'Medium (1km)' },
-      { size: 'large', label: 'Large (10km)' },
-    ];
-
-    for (const { size, label } of sizes) {
+    const sizes: readonly MapSize[] = compactFixture ? ['small'] : PLAYABLE_MAP_SIZES;
+    for (const size of sizes) {
       const button = createButton(`size-btn${size === mapSize ? ' active' : ''}`);
       button.dataset['size'] = size;
       button.setAttribute('aria-pressed', String(size === mapSize));
-      button.textContent = label;
+      button.textContent = mapSizeLabel(size);
       container.append(button);
     }
 
@@ -222,7 +221,7 @@ export function createSkirmishSetupScreen(
 
   function playerDeckSelect() {
     const select = createEl('select', {
-      id: 'your-deck-select', className: 'deck-select', attrs: { 'aria-label': 'Your deck' },
+      id: 'your-deck-select', className: 'deck-select', attrs: { 'aria-label': 'Your deck', 'aria-describedby': 'deck-preview' },
     });
     function group(label: string, decks: DeckData[]) {
       select.append(createEl('optgroup', { attrs: { label } }, decks.map(deck => new Option(deck.name, deck.id))));
@@ -317,7 +316,15 @@ export function createSkirmishSetupScreen(
       deckInfo.append(portrait);
       identity.append(createSpan('division-name', division.name));
     }
-    identity.append(createSpan('deck-name', selectedDeck.name));
+    const crest = selectedDeck.emblem?.split(' ')[0];
+    identity.append(createSpan('deck-name', crest ? crest + ' ' + selectedDeck.name : selectedDeck.name));
+    if (selectedDeck.description) identity.append(createEl('p', { text: selectedDeck.description }));
+    const { squads, personnel, armed } = infantryStrength(selectedDeck.units);
+    if (squads) {
+      const infantry = createSpan('deck-motto', `${squads} squads · ${personnel} infantry · ${armed} armed carriers`);
+      infantry.title = infantry.textContent + ' · ' + dismountHint;
+      identity.append(infantry);
+    }
     deckInfo.append(identity);
     const totalUnits = selectedDeck.units.reduce((sum, unit) => sum + (unit.quantity || 1), 0);
     const rows: Array<[string, string]> = [
@@ -402,7 +409,7 @@ export function createSkirmishSetupScreen(
     const summary = createDiv('map-summary', 'map-summary');
     summary.setAttribute('aria-live', 'polite');
     const key = createDiv('map-key');
-    key.append(createSpan('defenders', 'Defenders'), createSpan('objective', 'Objective'), createSpan('attackers', 'Attackers'));
+    key.append(createSpan('defenders', 'Defenders'), createSpan('objective', 'VP'), createSpan('attackers', 'Attackers'));
     preview.append(key, summary);
     const content = createDiv('skirmish-content');
     content.append(teamsRow, deckPreview, buildSetupSection('Battlefield', settings, 'settings-section'), preview);
@@ -432,9 +439,8 @@ export function createSkirmishSetupScreen(
   }
 
   function renderMapPreview(): void {
-    const biomeSelect = element.querySelector<HTMLSelectElement>('#biome-select');
-    const automaticBiome = biomeSelect?.options[0];
-    if (automaticBiome) automaticBiome.text = mapSize === 'large' ? 'River countryside' : 'Auto (From Seed)';
+    const plains = element.querySelector<HTMLOptionElement>('#biome-select option[value="plains"]')!;
+    plains.text = mapSize === 'large' ? 'River countryside' : 'Plains';
     const urban = selectedBiome === 'cities';
     element.querySelector<HTMLElement>('#urban-city-row')!.hidden = !urban;
     element.querySelector<HTMLSelectElement>('#urban-city-select')!.disabled = !urban;
@@ -456,7 +462,6 @@ export function createSkirmishSetupScreen(
     const loadingStatus = loadingOverlay.querySelector('span')!;
     const summary = element.querySelector<HTMLElement>('#map-summary')!;
     summary.replaceChildren();
-    const rules = getMatchRules(mapSize);
     loadingSpinner.hidden = false;
     loadingStatus.textContent = 'Generating...';
     loadingOverlay.classList.remove('hidden');
@@ -466,20 +471,16 @@ export function createSkirmishSetupScreen(
     isGeneratingMap = true;
     updateStartButton();
 
-    const thisGenId = ++currentGenerationId;
-
-    const request = city
-      ? generateMapAsync(mapSeed, mapSize, selectedBiome, city.id)
-      : generateMapAsync(mapSeed, mapSize, selectedBiome);
-    request.then((map) => {
-      // Discard result if another generation was started
-      if (thisGenId !== currentGenerationId) {
-        console.log(`Discarding stale map generation (ID ${thisGenId}, current ${currentGenerationId})`);
-        return;
-      }
+    previewController?.abort();
+    previewController = new AbortController();
+    const { signal } = previewController;
+    generateMapAsync(mapSeed, mapSize, selectedBiome, city?.id, signal).then((map) => {
+      if (signal.aborted) return;
 
       try {
         generatedMap = map;
+        const rules = getMatchRules(mapSize, {}, map.captureZones);
+        element.querySelector<HTMLElement>('.map-key .objective')!.textContent = `VP / ${rules.tickSeconds} s`;
 
         const biomeConfig = BIOME_CONFIGS[map.biome];
         drawSkirmishMap(ctx, map);
@@ -498,8 +499,8 @@ export function createSkirmishSetupScreen(
           createSpan('win-condition', winCondition),
           createSpan('match-timing', `${rules.captureSeconds} s capture · ${rules.overtimeSeconds} s possible overtime`),
         );
-        const objectives = map.captureZones.map(zone => zone.name).join(', ');
-        canvas.setAttribute('aria-label', `${name} battlefield, ${zones}. ${objectives}`);
+        const objectives = map.captureZones.map(zone => `${zone.name} (${zone.pointsPerTick} VP)`).join(', ');
+        canvas.setAttribute('aria-label', `${name} battlefield, ${zones}. Victory points every ${rules.tickSeconds} seconds. ${objectives}`);
       } catch (error) {
         console.error('Map preview rendering failed:', error);
         ctx.fillStyle = '#572318';
@@ -514,7 +515,7 @@ export function createSkirmishSetupScreen(
         updateStartButton();
       }
     }).catch((error) => {
-      if (thisGenId !== currentGenerationId) return;
+      if (signal.aborted) return;
 
       console.error('Map generation worker failed:', error);
       loadingSpinner.hidden = true;
@@ -590,9 +591,8 @@ export function createSkirmishSetupScreen(
   }
 
   const onEnter = () => {
-    if (selectedDeck) {
-      setCachedFriendTestDeckId(selectedDeck.id);
-    }
+    selectedDeck = resolveFriendTestDeck(getCachedFriendTestDeckId()) ?? createQuickStartDeck();
+    setCachedFriendTestDeckId(selectedDeck.id);
     renderTeamSlots();
     renderDeckPreview();
     renderMapPreview();
@@ -672,7 +672,8 @@ export function createSkirmishSetupScreen(
   };
 
   const onExit = () => {
-    currentGenerationId++;
+    previewController?.abort();
+    generatedMap = null;
     textureWarmupRequest++;
     document.removeEventListener('keydown', escHandler);
   };

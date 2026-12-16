@@ -1,10 +1,12 @@
+import { isWideMap } from '@shared/data/mapSizes';
+import { sceneryScale } from '../sceneryScale';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { GameMap } from '../../../data/types';
 import { createBrackenGeometry, createCanopyDetail, createCrownGeometry, createReedGeometry } from '../countryside/renderLandscapePlanting';
 import type { SurfaceResources, TerrainSampler } from '../countryside/types';
 import type { DecorationRule } from './detailProfile';
-import { surveyBiomePlanting, type BiomePlant } from './surveyBiomePlanting';
+import { LOCAL_PLANT_CAPACITY, isTree, localPlanting, surveyBiomePlanting, type BiomePlant } from './surveyBiomePlanting';
 
 const CANOPY_DISTANCE = 850;
 const GROUND_DETAIL_DISTANCE = 500;
@@ -101,11 +103,11 @@ function silhouetteGeometry(form: Form): THREE.BufferGeometry {
   return createCrownGeometry(true);
 }
 
-function sampleSilhouettes(plants: readonly BiomePlant[]): BiomePlant[] {
+function sampleSilhouettes(plants: readonly BiomePlant[], spacing: number): BiomePlant[] {
   const cells = new Map<string, { crown: BiomePlant; count: number }>();
   for (const plant of plants) {
-    const column = Math.floor(plant.x / SILHOUETTE_SPACING);
-    const row = Math.floor(plant.z / SILHOUETTE_SPACING);
+    const column = Math.floor(plant.x / spacing);
+    const row = Math.floor(plant.z / spacing);
     const key = `${column},${row}`;
     const cell = cells.get(key);
     if (cell) {
@@ -139,13 +141,22 @@ function usesCanopyTexture(form: Form): boolean {
 
 function instancePlants(
   name: string, geometry: THREE.BufferGeometry, material: THREE.Material, plants: readonly BiomePlant[],
-  castShadow: boolean, low: THREE.Color, high: THREE.Color,
+  castShadow: boolean, low: THREE.Color, high: THREE.Color, capacity = plants.length,
 ): THREE.InstancedMesh {
-  const mesh = new THREE.InstancedMesh(geometry, material, plants.length);
+  const mesh = new THREE.InstancedMesh(geometry, material, capacity);
   mesh.name = `biome-detail-${name}`;
   mesh.castShadow = castShadow;
   mesh.receiveShadow = true;
   mesh.raycast = () => {};
+  if (capacity > plants.length) mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  updatePlants(mesh, plants, low, high);
+  return mesh;
+}
+
+function updatePlants(mesh: THREE.InstancedMesh, plants: readonly BiomePlant[], low: THREE.Color, high: THREE.Color): void {
+  mesh.count = plants.length;
+  mesh.visible = plants.length > 0;
+  if (!mesh.visible) return;
   const transform = new THREE.Object3D();
   const tint = new THREE.Color();
   plants.forEach((plant, i) => {
@@ -156,15 +167,33 @@ function instancePlants(
     mesh.setMatrixAt(i, transform.matrix);
     mesh.setColorAt(i, tint.copy(low).lerp(high, plant.color));
   });
+  mesh.instanceMatrix.needsUpdate = true;
+  mesh.instanceColor!.needsUpdate = true;
   mesh.computeBoundingSphere();
-  return mesh;
 }
+
+type UpdatePlanting = (focus: { x: number; z: number }, height: number) => void;
 
 export function renderBiomePlanting(
   parent: THREE.Group, map: GameMap, rules: readonly DecorationRule[], groundAt: TerrainSampler, resources: SurfaceResources,
   canopySize: number,
-): void {
-  const chunks = surveyBiomePlanting(map, rules, groundAt);
+): UpdatePlanting | undefined {
+  const scale = sceneryScale(map);
+  if (!rules.length || !map.terrain.length) return;
+  if (scale > 1) rules = [...rules, {
+    form: 'rock', zone: 'open', spacing: 15, density: 0.42, height: [0.36, 1.9], radius: [0.6, 2.3],
+    colors: rules.find(rule => rule.form === 'rock')?.colors ?? [0x554b3f, 0x90837a],
+  }];
+  // The compact plains profile only covers woodland and road margins. Give large open
+  // fields their own tawny grass and thorn scrub, away from streets and footprints.
+  if (scale > 1 && map.biome === 'plains') rules = [...rules,
+    { form: 'tussock', zone: 'open', spacing: 9, density: 0.53,
+      height: [0.28, 0.83], radius: [0.38, 1.25], colors: [0x758848, 0xa39c5e] },
+    { form: 'shrub', zone: 'open', spacing: 21, density: 0.26,
+      height: [0.65, 2.2], radius: [0.85, 2.1], colors: [0x556e40, 0x818a50] },
+  ];
+  const local = scale > 1 ? localPlanting(map, rules, groundAt) : undefined;
+  const chunks = local ? rules.map(rule => ({ rule, plants: [] as BiomePlant[] })) : surveyBiomePlanting(map, rules, groundAt);
   if (chunks.length === 0) return;
   const detail = new THREE.Group();
   detail.name = 'biome-planting';
@@ -176,20 +205,21 @@ export function renderBiomePlanting(
   const forms = new Map<Form, THREE.BufferGeometry>();
   const trunks = new Map<Form, THREE.BufferGeometry>();
   const silhouettes = new Map<Form, THREE.BufferGeometry>();
-  const useLod = map.size === 'large';
+  const useLod = isWideMap(map.size);
+  const batches: Array<{ rule: DecorationRule; update: (plants: BiomePlant[], distant: BiomePlant[]) => void }> = [];
   let canopy: THREE.MeshStandardMaterial | undefined;
   const barkDark = new THREE.Color(0x282321);
   const barkLight = new THREE.Color(0x695446);
   const burned: BiomePlant[] = [];
   for (const { rule, plants: all } of chunks) {
     const { form, colors } = rule;
-    const tree = form === 'broadleaf' || form === 'conifer' || form === 'palm';
+    const tree = isTree(form);
     const plants = tree && !useLod ? all.filter(plant => {
       if (plant.color > 0.38) return true;
       burned.push(plant);
       return false;
     }) : all;
-    if (!plants.length) continue;
+    if (!local && !plants.length) continue;
     let geometry = forms.get(form);
     if (!geometry) {
       geometry = plantGeometry(form);
@@ -213,9 +243,15 @@ export function renderBiomePlanting(
       low.lerp(new THREE.Color(0x201e1a), 0.84);
       high.lerp(new THREE.Color(0x765739), 0.85);
     }
-    const crown = instancePlants(form, geometry, material, plants, tree, low, high);
+    const capacity = local ? LOCAL_PLANT_CAPACITY : plants.length;
+    const crown = instancePlants(form, geometry, material, plants, tree, low, high, capacity);
     if (!tree) {
-      detail.add(useLod ? chunkLod(crown, new THREE.Object3D(), crown.boundingSphere!.center, GROUND_DETAIL_DISTANCE) : crown);
+      if (local) {
+        detail.add(crown);
+        batches.push({ rule, update: batch => updatePlants(crown, batch, low, high) });
+        continue;
+      }
+      detail.add(useLod ? chunkLod(crown, new THREE.Object3D(), crown.boundingSphere!.center, GROUND_DETAIL_DISTANCE * scale) : crown);
       continue;
     }
     let trunk = trunks.get(form);
@@ -224,7 +260,7 @@ export function renderBiomePlanting(
       trunk = new THREE.CylinderGeometry(0.045, 0.13, height, 5).translate(0, height / 2, 0);
       trunks.set(form, trunk);
     }
-    const stems = instancePlants(`${form}-trunks`, trunk, bark, plants, true, barkDark, barkLight);
+    const stems = instancePlants(`${form}-trunks`, trunk, bark, plants, true, barkDark, barkLight, capacity);
     if (!useLod) {
       detail.add(crown, stems);
       continue;
@@ -234,9 +270,19 @@ export function renderBiomePlanting(
       distantGeometry = silhouetteGeometry(form);
       silhouettes.set(form, distantGeometry);
     }
+    if (local) {
+      const far = instancePlants(`${form}-distant`, distantGeometry, solids, [], false, low, high, capacity);
+      detail.add(crown, stems, far);
+      batches.push({ rule, update: (batch, distant) => {
+        updatePlants(crown, batch, low, high);
+        updatePlants(stems, batch, barkDark, barkLight);
+        updatePlants(far, distant, low, high);
+      } });
+      continue;
+    }
     const near = new THREE.Group().add(crown, stems);
-    const far = instancePlants(`${form}-distant`, distantGeometry, solids, sampleSilhouettes(plants), false, low, high);
-    detail.add(chunkLod(near, far, crown.boundingSphere!.center, CANOPY_DISTANCE));
+    const far = instancePlants(`${form}-distant`, distantGeometry, solids, sampleSilhouettes(plants, SILHOUETTE_SPACING * scale), false, low, high);
+    detail.add(chunkLod(near, far, crown.boundingSphere!.center, CANOPY_DISTANCE * scale));
   }
   if (burned.length) {
     const trunks = instancePlants('snags', charredTree(), bark, burned, true, new THREE.Color(0x191615), barkDark);
@@ -244,4 +290,9 @@ export function renderBiomePlanting(
     detail.add(trunks);
   }
   parent.add(detail);
+  if (local) return (focus, height) => {
+    const frame = local(focus, height);
+    if (!frame) return;
+    for (const { rule, update } of batches) update(frame.detail.get(rule) ?? [], frame.silhouettes.get(rule) ?? []);
+  };
 }

@@ -1,27 +1,29 @@
+import { matchTickLimit } from '@shared/simulation/MatchRules';
 import { availableParallelism } from 'node:os';
 import { Worker } from 'node:worker_threads';
 import { z } from 'zod';
 import { STARTER_DECKS } from '@shared/data/starterDecks';
-import { mapSize, matchRequest, positive, request, seed, type Match, type Report } from './match';
+import { deckChoice, deckId, deckRevision, mapSize, matchRequest, positive, request, seed, type Match, type Report } from './match';
 
 const starters = STARTER_DECKS.map(deck => deck.id);
 const unique = (items: unknown[]) => new Set(items).size === items.length;
 export const tournamentRequest = request.extend({
   action: z.literal('tournament'), mapSize, workers: positive.default(4), resume: z.string().min(1).optional(),
   seeds: z.array(seed).min(1).refine(unique, 'Duplicate seeds'),
-  decks: z.array(z.string().refine(id => starters.includes(id), 'Unknown starter deck'))
-    .min(2).refine(unique, 'Duplicate decks').default(starters),
+  decks: z.array(deckChoice)
+    .min(2).refine(decks => unique(decks.map(deckId)), 'Duplicate decks').default(starters),
 });
 type Tournament = z.infer<typeof tournamentRequest>;
 type Result = Pick<Report, 'seed' | 'size' | 'finished' | 'outcome' | 'invalidPositionTicks'> & {
-  [side in 'player' | 'enemy']: Pick<Report['player'], 'deck' | 'difficulty'>;
+  [side in 'player' | 'enemy']: Pick<Report['player'], 'deck' | 'difficulty'> & { revision?: string };
 };
 
 export function schedule({ seeds, decks, mapSize }: Tournament) {
   const matches: Match[] = [];
+  const ticks = matchTickLimit(mapSize);
   for (const seed of seeds) for (const playerDeck of decks) for (const enemyDeck of decks) {
     if (playerDeck !== enemyDeck) {
-      matches.push(matchRequest.parse({ action: 'run_match', seed, mapSize, playerDeck, enemyDeck }));
+      matches.push(matchRequest.parse({ action: 'run_match', seed, mapSize, ticks, playerDeck, enemyDeck }));
     }
   }
   return matches;
@@ -38,9 +40,9 @@ export class Standings {
 
   constructor(private readonly matches: Match[]) {
     matches.forEach((m, i) => {
-      this.pending.set(key(m.seed, m.mapSize, m.playerDeck, m.enemyDeck), i);
-      this.totals.set(m.playerDeck, { wins: 0, played: 0 });
-      this.totals.set(m.enemyDeck, { wins: 0, played: 0 });
+      this.pending.set(key(m.seed, m.mapSize, deckId(m.playerDeck), deckId(m.enemyDeck)), i);
+      this.totals.set(deckId(m.playerDeck), { wins: 0, played: 0 });
+      this.totals.set(deckId(m.enemyDeck), { wins: 0, played: 0 });
     });
   }
 
@@ -52,6 +54,9 @@ export class Standings {
       throw new Error('Unfinished or invalid match ' + id);
     if (player.difficulty !== 'Medium' || enemy.difficulty !== 'Medium' || index === undefined)
       throw new Error('Unexpected or duplicate match ' + id);
+    const expected = this.matches[index]!;
+    if (player.revision !== deckRevision(expected.playerDeck) || enemy.revision !== deckRevision(expected.enemyDeck))
+      throw new Error('Custom deck changed since the saved match ' + id);
     this.pending.delete(id);
     this.results[index] = report;
     for (const side of ['player', 'enemy'] as const) {

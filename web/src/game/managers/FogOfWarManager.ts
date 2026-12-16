@@ -61,7 +61,6 @@ export class FogOfWarManager {
   // Position + radius tracking for incremental updates (geometric recomputation, no per-unit Sets)
   private lastUnitPositions = new Map<string, THREE.Vector3>();
   private lastUnitRadii = new Map<string, number>(); // cached vision radius per unit
-  private readonly MOVE_THRESHOLD_SQ = 9; // 3 meters squared
 
   // CRITICAL PERFORMANCE: Frame budget to prevent frame rate collapse
   private readonly MAX_VISION_UPDATES_PER_FRAME = 8;
@@ -130,7 +129,8 @@ export class FogOfWarManager {
     const map = this.game.currentMap;
     if (!map) return;
 
-    this.cellSize = Math.max(2, Math.ceil(Math.max(map.width, map.height) / 1000));
+    // Fractional cells keep the grid and the full-screen texture aligned on 12.5 km maps.
+    this.cellSize = Math.max(2, Math.max(map.width, map.height) / 1000);
     this._gridWidth = Math.ceil(map.width / this.cellSize);
     this._gridHeight = Math.ceil(map.height / this.cellSize);
     this._gridOffsetX = Math.floor(map.width / (2 * this.cellSize));
@@ -201,7 +201,8 @@ export class FogOfWarManager {
       current.add(unit.id);
       if (!budget) continue;
       const previous = this.lastUnitPositions.get(unit.id);
-      if (previous && previous.distanceToSquared(unit.position) <= this.MOVE_THRESHOLD_SQ) continue;
+      if (previous && Math.floor(previous.x / this.cellSize) === Math.floor(unit.position.x / this.cellSize)
+        && Math.floor(previous.z / this.cellSize) === Math.floor(unit.position.z / this.cellSize)) continue;
 
       // Record positions only once their vision has actually been applied.
       if (!previous) {
@@ -254,8 +255,9 @@ export class FogOfWarManager {
     const fadeStartSq = fadeStart * fadeStart;
     const fadeRangeSq = radiusSq - fadeStartSq;
 
-    const moveDistX = newX - oldX;
-    const moveDistZ = newZ - oldZ;
+    // Match the grid used by the initial circle. Even a short move can cross a 125 m cell boundary.
+    const moveDistX = (Math.floor(newX / cellSize) - Math.floor(oldX / cellSize)) * cellSize;
+    const moveDistZ = (Math.floor(newZ / cellSize) - Math.floor(oldZ / cellSize)) * cellSize;
     const moveDist = Math.sqrt(moveDistX * moveDistX + moveDistZ * moveDistZ);
     const expandCells = Math.ceil(moveDist / cellSize) + 1;
     const searchRadius = cellRadius + expandCells;
@@ -274,8 +276,8 @@ export class FogOfWarManager {
         const dxNew = worldX - newX;
         const dzNew = worldZ - newZ;
         const newDistSq = dxNew * dxNew + dzNew * dzNew;
-        const dxOld = worldX - oldX;
-        const dzOld = worldZ - oldZ;
+        const dxOld = dxNew + moveDistX;
+        const dzOld = dzNew + moveDistZ;
         const oldDistSq = dxOld * dxOld + dzOld * dzOld;
 
         const inNew = newDistSq <= radiusSq;

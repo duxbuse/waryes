@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { mapSizeLabel } from '@shared/data/mapSizes';
 import { JoinGameScreen } from '../../src/screens/JoinGameScreen';
 import { GameLobbyScreen } from '../../src/screens/GameLobbyScreen';
 import type { MultiplayerLobby, MultiplayerMatchSetup } from '../../src/game/managers/MultiplayerManager';
@@ -43,7 +44,7 @@ function createLobbyScreen() {
       },
     ],
     maxPlayers: 10,
-    mapSize: 'medium' as const,
+    mapSize: 'large' as const,
     mapSeed: 7,
     status: 'waiting' as const,
   };
@@ -97,7 +98,7 @@ describe('lobby screens', () => {
 
   it('renders open lobbies as cards with the expected visible content', async () => {
     const screen = createJoinGameScreen(Promise.resolve([{
-      code: 'WXYZ-4321', host: 'Fleet Admiral', mapSize: 'large',
+      code: 'WXYZ-4321', host: 'Fleet Admiral', mapSize: 'xl',
       playerCount: 3, maxPlayers: 10, status: 'waiting',
     }]));
     screen.show();
@@ -108,6 +109,7 @@ describe('lobby screens', () => {
     expect(lobbyCard).not.toBeNull();
     expect(lobbyCard?.textContent).toContain('WXYZ-4321');
     expect(lobbyCard?.textContent).toContain('Host: Fleet Admiral');
+    expect(lobbyCard?.textContent).toContain(mapSizeLabel('xl'));
     expect(lobbyCard?.textContent).toContain('3/10 players');
     expect(lobbyCard?.querySelector('button')?.textContent).toBe('JOIN');
 
@@ -164,18 +166,48 @@ describe('lobby screens', () => {
     screen.hide();
   });
 
+  it('loads legacy mount stock into the squad and sends only the chosen squad card to the lobby', () => {
+    const { screen, multiplayerManager } = createLobbyScreen();
+    const squad = { unitId: 'sdf_trooper', quantity: 8, veterancy: 0, transportId: 'sdf_transport_truck' };
+    const truck = { unitId: squad.transportId, quantity: 8, veterancy: 0 };
+    const old = { ...createQuickStartDeck(), id: 'legacy', units: [truck, squad], groups: [{ name: 'One', cards: [1] }] };
+    localStorage.setItem('stellarSiege_decks', JSON.stringify([old]));
+    screen.show();
+    const select = screen.getElement().querySelector<HTMLSelectElement>('#lobby-deck-select')!;
+    select.value = old.id;
+    select.dispatchEvent(new Event('change'));
+    expect(multiplayerManager.updatePlayerState).toHaveBeenCalledWith({
+      deckId: old.id, isReady: false,
+      customDeck: { ...old, activationPoints: 1, units: [squad], groups: [{ name: 'One', cards: [0] }] },
+    });
+    screen.hide();
+  });
+
+  it('offers legal custom decks to joining players and sends the full selected list', () => {
+    const { screen, multiplayerManager } = createLobbyScreen();
+    const deck = { ...createQuickStartDeck(), id: 'local-1', name: 'Watch' };
+    localStorage.setItem('stellarSiege_decks', JSON.stringify([deck, { ...deck, id: 'invalid', units: [] }]));
+    screen.show();
+    const select = screen.getElement().querySelector<HTMLSelectElement>('#lobby-deck-select')!;
+    expect(Array.from(select.options, option => option.value)).not.toContain('invalid');
+    select.value = deck.id;
+    select.dispatchEvent(new Event('change'));
+    expect(multiplayerManager.updatePlayerState).toHaveBeenCalledWith({ deckId: deck.id, customDeck: deck, isReady: false });
+    screen.hide();
+  });
+
   it('starts the client battle with the Urban city selected by the host', async () => {
     const { callbacks, game, lobby } = createLobbyScreen();
     const deck = createQuickStartDeck();
     const match: MultiplayerMatchSetup = {
       lobbyCode: lobby.code,
       mapSeed: lobby.mapSeed,
-      mapSize: 'medium',
+      mapSize: 'large',
       urbanCity: 'tokyo',
       players: [{ id: 'player-1', team: 'player', deck }],
     };
 
     await callbacks.get('game_starting')?.(match);
-    expect(game.startMultiplayerBattle).toHaveBeenCalledWith(lobby.mapSeed, 'medium', deck, 'player', undefined, match);
+    expect(game.startMultiplayerBattle).toHaveBeenCalledWith(lobby.mapSeed, 'large', deck, 'player', undefined, match);
   });
 });

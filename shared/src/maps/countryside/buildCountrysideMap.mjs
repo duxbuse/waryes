@@ -340,6 +340,32 @@ function roadIntersections(roads) {
   }));
 }
 
+function valleyObjectives(map, world, settlements) {
+  // The market controls one crossing. Pair it with the other crossing on the
+  // opposite shore so each bank has one bridge, one town and one farm junction.
+  const { id, name, point } = map.objective;
+  const crossing = map.bridges.find(bridge => !map.roads.some(road =>
+    (road.from === id && road.to === bridge.west.id) || (road.to === id && road.from === bridge.east.id)));
+  const landing = point.x < getRiverAt(map, point.y).west ? crossing.east : crossing.west;
+  const approach = map.roads.find(r => r.from === landing.id || r.to === landing.id);
+  const path = approach.from === landing.id ? approach.points : approach.points.toReversed();
+  const position = path.find(p => Math.hypot(p.x - landing.point.x, p.y - landing.point.y) >= 200) ?? path.at(-1);
+  const zones = [];
+  function add(letter, label, center, size, settlement) {
+    const zone = { id: 'zone_' + letter, name: label, ...center, width: size, height: size,
+      pointsPerTick: 2, owner: 'neutral', captureProgress: 0 };
+    if (settlement) settlement.captureZoneId = zone.id;
+    zones.push(zone);
+  }
+  add('A', name, world(point), 240, settlements.find(s => s.id === 'valley-market'));
+  add('B', crossing.name, world(position), 180);
+  for (const [letter, site] of [['C', 'west-town'], ['D', 'east-town'], ['E', 'west-farm'], ['F', 'east-farm']]) {
+    const settlement = settlements.find(s => s.id === site);
+    add(letter, settlement.name, settlement.position, settlement.size === 'town' ? 240 : 180, settlement);
+  }
+  return zones;
+}
+
 export function buildCountrysideMap(seed) {
   const map = generateRegion(seed);
   const world = ({ x, y }) => ({ x: x - map.size / 2, z: y - map.size / 2 });
@@ -375,10 +401,7 @@ export function buildCountrysideMap(seed) {
   const established = [...createSettlements(map, world, roadsAndTracks), ...farmyards.settlements];
   const settlements = [...established, ...createRoadVillages(map, world, roadsAndTracks, established)];
   const buildings = settlements.flatMap(settlement => settlement.buildings);
-  const captureZones = [{
-    id: map.objective.id, name: map.objective.name, ...world(map.objective.point),
-    width: 240, height: 240, pointsPerTick: 20, owner: 'neutral', captureProgress: 0,
-  }];
+  const captureZones = valleyObjectives(map, world, settlements);
   const deploymentZones = [];
   const entryPoints = [];
   const resupplyPoints = [];

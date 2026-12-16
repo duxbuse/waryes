@@ -15,9 +15,11 @@
 import * as THREE from 'three';
 import type { AttackVisibility, SimGameContext } from '../core/SimGameContext';
 import { GamePhase } from '../core/GamePhase';
+import { GAME_CONSTANTS } from '../data/types';
 import { SimUnit } from './SimUnit';
 import type { SimUnitConfig } from './SimUnit';
-import { getMatchRules, MatchClock, type MatchRules } from './MatchRules';
+import { getMatchRules, MatchClock, TICKS_PER_SECOND, type MatchRules } from './MatchRules';
+import { LostTransmission } from './LostTransmission';
 import { SimEconomyManager, countUnitsInZone } from './SimEconomyManager';
 import { SimSmokeManager } from './SimSmokeManager';
 import { SimTransportManager } from './SimTransportManager';
@@ -26,6 +28,8 @@ import { SimUnitOwnershipManager } from './SimUnitOwnershipManager';
 import { getTravelElevation } from './BridgeTravelElevation';
 import { getGroundNavigation, removeGroundBuilding } from './GroundNavigation';
 import { findBuildingExitPosition } from './BuildingAccess';
+import { deploymentCost, requiresTransport } from '../data/deckRules';
+import { insideDeployment } from './DeploymentZone';
 import { hasTerrainLineOfSight } from './TerrainLineOfSight';
 import { DeterministicRNG } from '../utils/DeterministicRNG';
 import { computeGameStateChecksum } from '../multiplayer/StateChecksum';
@@ -36,7 +40,7 @@ import type {
   AuthoritativePublicState as PublicMatchState,
   AuthoritativeUnitState,
 } from '../multiplayer/AuthoritativeState';
-import type { GameMap, TerrainCell, Building, WeaponData, UnitData, DeckData, ResupplyPoint } from '../data/types';
+import type { GameMap, MapSize, TerrainCell, Building, WeaponData, UnitData, DeckData, DeckUnit, ResupplyPoint } from '../data/types';
 
 export type {
   AuthoritativeCaptureZoneState as PublicCaptureZoneState,
@@ -71,7 +75,7 @@ export interface SimulationData {
 export interface AuthoritativeGameConfig {
   data: SimulationData;
   mapSeed: number;
-  mapSize: 'small' | 'medium' | 'large';
+  mapSize: MapSize;
   broadcast: BroadcastFn;
   rules?: Partial<MatchRules>;
   /** Only for the in-process local presentation adapter, never sent to online players. */
@@ -83,11 +87,18 @@ export interface AuthoritativeGameConfig {
 /** Local drivers request a player snapshot on demand, independently of simulation frequency. */
 interface LocalGameConfig extends Omit<AuthoritativeGameConfig, 'broadcast'> {
   onEvent: (message: SimulationEvent) => void;
+  onPurchase?: (playerId: string, cost: number) => void;
 }
 
-interface ReinforcementOrder {
+interface Purchase {
   playerId: string;
   unitData: UnitData;
+  card: DeckUnit | undefined;
+  mount: UnitData | undefined;
+  cost: number;
+}
+
+interface ReinforcementOrder extends Purchase {
   point: ResupplyPoint;
   destination: THREE.Vector3 | null;
   moveType: GameCommand['moveType'];
@@ -137,8 +148,7 @@ export class AuthoritativeGame implements SimGameContext {
 
   // Tick state
   private tick = 0;
-  private readonly TICK_RATE = 60; // Hz
-  private readonly TICK_DT = 1 / 60;
+  private readonly TICK_DT = 1 / TICKS_PER_SECOND;
   private tickInterval: ReturnType<typeof setInterval> | null = null;
   private commandBuffer: GameCommand[] = []; // Commands received for current/next tick
   private winner: 'player' | 'enemy' | null = null;
@@ -151,17 +161,23 @@ export class AuthoritativeGame implements SimGameContext {
   // Deployment
   private readonly DEPLOYMENT_DURATION = 60; // seconds
   private deploymentTimer = 0;
+  private readonly cards = new Map<string, DeckData['units']>();
   private readonly remainingDeckUnits = new Map<string, Map<string, number>>();
 
   private battleStartedTick: number | undefined;
-  private readonly clock: MatchClock;
-  private readonly REINFORCEMENT_DELAY_TICKS = 3 * this.TICK_RATE;
+  private readonly ruleOverrides: Partial<MatchRules>;
+  private clock: MatchClock;
+  private relay?: LostTransmission;
+  private readonly onPurchase?: LocalGameConfig['onPurchase'];
+  private readonly REINFORCEMENT_DELAY_TICKS = GAME_CONSTANTS.REINFORCEMENT_DELAY_SECONDS * TICKS_PER_SECOND;
+  private readonly returning = new Map<SimUnit, ResupplyPoint>();
   private readonly reinforcementQueues = new Map<string, ReinforcementOrder[]>();
 
   constructor(config: AuthoritativeGameConfig | LocalGameConfig) {
     this._rng = new DeterministicRNG(config.mapSeed);
     if ('onEvent' in config) {
       this.publishMatch = this.publishTick = config.onEvent;
+      this.onPurchase = config.onPurchase;
     } else {
       this.publishMatch = config.broadcast;
       this.publishTick = message => config.broadcast({
@@ -172,11 +188,12 @@ export class AuthoritativeGame implements SimGameContext {
     }
     if (config.emitImpacts) this.impacts = [];
     this.data = config.data;
-    const rules = getMatchRules(config.mapSize, {
+    this.ruleOverrides = {
       ...config.rules,
       ...(config.victoryPoints !== undefined ? { victoryPoints: config.victoryPoints } : {}),
       ...(config.battleTimeLimitSeconds !== undefined ? { durationSeconds: config.battleTimeLimitSeconds } : {}),
-    });
+    };
+    const rules = getMatchRules(config.mapSize, this.ruleOverrides);
     this.clock = new MatchClock(rules);
 
     // Initialize managers
@@ -190,9 +207,12 @@ export class AuthoritativeGame implements SimGameContext {
   /** Initialize the game with a generated map */
   initialize(map: GameMap): void {
     this.currentMap = map;
+    const rules = getMatchRules(map.size, this.ruleOverrides, map.captureZones);
+    this.clock = new MatchClock(rules);
+    const { durationSeconds } = rules;
+    if (durationSeconds >= 270) this.relay = new LostTransmission(map, durationSeconds, team => this.getAllUnits(team));
     this.followExactWaypoints = Boolean(map.countryside || map.urban);
     this.battleStartedTick = undefined;
-    this.clock.overtime = false;
     this.winner = null;
     this.destroyedUnits.length = 0;
     this.reinforcementQueues.clear();
@@ -201,6 +221,7 @@ export class AuthoritativeGame implements SimGameContext {
     this.economyManager.initialize(
       map.captureZones,
       (zone, team) => countUnitsInZone(zone, this.unitOwnership.getAllUnits(team)),
+      rules,
     );
 
     // Initialize buildings
@@ -226,9 +247,9 @@ export class AuthoritativeGame implements SimGameContext {
 
     this.tickInterval = setInterval(() => {
       this.processTick();
-    }, 1000 / this.TICK_RATE);
+    }, 1000 / TICKS_PER_SECOND);
 
-    console.log(`[AuthGame] Started tick loop at ${this.TICK_RATE}Hz`);
+    console.log(`[AuthGame] Started tick loop at ${TICKS_PER_SECOND}Hz`);
   }
 
   /** Advance the authoritative simulation by a fixed number of ticks without starting the interval loop */
@@ -320,7 +341,10 @@ export class AuthoritativeGame implements SimGameContext {
     });
 
     // Check victory
-    const winner = this.economyManager.getVictoryWinner();
+    const winner = this.economyManager.getVictoryWinner() ??
+      (this.economyManager.wasTickProcessed() && this.getBattleSecondsRemaining()
+        ? this.clock.lockedWinner(this.getBattleSecondsElapsed(), this.getScore(), this.getCaptureZones(), this.relay?.availablePoints ?? 0)
+        : null);
     if (winner) {
       this.finishMatch(winner);
       this.publishMatch({
@@ -365,8 +389,16 @@ export class AuthoritativeGame implements SimGameContext {
       }
     }
 
+    for (const [truck, entry] of this.returning) {
+      const { x, z } = truck.simPosition;
+      if (Math.hypot(entry.x - x, entry.z - z) > 5) continue;
+      this.returning.delete(truck);
+      this.unitOwnership.unregisterUnit(truck);
+      this.economyManager.addCredits(truck.ownerId, truck.cost);
+    }
+
     // Update managers
-    this.economyManager.update(dt);
+    this.economyManager.update(dt, this.relay);
     const elapsed = this.getBattleSecondsElapsed();
     if (elapsed >= this.clock.rules.durationSeconds) {
       this.clock.checkOvertime(elapsed, this.getScore(), this.getCaptureZones());
@@ -388,6 +420,15 @@ export class AuthoritativeGame implements SimGameContext {
 
     if (cmd.type === CommandType.SpawnUnit) {
       return this.validateSpawnCommand(cmd);
+    }
+
+    if (cmd.type === CommandType.SellTransport) {
+      return this.phase === GamePhase.Battle && cmd.unitIds.length > 0 && cmd.unitIds.every(id => {
+        const unit = this.unitOwnership.getUnitById(id);
+        return unit && unit.ownerId === cmd.playerId && unit.health > 0 && unit.transportCapacity > 0 &&
+          unit.data?.weapons.length === 0 && !this.getPassengerCount(unit) && !this.isReturning(unit) &&
+          !!this.closestEntry(unit);
+      });
     }
 
     if (cmd.type === CommandType.Mount) {
@@ -418,6 +459,7 @@ export class AuthoritativeGame implements SimGameContext {
     for (const unitId of cmd.unitIds) {
       const unit = this.unitOwnership.getUnitById(unitId);
       if (!unit || unit.ownerId !== cmd.playerId || unit.health <= 0 || unit.isMounted) return false;
+      if (this.isReturning(unit) && cmd.type !== CommandType.Stop) return false;
     }
 
     return true;
@@ -428,7 +470,8 @@ export class AuthoritativeGame implements SimGameContext {
 
     const target = this.unitOwnership.getUnitById(cmd.targetUnitId);
     const team = this.getPlayerTeam(cmd.playerId);
-    return !!target && target.team !== team && target.health > 0 &&
+    return cmd.unitIds.some(id => this.unitOwnership.getUnitById(id)?.data?.weapons.length) &&
+      !!target && target.team !== team && target.health > 0 &&
       this.isUnitVisible(target, this.getAllUnits(team));
   }
 
@@ -441,9 +484,10 @@ export class AuthoritativeGame implements SimGameContext {
     return cmd.unitIds.every(id => {
       const unit = this.unitOwnership.getUnitById(id);
       if (!unit || unit.ownerId !== cmd.playerId || unit.health <= 0 || unit.isMounted) return false;
+      if (this.isReturning(unit)) return false;
       if (cmd.type === CommandType.Attack) return unit.canAttackBuildings();
       if (cmd.type === CommandType.Ungarrison) return unit.isGarrisoned;
-      return unit.data?.category === 'INF' && !unit.isGarrisoned;
+      return requiresTransport(unit.data) && !unit.isGarrisoned && !!building && this.buildingManager.hasCapacity(building, unit.team);
     });
   }
 
@@ -468,8 +512,9 @@ export class AuthoritativeGame implements SimGameContext {
 
   private canBoard(passenger: SimUnit, transport: SimUnit): boolean {
     return passenger.health > 0 && !passenger.isMounted && !passenger.isGarrisoned &&
-      passenger.data?.category === 'INF' && passenger.data.canBeTransported && passenger.transportCapacity === 0 &&
-      transport.health > 0 && !transport.isMounted && transport.team === passenger.team;
+      requiresTransport(passenger.data) &&
+      transport.health > 0 && !this.isReturning(transport) && !transport.isMounted && transport.team === passenger.team &&
+      this.unitOwnership.getUnitById(transport.id) === transport;
   }
 
   private isValidMapTarget(x: unknown, z: unknown): boolean {
@@ -485,14 +530,11 @@ export class AuthoritativeGame implements SimGameContext {
         !unitType || targetX === undefined || targetZ === undefined ||
         !this.isValidMapTarget(targetX, targetZ)) return false;
 
-    const unitData = this.data.getUnitById(unitType);
-    const available = this.remainingDeckUnits.get(playerId)?.get(unitType) ?? 0;
-    if (!unitData || available <= 0 || this.economyManager.getCredits(playerId) < unitData.cost) return false;
-
+    const order = this.purchaseFor(cmd);
+    if (!order) return false;
     const team = this.getPlayerTeam(playerId);
     return this.currentMap?.deploymentZones.some((zone) =>
-      zone.team === team && targetX >= zone.minX && targetX <= zone.maxX &&
-      targetZ >= zone.minZ && targetZ <= zone.maxZ) ?? false;
+      zone.team === team && insideDeployment(this.currentMap, zone, order.unitData, targetX, targetZ)) ?? false;
   }
 
   private validateQueueReinforcementCommand(cmd: GameCommand): boolean {
@@ -502,15 +544,11 @@ export class AuthoritativeGame implements SimGameContext {
     const resupplyPoint = this.currentMap.resupplyPoints.find((point) => point.id === entryPointId);
     if (!resupplyPoint?.isActive || resupplyPoint.team !== this.getPlayerTeam(cmd.playerId)) return false;
 
-    const unitData = this.data.getUnitById(cmd.unitType);
-    if (!unitData) return false;
-    if ((this.remainingDeckUnits.get(cmd.playerId)?.get(cmd.unitType) ?? 0) <= 0) return false;
     if ((cmd.targetX !== undefined || cmd.targetZ !== undefined) &&
         !this.isValidMapTarget(cmd.targetX, cmd.targetZ)) return false;
     if (cmd.moveType !== undefined && !['normal', 'fast', 'reverse', 'attack'].includes(cmd.moveType)) return false;
 
-    const cost = this.economyManager.getReinforcementCost(cmd.playerId, unitData.cost);
-    return this.economyManager.getCredits(cmd.playerId) >= cost;
+    return !!this.purchaseFor(cmd);
   }
 
   private executeCommand(cmd: GameCommand): void {
@@ -540,6 +578,14 @@ export class AuthoritativeGame implements SimGameContext {
         break;
       case CommandType.SpawnUnit:
         this.executeSpawnCommand(cmd);
+        break;
+      case CommandType.SellTransport:
+        for (const id of cmd.unitIds) {
+          const truck = this.unitOwnership.getUnitById(id)!;
+          const entry = this.closestEntry(truck)!;
+          this.returning.set(truck, entry);
+          truck.setMoveCommand(this.getGroundPosition(entry.x, entry.z));
+        }
         break;
       case CommandType.Mount:
         this.executeMountCommand(cmd);
@@ -612,7 +658,7 @@ export class AuthoritativeGame implements SimGameContext {
 
     for (const unitId of cmd.unitIds) {
       const unit = this.unitOwnership.getUnitById(unitId);
-      if (!unit) continue;
+      if (!unit?.data?.weapons.length) continue;
       if (cmd.queue) unit.queueAttackCommand(targetUnit);
       else unit.setAttackCommand(targetUnit);
     }
@@ -639,40 +685,95 @@ export class AuthoritativeGame implements SimGameContext {
     }
   }
 
+  private closestEntry(unit: SimUnit): ResupplyPoint | undefined {
+    const { x, z } = unit.simPosition;
+    let nearest: ResupplyPoint | undefined;
+    let distance = Infinity;
+    for (const point of this.currentMap?.resupplyPoints ?? []) {
+      if (!point.isActive || point.team !== unit.team) continue;
+      const d = Math.hypot(point.x - x, point.z - z);
+      if (d < distance) {
+        distance = d;
+        nearest = point;
+      }
+    }
+    return nearest;
+  }
+
+  isReturning(unit: SimUnit): boolean {
+    return this.returning.has(unit);
+  }
+
   private executeStopCommand(cmd: GameCommand): void {
     for (const unitId of cmd.unitIds) {
       const unit = this.unitOwnership.getUnitById(unitId);
-      if (unit) unit.clearCommands();
+      if (unit) {
+        this.returning.delete(unit);
+        unit.clearCommands();
+      }
     }
   }
 
-  private executeSpawnCommand(cmd: GameCommand): void {
-    if (!cmd.unitType) return;
-    if (cmd.targetX === undefined || cmd.targetZ === undefined) return;
-
-    const unitData = this.data.getUnitById(cmd.unitType);
-    const remaining = this.remainingDeckUnits.get(cmd.playerId);
-    if (!unitData || !remaining) return;
-
-    // Check the issuing player's credits.
-    if (!this.economyManager.spendCredits(cmd.playerId, unitData.cost)) {
-      console.warn(`[AuthGame] Insufficient credits for ${cmd.unitType}`);
-      return;
+  /** A purchase is one playable card, with its own dedicated vehicle when required. */
+  private purchaseFor({ playerId, unitType, cardIndex }: Pick<GameCommand, 'playerId' | 'unitType' | 'cardIndex'>, prepaid = false): Purchase | undefined {
+    const unitData = unitType && this.data.getUnitById(unitType);
+    if (!unitData || unitData.transportCapacity) return;
+    const cards = this.cards.get(playerId);
+    const index = cardIndex ?? cards?.findIndex(c => c.unitId === unitType && c.quantity > 0) ?? -1;
+    const card = cards?.[index];
+    if ((cards || cardIndex !== undefined) && (!card || card.unitId !== unitType || card.quantity <= 0)) return;
+    const mount = card?.transportId ? this.data.getUnitById(card.transportId) : undefined;
+    const cost = card ? deploymentCost(card, this.data.getUnitById) : unitData.cost;
+    if (!Number.isFinite(cost) || requiresTransport(unitData) !== !!mount?.transportCapacity) return;
+    if (!prepaid) {
+      const remaining = this.remainingDeckUnits.get(playerId);
+      if ((remaining?.get(unitData.id) ?? 0) <= 0 || this.economyManager.getCredits(playerId) < cost) return;
     }
+    return { playerId, unitData, card, mount, cost };
+  }
 
-    this.spawnUnit({
-      id: `unit_${this.nextUnitId++}`,
-      name: unitData.name,
-      unitType: unitData.id,
-      team: this.getPlayerTeam(cmd.playerId),
-      ownerId: cmd.playerId,
-      position: this.getGroundPosition(cmd.targetX, cmd.targetZ),
-      maxHealth: unitData.health,
-      speed: unitData.speed.offRoad,
-      rotationSpeed: unitData.speed.rotation,
-      unitData,
-    });
-    remaining.set(cmd.unitType, (remaining.get(cmd.unitType) ?? 0) - 1);
+  private reserve(order: Purchase, prepaid = false): void {
+    const { playerId, unitData, card, cost } = order;
+    if (card) card.quantity--;
+    if (prepaid) return;
+    this.economyManager.spendCredits(playerId, cost);
+    const stock = this.remainingDeckUnits.get(playerId)!;
+    stock.set(unitData.id, stock.get(unitData.id)! - 1);
+  }
+
+  /** The preview ID and all movement orders belong to the carrier until dismount. */
+  private spawnOrder(order: Purchase, position: THREE.Vector3, id = `unit_${this.nextUnitId++}`): SimUnit {
+    const { playerId, unitData, card, mount } = order;
+    const spawn = (unitData: UnitData, id: string, rank: number) => {
+      const unit = this.spawnUnit({
+        id, name: unitData.name, unitType: unitData.id, ownerId: playerId,
+        team: this.getPlayerTeam(playerId), unitData, position, veterancy: rank,
+        maxHealth: unitData.health, speed: unitData.speed.offRoad, rotationSpeed: unitData.speed.rotation,
+      });
+      if (this.phase === GamePhase.Battle) {
+        unit.setFrozen(false);
+        unit.setSpawnProtection(this.clock.rules.reinforcementProtectionSeconds);
+      }
+      return unit;
+    };
+    if (!mount) return spawn(unitData, id, card?.veterancy ?? 0);
+    const carrier = spawn(mount, id, 0);
+    const passenger = spawn(unitData, id + '_squad', card!.veterancy);
+    this.transportManager.tryMount(passenger, carrier);
+    return carrier;
+  }
+
+  restoreUnit(ownerId: string, unitType: string, cardIndex: number | undefined, id: string, x: number, z: number): SimUnit {
+    const order = this.purchaseFor({ playerId: ownerId, unitType, ...(cardIndex !== undefined && { cardIndex }) }, true);
+    if (!order) throw new Error('Invalid deployment for ' + unitType);
+    this.reserve(order, true);
+    return this.spawnOrder(order, this.getGroundPosition(x, z), id);
+  }
+
+  private executeSpawnCommand(cmd: GameCommand): void {
+    const order = this.purchaseFor(cmd)!;
+    this.reserve(order);
+    this.spawnOrder(order, this.getGroundPosition(cmd.targetX!, cmd.targetZ!));
   }
 
   private executeMountCommand(cmd: GameCommand): void {
@@ -697,19 +798,14 @@ export class AuthoritativeGame implements SimGameContext {
     const resupplyPoint = this.currentMap.resupplyPoints.find((point) => point.id === entryPointId);
     if (!resupplyPoint) return;
 
-    const unitData = this.data.getUnitById(cmd.unitType);
-    if (!unitData) return;
-
-    const remaining = this.remainingDeckUnits.get(cmd.playerId);
-    if (!remaining || !this.economyManager.spendReinforcement(cmd.playerId, unitData.cost)) return;
-
-    remaining.set(unitData.id, (remaining.get(unitData.id) ?? 0) - 1);
+    const order = this.purchaseFor(cmd)!;
+    this.reserve(order);
+    this.onPurchase?.(order.playerId, order.cost);
     const queue = this.reinforcementQueues.get(resupplyPoint.id) ?? [];
     const previousArrival = queue.at(-1)?.arrivalTick ?? this.tick;
     queue.push({
+      ...order,
       arrivalTick: Math.max(this.tick, previousArrival) + this.REINFORCEMENT_DELAY_TICKS,
-      playerId: cmd.playerId,
-      unitData,
       point: resupplyPoint,
       destination: cmd.targetX !== undefined && cmd.targetZ !== undefined
         ? this.getGroundPosition(cmd.targetX, cmd.targetZ)
@@ -733,22 +829,9 @@ export class AuthoritativeGame implements SimGameContext {
     return arrived;
   }
 
-  private spawnReinforcement({ playerId, unitData, point, destination, moveType }: ReinforcementOrder): void {
-    const unit = this.spawnUnit({
-      id: `unit_${this.nextUnitId++}`,
-      name: unitData.name,
-      unitType: unitData.id,
-      team: this.getPlayerTeam(playerId),
-      ownerId: playerId,
-      position: this.getGroundPosition(point.x, point.z),
-      maxHealth: unitData.health,
-      speed: unitData.speed.offRoad,
-      rotationSpeed: unitData.speed.rotation,
-      unitData,
-    });
-
-    unit.setFrozen(false);
-    unit.setSpawnProtection(this.clock.rules.reinforcementProtectionSeconds);
+  private spawnReinforcement(order: ReinforcementOrder): void {
+    const { point, destination, moveType } = order;
+    const unit = this.spawnOrder(order, this.getGroundPosition(point.x, point.z));
     if (!destination) return;
 
     switch (moveType) {
@@ -816,7 +899,7 @@ export class AuthoritativeGame implements SimGameContext {
     return this.unitOwnership.getUnitsInRadius(position, radius, team);
   }
 
-  getAllUnits(team: 'player' | 'enemy'): SimUnit[] {
+  getAllUnits(team?: 'player' | 'enemy'): SimUnit[] {
     return this.unitOwnership.getAllUnits(team);
   }
 
@@ -831,8 +914,9 @@ export class AuthoritativeGame implements SimGameContext {
   }
 
   getAttackVisibility(attacker: SimUnit, target: SimUnit): AttackVisibility {
+    if (this.unitOwnership.getUnitById(target.id) !== target) return 'hidden';
     if (!this.isUnitVisible(target, this.getAllUnits(attacker.team))) return 'hidden';
-    return hasTerrainLineOfSight(this.currentMap, attacker.simPosition, target.simPosition) ? 'clear' : 'blocked';
+    return attacker.indirect || hasTerrainLineOfSight(this.currentMap, attacker.simPosition, target.simPosition) ? 'clear' : 'blocked';
   }
 
   private isUnitVisible(target: SimUnit, observers: readonly SimUnit[]): boolean {
@@ -843,7 +927,7 @@ export class AuthoritativeGame implements SimGameContext {
       if (unit.health <= 0 || unit.isMounted) continue;
       const dx = unit.simPosition.x - target.simPosition.x;
       const dz = unit.simPosition.z - target.simPosition.z;
-      if (dx * dx + dz * dz > unit.visionRangeSquared) continue;
+      if (!unit.canSpot(target, dx * dx + dz * dz)) continue;
       if (hasTerrainLineOfSight(this.currentMap, unit.simPosition, target.simPosition)) return true;
     }
     return false;
@@ -857,6 +941,7 @@ export class AuthoritativeGame implements SimGameContext {
 
   destroyUnit(unit: SimUnit): void {
     if (this.unitOwnership.getUnitById(unit.id) !== unit) return;
+    this.returning.delete(unit);
     this.unitOwnership.unregisterUnit(unit);
     if (unit.garrisonedBuilding) this.buildingManager.removeOccupant(unit, unit.garrisonedBuilding);
     const opponent = unit.team === 'player' ? 'enemy' : 'player';
@@ -897,14 +982,12 @@ export class AuthoritativeGame implements SimGameContext {
   }
 
   ungarrison(unit: SimUnit, building: Building): THREE.Vector3 | null {
-    const exit = this.currentMap?.urban
-      ? findBuildingExitPosition(this.currentMap, building, unit.garrisonAccessPoint ?? unit.simPosition)
-      : undefined;
+    const exit = findBuildingExitPosition(this.currentMap, building, unit.garrisonAccessPoint ?? unit.simPosition);
     return this.buildingManager.ungarrison(unit, building, exit);
   }
 
   private canDamageBuilding(building: Building): boolean {
-    return !!this.currentMap?.urban && building.urbanBlockId !== undefined && !building.destroyed;
+    return !!this.currentMap && !building.destroyed;
   }
 
   damageBuilding(building: Building, damage: number): void {
@@ -923,6 +1006,8 @@ export class AuthoritativeGame implements SimGameContext {
     if (unit.garrisonedBuilding) {
       const id = this.buildingManager.getBuildingId(unit.garrisonedBuilding);
       if (id !== undefined) state.garrisonedBuildingId = id;
+      const integrity = this.buildingManager.integrityPercent(unit.garrisonedBuilding);
+      if (integrity < 100) state.garrisonIntegrity = integrity;
     }
     return state;
   }
@@ -948,6 +1033,10 @@ export class AuthoritativeGame implements SimGameContext {
 
   getPassengerCount(transport: SimUnit): number {
     return this.transportManager.getPassengers(transport).length;
+  }
+
+  getPassengerTypes(transport: SimUnit): string[] {
+    return this.transportManager.getPassengers(transport).map(u => u.unitType);
   }
 
   unloadAll(transport: SimUnit): SimUnit[] {
@@ -989,7 +1078,13 @@ export class AuthoritativeGame implements SimGameContext {
     this.economyManager.registerPlayer(playerId, team);
   }
 
+  private trackVariants(playerId: string, deck?: DeckData): void {
+    if (deck) this.cards.set(playerId, deck.units.map(c => ({ ...c })));
+    else this.cards.delete(playerId);
+  }
+
   registerPlayerDeck(playerId: string, deck: DeckData): void {
+    this.trackVariants(playerId, deck);
     const counts = new Map<string, number>();
     for (const card of deck.units) {
       counts.set(card.unitId, (counts.get(card.unitId) ?? 0) + card.quantity);
@@ -998,15 +1093,24 @@ export class AuthoritativeGame implements SimGameContext {
   }
 
   /** Restore a player's already-paid deployment when moving a local match into its simulation worker. */
-  restoreDeployment(playerId: string, credits: number, remaining: Record<string, number>): void {
+  restoreDeployment(playerId: string, credits: number, remaining: Record<string, number>, deck?: DeckData): void {
+    this.trackVariants(playerId, deck);
     this.economyManager.applyPlayerInventory(playerId, credits);
     this.remainingDeckUnits.set(playerId, new Map(Object.entries(remaining)));
   }
 
+  getPendingReinforcements(playerId: string): { unitType: string }[] {
+    const waiting: { unitType: string }[] = [];
+    for (const queue of this.reinforcementQueues.values()) {
+      for (const order of queue) if (order.playerId === playerId) waiting.push({ unitType: order.unitData.id });
+    }
+    return waiting;
+  }
+
   getPlayerInventory(playerId: string): AuthoritativePlayerInventory {
-    const reinforcementDiscount = this.economyManager.getReinforcementDiscount(playerId);
+    const cards = this.cards.get(playerId);
     return {
-      ...(reinforcementDiscount > 0 && { reinforcementDiscount }),
+      ...(cards && { remainingByCard: cards.map(c => c.quantity) }),
       credits: this.economyManager.getCredits(playerId),
       remainingByUnitType: Object.fromEntries(this.remainingDeckUnits.get(playerId) ?? []),
     };
@@ -1023,11 +1127,19 @@ export class AuthoritativeGame implements SimGameContext {
   // ─── Game State Queries ───────────────────────────────────────
 
   getTick(): number { return this.tick; }
+  get rules(): MatchRules { return this.clock.rules; }
   getPhase(): GamePhase { return this.phase; }
   getScore() { return this.economyManager.getScore(); }
   getCaptureZones() { return this.economyManager.getCaptureZones(); }
   getVictoryWinner(): 'player' | 'enemy' | null { return this.winner ?? this.economyManager.getVictoryWinner(); }
   getUnitCount(): number { return this.unitOwnership.getAllUnits().length; }
+
+  getRelayState() { return this.relay?.state; }
+
+  getSideObjective() {
+    const relay = this.getRelayState();
+    return relay?.phase === 'resolved' ? undefined : relay;
+  }
 
   getPublicMatchState(): PublicMatchState {
     const battleSecondsRemaining = this.getBattleSecondsRemaining();
@@ -1045,17 +1157,18 @@ export class AuthoritativeGame implements SimGameContext {
         ...(zone.capturingTeam ? { capturingTeam: zone.capturingTeam } : {}),
       })),
       victory: this.winner,
-      incomeProgress: this.economyManager.getTickProgress(),
+      incomeProgress: this.economyManager.getWaveProgress(),
+      ...(this.relay?.state && { relay: { ...this.relay.state } }),
       ...(this.clock.overtime ? { overtime: true } : {}),
       ...(battleSecondsRemaining === undefined ? {} : { battleSecondsRemaining }),
     };
   }
 
   getBattleSecondsElapsed(): number {
-    return this.battleStartedTick === undefined ? 0 : (this.tick - this.battleStartedTick) / this.TICK_RATE;
+    return this.battleStartedTick === undefined ? 0 : (this.tick - this.battleStartedTick) / TICKS_PER_SECOND;
   }
 
-  private getBattleSecondsRemaining(): number | undefined {
+  getBattleSecondsRemaining(): number | undefined {
     if (this.phase !== GamePhase.Battle) return undefined;
     return this.clock.secondsRemaining(this.getBattleSecondsElapsed());
   }
@@ -1066,6 +1179,7 @@ export class AuthoritativeGame implements SimGameContext {
     this.reinforcementQueues.clear();
     this.unitOwnership.clear();
     this.smokeManager.clear();
+    this.returning.clear();
     this.transportManager.clear();
     this.buildingManager.clear();
   }
@@ -1082,6 +1196,7 @@ export function serializeUnitState(unit: SimUnit): AuthoritativeUnitState {
     z: unit.simPosition.z,
     health: unit.health,
     morale: unit.morale,
+    ...(unit.veterancy && { veterancy: unit.veterancy }),
     ...(unit.isRouting && { isRouting: true }),
     rotationY: unit.simRotationY,
     ...(unit.aim && { aim: { ...unit.aim } }),

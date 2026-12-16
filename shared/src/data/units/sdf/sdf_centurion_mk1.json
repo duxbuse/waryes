@@ -1,7 +1,7 @@
 {
   "id": "sdf_centurion_mk1",
   "name": "Centurion Mk.I",
-  "cost": 35,
+  "cost": 30,
   "icon": "assets/icons/units/sdf/sdf_centurion_apc.png",
   "modelCount": 2,
   "health": 12,

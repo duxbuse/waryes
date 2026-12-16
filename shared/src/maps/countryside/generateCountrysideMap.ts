@@ -3,6 +3,7 @@ import { getBridgeTravelProfiles } from '../../simulation/BridgeTravelElevation'
 import { getGroundNavigation } from '../../simulation/GroundNavigation';
 import { getTerrainElevation } from '../../simulation/TerrainElevation';
 import { buildCountrysideMap } from './buildCountrysideMap.mjs';
+import { applyObjectiveTerrain } from '../generation/ObjectiveTerrain';
 import { buildCountrysideRiverMesh, getBridgeWaterClearance } from './countrysideRiverMesh';
 import { CountrysideGenerationError } from './generationError.mjs';
 
@@ -39,6 +40,7 @@ function generate(seed: number, requestedSeed: number): GameMap {
     }
   }
   map.seed = requestedSeed;
+  applyObjectiveTerrain(map);
   return map;
 }
 

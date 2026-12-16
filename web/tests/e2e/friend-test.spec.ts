@@ -1,7 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
+import { DEFAULT_MAP_SIZE, mapSizeLabel } from '../../../shared/src/data/mapSizes';
 import type { Game } from '../../src/core/Game';
 import type { AuthoritativeStateSnapshot } from '../../../shared/src/multiplayer/AuthoritativeState';
 import { CommandType, type GameCommand } from '../../../shared/src/multiplayer/CommandProtocol';
+import { tacticalInks } from '../../src/game/rendering/tacticalPalette';
 
 interface MatchStart {
   type: 'game_starting';
@@ -85,7 +87,8 @@ async function clickGround(page: Page, target: WorldPoint, button: 'left' | 'rig
       const pixel = { x: Math.round((projected.x + 1) * innerWidth / 2), y: Math.round((1 - projected.y) * innerHeight / 2) };
       // Leave the unit bar, minimap and screen-edge camera controls outside the click area.
       const central = Math.abs(projected.x) < 0.5 && Math.abs(projected.y) < 0.5;
-      const hit = central ? game.screenToWorld(pixel.x, pixel.y) : null;
+      const onCanvas = document.elementFromPoint(pixel.x, pixel.y)?.id === 'game-canvas';
+      const hit = central && onCanvas ? game.screenToWorld(pixel.x, pixel.y) : null;
       return { pixel, distance: hit ? Math.hypot(hit.x - x, hit.z - z) : Number.MAX_VALUE };
     }, target);
     position = projection.pixel;
@@ -97,9 +100,9 @@ async function clickGround(page: Page, target: WorldPoint, button: 'left' | 'rig
   await page.mouse.up({ button });
 }
 
-async function orderTransport(page: Page, target: WorldPoint) {
-  await page.locator('#battle-unit-tabs [data-category="LOG"]').click();
-  await page.locator('#battle-unit-cards [data-unit-type="sdf_armored_transport"]').click();
+async function orderTransport(page: Page, target: WorldPoint, passenger = 'sdf_trooper') {
+  await page.locator('#battle-unit-tabs [data-category="INF"]').click();
+  await page.locator(`#battle-unit-cards [data-unit-type="${passenger}"]`).click();
   await clickGround(page, target);
 }
 
@@ -151,7 +154,7 @@ async function captureDestination(page: Page, occupied: WorldPoint[]) {
     const { game } = window as Window & { game: Game };
     const map = game.currentMap!;
     const entries = map.resupplyPoints.filter((point) => point.team === 'enemy' && point.isActive);
-    // A two-point side site leaves ten scoring ticks for the reconnect check.
+    // A two-point side site leaves fifteen scoring ticks for the reconnect check.
     const zones = map.captureZones.filter((zone) => zone.owner !== 'enemy' && zone.pointsPerTick === 2 &&
       positions.every(({ x, z }) => Math.abs(x - zone.x) > zone.width / 2 || Math.abs(z - zone.z) > zone.height / 2));
     const route = zones.flatMap((zone) => entries.map((entry) => ({
@@ -203,14 +206,26 @@ test('two guests see the same transport, combat, capture, and reconnect outcomes
     const guest = await guestContext.newPage();
     const { matches: hostMatches, snapshots: hostSnapshots, events: hostEvents } = observeMatch(host);
     const { matches: guestMatches, snapshots: guestSnapshots, commands: guestCommands, events: guestEvents, reconnects } = observeMatch(guest);
-    const hostDeck = 'starter_sdf_212th_heavy_armor';
-    const guestDeck = 'default_deck';
+    const hostDeck = 'starter_sdf_45th_siege';
+    const guestDeck = 'guest_watch';
+    const divisionId = 'sdf_7th_mechanized';
+    const passengerType = 'sdf_trooper';
+    // A low-suppression squad and an unarmoured truck allow both clients to
+    // observe intermediate health before destruction without triggering a rout.
+    const attackerType = 'sdf_militia';
+    const hostPassenger = 'sdf_hwt_heavy_bolter';
+    const transportType = 'sdf_armored_transport';
+    const saved = {id:guestDeck, name:'Guest Watch', divisionId, activationPoints:0, units:[
+      {unitId:passengerType, veterancy:0, quantity:8, transportId:transportType},
+      {unitId:attackerType, veterancy:0, quantity:4, transportId:'sdf_transport_truck'},
+    ]};
+    await guest.addInitScript(deck => localStorage.setItem('stellarSiege_decks', JSON.stringify([deck])), saved);
     // This open approach keeps both units in view through the transport checks.
     const mapSeed = 410665;
 
-    await host.goto('/');
+    await host.goto('/?fixture=compact');
     await host.getByRole('button', { name: /skirmish/i }).click();
-    await host.getByRole('button', { name: 'Small (300m)', exact: true }).click();
+    await expect(host.getByRole('button', { name: '300 m', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await host.locator('#map-seed').fill(String(mapSeed));
     await host.locator('#map-seed').press('Tab');
     await host.getByRole('button', { name: /host online/i }).click();
@@ -230,6 +245,8 @@ test('two guests see the same transport, combat, capture, and reconnect outcomes
     await host.getByLabel('Team', { exact: true }).selectOption('team1');
     await guest.getByLabel('Team', { exact: true }).selectOption('team2');
     await host.getByLabel('Deck', { exact: true }).selectOption(hostDeck);
+    await guest.getByLabel('Deck', { exact: true }).selectOption(guestDeck);
+    await expect(host.locator('#lobby-team2-slots')).toContainText(saved.name);
     await expect(guest.getByLabel('Deck', { exact: true })).toHaveValue(guestDeck);
     await expect(host.locator('#lobby-team1-slots .lobby-player-slot.is-you')).toBeVisible();
     await expect(guest.locator('#lobby-team2-slots .lobby-player-slot.is-you')).toBeVisible();
@@ -263,16 +280,16 @@ test('two guests see the same transport, combat, capture, and reconnect outcomes
       await expect(page.locator('#starter-group')).toBeHidden();
       await page.locator('#battle-unit-tabs [data-category="INF"]').click();
     }));
-    await expect(host.locator('#battle-unit-cards').getByText('Stormtrooper', { exact: true })).toBeVisible();
+    await expect(host.locator(`#battle-unit-cards [data-unit-type="${hostPassenger}"]`)).toBeVisible();
     await expect(guest.locator('#battle-unit-cards').getByText('Trooper', { exact: true })).toBeVisible();
-    await expect(guest.locator('#battle-unit-cards').getByText('Stormtrooper', { exact: true })).toHaveCount(0);
+    await expect(guest.locator(`#battle-unit-cards [data-unit-type="${hostPassenger}"]`)).toHaveCount(0);
 
     const [hostPosition, guestPosition] = await Promise.all([
       deploymentPoint(host, 'player'), deploymentPoint(guest, 'enemy'),
     ]);
-    await orderTransport(host, hostPosition);
+    await orderTransport(host, hostPosition, hostPassenger);
     const hostTransport = () => hostSnapshots.at(-1)?.visibleUnits.find((unit) =>
-      unit.ownerId === hostSnapshots.at(-1)?.playerId && unit.unitType === 'sdf_armored_transport');
+      unit.ownerId === hostSnapshots.at(-1)?.playerId && unit.unitType === 'sdf_transport_truck');
     await expect.poll(hostTransport, { message: 'The server confirms the host deployment' }).toBeDefined();
     const deployed = hostTransport()!;
     await expect.poll(() => renderedUnit(host, deployed.id)).toMatchObject({ visible: true });
@@ -285,22 +302,18 @@ test('two guests see the same transport, combat, capture, and reconnect outcomes
     const carrierId = guestSnapshots.at(-1)!.visibleUnits[0]!.id;
     await expect.poll(() => renderedUnit(guest, deployed.id)).toBeNull();
 
-    const attackerType = 'sdf_hwt_heavy_bolter';
+    expect(guestSnapshots.at(-1)!.visibleUnits[0]).toMatchObject({passengerCount:1, passengerTypes:[passengerType]});
+    await expect(guest.locator('#battle-unit-cards [data-unit-type="sdf_armored_transport"]')).toHaveCount(0);
     await guest.locator('#battle-unit-tabs [data-category="INF"]').click();
     await guest.locator(`#battle-unit-cards [data-unit-type="${attackerType}"]`).click();
     await clickGround(guest, { x: guestPosition.x + 4, z: guestPosition.z - 24 });
     const attacker = () => guestSnapshots.at(-1)?.visibleUnits.find((unit) =>
       unit.ownerId === guestSnapshots.at(-1)?.playerId && unit.unitType === attackerType);
-    await expect.poll(attacker, { message: 'The server confirms the guest’s combat unit' }).toBeDefined();
-    const attackerId = attacker()!.id;
-
-    const passengerType = 'sdf_trooper';
-    await guest.locator(`#battle-unit-cards [data-unit-type="${passengerType}"]`).click();
-    await clickGround(guest, { x: guestPosition.x, z: guestPosition.z + 10 });
     const passenger = () => guestSnapshots.at(-1)?.visibleUnits.find((unit) =>
       unit.ownerId === guestSnapshots.at(-1)?.playerId && unit.unitType === passengerType);
-    await expect.poll(passenger, { message: 'The server deploys the guest’s passenger' }).toBeDefined();
-    const passengerId = passenger()!.id;
+    await expect.poll(() => guestSnapshots.at(-1)?.visibleUnits.some(unit => unit.passengerTypes?.includes(attackerType))).toBe(true);
+    expect(passenger()).toBeUndefined();
+    expect(attacker()).toBeUndefined();
 
     await host.getByRole('button', { name: /^start battle$/i }).click({ timeout: 10_000 });
     await expect(host.getByRole('button', { name: /waiting for opponent/i })).toBeDisabled();
@@ -312,6 +325,12 @@ test('two guests see the same transport, combat, capture, and reconnect outcomes
     }
     await expect.poll(() => guestSnapshots.at(-1)?.publicState.phase).toBe('battle');
     expect(guestSnapshots.at(-1)?.visibleUnits.some((unit) => unit.id === deployed.id)).toBe(false);
+    await guest.keyboard.press('Control+a');
+    await guest.locator('#unload-transport').click();
+    await expect.poll(attacker, { message: 'The guest dismounts the combat unit' }).toBeDefined();
+    await expect.poll(passenger, { message: 'The guest dismounts the trooper' }).toBeDefined();
+    const attackerId = attacker()!.id;
+    const passengerId = passenger()!.id;
 
     // Idle units now engage visible opponents. Keep both sides on return fire
     // through the transport checks, then issue the explicit attack order below.
@@ -362,7 +381,7 @@ test('two guests see the same transport, combat, capture, and reconnect outcomes
     expect(guestObservation.unit.returnFireOnly).toBeUndefined();
     await expect.poll(() => hostSnapshots.find((snapshot) => snapshot.tick === guestObservation.tick)
       ?.visibleUnits.find((unit) => unit.id === deployed.id))
-      .toEqual({ ...guestObservation.unit, passengerCount: 0, returnFireOnly: true });
+      .toEqual({ ...guestObservation.unit, passengerCount: 1, passengerTypes:[hostPassenger], returnFireOnly: true });
     for (const page of [host, guest]) {
       await expect.poll(async () => {
         const unit = await renderedUnit(page, deployed.id);
@@ -407,9 +426,11 @@ test('two guests see the same transport, combat, capture, and reconnect outcomes
     for (const page of [host, guest]) await expect.poll(() => renderedUnit(page, passengerId)).toBeNull();
 
     await clickUnit(guest, carrierId, 'left');
-    await expect(guest.locator('#selection-stats')).toContainText('Passengers: 1/15');
+    await expect(guest.locator('#selection-stats')).toContainText('Trooper · 1/15');
+    await expect(guest.locator('#sell-transport')).toHaveCount(0);
     const originalCarrier = visibleUnit(board, carrierId)!;
-    const dropPoint = { x: guestPosition.x + 19, z: guestPosition.z - 5 };
+    // A 23 m ride that stays inside the observing truck’s 20 m vision circle.
+    const dropPoint = { x: guestPosition.x + 10, z: guestPosition.z - 21 };
     await clickGround(guest, dropPoint, 'right');
     const carried = () => guestSnapshots.find((snapshot) => {
       const carrier = visibleUnit(snapshot, carrierId);
@@ -448,7 +469,8 @@ test('two guests see the same transport, combat, capture, and reconnect outcomes
     for (const page of [host, guest]) {
       await expect.poll(() => renderedUnit(page, passengerId)).toMatchObject({ visible: true });
     }
-    await expect(guest.locator('#selection-stats')).toContainText('Passengers: 0/15');
+    await expect(guest.locator('#selection-stats')).toContainText('Passengers · 0/15');
+    await expect(guest.locator('#sell-transport')).toContainText('20 cr');
     await test.info().attach('transport-unloaded', { contentType: 'image/jpeg', body: await guest.screenshot({ type: 'jpeg' }) });
     await test.info().attach('authoritative-transport', {
       contentType: 'application/json',
@@ -475,7 +497,7 @@ test('two guests see the same transport, combat, capture, and reconnect outcomes
     await expect.poll(wounded, { message: 'The server reports damage to the transport while it is still visible' }).toBeDefined();
     const damage = wounded()!;
     await expect.poll(() => hostSnapshots.find(({ tick }) => tick === damage.tick)?.visibleUnits
-      .find((unit) => unit.id === deployed.id)).toEqual({ ...damage.unit, passengerCount: 0, returnFireOnly: true });
+      .find((unit) => unit.id === deployed.id)).toEqual({ ...damage.unit, passengerCount: 1, passengerTypes:[hostPassenger], returnFireOnly: true });
 
     const destroyed = (events: MatchEvent[]) => events.find((event) => event.eventType === 'unit_destroyed' &&
       event.lobbyCode === lobbyCode && event.unitId === deployed.id);
@@ -505,23 +527,23 @@ test('two guests see the same transport, combat, capture, and reconnect outcomes
 
     const occupied = [...(hostSnapshots.at(-1)?.visibleUnits ?? []), ...(guestSnapshots.at(-1)?.visibleUnits ?? [])];
     const objective = await captureDestination(guest, occupied.map(({ x, z }) => ({ x, z })));
-    const transportType = 'sdf_armored_transport';
-    const stock = (snapshot: AuthoritativeStateSnapshot | undefined) => snapshot?.reinforcement?.remainingByUnitType[transportType];
+    const stock = (snapshot: AuthoritativeStateSnapshot | undefined) => snapshot?.reinforcement?.remainingByUnitType[passengerType];
     await expect.poll(() => stock(guestSnapshots.at(-1))).toBeGreaterThan(0);
     const before = guestSnapshots.at(-1)!;
+    expect(before.reinforcement?.remainingByUnitType).not.toHaveProperty(transportType);
     const remainingAfterOrder = stock(before)! - 1;
     const previousIds = new Set(before.visibleUnits.map((unit) => unit.id));
     await orderTransport(guest, { x: objective.x, z: objective.z });
     const reinforcementOrder = () => guestCommands.find((command) => command.type === CommandType.QueueReinforcement);
     await expect.poll(reinforcementOrder, { message: 'The guest sends a reinforcement order to the server' })
-      .toMatchObject({ playerId: before.playerId, unitType: transportType });
+      .toMatchObject({ playerId: before.playerId, unitType: passengerType });
     const order = reinforcementOrder()!;
     const entry = objective.entries.find((candidate) => candidate.id === order.unitIds[0]);
     expect(entry, 'The order uses a friendly resupply point').toBeDefined();
 
     const accepted = () => guestSnapshots.find((snapshot) => snapshot.tick > before.tick && stock(snapshot) === remainingAfterOrder);
     await expect.poll(accepted, { message: 'The server reserves one card copy before spawning' }).toBeDefined();
-    await expect(guest.locator(`#battle-unit-cards [data-unit-type="${transportType}"] .unit-count-badge`))
+    await expect(guest.locator(`#battle-unit-cards [data-unit-type="${passengerType}"] .unit-count-badge`))
       .toHaveText(`x${remainingAfterOrder}`);
     await expect.poll(async () => Number(await guest.locator('#bar-credits-value').textContent()) ===
       guestSnapshots.at(-1)?.reinforcement?.credits).toBe(true);
@@ -533,6 +555,7 @@ test('two guests see the same transport, combat, capture, and reconnect outcomes
     const reinforcedId = reinforcement()!.id;
     const firstSpawn = guestSnapshots.find((snapshot) => snapshot.visibleUnits.some((unit) => unit.id === reinforcedId))!;
     const arrivingUnit = firstSpawn.visibleUnits.find((unit) => unit.id === reinforcedId)!;
+    expect(arrivingUnit).toMatchObject({ passengerCount:1, passengerTypes:[passengerType] });
     expect(firstSpawn.tick - accepted()!.tick).toBeGreaterThanOrEqual(180);
     expect(Math.hypot(arrivingUnit.x - entry!.x, arrivingUnit.z - entry!.z)).toBeLessThan(3);
     await expect.poll(() => renderedUnit(guest, reinforcedId)).toMatchObject({ visible: true });
@@ -547,7 +570,7 @@ test('two guests see the same transport, combat, capture, and reconnect outcomes
 
     for (const page of [host, guest]) {
       await expect.poll(() => captureDisplay(page, objective.id)).toEqual({
-        owner: 'enemy', progress: 100, flagColor: 0xff4a4a, redFill: 1,
+        owner: 'enemy', progress: 100, flagColor: parseInt(tacticalInks.enemy.slice(1), 16), redFill: 1,
       });
       await expect(page.locator('#score-red')).toBeVisible();
     }
@@ -620,8 +643,8 @@ test('two guests see the same transport, combat, capture, and reconnect outcomes
     }, { message: 'An order from the reloaded browser moves its original unit', timeout: 12_000 }).toBeGreaterThan(6);
 
     const result = () => hostEvents.find((event) => event.eventType === 'victory' && event.lobbyCode === lobbyCode);
-    await expect.poll(result, { message: 'The captured zone earns a server victory for Team 2', timeout: 45_000 })
-      .toMatchObject({ winner: 'enemy', score: { player: 0, enemy: 20 }, duration: expect.any(Number) });
+    await expect.poll(result, { message: 'The captured zone earns a server victory for Team 2', timeout: 65_000 })
+      .toMatchObject({ winner: 'enemy', score: { player: 0, enemy: 30 }, duration: expect.any(Number) });
     const final = result()!;
     await expect.poll(() => guestEvents.find((event) => event.eventType === 'victory' && event.lobbyCode === lobbyCode))
       .toMatchObject({ winner: final.winner, score: final.score, duration: final.duration });
@@ -672,9 +695,10 @@ test('two guests see the same transport, combat, capture, and reconnect outcomes
 
 async function startLifecycleMatch(host: Page, guest: Page): Promise<string> {
   await host.getByRole('button', { name: /skirmish/i }).click();
-  await host.getByRole('button', { name: 'Small (300m)', exact: true }).click();
+  await expect(host.getByRole('button', { name: mapSizeLabel(DEFAULT_MAP_SIZE), exact: true })).toHaveAttribute('aria-pressed', 'true');
   await host.locator('#map-seed').fill('410675');
   await host.locator('#map-seed').press('Tab');
+  await host.locator('#biome-select').selectOption('tundra');
   await host.getByRole('button', { name: /host online/i }).click();
   const hostCode = host.locator('#lobby-code-value');
   await expect(hostCode).toBeVisible();
@@ -693,6 +717,10 @@ async function startLifecycleMatch(host: Page, guest: Page): Promise<string> {
 
   for (const page of [host, guest]) {
     await expect(page.locator('#phase-text')).toHaveText('DEPLOYMENT', { timeout: 25_000 });
+    expect(await page.evaluate(() => {
+      const map = (window as Window & { game: Game }).game.currentMap!;
+      return { size: map.size, biome: map.biome };
+    })).toEqual({ size: DEFAULT_MAP_SIZE, biome: 'tundra' });
     await page.getByRole('button', { name: /^start battle$/i }).click();
   }
   for (const page of [host, guest]) await expect(page.locator('#phase-text')).toHaveText('BATTLE');

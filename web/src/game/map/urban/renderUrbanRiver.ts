@@ -1,3 +1,4 @@
+import { sceneryScale } from '../sceneryScale';
 import * as THREE from 'three';
 import type { Bridge, GameMap, UrbanRiver } from '../../../data/types';
 import type { TextureTier } from '../../textures/textureManifest';
@@ -77,6 +78,7 @@ export function renderUrbanRiver(parent: THREE.Group, map: GameMap, groundAt: Te
   const wall = new UrbanGeometry();
   const walkway = new UrbanGeometry();
   const verge = new UrbanGeometry();
+  const walkwayStep = WALKWAY_STEP * sceneryScale(map);
   for (const side of river.kind === 'coast' ? [1] : [-1, 1]) {
     const bank = side < 0 ? 'north' : 'south';
     const paved = side < 0 ? 3.05 : 2.55;
@@ -101,7 +103,7 @@ export function renderUrbanRiver(parent: THREE.Group, map: GameMap, groundAt: Te
     for (let i = 1; i < river.sections.length; i++) {
       const start = river.sections[i - 1]!;
       const end = river.sections[i]!;
-      const steps = Math.ceil((end.x - start.x) / WALKWAY_STEP);
+      const steps = Math.ceil((end.x - start.x) / walkwayStep);
       let a = sample(start.x, start[bank]);
       for (let step = 1; step <= steps; step++) {
         const fraction = step / steps;

@@ -61,7 +61,7 @@ export type {
 export { SkirmishSimulation } from './simulation/SkirmishSimulation';
 export type { BattleEvent, BattleFrame, Commander, SkirmishSetup } from './simulation/SkirmishSimulation';
 export { playerSnapshot } from './simulation/playerSnapshot';
-export { getMatchRules, MatchClock, MATCH_MODES, objectiveReward, paysOut, reinforcementCost } from './simulation/MatchRules';
+export { getMatchRules, MatchClock, MATCH_MODES, paysOut } from './simulation/MatchRules';
 export type { MatchRules } from './simulation/MatchRules';
 export { SimUnit, UnitCommand } from './simulation/SimUnit';
 export type { SimUnitConfig, SimCommandData, SimUnitEvent } from './simulation/SimUnit';

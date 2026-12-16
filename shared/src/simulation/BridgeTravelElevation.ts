@@ -1,6 +1,7 @@
 import type { Bridge, GameMap } from '../data/types';
 import { isUrbanRiverPoint } from '../maps/urban/urbanRiver';
 import { getTerrainElevation } from './TerrainElevation';
+import { hasValleyChannels } from './ValleyNavigation';
 
 interface BridgeLanding {
   x: number;
@@ -53,16 +54,19 @@ export function bridgeLocalPosition(bridge: BridgeTravelProfile, x: number, z: n
 
 export function getTravelElevation(map: GameMap | null, x: number, z: number): number {
   const urbanRiver = map?.urban?.river;
-  if (map && (map.countryside || urbanRiver)) {
-    const approachLength = urbanRiver ? urbanRampLength : rampLength;
+  const valley = hasValleyChannels(map);
+  if (map && (map.countryside || urbanRiver || valley)) {
+    const approachLength = urbanRiver || valley ? urbanRampLength : rampLength;
+    const shoulderWidth = valley ? 6 : urbanShoulderWidth;
     for (const bridge of getBridgeTravelProfiles(map)) {
+      if (valley && Math.abs(x - bridge.x) >= bridge.width / 2 + shoulderWidth) continue;
       const { across, along } = bridgeLocalPosition(bridge, x, z);
       const distance = Math.abs(along) - bridge.length / 2;
       if (distance >= approachLength) continue;
 
-      const shoulder = Math.max(0, Math.abs(across) - bridge.width / 2 - (urbanRiver ? bridgeDeckTolerance : 0));
+      const shoulder = Math.max(0, Math.abs(across) - bridge.width / 2 - (urbanRiver || valley ? bridgeDeckTolerance : 0));
       // Put a grade on the dry shoulder so local avoidance can steer onto the deck.
-      if (shoulder > 0 && (!urbanRiver || shoulder >= urbanShoulderWidth || isUrbanRiverPoint(urbanRiver, x, z))) continue;
+      if (shoulder > 0 && (shoulder >= shoulderWidth || (urbanRiver ? isUrbanRiverPoint(urbanRiver, x, z) : !valley))) continue;
 
       const fraction = Math.min(1, Math.max(0, along / bridge.length + 0.5));
       const bridgeHeight = bridge.ends[0].height + (bridge.ends[1].height - bridge.ends[0].height) * fraction;
@@ -71,8 +75,8 @@ export function getTravelElevation(map: GameMap | null, x: number, z: number): n
       const ground = getTerrainElevation(map, x, z);
       const rise = bridgeHeight - ground;
       const approachBlend = bridgeRampBlend(distance, approachLength);
-      if (!urbanRiver) return ground + Math.max(0, rise) * approachBlend;
-      return ground + rise * approachBlend * bridgeRampBlend(shoulder, urbanShoulderWidth);
+      if (!urbanRiver && !valley) return ground + Math.max(0, rise) * approachBlend;
+      return ground + rise * approachBlend * bridgeRampBlend(shoulder, shoulderWidth);
     }
   }
   return getTerrainElevation(map, x, z);

@@ -72,7 +72,8 @@ describe('Urban street navigation', () => {
     const map = generateUrbanMap(46, 'large');
     const navigation = getGroundNavigation(map);
     const start = position(map.resupplyPoints.find(depot => depot.id === 'player_avenue')!);
-    const goal = position(map.captureZones.find(zone => zone.name === 'Old Exchange')!);
+    const exchange = map.captureZones.find(zone => zone.name === 'Old Exchange')!;
+    const goal = position({ x: exchange.objectiveX ?? exchange.x, z: exchange.objectiveZ ?? exchange.z });
     const route = navigation.findPath(start, goal);
     expect(route?.at(-1)).toEqual(goal);
     expect(route!.every((target, i) => navigation.canMoveDirectly(route![i - 1] ?? start, target))).toBe(true);

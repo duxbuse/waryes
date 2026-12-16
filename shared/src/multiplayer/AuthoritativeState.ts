@@ -19,6 +19,7 @@ export interface AuthoritativePublicState {
   battleSecondsRemaining?: number;
   overtime?: boolean;
   incomeProgress?: number;
+  relay?: import('../simulation/LostTransmission').RelayState;
 }
 
 // Visible pose only. Never send target identities or positions through fog of war.
@@ -50,17 +51,21 @@ export interface AuthoritativeUnitState {
   fireTick?: number;
   health: number;
   morale: number;
+  veterancy?: number;
   isRouting?: boolean;
   returnFireOnly?: boolean;
   passengerCount?: number;
+  passengerTypes?: string[];
+  returning?: boolean;
   resupplying?: boolean;
   garrisonedBuildingId?: string;
+  garrisonIntegrity?: number;
 }
 
 export interface AuthoritativePlayerInventory {
   credits: number;
+  remainingByCard?: number[];
   remainingByUnitType: Record<string, number>;
-  reinforcementDiscount?: number;
 }
 
 export interface AuthoritativeUnitDestroyed {

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
 import { GamePhase } from '@shared/core/GamePhase';
 import type { Building } from '@shared/data/types';
+import { getUnitById } from '@shared/data/gameData';
 import { CommandType } from '@shared/multiplayer/CommandProtocol';
 import type { Game } from '../../src/core/Game';
 import { InputManager } from '../../src/game/managers/InputManager';
@@ -10,14 +11,15 @@ function createBattleInput(online: boolean, building?: Building) {
   const canvas = document.createElement('canvas');
   const scene = new THREE.Scene();
   const selected = [
-    { id: 'unit-1', category: 'INF' },
-    { id: 'unit-2', category: 'TNK' },
+    { id: 'unit-1', data: getUnitById('sdf_trooper') },
+    { id: 'unit-2', data: getUnitById('sdf_centurion_apc') },
   ];
   const sendMoveCommand = vi.fn();
   const sendAttackCommand = vi.fn();
   const sendBuildingCommand = vi.fn();
   const enemy = { id: 'enemy-1', team: 'enemy', mesh: new THREE.Object3D() };
   enemy.mesh.userData.unitId = enemy.id;
+  const occupants: (typeof enemy)[] = [];
   const getUnitsAtScreen = vi.fn<() => THREE.Object3D[]>(() => []);
 
   const input = new InputManager({
@@ -29,6 +31,7 @@ function createBattleInput(online: boolean, building?: Building) {
     unitManager: { getUnitById: () => enemy },
     buildingManager: {
       getBuildingAt: () => building ?? null, hasCapacity: () => true,
+      getOccupants: () => occupants,
       sim: { getBuildingId: () => '7' },
     },
     multiplayerBattleSync: { isActive: () => online, isUsingAuthoritativeSync: () => true, sendAttackCommand, sendMoveCommand, sendBuildingCommand },
@@ -48,10 +51,24 @@ function createBattleInput(online: boolean, building?: Building) {
     }));
   }
 
-  return { sendMouse, getUnitsAtScreen, enemy, sendAttackCommand, sendMoveCommand, sendBuildingCommand, scene };
+  return { sendMouse, getUnitsAtScreen, enemy, occupants, sendAttackCommand, sendMoveCommand, sendBuildingCommand, scene };
 }
 
 describe('InputManager right-click orders', () => {
+  it('targets a spotted enemy inside a building even when its own mesh is hidden', () => {
+    const building: Building = { x: 15, z: 20, width: 8, depth: 12, height: 7, type: 'shop', garrisonCapacity: 4 };
+    const { sendMouse, enemy, occupants, sendMoveCommand, sendAttackCommand, sendBuildingCommand } = createBattleInput(true, building);
+    enemy.mesh.visible = false;
+    occupants.push(enemy);
+
+    sendMouse('mousedown', 15, true);
+    sendMouse('mouseup', 15, true);
+
+    expect(sendAttackCommand.mock.calls).toEqual([[['unit-1', 'unit-2'], enemy.id, true]]);
+    expect(sendBuildingCommand).not.toHaveBeenCalled();
+    expect(sendMoveCommand).not.toHaveBeenCalled();
+  });
+
   it('orders only infantry to garrison a clicked building online', () => {
     const building: Building = { x: 15, z: 20, width: 8, depth: 12, height: 7, type: 'shop', garrisonCapacity: 4 };
     const { sendMouse, sendMoveCommand, sendBuildingCommand } = createBattleInput(true, building);

@@ -65,9 +65,8 @@ export class ClientVisualLifecycle {
   }
 
   loadMap(map: GameMap, textureTier: TextureTier = 'low'): void {
-    if (this.mapRenderer) {
-      this.mapRenderer.dispose();
-    }
+    this.mapRenderer?.dispose();
+    this.disposeFogOfWarRenderer();
 
     this.mapRenderer = this.factories.createMapRenderer(this.scene, map.biome, textureTier);
     this.mapRenderer.render(map);
@@ -81,6 +80,7 @@ export class ClientVisualLifecycle {
     this.mapRenderer?.clear();
     this.mapRenderer?.dispose();
     this.mapRenderer = null;
+    this.disposeFogOfWarRenderer();
     this.losPreviewRenderer?.hide();
     this.minimapRenderer?.clearMap();
     this.minimapRenderCounter = 0;
@@ -93,7 +93,6 @@ export class ClientVisualLifecycle {
   initializeFogOfWar(): void {
     this.game.fogOfWarManager.initialize();
     this.ensureFogOfWarRenderer();
-    this.fogOfWarRenderer?.initialize();
     this.game.fogOfWarManager.forceImmediateUpdate();
   }
 
@@ -101,8 +100,7 @@ export class ClientVisualLifecycle {
     this.game.fogOfWarManager.setEnabled(enabled);
 
     if (!enabled) {
-      this.fogOfWarRenderer?.dispose();
-      this.fogOfWarRenderer = null;
+      this.disposeFogOfWarRenderer();
       return;
     }
 
@@ -111,7 +109,6 @@ export class ClientVisualLifecycle {
     }
 
     this.ensureFogOfWarRenderer();
-    this.fogOfWarRenderer?.initialize();
     this.game.fogOfWarManager.forceImmediateUpdate();
   }
 
@@ -149,17 +146,20 @@ export class ClientVisualLifecycle {
 
   dispose(): void {
     this.clearMap();
-
-    this.fogOfWarRenderer?.dispose();
-    this.fogOfWarRenderer = null;
-
     this.traversabilityRenderer?.dispose();
     this.traversabilityRenderer = null;
   }
 
   private ensureFogOfWarRenderer(): void {
+    // Setup and battle share the same terrain height texture and landscape.
     if (!this.fogOfWarRenderer) {
       this.fogOfWarRenderer = this.factories.createFogOfWarRenderer(this.game, this.scene);
+      this.fogOfWarRenderer.initialize();
     }
+  }
+
+  private disposeFogOfWarRenderer(): void {
+    this.fogOfWarRenderer?.dispose();
+    this.fogOfWarRenderer = null;
   }
 }

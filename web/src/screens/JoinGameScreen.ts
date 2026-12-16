@@ -1,4 +1,5 @@
 import '../styles/lobby.css';
+import { mapSizeLabel } from '@shared/data/mapSizes';
 import type { Game } from '../core/Game';
 import { ScreenType } from '../core/ScreenManager';
 import type { LobbyListItem } from '../game/managers/MultiplayerManager';
@@ -76,7 +77,7 @@ export class JoinGameScreen {
     const join = createEl('button', { className: 'btn-primary', text: 'JOIN' });
     join.onclick = () => this.join(code, 'Failed to join');
     return div('join-game-lobby-card',
-      div('join-info', div('join-code', code), div('join-details', `Host: ${host} • ${mapSize} • ${playerCount}/${maxPlayers} players`)),
+      div('join-info', div('join-code', code), div('join-details', `Host: ${host} • ${mapSizeLabel(mapSize)} • ${playerCount}/${maxPlayers} players`)),
       join);
   }
 

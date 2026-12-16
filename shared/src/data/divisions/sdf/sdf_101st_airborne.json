@@ -2,8 +2,8 @@
   "id": "sdf_101st_airborne",
   "name": "101st Airborne Drop Regiment",
   "factionId": "sdf",
-  "description": "Air Assault, Infantry, Light Vehicles. Fast, aggressive verticality.",
-  "playstyle": "Can deploy anywhere but lacks staying power against heavy armor.",
+  "description": "Forward airborne infantry, fast landers and a deep aircraft roster. Only one small armour card.",
+  "playstyle": "Race to early objectives and keep a mobile reserve for distant fights.",
   "slotCosts": {
     "LOG": [
       1,
@@ -213,38 +213,13 @@
     {
       "unitId": "sdf_command_squad",
       "maxCards": 2,
-      "transportOptions": [
-        "sdf_scout_carrier",
-        "sdf_transport_truck"
-      ],
+      "transportOptions": ["sdf_scout_carrier", "sdf_transport_truck"],
       "availability": {
         "trained": 4,
         "legend": 0,
         "rookie": 0,
         "elite": 2,
         "veteran": 3
-      }
-    },
-    {
-      "unitId": "sdf_grav_lander",
-      "maxCards": 3,
-      "availability": {
-        "trained": 4,
-        "legend": 0,
-        "rookie": 6,
-        "elite": 2,
-        "veteran": 3
-      }
-    },
-    {
-      "unitId": "sdf_scout_carrier",
-      "maxCards": 4,
-      "availability": {
-        "trained": 12,
-        "legend": 0,
-        "rookie": 16,
-        "elite": 0,
-        "veteran": 8
       }
     },
     {
@@ -328,22 +303,22 @@
       "unitId": "sdf_skysweeper",
       "maxCards": 1,
       "availability": {
-        "trained": 12,
+        "trained": 6,
         "legend": 0,
         "rookie": 16,
-        "elite": 0,
-        "veteran": 8
+        "elite": 3,
+        "veteran": 4
       }
     },
     {
       "unitId": "sdf_bastion_mbt",
       "maxCards": 1,
       "availability": {
-        "trained": 12,
+        "trained": 3,
         "legend": 0,
         "rookie": 16,
-        "elite": 0,
-        "veteran": 8
+        "elite": 1,
+        "veteran": 2
       }
     },
     {
@@ -370,7 +345,7 @@
     },
     {
       "unitId": "sdf_vortex_missile",
-      "maxCards": 2,
+      "maxCards": 1,
       "availability": {
         "trained": 2,
         "legend": 0,
@@ -381,7 +356,7 @@
     },
     {
       "unitId": "sdf_barrage_launcher",
-      "maxCards": 2,
+      "maxCards": 1,
       "availability": {
         "trained": 2,
         "legend": 0,

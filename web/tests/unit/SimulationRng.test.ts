@@ -46,7 +46,7 @@ describe('simulation RNG seams', () => {
     const manager = new SimBuildingManager(() => rng.next());
     const building = createBuilding();
     const unit = createSimUnitStub({
-      data: { category: 'INF' } as SimUnit['data'],
+      data: { category: 'INF', canBeTransported: true } as SimUnit['data'],
       setGarrisonedIn: () => {},
     });
 

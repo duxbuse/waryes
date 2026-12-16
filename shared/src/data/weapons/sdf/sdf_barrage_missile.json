@@ -1,6 +1,6 @@
 {
   "name": "Storm Eagle Rocket",
-  "range": 10000,
+  "range": 25000,
   "penetration": 80,
   "damage": 200,
   "suppression": 500,

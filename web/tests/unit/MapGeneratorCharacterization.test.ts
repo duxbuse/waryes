@@ -28,14 +28,14 @@ describe('MapGenerator characterization', () => {
     expect(new MapGenerator(seed, 'small').generate()).toEqual(map);
   });
 
-  it('generates the countryside battlefield for the standard 10 km preset', () => {
-    const map = new MapGenerator(46, 'large').generate();
+  it('retains river countryside as an explicit 10 km plains option', () => {
+    const map = new MapGenerator(46, 'large', 'plains').generate();
 
     expectCoreGeometry(map);
     expect(map).toMatchObject({ seed: 46, biome: 'plains', countryside: expect.any(Object) });
     expect(map.bridges.map(bridge => bridge.id)).toEqual(['main', 'farm']);
     expect(map.captureZones.some(zone => zone.name === 'Valley crossroads')).toBe(true);
-    expect(new MapGenerator(46, 'large', 'plains').generate()).toEqual(map);
+    expect(new MapGenerator(46, 'large').generate().countryside).toBeUndefined();
   });
 
   it('places a neutral scoring objective when small seed 43092 exhausts normal placement', () => {

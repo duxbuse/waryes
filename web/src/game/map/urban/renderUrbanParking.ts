@@ -1,3 +1,5 @@
+import { sceneryScale } from '../sceneryScale';
+import { isWideMap } from '@shared/data/mapSizes';
 import * as THREE from 'three';
 import type { UrbanStreetscape } from '@shared/maps/urban/urbanStreetscapes';
 import type { GameMap } from '../../../data/types';
@@ -110,7 +112,8 @@ export function renderUrbanParking(parent: THREE.Group, map: GameMap, groundAt: 
   const cars = planUrbanParking(map, style, groundAt);
   if (!cars.length) return;
   const chunks = new Map<string, { x: number; z: number; cars: ParkedCar[] }>();
-  const size = map.size === 'large' ? 240 : 130;
+  const scale = sceneryScale(map);
+  const size = isWideMap(map.size) ? 240 * scale : 130;
   for (const car of cars) {
     const column = Math.floor(car.x / size);
     const row = Math.floor(car.z / size);
@@ -149,8 +152,8 @@ export function renderUrbanParking(parent: THREE.Group, map: GameMap, groundAt: 
       if (high) far.add(vehicleInstances(vehicles, geometry(type, false), material, 'urban-parked-car-silhouettes', x, z, false));
     }
     lod.addLevel(near, 0);
-    if (high) lod.addLevel(far, 230, 0.12);
-    lod.addLevel(new THREE.Group(), 565, 0.12);
+    if (high) lod.addLevel(far, 230 * scale, 0.12);
+    lod.addLevel(new THREE.Group(), 565 * scale, 0.12);
     parent.add(lod);
   }
 }

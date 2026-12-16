@@ -1,18 +1,18 @@
 {
   "id": "sdf_centurion_apc",
-  "name": "Centurion Mk.II",
-  "cost": 55,
+  "name": "Centurion Mk.II Tracked IFV",
+  "cost": 35,
   "icon": "assets/icons/units/sdf/sdf_centurion_apc.png",
   "modelCount": 2,
-  "health": 14,
+  "health": 18,
   "speed": {
-    "road": 55,
-    "offRoad": 40,
+    "road": 70,
+    "offRoad": 50,
     "rotation": 8
   },
   "armor": {
-    "front": 10,
-    "side": 8,
+    "front": 17,
+    "side": 11,
     "rear": 6,
     "top": 3
   },
@@ -26,7 +26,7 @@
   "forwardDeploy": 0,
   "weapons": [
     {
-      "weaponId": "sdf_rapid_laser_cannon",
+      "weaponId": "sdf_centurion_pulse",
       "count": 1,
       "maxAmmo": 10,
       "turretMounted": true

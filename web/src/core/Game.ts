@@ -10,6 +10,7 @@
  */
 
 import * as THREE from 'three';
+import { recordDeckResult } from '../game/DeckRecord';
 import { deploymentBudget, deploymentSeed, planDeployment } from '@shared/ai/Deployment';
 import { InputManager } from '../game/managers/InputManager';
 import { CameraController } from './CameraController';
@@ -35,6 +36,7 @@ import { BatchedUnitUIRenderer } from '../game/rendering/BatchedUnitUIRenderer';
 import { TacticalIconRenderer } from '../game/rendering/TacticalIconRenderer';
 import { LAYERS } from '../game/utils/LayerConstants';
 import { GameUIManager, type PauseMenuState, type VictoryScreenStats } from './GameUIManager';
+import { DEFAULT_MAP_SIZE, isWideMap } from '@shared/data/mapSizes';
 import type { GameMap, DeckData, MapSize, BiomeType, TerrainCell } from '../data/types';
 import type { PlayerSlot } from '../screens/SkirmishSetupScreen';
 import { STARTER_DECKS } from '../data/starterDecks';
@@ -125,7 +127,7 @@ export class Game {
   private readonly commanders = new Map<string, Commander>();
   private lastPlan = '';
   private lastDeck: DeckData | null = null;
-  private lastMapSize: MapSize = 'medium';
+  private lastMapSize: MapSize = DEFAULT_MAP_SIZE;
   private lastMapSeed: number = 0;
   private lastBiome: BiomeType | undefined;
   private lastUrbanCity: UrbanCityId | undefined;
@@ -383,7 +385,7 @@ export class Game {
         this.sunLight.shadow.bias = -0.00024;
         this.sunLight.shadow.normalBias = 0.16;
         this.sunLight.shadow.radius = 1.4;
-        this.updateCountrysideView();
+        this.updateTerrainView();
       } else if (this.sunLight.castShadow) {
         const { shadow } = this.sunLight;
         const small = mapSize <= 500;
@@ -517,22 +519,23 @@ export class Game {
       this.renderer.shadowMap.needsUpdate = true;
       this._shadowUpdateCounter = 0;
     }
-    this.updateCountrysideView();
-    this.mapRenderer?.prepareFrame(this.camera);
+    this.updateTerrainView();
+    this.mapRenderer?.prepareFrame(this.camera, this.cameraController.height);
 
     this.renderer.render(this.scene, this.camera);
     this.clientVisualLifecycle.render(this._phase);
   }
 
-  private updateCountrysideView(): void {
+  private updateTerrainView(): void {
     const map = this.currentMap;
-    if (!map?.countryside || !this.sunLight) return;
+    if (!map || (!map.countryside && !isWideMap(map.size))) return;
     const height = this.cameraController.height;
     const near = countrysideNearPlane(height);
     if (this.camera.near !== near) {
       this.camera.near = near;
       this.camera.updateProjectionMatrix();
     }
+    if (!map.countryside || !this.sunLight) return;
     if (updateCountrysideSun(this.sunLight, this.cameraController.targetLookAt, height,
       this.camera.aspect, (x, z) => getTerrainElevation(map, x, z))) {
       this.renderer.shadowMap.needsUpdate = true;
@@ -582,7 +585,13 @@ export class Game {
    */
   toggleDebugPanel(): void {
     this.debugPanelVisible = !this.debugPanelVisible;
-    this.uiManager.setDebugPanelVisible(this.debugPanelVisible);
+    let device: string | undefined;
+    if (this.debugPanelVisible) {
+      const gl = this.renderer.getContext();
+      const info = gl.getExtension('WEBGL_debug_renderer_info');
+      if (info) device = gl.getParameter(info.UNMASKED_RENDERER_WEBGL);
+    }
+    this.uiManager.setDebugPanelVisible(this.debugPanelVisible, device);
   }
 
   // Phase management
@@ -626,6 +635,7 @@ export class Game {
     if (phase === GamePhase.Setup || phase === GamePhase.Battle) {
       this.deploymentManager.showBattleUnitBar();
       this.deploymentManager.cancelPlacement();
+      this.selectionManager.updateUI();
       return;
     }
 
@@ -676,7 +686,7 @@ export class Game {
     this.clientVisualLifecycle.loadMap(map, textureTier);
     const terrainRelativeCamera = this.configureCameraForMap(map);
     this.configureRenderingForMapSize(map.width, map.height);
-    if (map.size === 'large' && map.urban) await this.visualEffectsManager.prepareImpactRendering();
+    if (isWideMap(map.size) && map.urban) await this.visualEffectsManager.prepareImpactRendering();
     this.groundPlane.visible = false;
 
     this.economyManager.initialize(map.captureZones);
@@ -692,6 +702,9 @@ export class Game {
         this.cameraController.setHeight(205);
         this.cameraController.setPosition(0, centerZ * 0.3, true);
       } else {
+        if (isWideMap(map.size)) {
+          this.cameraController.setHeight(Math.max(240, first.maxZ - first.minZ, (first.maxX - first.minX) / this.camera.aspect));
+        }
         this.cameraController.setPosition((first.minX + first.maxX) / 2, centerZ, terrainRelativeCamera);
       }
     }
@@ -727,6 +740,7 @@ export class Game {
   ): Promise<void> {
     if (this.currentMap) this.clearBattle();
     this.resetStats();
+    this.lastDeck = deck;
 
     const playerId = this.getLocalPlayerId();
     const lobbyCode = this.multiplayerManager.getCurrentLobby()?.code;
@@ -798,10 +812,9 @@ export class Game {
 
   private configureCameraForMap(map: GameMap): boolean {
     const countryside = map.countryside !== undefined;
-    const terrainRelative = countryside || map.urban?.cityId !== undefined;
+    const terrainRelative = isWideMap(map.size) || countryside || map.urban?.cityId !== undefined;
     const terrain = terrainRelative ? (x: number, z: number) => getTerrainElevation(map, x, z) : undefined;
     this.cameraController.setBounds(map.width, map.height, terrain, countryside);
-    if (countryside) this.cameraController.setHeight(240);
     return terrainRelative;
   }
 
@@ -824,23 +837,7 @@ export class Game {
     const zones = this.currentMap?.deploymentZones.filter(zone => zone.team === team);
     if (!zones?.length) return;
     const cpus = slots.filter(slot => slot.type === 'CPU');
-    if (!cpus.length && team === 'enemy') {
-      const fallbackZone = zones[0]!;
-      this.commanders.set('enemy',{ id:'enemy', team:'enemy', difficulty:'Medium', credits:0, remaining:{} });
-      const defaultUnits = ['vanguard_infantry', 'vanguard_infantry', 'vanguard_hunter_tank'];
-      defaultUnits.forEach((unitType, i) => {
-        const x = fallbackZone.minX + (fallbackZone.maxX - fallbackZone.minX) * (0.3 + 0.2 * i);
-        const z = (fallbackZone.minZ + fallbackZone.maxZ) / 2;
-        const y = this.getElevationAt(x, z);
-        this.unitManager.spawnUnit({
-          position: new THREE.Vector3(x, y, z),
-          team: 'enemy',
-          ownerId: 'enemy',
-          unitType,
-        });
-      });
-      return;
-    }
+    if (!cpus.length && team === 'enemy') cpus.push({type:'CPU', difficulty:'Medium'});
 
     // Reserve the first allied zone for the human, or just its first slot on single-zone maps.
     const allied = team === 'player';
@@ -888,14 +885,15 @@ export class Game {
     difficulty: PlayerSlot['difficulty'] = 'Medium',
   ): void {
     const { commander, units } = planDeployment({
-      deck, budget, zone, team, ownerId, slotIndex, totalSlots, difficulty, getUnitById,
+      map: this.currentMap, deck, budget, zone, team, ownerId, slotIndex, totalSlots, difficulty, getUnitById,
       rng: this.deploymentRng,
     });
     this.commanders.set(ownerId, commander);
-    for (const { unitType, x, z } of units) {
+    for (const { unitType, x, z, cardIndex } of units) {
       this.unitManager.spawnUnit({
         position: new THREE.Vector3(x, this.getElevationAt(x, z), z),
-        team, ownerId, unitType,
+        team, ownerId, unitType, cardIndex,
+        transportId: deck.units[cardIndex]?.transportId,
       });
     }
   }
@@ -921,19 +919,20 @@ export class Game {
     }
 
     if (!this.currentMap || !this.lastDeck) throw new Error('Skirmish is missing deployment data');
-    const units = this.unitManager.getAllUnits().map(({id, ownerId, team, unitType, position, returnFireOnly}) =>
-      ({id, ownerId, team, unitType, x:position.x, z:position.z, returnFireOnly}));
+    // Each preview is one order. The worker creates the passenger and carrier
+    // together and keeps the preview ID on the vehicle for pre-orders.
+    const units = this.unitManager.getAllUnits().map(({id, ownerId, team, unitType, passengerTypes, position, returnFireOnly, cardIndex}) =>
+      ({id, ownerId, team, unitType: passengerTypes?.[0] ?? unitType, x:position.x, z:position.z, returnFireOnly, ...(cardIndex === undefined ? {} : {cardIndex})}));
     const remaining: Record<string, number> = {};
-    for (const card of this.lastDeck.units) remaining[card.unitId] = (remaining[card.unitId] ?? 0) + card.quantity;
-    for (const u of units) {
-      if (u.ownerId !== 'player') continue;
-      remaining[u.unitType] = Math.max(0, (remaining[u.unitType] ?? 0) - 1);
-      this.incrementUnitsDeployed();
-    }
+    const byCard = this.deploymentManager.remainingByCard;
+    this.lastDeck.units.forEach((card, i) => {
+      remaining[card.unitId] = (remaining[card.unitId] ?? 0) + byCard[i]!;
+      this.unitsDeployed += (card.quantity - byCard[i]!) * (card.transportId ? 2 : 1);
+    });
     const credits = this.deploymentManager.getCredits();
     this.trackCreditsSpent(GAME_CONSTANTS.STARTING_CREDITS - credits);
     const setup: SkirmishSetup = { map:this.currentMap, units,
-      players:[{id:'player', team:'player', credits, remaining}, ...this.commanders.values()] };
+      players:[{id:'player', team:'player', credits, remaining, deck:this.lastDeck}, ...this.commanders.values()] };
     const battle = new LocalBattle(setup, frame => this.presentLocalFrame(frame), error => {
       console.error('[Battle] Simulation stopped', error);
       this.returnToMainMenu();
@@ -944,7 +943,7 @@ export class Game {
       this.replay.order(this.multiplayerBattleSync.getServerTick());
       battle.submit(command);
     });
-    this.deploymentManager.applyAuthoritativeInventory(credits, remaining);
+    this.deploymentManager.applyAuthoritativeInventory(credits, remaining, byCard);
     this.setPhase(GamePhase.Battle);
     this.executePreOrders();
   }
@@ -960,7 +959,8 @@ export class Game {
       } else if (event.type === 'purchase') {
         purchases += event.cost;
       } else if (event.type === 'arrival') {
-        this.incrementUnitsDeployed();
+        const arrival = snapshot.visibleUnits.find(unit => unit.id === event.id);
+        this.unitsDeployed += 1 + (arrival?.passengerCount ?? 0);
         showNotification('Reinforcement arrived', 1500);
       } else if (event.type === 'impact') {
         const source = this.unitManager.getUnitById(event.sourceId);
@@ -1072,6 +1072,7 @@ export class Game {
     duration?: number, reason?: AuthoritativeMatchResult['reason'],
   ): void {
     if (this._phase === GamePhase.Victory) return;
+    if (this.lastDeck) recordDeckResult(this.lastDeck.id, winner);
 
     const isOnline = this.multiplayerBattleSync.isActive();
     this.localBattle?.dispose();
@@ -1265,13 +1266,6 @@ export class Game {
     this.unitsDestroyed = 0;
     this.creditsEarned = 0;
     this.creditsSpent = 0;
-  }
-
-  /**
-   * Increment units deployed counter
-   */
-  incrementUnitsDeployed(): void {
-    this.unitsDeployed++;
   }
 
   /**

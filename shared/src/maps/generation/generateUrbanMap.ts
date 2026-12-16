@@ -1,8 +1,9 @@
-import { MAP_SIZES, ROAD_WIDTHS, type Building, type CaptureZone, type DeploymentZone, type EntryPoint,
+import { captureZoneCount, MAP_SIZES, mapProfile, ROAD_WIDTHS, type Building, type CaptureZone, type DeploymentZone, type EntryPoint,
   type GameMap, type MapSize, type ResupplyPoint, type UrbanBlock, type UrbanNeighborhood } from '../../data/types';
 import { getTerrainElevation } from '../../simulation/TerrainElevation';
 import type { UrbanCityProfile, UrbanStreetPattern } from '@shared/maps/urban/urbanCityProfiles';
 import { DeterministicRNG } from '../../utils/DeterministicRNG';
+import { applyObjectiveTerrain } from './ObjectiveTerrain';
 import { inlandUrbanStreets, shapeUrbanBuildings, urbanTerrain } from './urban/urbanLandUse';
 import { addUrbanDistrictStreets } from './urban/urbanDistrictStreets';
 import { planUrbanCoast, planUrbanRiver } from './urban/urbanRiverPlan';
@@ -15,23 +16,69 @@ const cityProfiles = {
   large: { columns: 24, rows: 22, relief: 26, crossings: 4 },
 };
 
-const publicSquares = [
+type SquareTarget = [name: string, x: number, z: number];
+const compactSquares: SquareTarget[] = [
   ['Central Square', 0.5, 0.5],
-  ['West Market', 0.24, 0.33],
-  ['East Station', 0.77, 0.67],
-  ['Museum Court', 0.7, 0.24],
-  ['Library Square', 0.27, 0.76],
-  ['Foundry Gate', 0.12, 0.56],
-  ['Union Place', 0.89, 0.43],
-  ['North Exchange', 0.48, 0.19],
-  ['South Market', 0.59, 0.81],
-  ['West Works', 0.18, 0.19],
-  ['Old Exchange', 0.16, 0.81],
-  ['East Common', 0.83, 0.18],
-  ['Mill Court', 0.88, 0.82],
-  ['Central Gardens', 0.41, 0.35],
-  ['Court House', 0.56, 0.65],
+  ['West Market', 0.24, 0.33], ['East Station', 0.77, 0.67],
+  ['Museum Court', 0.7, 0.24], ['Library Square', 0.27, 0.76],
+  ['Foundry Gate', 0.12, 0.56], ['Union Place', 0.89, 0.43],
+  ['North Exchange', 0.48, 0.19], ['South Market', 0.59, 0.81],
+];
+
+const cityPairs = [
+  ['West Works', 'Mill Court', 0.30, 0.23],
+  ['East Common', 'Old Exchange', 0.70, 0.23],
+  ['Foundry Gate', 'Union Place', 0.19, 0.32],
+  ['North Exchange', 'South Market', 0.50, 0.22],
+  ['Museum Court', 'Library Square', 0.65, 0.36],
 ] as const;
+
+function citySquares(count: number): SquareTarget[] {
+  const even = count % 2 === 0;
+  const targets: SquareTarget[] = [['Central Square', 0.5, even ? 0.58 : 0.5]];
+  if (even) targets.push(['Court House', 0.5, 0.42]);
+  for (const [north, south, x, z] of cityPairs) {
+    if (targets.length === count) break;
+    targets.push([north, x, z], [south, 1 - x, 1 - z]);
+  }
+  return targets;
+}
+
+// Wide city blocks can leave a plaza kilometres from the nearest street frontage.
+// Reuse a local building on each bare approach without taking cover from another flag.
+function furnishSquares(squares: CaptureZone[], blocks: UrbanBlock[], buildings: Building[]): void {
+  const plazas = blocks.filter(b => b.kind === 'plaza');
+  for (const flag of squares) for (const side of [-1, 1]) {
+    // Close neighbors clip the capture area short of the halfway line.
+    const radius = Math.min(600, ...squares.filter(s => s !== flag)
+      .map(s => .4 * Math.max(Math.abs(s.x - flag.x), Math.abs(s.z - flag.z))));
+    let nearest = Infinity;
+    let donor: Building | undefined;
+    for (const b of buildings) {
+      if (!b.garrisonCapacity || (b.z - flag.z) * side <= 0) continue;
+      const distance = Math.hypot(b.x - flag.x, b.z - flag.z);
+      if (distance <= radius) { donor = undefined; break; }
+      if (distance >= nearest || squares.some(s => s !== flag && Math.hypot(s.x - b.x, s.z - b.z) <= 600)) continue;
+      donor = b;
+      nearest = distance;
+    }
+    if (!donor) continue;
+    const source = donor;
+    const east = source.x < flag.x ? -1 : 1;
+    const reach = Math.min(420, 220 + nearest / 20, radius * .8);
+    // Keep the central avenue clear and validate the whole footprint inside the paved square.
+    for (const [across, depth] of [[160, reach], [210, 80], [36, 20]] as const) {
+      const z = flag.z + side * depth;
+      const sites = [east, -east].flatMap(direction => {
+        const x = flag.x + direction * across;
+        return plazas.filter(p => x > p.minX && x < p.maxX && z > p.minZ && z < p.maxZ)
+          .map(p => ({ ...source, x, z, rotation: Math.atan2(flag.x - x, flag.z - z), urbanBlockId: p.id }));
+      });
+      const [site] = shapeUrbanBuildings(sites, plazas, p => p);
+      if (site) { Object.assign(source, site); break; }
+    }
+  }
+}
 
 type Frontage = { start: number; end: number; curb: number; normal: UrbanAxis; face: -1 | 1; depth: number };
 type BuildingPlan = Required<Pick<Building, 'type' | 'category' | 'subtype'>> & { floors: number; depth: number };
@@ -217,29 +264,37 @@ function buildLots(parcels: UrbanParcel[], columns: number, rows: number, riverR
   return buildings;
 }
 
-function squareObjectives(parcels: UrbanParcel[][], zoneCount: number, mainStreet: UrbanStreet): CaptureZone[] {
-  const available = parcels.slice(1, -1).flat();
+function squareObjectives(parcels: UrbanParcel[][], zoneCount: number, mainStreet: UrbanStreet,
+  project?: (point: UrbanPoint) => UrbanPoint): CaptureZone[] {
+  const targets = project ? citySquares(zoneCount) : compactSquares.slice(0, zoneCount);
+  const [centralName, , centralZ] = targets[0]!;
   const columns = parcels[0]!.length;
   const rows = parcels.length;
-  const centralRow = parcels[Math.floor(rows / 2)]!;
+  const interior = parcels.slice(1, -1);
+  const middleZ = (block: UrbanBlock) => (block.minZ + block.maxZ) / 2;
+  // Project the actual sites first: a river bend or sloping coastline can move whole wards.
+  const available = interior.flat().map(({ block, column, row }) => ({
+    block, ...(project ? project({ x: (block.minX + block.maxX) / 2, z: middleZ(block) })
+      : { x: (column + 0.5) / columns, z: (row + 0.5) / rows }),
+  }));
+  const rowDistance = (row: UrbanParcel[]) => Math.abs(project!({ x: mainStreet.at, z: middleZ(row[0]!.block) }).z - centralZ);
+  const centralRow = project ? interior.reduce((a, b) => rowDistance(a) <= rowDistance(b) ? a : b) : parcels[Math.floor(rows / 2)]!;
   const east = centralRow.findIndex(({ block }) => block.minX === mainStreet.at + mainStreet.road.width / 2);
   const westSquare = centralRow[east - 1]!.block;
   const eastSquare = centralRow[east]!.block;
   westSquare.kind = eastSquare.kind = 'plaza';
-  const used = new Set([westSquare, eastSquare]);
   const central: CaptureZone = {
-    id: 'urban-square-0', name: publicSquares[0][0], x: mainStreet.at, z: (eastSquare.minZ + eastSquare.maxZ) / 2,
+    id: 'urban-square-0', name: centralName, x: mainStreet.at, z: middleZ(eastSquare),
     width: Math.min(60, (eastSquare.maxX - westSquare.minX) * 0.66),
     height: Math.min(60, (eastSquare.maxZ - eastSquare.minZ) * 0.70),
     owner: 'neutral', captureProgress: 0, pointsPerTick: 3,
   };
-  const squares = publicSquares.slice(1, zoneCount).map(([name, x, z], i): CaptureZone => {
-    const separation = (p: UrbanParcel) => Math.hypot((p.column + 0.5) / columns - x, (p.row + 0.5) / rows - z);
-    const { block } = available.filter(p => !used.has(p.block)).sort((a, b) => separation(a) - separation(b))[0]!;
-    used.add(block);
+  const squares = targets.slice(1).map(([name, x, z], i): CaptureZone => {
+    const separation = (p: UrbanPoint) => Math.hypot(p.x - x, p.z - z);
+    const { block } = available.filter(p => p.block.kind !== 'plaza').reduce((a, b) => separation(a) <= separation(b) ? a : b);
     block.kind = 'plaza';
     return {
-      id: `urban-square-${i + 1}`, name, x: (block.minX + block.maxX) / 2, z: (block.minZ + block.maxZ) / 2,
+      id: `urban-square-${i + 1}`, name, x: (block.minX + block.maxX) / 2, z: middleZ(block),
       width: Math.min(60, (block.maxX - block.minX) * 0.70), height: Math.min(60, (block.maxZ - block.minZ) * 0.70),
       owner: 'neutral', captureProgress: 0, pointsPerTick: 2,
       ...(zoneCount === 3 && { objectiveType: i === 0 ? 'supply_cache' : 'supply_depot' }),
@@ -316,11 +371,11 @@ function districtSurveyWarp(width: number, height: number, north: number, south:
 }
 
 export function generateUrbanMap(seed: number, size: MapSize, city?: UrbanCityProfile): GameMap {
-  const { width, height, zones } = MAP_SIZES[size];
-  const { columns: baseColumns, rows: baseRows, relief: baseRelief, crossings } = cityProfiles[size];
+  const { width, height } = MAP_SIZES[size];
+  const { columns: baseColumns, rows: baseRows, relief: baseRelief, crossings } = cityProfiles[mapProfile(size)];
   const relief = baseRelief * (city?.relief ?? 1);
   const cellSize = Math.max(4, Math.ceil(Math.max(width, height) / 250));
-  const large = size === 'large';
+  const large = mapProfile(size) === 'large';
   const streets = city?.streets;
   const scaledDensity = (base: number, multiplier: number) => Math.max(5, Math.min(large ? 30 : size === 'small' ? 7 : 17, Math.round(base * multiplier)));
   const columns = streets ? scaledDensity(baseColumns, streets.blocks[0]) : baseColumns;
@@ -352,15 +407,23 @@ export function generateUrbanMap(seed: number, size: MapSize, city?: UrbanCityPr
   const dryWarp = coastPlan ? (point: UrbanPoint) => coastPlan.warp(surveyWarp?.(point) ?? point) : riverPlan ? undefined : surveyWarp;
   const riverSurvey = riverPlan && districtWarp ? { ...riverPlan, warp: (point: UrbanPoint) => riverPlan.warp(districtWarp(point)) } : riverPlan;
   const districtParcels = makeBlocks(xStreets, zStreets, width, height, random);
-  const originalZones = squareObjectives(districtParcels, zones, mainStreet);
   const surveyStaging = stageTeams(districtParcels, mainStreet);
+  const staging = dryWarp ? shapeStaging(surveyStaging, dryWarp) : surveyStaging;
+  const zoneDepth = (d: DeploymentZone) => (d.minZ + d.maxZ) / 2;
+  const north = zoneDepth(staging.deploymentZones[0]!);
+  const south = zoneDepth(staging.deploymentZones[1]!);
+  const project = (point: UrbanPoint) => {
+    const { x, z } = (riverSurvey?.warp ?? dryWarp)?.(point) ?? point;
+    return { x: 0.5 + (x - mainStreet.at) / width, z: (z - north) / (south - north) };
+  };
+  const originalZones = squareObjectives(districtParcels, captureZoneCount(size, seed), mainStreet, large ? project : undefined);
   const plan = shapeUrbanPlan(width, height, cellSize, districtParcels, xStreets, zStreets, riverSurvey, random, dryWarp, streets);
   const { warp, roads, intersections, parcels, bridges } = plan;
-  const staging = dryWarp ? shapeStaging(surveyStaging, dryWarp) : surveyStaging;
   const captureZones = originalZones.map(zone => ({ ...zone, ...warp(zone) }));
-  const lots = shapeUrbanBuildings(buildLots(parcels, columns, rows, riverPlan?.row, size, random, city?.architecture), plan.blocks, warp);
+  const lots = shapeUrbanBuildings(buildLots(parcels, columns, rows, riverPlan?.row, mapProfile(size), random, city?.architecture), plan.blocks, warp);
   const buildings = addUrbanDistrictStreets(plan, lots, streets, riverPlan?.row, width);
   const { blocks } = plan;
+  if (large) furnishSquares(captureZones, blocks, buildings);
   const focalPoint = { x: captureZones[0]!.x, z: captureZones[0]!.z };
 
   const map: GameMap = {
@@ -390,5 +453,6 @@ export function generateUrbanMap(seed: number, size: MapSize, city?: UrbanCityPr
     bridge.deckElevations = [north, south];
     bridge.elevation = (north + south) / 2;
   }
+  if (large) applyObjectiveTerrain(map);
   return map;
 }

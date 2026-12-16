@@ -14,15 +14,53 @@ test('converts seed 46 to a deterministic playable 10 km countryside map', () =>
   expect(map.terrain.every(row => row.length * map.cellSize === map.width)).toBe(true);
   expect(map.bridges.map(bridge => bridge.id)).toEqual(['main', 'farm']);
   expect(map.captureZones[0]).toMatchObject({
-    name: 'Valley crossroads', owner: 'neutral', pointsPerTick: 20,
+    name: 'Valley crossroads', owner: 'neutral', pointsPerTick: 4,
   });
-  expect(Math.hypot(map.captureZones[0]!.x - 107, map.captureZones[0]!.z + 1024)).toBeLessThan(10);
+  expect(Math.hypot(map.captureZones[0]!.objectiveX! - 107, map.captureZones[0]!.objectiveZ! + 1024)).toBeLessThan(10);
   expect(map.deploymentZones.map(zone => zone.team)).toEqual(['player', 'enemy']);
   expect(map.entryPoints.map(entry => entry.team)).toEqual(['player', 'enemy']);
   expect(map.resupplyPoints.map(point => point.team)).toEqual(['player', 'enemy']);
   expect(map.countryside?.paddocks.length).toBeGreaterThanOrEqual(36);
   expect(map.countryside?.farmAccess.farmsteads).toHaveLength(2);
   expect(map.countryside?.windbreaks).toHaveLength(10);
+});
+
+test('shares six reachable objectives equally across the two banks and both bridge approaches', () => {
+  for (const seed of [11, 44, 46, 48]) {
+    const map = generateCountrysideMap(seed);
+    const nav = getGroundNavigation(map);
+    const starts = map.deploymentZones.map(d => new Vector3((d.minX+d.maxX)/2, 0, (d.minZ+d.maxZ)/2));
+    const banks: number[][] = [[], []];
+    expect(map.captureZones.map(c => c.id)).toEqual(['zone_A', 'zone_B', 'zone_C', 'zone_D', 'zone_E', 'zone_F']);
+    for (const [index, zone] of map.captureZones.entries()) {
+      const flag = { x: zone.objectiveX!, z: zone.objectiveZ! };
+      const section = map.countryside!.river.reduce((a, b) => Math.abs(a.z-flag.z) < Math.abs(b.z-flag.z) ? a : b);
+      expect(flag.x < section.west || flag.x > section.east).toBeTrue();
+      banks[flag.x < section.west ? 0 : 1]!.push(zone.pointsPerTick);
+      expect(nav.contains(flag)).toBeTrue();
+      for (const other of map.captureZones.slice(0, index)) {
+        expect(Math.hypot(flag.x-other.objectiveX!, flag.z-other.objectiveZ!)).toBeGreaterThan(500);
+      }
+      for (const start of starts) {
+        const end = nav.findPath(start, new Vector3(flag.x, 0, flag.z))?.at(-1);
+        expect(end, `seed ${seed} to ${zone.name}`).toMatchObject(flag);
+      }
+    }
+    for (const scores of banks) {
+      expect(scores).toHaveLength(3);
+      for (const value of scores) expect([2, 4, 6]).toContain(value);
+    }
+    for (const id of ['west-town', 'east-town', 'west-farm', 'east-farm']) {
+      const site = map.settlements.find(s => s.id === id)!;
+      expect(map.captureZones.find(c => c.id === site.captureZoneId)).toMatchObject({
+        objectiveX: site.position.x, objectiveZ: site.position.z,
+      });
+    }
+    for (const bridge of map.bridges) {
+      expect(map.captureZones.some(c => Math.abs(c.x-bridge.x) + bridge.length / 2 < c.width / 2 &&
+        Math.abs(c.z-bridge.z) < c.height / 2)).toBeTrue();
+    }
+  }
 });
 
 test('serializes farm gates, fence cuts and shared road junctions', () => {
@@ -54,7 +92,7 @@ test('makes the valley objective a lived-in market village and populates both ba
     const map = generateCountrysideMap(seed);
     const objective = map.captureZones[0]!;
     const market = map.settlements.find(settlement => settlement.id === 'valley-market');
-    expect(market?.position, `market center, seed ${seed}`).toEqual({ x: objective.x, z: objective.z });
+    expect(market?.position, `market center, seed ${seed}`).toEqual({ x: objective.objectiveX!, z: objective.objectiveZ! });
     expect(market!.buildings.filter(building => Math.abs(building.x - objective.x) < objective.width / 2
       && Math.abs(building.z - objective.z) < objective.height / 2).length, `market frontages, seed ${seed}`)
       .toBeGreaterThanOrEqual(6);

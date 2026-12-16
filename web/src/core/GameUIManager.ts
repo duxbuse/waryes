@@ -203,9 +203,12 @@ export class GameUIManager {
     }
   }
 
-  public setDebugPanelVisible(visible: boolean): void {
+  public setDebugPanelVisible(visible: boolean, graphicsDevice?: string): void {
     if (this.debugPanel) {
       this.debugPanel.style.display = visible ? 'block' : 'none';
+      if (visible) {
+        this.debugPanel.querySelector('.graphics-device')!.textContent = graphicsDevice || 'GPU model unavailable';
+      }
     }
   }
 
@@ -290,6 +293,10 @@ export class GameUIManager {
     title.style.cssText = 'font-weight: bold; margin-bottom: 8px; color: var(--blue-primary, #00aaff); font-family: var(--font-mono, monospace); font-size: 13px;';
     title.textContent = 'DEBUG (F3)';
     this.debugPanel.appendChild(title);
+    const device = document.createElement('div');
+    device.className = 'graphics-device';
+    device.style.cssText = 'max-width: 260px; overflow-wrap: anywhere; margin-bottom: 8px;';
+    this.debugPanel.appendChild(device);
 
     this.debugPanel.appendChild(this.createToggleRow('Fog of War', config.fogOfWarEnabled, enabled => config.onFogOfWarToggle(enabled)));
     this.debugPanel.appendChild(this.createToggleRow('Pool Stats', config.showPoolStats, enabled => config.onPoolStatsToggle(enabled)));

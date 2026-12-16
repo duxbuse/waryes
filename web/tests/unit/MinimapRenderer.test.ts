@@ -3,6 +3,7 @@ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { GamePhase } from '@shared/core/GamePhase';
 import type { ClientGameContext } from '../../src/core/ClientGameContext';
 import { MinimapRenderer } from '../../src/game/ui/MinimapRenderer';
+import { drawSkirmishMap } from '../../src/screens/drawSkirmishMap';
 import type { GameMap } from '../../src/data/types';
 
 type TestContext = ClientGameContext & {
@@ -70,13 +71,19 @@ const createContext = (): TestContext => ({
     forceImmediateUpdate: vi.fn(),
     isEnabled: vi.fn().mockReturnValue(false),
     isUnitVisible: vi.fn().mockReturnValue(true),
-  } as never,
+  },
   smokeManager: {
     blocksLOS: vi.fn().mockReturnValue(false),
-  } as never,
-});
+  },
+} as unknown as TestContext);
 
 const createCanvasContextStub = () => ({
+  canvas: { width: 840, height: 840 },
+  createImageData: vi.fn((width: number, height: number) => ({ data: new Uint8ClampedArray(width * height * 4), width, height })),
+  putImageData: vi.fn(),
+  fillText: vi.fn(),
+  strokeText: vi.fn(),
+  rotate: vi.fn(),
   fillRect: vi.fn(),
   strokeRect: vi.fn(),
   beginPath: vi.fn(),
@@ -106,6 +113,92 @@ afterEach(() => {
 });
 
 describe('MinimapRenderer', () => {
+  it('keeps settlement names clear of objective labels and projects section widths along Z', () => {
+    const ctx = createCanvasContextStub();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => ctx as never);
+    const map = { ...createMap(), size: 'xl', width: 100000, height: 100000, cellSize: 100000,
+      waterBodies: [{ type: 'river', width: 12500, sectionStep: 25000, points: [{ x: -25000, z: -25000 }, { x: 0, z: 0 }] }],
+      captureZones: [{ id: 'zone_A', x: 0, z: 0, width: 100, height: 100, pointsPerTick: 2 }],
+      settlements: [
+        { name: 'Lowton', size: 'town', position: { x: 25000, z: -10000 } },
+        { name: 'Hidden', size: 'town', position: { x: 0, z: 0 } },
+      ],
+    } as unknown as GameMap;
+    drawSkirmishMap(ctx as unknown as CanvasRenderingContext2D, map);
+    expect(ctx.fillText.mock.calls.map(([name]) => name)).toEqual(['Lowton', 'A', '2']);
+    expect(ctx.lineTo.mock.calls).toContainEqual([420, 372]);
+    expect(ctx.lineTo.mock.calls).toContainEqual([420, 468]);
+  });
+
+  it('keeps the scored rectangle centred on its terrain and the marker on its flag', () => {
+    const ctx = createCanvasContextStub();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => ctx as never);
+    const map: GameMap = {
+      ...createMap(), size: 'xl', width: 100000, height: 100000, cellSize: 100000,
+      captureZones: [{
+        id: 'zone_A', name: 'Alpha', x: 0, z: 0, objectiveX: 5000, objectiveZ: -3000,
+        width: 20000, height: 12000, owner: 'neutral', captureProgress: 0, pointsPerTick: 3,
+      }],
+    };
+    const renderer = new MinimapRenderer(createContext());
+    renderer.setMap(map);
+    renderer.render();
+    expect(ctx.fillRect.mock.calls).toContainEqual([40, 44, 20, 12]);
+    expect(ctx.arc.mock.calls.some(([x, y]) => x === 55 && y === 47)).toBe(true);
+  });
+
+  it.each(['preview', 'minimap'])('shades the actual slopes, woods, river and roads once on the wide %s', surface => {
+    const ctx = createCanvasContextStub();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => ctx as never);
+    const map: GameMap = {
+      ...createMap(), size: 'xl', width: 100000, height: 100000, cellSize: 20000,
+      terrain: Array.from({ length: 5 }, (_, row) => [0, 5, 10, 5, 0].map(elevation => ({
+        elevation, type: row === 0 ? 'forest' : 'field', cover: 'none',
+      }))),
+      waterBodies: [{ id: 'river', type: 'river', width: 30, points: [{ x: -25000, z: -25000 }, { x: -25000, z: 25000 }] }],
+      roads: [{ type: 'highway', width: 12, points: [
+        { x: 25000, z: -25000 }, { x: 25000, z: 0 }, { x: 25000, z: 25000 },
+      ] }],
+    };
+    if (surface === 'preview') drawSkirmishMap(ctx as unknown as CanvasRenderingContext2D, map);
+    else {
+      const renderer = new MinimapRenderer(createContext());
+      renderer.setMap(map);
+      renderer.render();
+      renderer.render();
+    }
+    expect(ctx.putImageData).toHaveBeenCalledOnce();
+    const { data, width } = ctx.putImageData.mock.calls[0]![0] as ImageData;
+    const brightness = (x: number, y: number) => data[4 * (y * width + x)]!;
+    expect(brightness(1, 2)).toBeGreaterThan(brightness(3, 2));
+    expect(brightness(1, 0)).toBeLessThan(brightness(1, 2));
+    const [near, far] = surface === 'preview' ? [228, 612] : [25, 75];
+    expect(ctx.lineTo.mock.calls).toContainEqual([near, far]);
+    expect(ctx.lineTo.mock.calls).toContainEqual([far, far]);
+    expect(ctx.lineTo.mock.calls).not.toContainEqual([far, (near+far)/2]);
+  });
+
+  it('jumps directly to distant terrain on a large board', () => {
+    const context = createContext();
+    const renderer = new MinimapRenderer(context);
+    renderer.setMap({ ...createMap(), width: 15_000, height: 15_000, size: 'xxl' });
+    document.getElementById('minimap-canvas')!.dispatchEvent(
+      new MouseEvent('click', { clientX: 140, clientY: 10 }),
+    );
+    expect(context.cameraController.setPosition).toHaveBeenCalledWith(6000, -6000, true);
+  });
+
+  it('ignores clicks in the margins outside the playable map', () => {
+    const context = createContext();
+    const renderer = new MinimapRenderer(context);
+    context.selectionManager.getSelectedUnits.mockReturnValue([{}]);
+    renderer.setMap({ ...createMap(), width: 125_000, height: 125_000, size: 'xxl' });
+    const canvas = document.getElementById('minimap-canvas')!;
+    for (const type of ['click', 'contextmenu']) canvas.dispatchEvent(new MouseEvent(type, { clientX: 180, clientY: 50 }));
+    expect(context.cameraController.setPosition).not.toHaveBeenCalled();
+    expect(context.unitManager.issueMoveCommand).not.toHaveBeenCalled();
+  });
+
   it('renders adjacent chart cells on whole pixel boundaries without seams', () => {
     const ctx = createCanvasContextStub();
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => ctx as never);

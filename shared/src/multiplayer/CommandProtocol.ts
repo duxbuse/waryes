@@ -21,6 +21,7 @@ export enum CommandType {
   DigIn = 12,
   SetReturnFireOnly = 13,
   QueueReinforcement = 14,
+  SellTransport = 15,
 }
 
 export interface GameCommand {
@@ -34,6 +35,7 @@ export interface GameCommand {
   queue?: boolean;         // Whether to queue or replace current command
   // Additional fields for specific commands
   unitType?: string;       // For SpawnUnit
+  cardIndex?: number;      // Choose a specific rank/transport variant
   buildingId?: string;     // For Garrison
   value?: boolean;         // For SetReturnFireOnly
   moveType?: string;       // For QueueReinforcement (normal, attack, reverse, fast)
@@ -146,6 +148,7 @@ export function isValidCommand(cmd: unknown): cmd is GameCommand {
   return (
     typeof c.type === 'number' &&
     typeof c.tick === 'number' &&
+    (c.cardIndex === undefined || (Number.isSafeInteger(c.cardIndex) && c.cardIndex >= 0)) &&
     typeof c.playerId === 'string' &&
     Array.isArray(c.unitIds)
   );

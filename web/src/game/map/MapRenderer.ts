@@ -6,10 +6,13 @@
  * - Spatially culled terrain and instanced vegetation
  */
 
+import { isWideMap } from '@shared/data/mapSizes';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { buildCountrysideRiverMesh } from '@shared/maps/countryside/countrysideRiverMesh';
 import { TacticalZoneLabel } from '../rendering/TacticalZoneLabel';
+import { getTravelElevation } from '@shared/simulation/BridgeTravelElevation';
+import { drapeRoad, includeRamps } from './drapeRoad';
 import { getTerrainElevation } from '@shared/simulation/TerrainElevation';
 import type { GameMap, Building, Road, RoadType, CaptureZone, Bridge, WaterBody, BiomeType, ObjectiveType, UrbanRiver } from '../../data/types';
 import { BIOME_CONFIGS } from '../../data/biomeConfigs';
@@ -21,6 +24,10 @@ import { addBuildingChunks, prepareObjective, ruralTower } from './StaticScenery
 import { renderReinforcementMarkers } from './reinforcementMarkers';
 import { findRoadJunctions, markingRuns, type Junction } from './roadJunctions';
 import { MAX_STRIP_STEP, stripNormal, stripPath } from './stripPath';
+import { sceneryScale } from './sceneryScale';
+import { addSettlementGround } from './settlementGround';
+import { strategicTerrain } from './strategicTerrain';
+import { strategicRoutes } from './strategicRoutes';
 import { StaticMapGroup } from './StaticMapGroup';
 import { applyBiomeGroundGrain, createBiomeGroundNormal, createBiomeGroundPalette, sampleBiomeMeshElevation } from './biomes/biomeGround';
 import { BIOME_DETAIL } from './biomes/profiles';
@@ -66,7 +73,7 @@ import { addAbbey } from './abbey';
 
 const ROAD_HEIGHT_OFFSET = 0.45;
 
-const waterNoise = `
+const surfaceNoise = `
 float hash(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
   p3 += dot(p3, p3.yzx + 33.33);
@@ -87,7 +94,7 @@ float valueNoise(vec2 p) {
 
 /** The render grid spans the entire map, including partially filled edge cells. */
 function terrainSampler(map: GameMap) {
-  if (map.countryside) return (x: number, z: number) => getTerrainElevation(map, x, z);
+  if (map.countryside || map.waterBodies[0]?.sectionStep) return (x: number, z: number) => getTerrainElevation(map, x, z);
   const rows = map.terrain.length;
   const cols = map.terrain[0]?.length ?? 0;
   const stepX = map.width / cols;
@@ -159,8 +166,11 @@ function getBridgeDeckElevations(bridge: Bridge, map: GameMap): readonly [number
 export class MapRenderer {
   private scene: THREE.Scene;
   private mapGroup: StaticMapGroup;
-  private captureZoneMeshes: Map<string, THREE.Group> = new Map();
-  private captureZoneIds: string[] = []; // Ordered list for shader index lookup
+  private relayMarker: THREE.Group | undefined;
+  private readonly captureVisuals = new Map<string, {
+    slot: number; group: THREE.Group; label: TacticalZoneLabel; flag: THREE.MeshBasicMaterial;
+    owner?: CaptureZone['owner']; contested?: boolean;
+  }>();
   private animationTime: number = 0; // For pulsing animations
 
   // Shader-based terrain zone tinting
@@ -171,9 +181,14 @@ export class MapRenderer {
   private textureLoader: THREE.TextureLoader;
   private loadedTextures: Map<string, THREE.Texture>;
   private surfaceResources: SurfaceResources = { materials: new Set(), textures: new Set() };
-  private showDestroyedUrbanBuilding: ((building: Building) => void) | undefined;
+  private removeBuildingModel: ((building: Building) => void) | undefined;
   private readonly pendingUrbanRubble: Array<() => void> = [];
   private urbanOverview = false;
+  private readonly scenery = new THREE.Group();
+  private overviewRoads: THREE.Mesh | undefined;
+  private updatePlanting: ReturnType<typeof renderBiomePlanting>;
+  private readonly plantingFocus = new THREE.Vector3();
+  private updateTerrain: ((height: number) => void) | undefined;
 
   // Zone fill renderer for territorial capture visualization
   private zoneFillRenderer: ZoneFillRenderer | null = null;
@@ -217,6 +232,7 @@ export class MapRenderer {
     this.scene = scene;
     this.mapGroup = new StaticMapGroup();
     this.mapGroup.name = 'map';
+    this.scenery.raycast = () => this.scenery.visible;
     this.biome = biome;
     this.textureManifest = textureManifest;
     this.textureTier = textureTier;
@@ -261,6 +277,8 @@ export class MapRenderer {
           waterMapTileSize: { value: SURFACE_TEXTURE_TILE_SIZE },
           showShallows: { value: false },
           naturalBanks: { value: false },
+          bankWidth: { value: 1.1 },
+          strategicView: { value: false },
         },
         vertexShader: `
           varying vec3 vWorldPos;
@@ -271,7 +289,7 @@ export class MapRenderer {
           uniform float waveScale;
           uniform float waveSpeed;
 
-          ${waterNoise}
+          ${surfaceNoise}
 
           void main() {
             vec3 pos = position;
@@ -307,8 +325,10 @@ export class MapRenderer {
           uniform float waterMapTileSize;
           uniform bool showShallows;
           uniform bool naturalBanks;
+          uniform float bankWidth;
+          uniform bool strategicView;
 
-          ${waterNoise}
+          ${surfaceNoise}
 
           float fbm(vec2 p) {
             float v = 0.0;
@@ -319,6 +339,15 @@ export class MapRenderer {
           }
 
           void main() {
+            if (strategicView) {
+              // Keep a thin line of surf on each surveyed bank, even at full zoom.
+              float edge = vShoreDistance / max(0.1, fwidth(vShoreDistance));
+              float sparkle = valueNoise(vWorldPos.xz * vec2(0.003, 0.012) + time * 0.06);
+              vec3 deep = mix(vec3(0.082, 0.178, 0.205), vec3(0.21, 0.35, 0.38), sparkle);
+              vec3 bank = mix(vec3(0.27, 0.49, 0.49), vec3(0.70, 0.74, 0.61), sparkle);
+              gl_FragColor = vec4(mix(bank, deep, smoothstep(0.0, 2.4, edge)), 0.98);
+              return;
+            }
             // Use world-space XZ for noise (works on any geometry, even without UVs)
             vec2 wp = vWorldPos.xz * 0.05;
 
@@ -346,7 +375,7 @@ export class MapRenderer {
 
             if (showShallows) {
               float bankVariation = valueNoise(wp * 1.7);
-              float shelf = naturalBanks ? 1.1 + bankVariation : 7.0 + bankVariation * 9.0;
+              float shelf = naturalBanks ? bankWidth * (1.0 + bankVariation * 0.91) : 7.0 + bankVariation * 9.0;
               float shallows = 1.0 - smoothstep(0.0, shelf, vShoreDistance);
               vec3 silt = mix(vec3(0.23, 0.29, 0.25), vec3(0.42, 0.45, 0.32), bankVariation);
               finalColor = mix(finalColor, silt, 0.76 * shallows);
@@ -363,7 +392,7 @@ export class MapRenderer {
             float glitter = smoothstep(0.48, 0.94, ripple * 0.74 + wind * 0.26);
             // Narrow channels use linear biome colors. Surveyed waterways have display-space palettes.
             if (naturalBanks) {
-              float edge = 1.0 - smoothstep(0.0, 1.1 + wind * 1.25, vShoreDistance);
+              float edge = 1.0 - smoothstep(0.0, bankWidth * (1.0 + wind * 1.14), vShoreDistance);
               vec3 sky = vec3(0.23, 0.25, 0.27);
               finalColor = mix(finalColor * 0.36, sky, 0.10 + fresnel * 0.26);
               finalColor *= 0.55 + 0.70 * ripple;
@@ -486,7 +515,7 @@ export class MapRenderer {
     this.terrainZoneShader = new TerrainZoneShader(map.captureZones.length);
     this.terrainZoneShader.applyToMaterial(groundMaterial);
     if (!map.countryside) applyBiomeGroundGrain(groundMaterial);
-    weatherLandscape(this.mapGroup, map, groundMaterial, this.surfaceResources,
+    weatherLandscape(this.scenery, map, groundMaterial, this.surfaceResources,
       this.materials.water.uniforms['time']!, Object.values(this.roadMaterials));
     const groundAt = (x: number, z: number) => getTerrainElevation(map, x, z);
     const cityGroundAt = (x: number, z: number) => sampleBiomeMeshElevation(map,
@@ -497,26 +526,26 @@ export class MapRenderer {
     this.renderTerrain(map, groundMaterial, ditches);
 
     const urbanRiver = map.urban?.river;
-    this.setWaterAppearance(Boolean(map.countryside), urbanRiver);
+    this.setWaterAppearance(Boolean(map.countryside), urbanRiver, map.waterBodies[0]);
     if (map.countryside) {
       this.renderCountrysideRiver(map);
-      renderCountrysideRoads(this.mapGroup, map, map.countryside, groundAt, this.roadMaterials,
+      renderCountrysideRoads(this.scenery, map, map.countryside, groundAt, this.roadMaterials,
         (mesh, type) => this.attachTextureBinding(mesh, getRoadSurfaceTextureId(type)), this.surfaceResources);
       const terrainGrid = {
         x: -map.width / 2, z: -map.height / 2, stepX: map.cellSize, stepZ: map.cellSize,
       };
-      renderPaddocks(this.mapGroup, map.countryside, terrainGrid, groundAt, groundMaterial.map, this.surfaceResources, ditches);
+      renderPaddocks(this.scenery, map.countryside, terrainGrid, groundAt, groundMaterial.map, this.surfaceResources, ditches);
       if (ditches) renderFieldDitches(this.mapGroup, ditches, terrainGrid, groundAt, this.surfaceResources);
-      renderFieldEdgePlanting(this.mapGroup, map, map.countryside, groundAt, this.surfaceResources,
+      renderFieldEdgePlanting(this.scenery, map, map.countryside, groundAt, this.surfaceResources,
         countrysideTextures.hedge, ditches?.contains.bind(ditches));
-      renderFarmyards(this.mapGroup, map, groundAt, this.surfaceResources);
-      renderVillagePlots(this.mapGroup, map, map.countryside, groundAt, this.surfaceResources);
-      renderLandscapePlanting(this.mapGroup, map, map.countryside, groundAt, this.surfaceResources, countrysideTextures.canopy);
+      renderFarmyards(this.scenery, map, groundAt, this.surfaceResources);
+      renderVillagePlots(this.scenery, map, map.countryside, groundAt, this.surfaceResources);
+      renderLandscapePlanting(this.scenery, map, map.countryside, groundAt, this.surfaceResources, countrysideTextures.canopy);
     } else {
       this.renderWaterBodies(map, Boolean(urbanRiver));
       if (map.urban) {
         renderUrbanRiver(this.mapGroup, map, cityGroundAt, this.textureTier, this.surfaceResources, this.materials.water);
-        renderUrbanSurfaces(this.mapGroup, map, cityGroundAt, this.textureTier, this.surfaceResources,
+        renderUrbanSurfaces(this.scenery, map, cityGroundAt, this.textureTier, this.surfaceResources,
           material => this.terrainZoneShader?.applyToMaterial(material));
       } else {
         this.renderRoads(map.roads, map);
@@ -525,18 +554,18 @@ export class MapRenderer {
 
     // Render bridges over rivers
     this.renderBridges(map.bridges, map);
-    addBridgeSpires(this.mapGroup, map.bridges, bridge => getBridgeDeckElevations(bridge, map), this.surfaceResources);
+    addBridgeSpires(this.scenery, map.bridges, bridge => getBridgeDeckElevations(bridge, map), this.surfaceResources);
 
     // Render buildings (pass map for terrain elevation)
     if (map.urban) {
-      const scheduleRubble = map.size === 'large' ? (paint: () => void) => {
+      const scheduleRubble = isWideMap(map.size) ? (paint: () => void) => {
         if (this.urbanOverview) this.pendingUrbanRubble.push(paint);
         else paint();
       } : undefined;
-      this.showDestroyedUrbanBuilding = renderUrbanBuildings(
-        this.mapGroup, map, cityGroundAt, this.textureTier, this.surfaceResources, scheduleRubble,
+      this.removeBuildingModel = renderUrbanBuildings(
+        this.scenery, map, cityGroundAt, this.textureTier, this.surfaceResources, scheduleRubble,
       );
-      renderUrbanFurniture(this.mapGroup, map, cityGroundAt, this.surfaceResources, this.textureTier);
+      renderUrbanFurniture(this.scenery, map, cityGroundAt, this.surfaceResources, this.textureTier);
     } else this.renderBuildings(map.buildings, map);
 
     // Render deployment zones
@@ -548,20 +577,45 @@ export class MapRenderer {
     renderReinforcementMarkers(this.mapGroup, map, groundAt, this.surfaceResources);
 
     if (!map.countryside && !map.urban) {
-      renderBiomePlanting(this.mapGroup, map, BIOME_DETAIL[map.biome].planting,
+      this.updatePlanting = renderBiomePlanting(this.scenery, map, BIOME_DETAIL[map.biome].planting,
         (x, z) => sampleBiomeMeshElevation(map, x, z), this.surfaceResources, countrysideTextures.canopy);
     }
 
     // Add to scene
+    this.mapGroup.add(this.scenery);
+    if (isWideMap(map.size)) {
+      const routes = strategicRoutes(map, bridge => getBridgeDeckElevations(bridge, map));
+      this.overviewRoads = routes;
+      this.surfaceResources.materials.add(routes.material);
+      this.mapGroup.add(routes);
+    }
     this.scene.add(this.mapGroup);
-    if (map.urban && map.size === 'large') this.mapGroup.cacheStaticTransforms();
+    if (isWideMap(map.size)) this.mapGroup.cacheStaticTransforms();
   }
 
   showDestroyedBuilding(building: Building): void {
-    this.showDestroyedUrbanBuilding?.(building);
+    this.removeBuildingModel?.(building);
   }
 
-  prepareFrame(camera: THREE.Camera): void {
+  prepareFrame(camera: THREE.Camera, height = camera.position.y): void {
+    this.updateTerrain?.(height);
+    if (this.overviewRoads) {
+      const overview = height >= (this.scenery.visible ? 6500 : 5800);
+      if (this.overviewRoads.visible !== overview) {
+        this.overviewRoads.visible = overview;
+        this.scenery.visible = !overview;
+        for (const { group, label } of this.captureVisuals.values()) {
+          label.setCompact(overview);
+          for (const child of group.children) if (child !== label) child.visible = !overview;
+        }
+      }
+    }
+    if (this.scenery.visible && this.updatePlanting) {
+      const focus = camera.getWorldDirection(this.plantingFocus);
+      if (focus.y < -0.001) focus.multiplyScalar(-height / focus.y).add(camera.position);
+      else focus.copy(camera.position);
+      this.updatePlanting(focus, height);
+    }
     const threshold = this.urbanOverview
       ? URBAN_BUILDING_OVERVIEW_HEIGHT * (1 - URBAN_BUILDING_OVERVIEW_HYSTERESIS)
       : URBAN_BUILDING_OVERVIEW_HEIGHT;
@@ -590,12 +644,18 @@ export class MapRenderer {
     this.surfaceResources.materials.clear();
     this.surfaceResources.textures.clear();
 
+    this.overviewRoads = undefined;
+    this.updatePlanting = undefined;
+    this.updateTerrain = undefined;
+    this.materials.water.uniforms['strategicView']!.value = false;
+    this.scenery.clear();
+    this.scenery.visible = true;
     this.mapGroup.clear();
-    this.showDestroyedUrbanBuilding = undefined;
+    this.removeBuildingModel = undefined;
     this.pendingUrbanRubble.length = 0;
     this.urbanOverview = false;
-    this.captureZoneMeshes.clear();
-    this.captureZoneIds = [];
+    this.relayMarker = undefined;
+    this.captureVisuals.clear();
 
     this.zoneFillRenderer?.dispose();
     this.zoneFillRenderer = null;
@@ -609,6 +669,7 @@ export class MapRenderer {
     if (cols === 0) return;
 
     const chunkSize = 64;
+    const tiles: THREE.Mesh[] = [];
     const countryside = map.countryside;
     const cutUrbanRiver = map.urban?.river && createUrbanRiverTerrainCut(map.urban.river);
     const palette = countryside
@@ -654,16 +715,29 @@ export class MapRenderer {
         ground.position.set(x, 0, z);
         ground.name = `terrain-chunk-${column / chunkSize}-${row / chunkSize}`;
         if (!countryside) this.attachTextureBinding(ground, getBiomeSurfaceTextureId(map.biome));
+        tiles.push(ground);
         this.mapGroup.add(ground);
       }
     }
+    if (isWideMap(map.size)) {
+      const strategic = strategicTerrain(map, this.terrainZoneShader!, this.surfaceResources);
+      let active = false;
+      this.updateTerrain = height => {
+        const distant = height >= (active ? 1050 : 1250);
+        if (active === distant) return;
+        active = distant;
+        for (const tile of tiles) tile.material = active ? strategic : material;
+        this.materials.water.uniforms['strategicView']!.value = active;
+      };
+    }
   }
 
-  private setWaterAppearance(countryside: boolean, urbanRiver?: UrbanRiver): void {
+  private setWaterAppearance(countryside: boolean, urbanRiver?: UrbanRiver, river?: WaterBody): void {
     const { water } = this.materials;
     const { uniforms } = water;
     // Surveyed water already sits over the channel. A screen-space bias can put it over the bridge at long zoom.
-    water.polygonOffset = !countryside && !urbanRiver;
+    water.polygonOffset = !countryside && !urbanRiver && !river?.sectionStep;
+    uniforms['bankWidth']!.value = river?.sectionStep ? Math.min(18, river.width * 0.045) : 1.1;
     const color = new THREE.Color(BIOME_CONFIGS[this.biome].waterColor ?? 0x3a6a8a);
     uniforms['waterColor']!.value.copy(color);
     uniforms['deepWaterColor']!.value.copy(color).multiplyScalar(0.7);
@@ -733,7 +807,7 @@ export class MapRenderer {
 
     // Render each river as a smooth flowing strip
     for (const water of rivers) {
-      const riverGeometry = this.createRiverStripGeometry(water, getElevationAt, map.waterBodies);
+      const riverGeometry = this.createRiverStripGeometry(water, getElevationAt, map.waterBodies, MAX_STRIP_STEP * sceneryScale(map));
       if (riverGeometry) {
         const riverMesh = new THREE.Mesh(riverGeometry, this.materials.water);
         riverMesh.name = `river-${water.id}`;
@@ -754,7 +828,8 @@ export class MapRenderer {
   private createRiverStripGeometry(
     river: WaterBody,
     getElevationAt: (x: number, z: number) => number,
-    allWaterBodies: WaterBody[]
+    allWaterBodies: WaterBody[],
+    step: number,
   ): THREE.BufferGeometry | null {
     const points = river.points;
     if (points.length < 2) return null;
@@ -781,7 +856,9 @@ export class MapRenderer {
       return false;
     };
 
-    const densePoints = stripPath(points, width, 'river');
+    const surveyed = (river.sectionStep ?? 0) > 0;
+    const adjacent = surveyed ? allWaterBodies.filter(body => body !== river && body.sectionStep && body.points.length) : [];
+    const densePoints = surveyed ? points : stripPath(points, width, 'river', step);
 
     // 3. Generate geometry with averaged normals and width subdivisions
     //    Multiple vertices across the width prevent visible segment boundaries.
@@ -794,7 +871,7 @@ export class MapRenderer {
     for (let i = 0; i < densePoints.length; i++) {
       const p = densePoints[i]!;
 
-      const { x: perpX, z: perpZ } = stripNormal(densePoints, i);
+      const { x: perpX, z: perpZ } = surveyed ? { x: 0, z: 1 } : stripNormal(densePoints, i);
 
       // Generate vertices across the width with widening for lake connections
       let effectiveHalfWidth = halfWidth;
@@ -805,7 +882,7 @@ export class MapRenderer {
         const totalPoints = densePoints.length;
         const pointsFromEnd = totalPoints - 1 - i;
         const widenDistance = 40;
-        const widenPoints = Math.ceil(widenDistance / MAX_STRIP_STEP);
+        const widenPoints = Math.ceil(widenDistance / step);
 
         if (pointsFromEnd < widenPoints) {
           const t = 1 - (pointsFromEnd / widenPoints); // 0 at start of widening, 1 at lake
@@ -830,7 +907,13 @@ export class MapRenderer {
         // Use the higher of center or local elevation so water always sits above terrain
         const waterY = Math.max(centerElev, vertexElev) + waterHeight + heightBoost;
         vertices.push(vx, waterY, vz);
-        shores.push(effectiveHalfWidth - Math.abs(offset));
+        // A bank submerged in another branch is open water at a confluence.
+        let shore = effectiveHalfWidth - Math.abs(offset);
+        for (const other of adjacent) {
+          const sample = other.points[Math.round((vx - other.points[0]!.x) / other.sectionStep!)];
+          if (sample) shore = Math.max(shore, other.width / 2 - Math.abs(vz - sample.z));
+        }
+        shores.push(shore);
       }
 
       // Build triangle strip indices between this row and the next
@@ -939,7 +1022,8 @@ export class MapRenderer {
     const cellSizeX = map.width / cols;
     const cellSizeZ = map.height / rows;
 
-    const getTerrainElevationAt = terrainSampler(map);
+    const surveyed = map.waterBodies[0]?.sectionStep ? map : undefined;
+    const getTerrainElevationAt = surveyed ? (x: number, z: number) => getTravelElevation(map, x, z) : terrainSampler(map);
     const roadsById = new Map(roads.map(road => [road.id, road]));
     const roadBridges = new Map<Road, { bridge: Bridge; elevations: readonly [number, number]; dx: number; dz: number }[]>();
     for (const bridge of map.bridges) {
@@ -959,13 +1043,20 @@ export class MapRenderer {
         const relativeZ = z - bridge.z;
         const along = relativeX * dx + relativeZ * dz;
         const across = relativeZ * dx - relativeX * dz;
-        if (Math.abs(along) > bridge.length / 2 || Math.abs(across) > bridge.width / 2) continue;
+        const tolerance = surveyed ? 0.005 : 0; // Float32 positions near distant landings.
+        if (Math.abs(along) > bridge.length / 2 + tolerance || Math.abs(across) > bridge.width / 2 + tolerance) continue;
         return THREE.MathUtils.lerp(elevations[0], elevations[1], along / bridge.length + 0.5);
       }
       return undefined;
     };
 
     const isWater = (worldX: number, worldZ: number): boolean => {
+      if (surveyed) return surveyed.waterBodies.some(({ sectionStep, points, width }) => {
+        if (!sectionStep || !points.length) return false;
+        const column = (worldX - points[0]!.x) / sectionStep;
+        const i = Math.floor(column), a = points[i], b = points[i + 1];
+        return a && b && Math.abs(worldZ - THREE.MathUtils.lerp(a.z, b.z, column - i)) < width / 2;
+      });
       const x = Math.floor((worldX + map.width / 2) / cellSizeX);
       const z = Math.floor((worldZ + map.height / 2) / cellSizeZ);
       const type = map.terrain[THREE.MathUtils.clamp(z, 0, rows - 1)]?.[THREE.MathUtils.clamp(x, 0, cols - 1)]?.type;
@@ -981,15 +1072,21 @@ export class MapRenderer {
       bridge: [],
     };
 
+    const approach = (road: Road, points: Road['points']) =>
+      surveyed && roadBridges.has(road) ? includeRamps(points, roadBridges.get(road)!) : points;
     for (const road of roads) {
       if (road.points.length < 2) continue;
 
-      const roadGeometry = this.createRoadStripGeometry(road, (x, z) => {
+      const surfaceAt = (x: number, z: number) => {
         const deck = getOwnedBridgeElevation(road, x, z);
         // Let the asphalt meet the deck ends without painting over the bridge.
         return deck === undefined ? getTerrainElevationAt(x, z) : deck - ROAD_HEIGHT_OFFSET - 0.04;
-      }, (x, z) => isWater(x, z) && getOwnedBridgeElevation(road, x, z) === undefined);
+      };
+      const roadGeometry = this.createRoadStripGeometry({ ...road, points: approach(road, road.points) }, surfaceAt,
+        (x, z) => isWater(x, z) && getOwnedBridgeElevation(road, x, z) === undefined,
+        surveyed?.cellSize ?? MAX_STRIP_STEP * sceneryScale(map));
       if (roadGeometry) {
+        if (surveyed) drapeRoad(roadGeometry, surveyed, surfaceAt, ROAD_HEIGHT_OFFSET);
         roadGeometriesByType[road.type].push(roadGeometry);
       }
     }
@@ -1011,12 +1108,12 @@ export class MapRenderer {
       geometries.forEach(geo => geo.dispose());
     }
 
-    this.mapGroup.add(roadGroup);
+    this.scenery.add(roadGroup);
 
     const junctions = findRoadJunctions(roads, map.intersections,
       (road, x, z) => isWater(x, z) || getOwnedBridgeElevation(road, x, z) !== undefined);
-    this.renderIntersections(junctions, getTerrainElevationAt);
-    this.renderLaneMarkings(roads, junctions, getTerrainElevationAt, getOwnedBridgeElevation, isWater);
+    this.renderIntersections(junctions, getTerrainElevationAt, surveyed);
+    this.renderLaneMarkings(roads, junctions, getTerrainElevationAt, getOwnedBridgeElevation, isWater, approach, surveyed);
   }
 
   /**
@@ -1027,14 +1124,15 @@ export class MapRenderer {
   private createRoadStripGeometry(
     road: Road,
     getElevationAt: (x: number, z: number) => number,
-    isWaterGap: (x: number, z: number) => boolean
+    isWaterGap: (x: number, z: number) => boolean,
+    step: number,
   ): THREE.BufferGeometry | null {
     const points = road.points;
     if (points.length < 2) return null;
 
     const halfWidth = road.width / 2;
     const allGeometries: THREE.BufferGeometry[] = [];
-    const densePoints = stripPath(points, road.width, 'road');
+    const densePoints = stripPath(points, road.width, 'road', step);
 
     let vertices: number[] = [];
     let indices: number[] = [];
@@ -1097,7 +1195,8 @@ export class MapRenderer {
   /** Join crossings with a continuous surface, in one draw per road material. */
   private renderIntersections(
     junctions: Junction[],
-    getElevationAt: (x: number, z: number) => number
+    getElevationAt: (x: number, z: number) => number,
+    surveyed?: GameMap,
   ): void {
     if (!junctions.length) return;
     const group = new THREE.Group();
@@ -1125,12 +1224,13 @@ export class MapRenderer {
       geometry.setIndex(indices);
       geometry.computeVertexNormals();
       appendWorldSpaceUvs(geometry);
+      if (surveyed) drapeRoad(geometry, surveyed, getElevationAt, ROAD_HEIGHT_OFFSET + 0.03);
       const mesh = new THREE.Mesh(geometry, this.roadMaterials[type]);
       mesh.renderOrder = 6;
       this.attachTextureBinding(mesh, getRoadSurfaceTextureId(type));
       group.add(mesh);
     }
-    this.mapGroup.add(group);
+    this.scenery.add(group);
   }
 
   /**
@@ -1141,7 +1241,9 @@ export class MapRenderer {
     junctions: Junction[],
     getElevationAt: (x: number, z: number) => number,
     getBridgeElevationAt: (road: Road, x: number, z: number) => number | undefined,
-    isWater: (x: number, z: number) => boolean
+    isWater: (x: number, z: number) => boolean,
+    approach: (road: Road, points: Road['points']) => Road['points'],
+    surveyed?: GameMap,
   ): void {
     const markingsGroup = new THREE.Group();
     markingsGroup.name = 'lane-markings';
@@ -1177,50 +1279,17 @@ export class MapRenderer {
       // Skip dirt roads (no markings)
       if (road.type === 'dirt' || road.points.length < 2) continue;
 
-      const halfWidth = road.width / 2;
-
-      const segments = markingRuns(road, junctions);
+      const edge = road.width / 2 - lineWidth / 2 - 0.1;
       const surfaceAt = (x: number, z: number) => getBridgeElevationAt(road, x, z)
-        ?? this.getRoadSurfaceElevation(x, z, road.width, getElevationAt);
+        ?? (surveyed ? getElevationAt(x, z) + ROAD_HEIGHT_OFFSET : this.getRoadSurfaceElevation(x, z, road.width, getElevationAt));
       const isWaterGap = (x: number, z: number) => isWater(x, z) && getBridgeElevationAt(road, x, z) === undefined;
-      for (const segmentPoints of segments) {
-        // Create centerline geometry (collect, don't create mesh yet)
-        const centerlineGeometry = this.createLineStripGeometry(
-          segmentPoints,
-          0, // offset = 0 for center
-          lineWidth,
-          surfaceAt,
-          lineHeightOffset,
-          isWaterGap
-        );
-        if (centerlineGeometry) {
-          centerlineGeometries.push(centerlineGeometry);
-        }
-
-        // Create left edge line (collect, don't create mesh yet)
-        const leftEdgeGeometry = this.createLineStripGeometry(
-          segmentPoints,
-          -(halfWidth - lineWidth / 2 - 0.1), // offset to left edge
-          lineWidth,
-          surfaceAt,
-          lineHeightOffset,
-          isWaterGap
-        );
-        if (leftEdgeGeometry) {
-          leftEdgeGeometries.push(leftEdgeGeometry);
-        }
-
-        // Create right edge line (collect, don't create mesh yet)
-        const rightEdgeGeometry = this.createLineStripGeometry(
-          segmentPoints,
-          halfWidth - lineWidth / 2 - 0.1, // offset to right edge
-          lineWidth,
-          surfaceAt,
-          lineHeightOffset,
-          isWaterGap
-        );
-        if (rightEdgeGeometry) {
-          rightEdgeGeometries.push(rightEdgeGeometry);
+      for (const path of markingRuns(road, junctions)) {
+        const points = surveyed ? stripPath(approach(road, path), road.width, 'road', surveyed.cellSize) : path;
+        for (const [lateral, destination] of [[0, centerlineGeometries], [-edge, leftEdgeGeometries], [edge, rightEdgeGeometries]] as const) {
+          const strip = this.createLineStripGeometry(points, lateral, lineWidth, surfaceAt, lineHeightOffset, isWaterGap);
+          if (!strip) continue;
+          if (surveyed) drapeRoad(strip, surveyed, surfaceAt, lineHeightOffset);
+          destination.push(strip);
         }
       }
     }
@@ -1267,7 +1336,7 @@ export class MapRenderer {
       }
     }
 
-    this.mapGroup.add(markingsGroup);
+    this.scenery.add(markingsGroup);
   }
 
   /**
@@ -1544,8 +1613,14 @@ export class MapRenderer {
         ? renderBarn(building, getElevationAt)
         : this.createBuildingMesh(building, getElevationAt),
     }));
-    addBuildingChunks(buildingGroup, visuals, this.surfaceResources);
-    this.mapGroup.add(buildingGroup);
+    const removeModel = addBuildingChunks(buildingGroup, visuals, this.surfaceResources);
+    const removeShadow = buildings.length && map.waterBodies[0]?.sectionStep
+      ? addSettlementGround(buildingGroup, map, this.surfaceResources, surfaceNoise) : undefined;
+    this.removeBuildingModel = building => {
+      removeModel?.(building);
+      removeShadow?.(building);
+    };
+    this.scenery.add(buildingGroup);
   }
 
   private createBuildingMesh(
@@ -1733,6 +1808,31 @@ export class MapRenderer {
     this.terrainZoneShader?.setDeploymentVisible(visible);
   }
 
+  showRelay(map: GameMap, site?: { x:number; z:number; width:number }): void {
+    if (!site || this.relayMarker) {
+      if (this.relayMarker) this.relayMarker.visible = !!site;
+      return;
+    }
+    const marker = this.relayMarker = new THREE.Group();
+    const ground = terrainSampler(map);
+    const label = new TacticalZoneLabel({name:'Relay',pointsPerTick:0}, 'HOLD 15s');
+    label.position.set(site.x, ground(site.x, site.z)+15, site.z);
+    const half = site.width / 2;
+    const corners = [[-1,-1],[1,-1],[1,1],[-1,1]].map(([dx,dz]) => {
+      const x = site.x+dx!*half, z = site.z+dz!*half;
+      return new THREE.Vector3(x,ground(x,z)+1,z);
+    });
+    const outline = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(corners),
+      new THREE.LineBasicMaterial({ color:0xffcb70, depthTest:false, transparent:true }));
+    outline.renderOrder = 1199;
+    marker.add(label,outline);
+    this.surfaceResources.materials.add(label.material);
+    this.surfaceResources.materials.add(outline.material);
+    if (label.material.map) this.surfaceResources.textures.add(label.material.map);
+    this.mapGroup.add(marker);
+    marker.updateMatrixWorld(true);
+  }
+
   private renderCaptureZones(zones: CaptureZone[], map: GameMap): void {
     const zoneGroup = new THREE.Group();
     zoneGroup.name = 'capture-zones';
@@ -1741,10 +1841,7 @@ export class MapRenderer {
     // Create zone fill renderer with shader-based output
     this.zoneFillRenderer = new ZoneFillRenderer(this.terrainZoneShader);
 
-    // Track ordered zone IDs for shader index lookup
-    this.captureZoneIds = [];
-
-    for (const zone of zones) {
+    for (const [slot, zone] of zones.entries()) {
       const group = new THREE.Group();
       group.name = `capture-zone-${zone.id}`;
 
@@ -1754,8 +1851,6 @@ export class MapRenderer {
 
       // Get terrain elevation at objective position
       const objElevation = getElevationAt(objX, objZ);
-
-      // Border is now rendered via TerrainZoneShader - no mesh needed
 
       // FLAG POLE (always present but small if objective is large)
       const poleGeometry = new THREE.CylinderGeometry(0.15, 0.15, 10, 8);
@@ -1784,7 +1879,7 @@ export class MapRenderer {
 
       // ZONE LABEL SPRITE - shows name and point value
       const labelSprite = new TacticalZoneLabel(zone);
-      labelSprite.position.set(objX + poleOffsetX, objElevation + 20, objZ);
+      labelSprite.position.set(objX, objElevation + 20, objZ);
       group.add(labelSprite);
       this.surfaceResources.materials.add(labelSprite.material);
       if (labelSprite.material.map) this.surfaceResources.textures.add(labelSprite.material.map);
@@ -1813,15 +1908,19 @@ export class MapRenderer {
         group.add(visual);
       }
 
-      this.captureZoneMeshes.set(zone.id, group);
-      this.captureZoneIds.push(zone.id);
+      this.captureVisuals.set(zone.id, { slot, group, label: labelSprite, flag: flagMaterial });
       zoneGroup.add(group);
 
       // Initialize zone in fill renderer
       this.zoneFillRenderer.initializeZone(zone.id, zone.x, zone.z, zone.width, zone.height);
+      this.updateAuthoritativeCaptureZone(zone.id, zone.owner, zone.captureProgress / 100, !!zone.isContested, zone.capturingTeam);
     }
 
-    this.terrainZoneShader?.setCaptureZones(zones);
+    if (zones.length && this.terrainZoneShader) {
+      const areas = this.terrainZoneShader.createCaptureAreas(map);
+      this.surfaceResources.materials.add(areas.material);
+      zoneGroup.add(areas);
+    }
 
     this.mapGroup.add(zoneGroup);
   }
@@ -2091,33 +2190,13 @@ export class MapRenderer {
     capturingTeam?: CaptureZone['capturingTeam'],
   ): void {
     this.zoneFillRenderer?.applyAuthoritativeCapture(zoneId, owner === 'neutral' ? null : owner, progress, capturingTeam);
-    const group = this.captureZoneMeshes.get(zoneId);
-    if (!group) return;
-
-    if (group.userData.owner === owner && group.userData.contested === isContested) return;
-    group.userData.owner = owner;
-    group.userData.contested = isContested;
-
-    const ink = tacticalInks[owner];
-
-    // Update shader border color and contested state
-    if (this.terrainZoneShader) {
-      const idx = this.captureZoneIds.indexOf(zoneId);
-      if (idx >= 0) {
-        const color = new THREE.Color(ink);
-        this.terrainZoneShader.updateCaptureBorderColor(idx, color);
-        this.terrainZoneShader.updateCaptureContested(idx, isContested);
-      }
-    }
-
-    // Update flag color (flag is a 3D mesh, not a terrain overlay)
-    const flagMesh = group.children.find(c => c.userData.isFlag) as THREE.Mesh;
-    if (flagMesh?.material instanceof THREE.MeshBasicMaterial) {
-      flagMesh.material.color.set(ink);
-    }
-
-    const label = group.children.find(child => child instanceof TacticalZoneLabel);
-    label?.setOwner(owner, isContested);
+    const visual = this.captureVisuals.get(zoneId);
+    if (!visual || (visual.owner === owner && visual.contested === isContested)) return;
+    visual.owner = owner;
+    visual.contested = isContested;
+    visual.flag.color.set(tacticalInks[owner]);
+    visual.label.setOwner(owner, isContested);
+    this.terrainZoneShader?.updateCaptureBorder(visual.slot, visual.flag.color, isContested);
   }
 
   getZoneFillState(zoneId: string) {
