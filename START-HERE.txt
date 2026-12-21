@@ -1,10 +1,24 @@
-STELLAR SIEGE    /    CONQUEST    /    0.3.8
-Linux x86-64 development build   •   Ashfall
+STELLAR SIEGE    /    CONQUEST    /    0.4.0
+Windows and Linux x86-64   •   Ashfall
 
-Extract the archive. Run ./stellar-siege from the extracted folder.
-Use a recent Linux desktop with an up-to-date Vulkan driver. The game
-includes its maps, units and font. Sound uses pacat if available.
-Run STELLAR_SILENT=1 ./stellar-siege for silence.
+Windows
+Choose Extract All on the ZIP, open the extracted folder and run
+stellar-siege.exe. Sound uses your default Windows playback device.
+Settings and decks are stored in %APPDATA%\stellar-siege.
+
+Linux
+Extract the tar.gz archive and run ./stellar-siege from the folder.
+Install pacat for audio. Run STELLAR_SILENT=1 ./stellar-siege for silence.
+
+Use an up-to-date graphics driver. Maps, units, music and fonts are
+included. Both players need the same game version for multiplayer.
+
+PLAY WITH A FRIEND
+1. Choose Host game, then Host online. Use Copy invite to send the
+   full SS3. code to your friend privately. It expires after five minutes.
+2. Your friend copies the code and chooses Paste invite & join at the
+   main menu. Pressing Ctrl+V there also works.
+3. Each player buys a starting force and presses Ready.
 
 YOUR FIRST MATCH
 Release on the same menu button to confirm. Drag off or press Esc to cancel.

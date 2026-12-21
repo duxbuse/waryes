@@ -2,6 +2,12 @@
 
 Stellar Siege is a real-time strategy game written in Rust with Bevy and Iroh. Play offline against the CPU or host a private match for up to ten players. All five maps use the same rules for skirmishes, multiplayer and headless matches.
 
+## Download and play
+
+Get the [latest desktop release](https://github.com/duxbuse/waryes/releases/latest). Use the same version on both machines. On Windows x64, choose **Extract All** on the ZIP and open `stellar-siege.exe`. The game plays sound through the default Windows device. Decks and settings live in `%APPDATA%\stellar-siege`.
+
+To play together, choose **Host game → Host online**. Send your friend the full code from **Copy invite** privately. They can use **Paste invite & join** on the main menu. Invites expire after five minutes.
+
 ## Play on Linux
 
 If you have the Linux archive, extract it and run `./stellar-siege` in the extracted folder. See [START-HERE.txt](START-HERE.txt) for controls, joining a friend and managing decks.
@@ -202,7 +208,7 @@ Guided AA vehicles and AA helicopters have Good ground optics (1,650 m) and Exce
 - **Transport** uses one Iroh connection per guest. Reliable, length-prefixed QUIC streams carry orders and replaceable snapshots at up to 15 Hz. Frames are limited to 16 KiB for commands and 2 MiB for snapshots. The host authenticates seats and rejects stale rounds. Protocol 15 requires the revised woodland layouts so that clients and hosts agree on cover and sight lines. Friendly snapshots include the carrier’s pickup order when infantry request boarding. Everyone in a room needs the same build. The map, invite and wire versions belong to this build. LAN tickets contain private or loopback IPv4 candidates. Online tickets use a relay for discovery and can upgrade to direct paths. A direct path is never guaranteed.
 - **Recovery** binds a second in-memory token to the original guest identity. The room pauses on an interruption and waits up to 30 seconds. An intentional exit or expired seat closes the room. Unclaimed private invites expire after five minutes.
 
-Decks and records live in `$XDG_DATA_HOME/stellar-siege/armoury.json` (default `~/.local/share`). Settings live in `$XDG_CONFIG_HOME/stellar-siege/settings.json` (default `~/.config`). Use SS1 codes to share decks.
+On Linux, decks and records live in `$XDG_DATA_HOME/stellar-siege/armoury.json` (default `~/.local/share`). Settings live in `$XDG_CONFIG_HOME/stellar-siege/settings.json` (default `~/.config`). Use SS1 codes to share decks.
 
 ## Verification
 
@@ -271,6 +277,15 @@ The guest consumes a short-lived LAN ticket from the private directory. Compare 
 ```sh
 cargo build --locked --release
 python3 package.py target/release/stellar-siege --target x86_64-unknown-linux-gnu
+```
+
+To cross-compile from Linux with MinGW-w64 on PATH, use the following commands. The metadata step caches the dependencies for the licence inventory.
+
+```sh
+rustup target add x86_64-pc-windows-gnu
+cargo metadata --locked --format-version 1 --filter-platform x86_64-pc-windows-gnu > /dev/null
+cargo build --release --locked --target x86_64-pc-windows-gnu -p stellar-siege
+python3 package.py target/x86_64-pc-windows-gnu/release/stellar-siege.exe --target x86_64-pc-windows-gnu
 ```
 
 The package script reads Cargo metadata offline, bundles the quick start and third-party notices, then prints the SHA-256 checksum.
