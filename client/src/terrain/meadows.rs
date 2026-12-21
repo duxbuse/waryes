@@ -1,89 +1,222 @@
-//! Fallow strips and grazing land follow the real road frontage. These
-//! colour the soil only. Walls, trees and crops belong to surveyed farms.
+//! Shallow grazing and tillage on open land. These only colour the soil.
+//! Actual farm buildings and windbreaks come from the shared survey.
 use super::*;
 use woods::{byte, pattern};
 
-impl Board {
-    pub(super) fn meadows(&self, land: &mut Batch) {
-        let palette = match self.id {
-            0 => [0x687744, 0x7e7952, 0x617453, 0x8b8254],
-            1 => [0x735e51, 0x706952, 0x5c6555, 0x796f60],
-            2 => [0x886848, 0x997442, 0x735f46, 0xa17a54],
-            3 => [0x687877, 0x839595, 0x657876, 0x808c88],
-            _ => [0x758051, 0x8e854e, 0x5e7952, 0x97794e],
+type Parcel = [Vec2; 4];
+
+// The same boundary serves both neighbours, even when the cut is oblique.
+fn strips([a, b, c, d]: Parcel, n: i32, seed: u32, mut emit: impl FnMut(Parcel, u32)) {
+    let mut edge = [a, b];
+    for i in 1..=n {
+        let key = pattern(ivec2(seed as i32, i));
+        let cut = |j| (i as f32 + (byte(key, j) - 0.5) * 0.52) / n as f32;
+        let next = if i == n {
+            [d, c]
+        } else {
+            [a.lerp(d, cut(0)), b.lerp(c, cut(1))]
         };
-        for &edge in self.map.roads.iter().chain(&self.map.secondary_roads) {
-            let [a, b] = edge.map(|v| Vec2::from(v) / self.scale);
-            let length = a.distance(b);
-            if length < 1.6 {
+        emit([edge[0], edge[1], next[1], next[0]], key);
+        edge = next;
+    }
+}
+
+// Roads, bluffs and woodland often cut just one corner. Fit smaller
+// paddocks instead of leaving a whole empty field beside every bend.
+fn fit_paddocks(plot: Parcel, seed: u32, mut plant: impl FnMut(Parcel, u32) -> bool) {
+    if plant(plot, seed) {
+        return;
+    }
+    strips(plot, 2, seed, |half, part| {
+        if !plant(half, part) {
+            let [a, b, c, d] = half;
+            strips([b, c, d, a], 2, part, |quarter, k| {
+                plant(quarter, k);
+            });
+        }
+    });
+}
+
+#[derive(Clone, Copy)]
+struct Meadow {
+    plot: Parcel,
+    paint: u32,
+    seed: u32,
+}
+
+impl Board {
+    // The streamed margins must follow the exact same plots as the
+    // permanent field texture, regardless of camera position or zoom.
+    fn paddocks(&self) -> &'static [Meadow] {
+        use std::sync::OnceLock;
+        static PLANS: [OnceLock<Vec<Meadow>>; maps::COUNT] =
+            [const { OnceLock::new() }; maps::COUNT];
+        PLANS[self.id].get_or_init(|| self.survey_paddocks())
+    }
+
+    pub(super) fn meadow_hedges(&self, land: &mut Batch, tile: IVec2) {
+        for &Meadow {
+            plot: [a, b, c, d],
+            seed,
+            ..
+        } in self.paddocks()
+        {
+            if byte(seed, 1) > 0.42 {
                 continue;
             }
-            let along = (b - a) / length;
-            let n = (length / 0.57).round() as i32;
-            let origin = (a * 100.).round().as_ivec2();
-            for side in [-1, 1] {
-                let normal = along.perp() * side as f32;
-                let at = |i: i32| {
-                    let seed = pattern(origin + ivec2(side, i));
-                    let x = length * (i as f32 + 0.45 * (byte(seed, 1) - 0.5)) / n as f32;
-                    let front = a + along * x + normal * (0.14 + 0.06 * byte(seed, 0));
-                    let depth = 0.48 + 0.41 * byte(seed, 2);
-                    let back = front + normal * depth + along * (0.25 * byte(seed, 3) - 0.125);
-                    (front, back)
-                };
-                for i in 1..n - 1 {
-                    let patch = pattern(origin + ivec2(i / 5, side * 137));
-                    if byte(patch, 2) < 0.51 {
-                        continue;
-                    }
-                    let seed = pattern(origin + ivec2(i, side * 389));
-                    if byte(seed, 1) < 0.08 {
-                        continue;
-                    }
-                    let (p, q) = at(i);
-                    let (s, r) = at(i + 1);
-                    let gap = along * (0.005 + 0.012 * byte(seed, 0));
-                    // Neighbouring holdings share a headland. Vary their
-                    // depth in groups rather than lining the entire highway.
-                    let rows = 1 + (byte(patch, 0) * 1.9 + byte(seed, 3) * 0.8) as usize;
-                    let mut front = [p + gap, s - gap];
-                    let mut back = [q + gap, r - gap];
-                    let step = normal * (0.42 + byte(patch, 1) * 0.4);
-                    for j in 0..rows {
-                        let corners = [front[0], back[0], back[1], front[1]];
-                        if !self.meadow_fits(corners) {
-                            break;
-                        }
-                        let colour = pattern(ivec2(seed as i32, j as i32));
-                        let base = palette[(colour >> 24) as usize % 4];
-                        let centre = (front[0] + back[1]) * 0.5;
-                        let exposure = self.exposure(centre, self.surface(centre));
-                        let shade = mix(base, self.paint.floor[0], 0.12 + 0.27 * byte(patch, 1));
-                        self.drape(
-                            land,
-                            corners,
-                            0.045,
-                            tint(shade, exposure * (0.86 + 0.30 * byte(colour, 2))),
-                        );
-                        front = back.map(|v| v + normal * 0.018);
-                        back = back.map(|v| v + step);
-                    }
-                }
+            let mid = a.midpoint(b);
+            if (mid * 0.5).floor().as_ivec2() != tile {
+                continue;
             }
+            // Keep each end inside the owning tile's 0.4 unit load margin.
+            let along = ((b - a) * 0.5).clamp_length_max(0.38);
+            let width = (7.0 / (self.scale * a.distance(d).min(b.distance(c)))).min(0.12);
+            let left = mid - along;
+            let right = mid + along;
+            self.hedge(
+                land,
+                [left, right, right + (c - b) * width, left + (d - a) * width],
+                seed as usize,
+                None,
+            );
         }
     }
 
-    fn meadow_fits(&self, [a, b, c, d]: [Vec2; 4]) -> bool {
-        let mid = (a + b + c + d) * 0.25;
+    pub(super) fn meadows(&self, land: &mut Batch) {
+        for &Meadow { plot, seed, paint } in self.paddocks() {
+            let start = land.points.len();
+            self.drape(land, plot, 0.045, paint);
+            let offset = vec2(((seed >> 5) & 1) as f32, ((seed >> 6) & 1) as f32);
+            land.uv.extend(
+                land.points[start..]
+                    .iter()
+                    .map(|&p| ((offset + coordinates(plot, Vec3::from(p).xz())) * 0.5).to_array()),
+            );
+        }
+    }
+
+    fn survey_paddocks(&self) -> Vec<Meadow> {
+        let mut plots = Vec::new();
+        // Cool coastal pasture, industrial outskirts, dry stubble, frosted
+        // paddocks, and the richer mixed cereal belt around the citadel.
+        let (angle, palette) = match self.id {
+            0 => (
+                -0.27,
+                [0x81924e, 0x626f39, 0x66854c, 0x8d9156, 0x574333, 0xad9052],
+            ),
+            1 => (
+                0.12,
+                [0x7f7552, 0x808356, 0x506445, 0x976f48, 0x584337, 0x998256],
+            ),
+            2 => (
+                0.42,
+                [0x93603b, 0x997042, 0x737045, 0xb88146, 0x673f32, 0xb49159],
+            ),
+            3 => (
+                -0.16,
+                [0x7d8e8d, 0xa7ada2, 0x687877, 0x849892, 0x716e66, 0x9a9a87],
+            ),
+            _ => (
+                0.25,
+                [0x82914c, 0x967e47, 0x54783b, 0xc6a657, 0x634532, 0xa48a50],
+            ),
+        };
+        let rotation = Vec2::from_angle(angle);
+        let salt = ivec2(151, -311) * (self.id as i32 + 1);
+        // Offset the survey corners together along broad folds, then jitter
+        // individual junctions. Adjacent groups share boundaries but divide
+        // their land independently, including the direction of tillage.
+        let corner = |cell: IVec2| {
+            let key = pattern(cell + salt);
+            let p = cell.as_vec2() * 3.8;
+            let phase = self.id as f32 * 1.72;
+            let warp = vec2((p.y * 0.17 + phase).sin(), (p.x * 0.13 - phase).cos());
+            rotation.rotate(p + 2.4 * warp + (vec2(byte(key, 0), byte(key, 1)) - 0.5) * 1.1)
+        };
+        for y in -19..19 {
+            for x in -19..19 {
+                let cell = ivec2(x, y);
+                let key = pattern(cell + salt * 2);
+                let mut block =
+                    [cell, cell + IVec2::Y, cell + IVec2::ONE, cell + IVec2::X].map(corner);
+                if block[0].abs().max_element() > 57. || byte(key, 0) < 0.03 {
+                    continue;
+                }
+                block.rotate_left((key % 2) as usize);
+                self.meadows_in_block(&mut plots, block, key, &palette);
+            }
+        }
+        plots
+    }
+
+    fn meadows_in_block(&self, plots: &mut Vec<Meadow>, block: Parcel, key: u32, palette: &[u32]) {
+        // Keep the much smaller surveyed farm plots, lanes and buildings
+        // intact. Only compare each candidate to this block's neighbours.
+        let bounds = estate::envelope(block.map(|p| p * self.scale));
+        let reserved: Vec<_> = self
+            .farm_reservations()
+            .iter()
+            .copied()
+            .filter(|rect| rect.intersect(bounds).area() > 0.)
+            .collect();
+        let rows = 3 + ((key >> 8) % 3) as i32;
+        strips(block, rows, key, |[a, b, c, d], band| {
+            let columns = 3 + ((band >> 5) % 4) as i32;
+            strips([b, c, d, a], columns, band, |mut plot, seed| {
+                if byte(seed, 2) < 0.03 {
+                    return;
+                }
+                plot.rotate_left((band % 2) as usize);
+                let base = palette[seed as usize % palette.len()];
+                let shade = mix(base, self.paint.floor[0], 0.16 + 0.24 * byte(key, 3));
+                fit_paddocks(plot, seed, |plot, k| {
+                    self.plant(plots, plot, k, shade, &reserved)
+                });
+            });
+        });
+    }
+
+    fn plant(
+        &self,
+        plots: &mut Vec<Meadow>,
+        mut plot: Parcel,
+        seed: u32,
+        shade: u32,
+        reserved: &[Rect],
+    ) -> bool {
+        let mid = (plot[0] + plot[1] + plot[2] + plot[3]) * 0.25;
+        let slope = self.gradient(mid).length();
+        if mid.abs().max_element() > 49.95
+            || self.shore(mid) < 0.2
+            || slope > 0.38
+            || self.map.cover(self.pos(mid)) > maps::WOODLAND_THRESHOLD
+        {
+            return false;
+        }
+        let gap = 0.012 + byte(seed, 0) * 0.016;
+        plot = plot.map(|p| p.lerp(mid, gap));
+        if !self.meadow_fits(plot, mid, reserved) {
+            return false;
+        }
+        // Alpine pasture fades into heath as the slope climbs above the valley.
+        let rough = blend((slope - 0.22) * 6.);
+        let shade = mix(shade, self.paint.floor[1], rough * 0.55);
+        let light = self.exposure(mid, self.surface(mid));
+        let paint = tint(shade, light * (0.92 + byte(seed, 3) * 0.19));
+        plots.push(Meadow { plot, paint, seed });
+        true
+    }
+
+    fn meadow_fits(&self, [a, b, c, d]: Parcel, mid: Vec2, reserved: &[Rect]) -> bool {
         let height = self.surface(mid);
-        let verge = self.scale * 0.145;
-        if self.district_near(mid * self.scale, self.scale * 0.6)
+        let bounds = estate::envelope([a, b, c, d].map(|p| p * self.scale));
+        if reserved.iter().any(|r| r.intersect(bounds).area() > 0.)
+            || self.district_near(bounds.center(), bounds.half_size().max_element())
             || self.map.park_at(self.pos(mid)).is_some()
         {
             return false;
         }
-        // Sample across the strip, leaving a continuous verge beside any
-        // intersecting road. Do not plant on rock faces or in woodland.
+        // Keep a continuous buffer beside steep faces, water and woodland.
         for i in 0..=4 {
             let t = i as f32 * 0.25;
             let (l, r) = (a.lerp(b, t), d.lerp(c, t));
@@ -93,30 +226,82 @@ impl Board {
                 if p.abs().max_element() > 49.9
                     || self.shore(p) < 0.2
                     || self.map.cover(metres.into()) > maps::WOODLAND_THRESHOLD
-                    || (self.surface(p) - height).abs() > 0.105
-                    || near_lane(self.map, metres, false, verge)
-                    || near_lane(self.map, metres, true, verge)
+                    || (self.surface(p) - height).abs() > 0.165
+                    || self.gradient(p).length_squared() > 0.38 * 0.38
                 {
                     return false;
                 }
             }
         }
-        true
+        !self.map.field_crosses_route(bounds.min, bounds.max)
     }
 }
 
+// Invert the bilinear plot so the furrows and ditches reach the edge even
+// where the draped polygon is cut into separate ground triangles.
+fn coordinates([a, b, c, d]: Parcel, p: Vec2) -> Vec2 {
+    let mut uv = Vec2::splat(0.5);
+    for _ in 0..3 {
+        let u = (d - a).lerp(c - b, uv.y);
+        let v = (b - a).lerp(c - d, uv.x);
+        let error = p - a.lerp(b, uv.y).lerp(d.lerp(c, uv.y), uv.x);
+        uv += vec2(error.perp_dot(v), u.perp_dot(error)) / u.perp_dot(v);
+    }
+    uv.clamp(Vec2::ZERO, Vec2::ONE)
+}
+
+// Four field treatments share one mipmapped atlas. Put the dark ditch at
+// the boundary so it survives the transition to the next parcel at a distance.
+pub(super) fn texture() -> Image {
+    use grain::pigment;
+    grain::tile::<1024>(|p| {
+        let local = (p * 2.).fract();
+        let weather = pigment(p, 16, 16);
+        let rough = pigment(p, 128, 128);
+        let edge = local.min(1. - local).min_element();
+        let u = local.x + weather * 0.009;
+        let rows = if p.x < 0.5 {
+            let pitch = if p.y < 0.5 { 36. } else { 20. };
+            let r = (u * pitch).fract();
+            let tramline = (u * 5.).fract();
+            0.12 * (r * std::f32::consts::TAU).cos()
+                - 0.18 * blend(1. - ((tramline - 0.5).abs() - 0.035).abs() * 55.)
+        } else {
+            let bands = if p.y < 0.5 { 32 } else { 8 };
+            0.19 * pigment(p, bands, 4) + 0.11 * pigment(p, 64, 16)
+        };
+        let headland = 0.09 * blend(1. - (edge - 0.038).abs() * 86.);
+        let ditch = blend(1. - edge * 44. + 0.6 * rough);
+        0.75 + rows * blend(edge * 21.) + headland - 0.39 * ditch
+            + 0.27 * weather
+            + 0.19 * pigment(p, 64, 32)
+            + 0.2 * rough
+            + 0.27 * pigment(p, 512, 512)
+    })
+}
+
 #[test]
-fn roadside_meadows_hug_open_land_without_blanketing_the_whole_map() {
+fn meadows_follow_open_land_without_blanketing_the_whole_map() {
     for id in 0..maps::COUNT {
         let b = Board::new(id);
         let mut mesh = Batch::default();
         b.meadows(&mut mesh);
+        assert_eq!(mesh.points.len(), mesh.uv.len());
+        assert!(mesh.uv.iter().flatten().all(|v| (0. ..=1.).contains(v)));
         let mut area = 0.;
         for &[a, b1, c] in mesh.points.as_chunks::<3>().0 {
             let [p, q, r] = [a, b1, c].map(|v| Vec3::from(v).xz());
             let mid = (p + q + r) / 3.;
-            assert!(b.shore(mid) > 0. && b.map.cover(b.pos(mid)) < 0.24);
-            assert!(!near_lane(b.map, mid * b.scale, false, 0.));
+            assert!(
+                b.shore(mid) > 0. && b.map.cover(b.pos(mid)) < 0.24,
+                "{} {mid}",
+                b.map.name
+            );
+            assert!(
+                !near_lane(b.map, mid * b.scale, false, 0.),
+                "{} {mid}",
+                b.map.name
+            );
             assert!(!near_lane(b.map, mid * b.scale, true, 0.));
             area += (q - p).perp_dot(r - p).abs() * 0.5;
             for [x, y, z] in [a, b1, c] {
@@ -130,7 +315,89 @@ fn roadside_meadows_hug_open_land_without_blanketing_the_whole_map() {
             area / 100.,
             mesh.points.len() / 3
         );
-        assert!((35.0..1000.).contains(&area));
-        assert!(mesh.points.len() / 3 < 80_000);
+        assert!((1400.0..3300.).contains(&area));
+        assert!(mesh.points.len() / 3 < 130_000);
     }
+}
+
+#[test]
+fn grazing_and_tillage_extend_beyond_the_immediate_road_frontage() {
+    for id in 0..maps::COUNT {
+        let board = Board::new(id);
+        let mut land = Batch::default();
+        board.meadows(&mut land);
+        let mut inland = [0.; 4];
+        for &[a, b, c] in land.points.as_chunks::<3>().0 {
+            let [a, b, c] = [a, b, c].map(|p| Vec3::from(p).xz());
+            let p = (a + b + c) / 3.;
+            if board.distance_to_road(p) > 2.
+                && board.map.secondary_distance(board.pos(p)) > 2. * board.scale
+            {
+                let sector = usize::from(p.x > 0.) + 2 * usize::from(p.y > 0.);
+                inland[sector] += 0.5 * (b - a).perp_dot(c - a).abs();
+            }
+        }
+        println!("{}: inland area by quadrant {inland:?}", board.map.name);
+        assert!(
+            inland.into_iter().all(|area| area > 120.),
+            "{} {inland:?}",
+            board.map.name
+        );
+    }
+}
+
+#[test]
+fn meadow_paint_leaves_the_surveyed_cropland_clear() {
+    for id in 0..maps::COUNT {
+        let b = Board::new(id);
+        for field in b.paddocks() {
+            let bounds = estate::envelope(field.plot.map(|p| p * b.scale));
+            assert!(
+                b.farm_reservations()
+                    .iter()
+                    .all(|r| r.intersect(bounds).area() == 0.),
+                "{} overlaps {bounds:?}",
+                b.map.name
+            );
+        }
+    }
+}
+
+#[test]
+fn rough_uplands_are_left_open_above_the_cultivated_valleys() {
+    for id in 0..maps::COUNT {
+        let b = Board::new(id);
+        for field in b.paddocks() {
+            let mid = field.plot.into_iter().sum::<Vec2>() * 0.25;
+            assert!(
+                field
+                    .plot
+                    .into_iter()
+                    .chain([mid])
+                    .all(|p| b.gradient(p).length() <= 0.38),
+                "{} planted on steep rock at {mid}",
+                b.map.name
+            );
+        }
+    }
+}
+
+#[test]
+fn hedges_stay_in_the_streaming_margin_and_below_tree_height() {
+    let b = Board::new(0);
+    let mut count = 0;
+    for x in -20..-16 {
+        for y in -12..-9 {
+            let tile = ivec2(x, y);
+            let mut land = Batch::default();
+            b.meadow_hedges(&mut land, tile);
+            count += land.points.len();
+            for [x, y, z] in land.points {
+                let p = vec2(x, z);
+                assert!((p - (tile.as_vec2() * 2. + 1.)).abs().max_element() <= 1.4);
+                assert!(((y - b.surface(p)) * b.scale - 1.7).abs() < 1.7);
+            }
+        }
+    }
+    assert!(count > 100);
 }

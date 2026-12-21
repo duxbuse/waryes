@@ -403,6 +403,45 @@ fn sight_samples_the_same_diagonal_as_the_rendered_mountains() {
 }
 
 #[test]
+fn woodland_is_distributed_fairly_without_mirroring_the_approaches() {
+    for m in (0..COUNT).map(get) {
+        let mut land = [0; 2];
+        let mut wood = [0; 2];
+        let mut mirrored = 0;
+        let mut rotated = 0;
+        // Measure the baked cover after roads, water and park boundaries.
+        // Exclude the shared centre line from the two deployment halves.
+        for (i, sample) in m.samples.iter().enumerate() {
+            let x = i % SIDE;
+            if x == SIDE / 2 || sample.shore <= 0. {
+                continue;
+            }
+            let side = usize::from(x > SIDE / 2);
+            land[side] += 1;
+            if sample.cover > WOODLAND_THRESHOLD {
+                wood[side] += 1;
+                let opposite = i - x + (SIDE - 1 - x);
+                mirrored += usize::from(m.samples[opposite].cover > WOODLAND_THRESHOLD);
+                rotated +=
+                    usize::from(m.samples[m.samples.len() - 1 - i].cover > WOODLAND_THRESHOLD);
+            }
+        }
+        let [west, east] = [0, 1].map(|i| wood[i] as f32 / land[i] as f32);
+        let overlap = mirrored.max(rotated) as f32 / (wood[0] + wood[1]) as f32;
+        let report = format!(
+            "{}: {west:.3} west, {east:.3} east, {overlap:.3} overlap",
+            m.name
+        );
+        assert!(
+            [west, east].iter().all(|v| (0.24..0.38).contains(v)),
+            "{report}"
+        );
+        assert!((west - east).abs() < 0.03, "{report}");
+        assert!(overlap < 0.70, "{report}");
+    }
+}
+
+#[test]
 fn grove_edges_meander_around_a_dense_core() {
     let mut passed = 0;
     for id in 0..COUNT {

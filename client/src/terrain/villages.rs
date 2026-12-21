@@ -101,7 +101,9 @@ impl Board {
             } = *block;
             let seed = id * 41 + block_id;
             if detail.is_some() && in_tile(centre) {
-                block.trees(self.scale, seed, |p, h| self.evergreen(&mut geo.land, p, h));
+                block.trees(self.scale, seed, |p, h| {
+                    self.street_tree(&mut geo.land, p, h)
+                });
             }
             if kind == b'a' {
                 self.farmstead(geo, id, block, ruined, detail);
@@ -117,9 +119,8 @@ impl Board {
                     b'x' => 0x484955,
                     b'i' => 0x584944,
                     b'v' => 0x847463,
-                    b'r' => self.paint.floor[seed % 3],
+                    b'r' | b'b' | b'c' => self.lawn(seed),
                     b'o' => 0x5f636c,
-                    b'c' => 0x565749,
                     _ => 0x514d56,
                 };
                 self.paving(
@@ -149,7 +150,7 @@ impl Board {
                 if detail.is_some() {
                     // Garden trees, like street trees, remain solid after a collapse.
                     plot.garden(p, lot, self.scale, |q, h| {
-                        self.evergreen(&mut geo.land, q, h)
+                        self.street_tree(&mut geo.land, q, h)
                     });
                     if ruined {
                         return;
@@ -291,9 +292,17 @@ impl Board {
         );
     }
 
-    fn evergreen(&self, land: &mut Batch, at: Vec2, metres: f32) {
+    fn street_tree(&self, land: &mut Batch, at: Vec2, metres: f32) {
         let h = metres / self.scale;
         let base = point(at, self.surface(at));
+        let seed = woods::pattern((at * self.scale).round().as_ivec2());
+        if self.id != 3 && !seed.is_multiple_of(4) {
+            // A broad street canopy on the surveyed trunk, with the same
+            // top as the conifers. Share the orchard crown mesh.
+            let shade = mix(self.paint.pine[1], 0x869048, woods::byte(seed, 1) * 0.8);
+            super::estate::broadleaf(land, base, h * 0.51, h, shade);
+            return;
+        }
         land.taper(base, 0.042 * h, 0.033 * h, 0.47 * h, 4, 0x493d37);
         land.taper(
             base + Vec3::Y * (0.16 * h),
@@ -464,15 +473,73 @@ impl Board {
         }
     }
 
+    fn lawn(&self, seed: usize) -> u32 {
+        if self.id == 3 {
+            return 0x96a5b1;
+        }
+        let turf = [0x6b7948, 0x536949, 0x828154, 0x61764e][seed % 4];
+        mix(turf, self.paint.floor[seed % 3], 0.36)
+    }
+
+    fn back_garden(&self, land: &mut Batch, p: Vec2, lot: Vec2, plot: Plot) {
+        let u = self.scale.recip();
+        let edge = lot * 0.5;
+        let side = if plot.variant.is_multiple_of(2) {
+            1.
+        } else {
+            -1.
+        };
+        let at = |x, z| p + vec2(side * x, z);
+        // Narrow hedges link the existing garden trees along the party line.
+        let hedge = edge.x - 5.5 * u;
+        let end = edge.y - 5. * u;
+        self.drape(
+            land,
+            [
+                at(hedge, -end),
+                at(hedge, end),
+                at(hedge + 3. * u, end),
+                at(hedge + 3. * u, -end),
+            ],
+            0.88,
+            self.paint.pine[0],
+        );
+        // Place beds across the ground behind the house. Clip the inner
+        // edge to the back wall and leave the shed on the opposite side.
+        let near = -edge.y + 7. * u;
+        let far = (plot.centre.y - p.y - plot.footprint.y * 0.5 - 3. * u).min(near + 40. * u);
+        let mut left = -edge.x + 8. * u;
+        plot.outbuildings(p, lot, self.scale, |shed| {
+            left = side * (shed.centre.x - p.x) + shed.footprint.x * 0.5 + 3. * u;
+        });
+        let right = edge.x - 11. * u;
+        if far - near < 9. * u || right - left < 14. * u {
+            return;
+        }
+        let n = 3 + plot.variant % 3;
+        let width = (right - left) / n as f32;
+        for i in 0..n {
+            let a = left + width * i as f32;
+            let b = a + width * 0.88;
+            let tone = (plot.variant + i) % 4;
+            let color = if self.id == 3 {
+                tint(0x798b90, 0.83 + 0.09 * tone as f32)
+            } else {
+                [0x567041, 0x856548, 0x414e32, 0x97834d][tone]
+            };
+            self.drape(
+                land,
+                [at(a, near), at(a, far), at(b, far), at(b, near)],
+                0.82,
+                color,
+            );
+        }
+    }
+
     fn yard(&self, geo: &mut Geometry, p: Vec2, lot: Vec2, plot: Plot) {
         let u = self.scale.recip();
         let h = lot * 0.5;
         let v = plot.variant;
-        let garden = if self.id == 3 {
-            0x96a5b1
-        } else {
-            self.paint.floor[v % 3]
-        };
         if matches!(plot.kind, b'h' | b's' | b'o' | b'm' | b'f' | b'k') {
             let colour = match plot.kind {
                 b'h' | b'm' => 0x897567,
@@ -499,15 +566,18 @@ impl Board {
             return;
         }
         let industrial = matches!(plot.kind, b't' | b'w');
-        let grade = if industrial { 0x63585c } else { garden };
-        let tone = 0.69 + 0.09 * (v % 4) as f32;
+        let grade = if industrial { 0x63585c } else { self.lawn(v) };
+        let tone = 0.85 + 0.075 * ((v / 4) % 4) as f32;
         self.slab(
             &mut geo.land,
             p,
             lot - Vec2::splat(6. * u),
             tint(grade, tone),
         );
-        let gate = p + Vec2::Y * (h.y - 2. * u);
+        if !industrial {
+            self.back_garden(&mut geo.land, p, lot, plot);
+        }
+        let gate = vec2(plot.centre.x, p.y + h.y - 2. * u);
         let apron = plot.centre + Vec2::Y * plot.footprint.y * 0.5;
         let dx = Vec2::X * (if industrial { 7. } else { 2.1 } * u);
         self.drape(
@@ -564,12 +634,15 @@ impl Board {
         let span = eaves - foundation;
         let crown = point(centre, eaves);
         let ash = variant % 4;
+        let pitched = matches!(kind, b'c' | b'w' | b'+');
         let roof = if self.id == 3 && ash != 0 {
             0xc5cbd6
+        } else if pitched {
+            [self.paint.roof, 0x9e5742, 0x53616a, 0x7f6550][ash]
         } else {
             [self.paint.roof, 0x503d45, 0x313b48, 0x655a55][ash]
         };
-        let wall = [MORTAR, 0x867871, 0x787782, 0x58515b][variant % 4];
+        let wall = [0xb2a193, 0xd0baa0, 0x9a9b99, 0xae8778][(variant / 3) % 4];
         if ruined {
             let base = point(centre, self.surface(centre) + u);
             for n in 0..4 {
@@ -584,7 +657,7 @@ impl Board {
             }
             return;
         }
-        let pitched = matches!(kind, b'c' | b'w' | b'+');
+        let rise = (w.min(d) * 0.55).min(8. * u);
         if detail {
             if kind == b't' {
                 for offset in [1., 5.] {
@@ -624,10 +697,36 @@ impl Board {
                     }
                 }
                 let top = crown + vec3(-w * 0.44, 0., -d * 0.36);
-                if pitched {
+                if kind == b'w' {
+                    // Bands of roof glazing follow both pitches, leaving
+                    // clearance at the ridge, eaves and chimney end.
+                    let (across, along) = if w > d {
+                        (Vec3::Z * d, -Vec3::X * w)
+                    } else {
+                        (Vec3::X * w, Vec3::Z * d)
+                    };
+                    let pane = |x: f32, z: f32| {
+                        crown
+                            + across * x
+                            + along * z
+                            + Vec3::Y * (rise * (1. - x.abs()) + 0.16 * u)
+                    };
+                    for x in [-0.39, 0.39] {
+                        for z in [-0.56, 0., 0.56] {
+                            geo.land.gradient(
+                                pane(x - 0.1, z - 0.21),
+                                pane(x - 0.1, z + 0.21),
+                                pane(x + 0.1, z + 0.21),
+                                pane(x + 0.1, z - 0.21),
+                                0x607681,
+                                0xa5b9bb,
+                            );
+                        }
+                    }
+                } else if pitched {
                     geo.land.block(
-                        top + Vec3::Y * w * 0.2,
-                        vec3(1.8 * u, w * 0.6 + 4. * u, 1.8 * u),
+                        top + Vec3::Y * rise * 0.5,
+                        vec3(1.8 * u, rise + 2. * u, 1.8 * u),
                         0x786465,
                     );
                 } else {
@@ -647,18 +746,28 @@ impl Board {
             stone.taper(crown - Vec3::Y * span, r, r, span, 8, 0x8a7c78);
             stone.taper(crown, r, 0.18 * r, r * 0.18, 8, 0x685867);
         } else {
-            let tops = corners.map(|q| crown + point(q, 0.));
+            let mut tops = corners.map(|q| crown + point(q, 0.));
             for n in 0..4 {
                 let a = tops[n];
                 let b = tops[(n + 1) % 4];
-                stone.quad(a - Vec3::Y * span, b - Vec3::Y * span, b, a, wall);
+                stone.gradient(
+                    a - Vec3::Y * span,
+                    b - Vec3::Y * span,
+                    b,
+                    a,
+                    tint(wall, 0.61),
+                    wall,
+                );
             }
             if pitched {
-                let ridge = crown + Vec3::Y * (w * 0.45).min(8. * u);
-                let a = ridge - Vec3::Z * d;
-                let b = ridge + Vec3::Z * d;
-                stone.quad(tops[0], tops[1], b, a, roof);
-                stone.quad(a, b, tops[2], tops[3], tint(roof, 0.82));
+                // Keep the gables on the short walls, including transverse barns.
+                if w > d {
+                    tops.rotate_left(1);
+                }
+                let a = tops[3].midpoint(tops[0]) + Vec3::Y * rise;
+                let b = tops[1].midpoint(tops[2]) + Vec3::Y * rise;
+                stone.gradient(tops[0], tops[1], b, a, tint(roof, 0.8), tint(roof, 1.14));
+                stone.gradient(a, b, tops[2], tops[3], roof, tint(roof, 0.68));
                 stone.tri(tops[1], tops[2], b, wall);
                 stone.tri(tops[3], tops[0], a, wall);
             } else {
@@ -894,6 +1003,107 @@ impl Board {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn residential_garden_beds_stay_inside_the_lot_and_clear_of_buildings() {
+        let board = Board::new(1);
+        let metre = 1. / board.scale;
+        let lot = vec2(95., 120.) * metre;
+        for variant in [1, 2] {
+            let plot = Plot {
+                centre: vec2(12., 16.) * metre,
+                footprint: vec2(18., 24.) * metre,
+                height: 8. * metre,
+                kind: b'c',
+                variant,
+            };
+            let mut g = Geometry::default();
+            board.yard(&mut g, Vec2::ZERO, lot, plot);
+            let mut beds = 0;
+            for &[x, y, z] in &g.land.points {
+                let p = vec2(x, z);
+                assert!(p.abs().cmple(lot * 0.5).all());
+                if ((y - board.surface(p)) / metre - 0.82).abs() < 0.01 {
+                    beds += 1;
+                    let clear =
+                        |b: Plot| assert!((p - b.centre).abs().cmpgt(b.footprint * 0.5).any());
+                    clear(plot);
+                    plot.outbuildings(Vec2::ZERO, lot, board.scale, clear);
+                }
+            }
+            assert!(beds >= 18);
+        }
+    }
+
+    #[test]
+    fn industrial_skylights_sit_on_both_roof_slopes() {
+        let board = Board::new(0);
+        for metres in [vec2(64., 47.), vec2(47., 64.)] {
+            let plot = Plot {
+                centre: Vec2::ZERO,
+                footprint: metres / board.scale,
+                height: 14. / board.scale,
+                kind: b'w',
+                variant: 1,
+            };
+            let mut geo = Geometry::default();
+            board.structure(&mut geo, plot, false, true);
+            let mut slopes = [false; 2];
+            for tri in geo.land.points.as_chunks::<3>().0 {
+                let [a, b, c] = tri.map(Vec3::from);
+                let normal = (b - a).cross(c - a).normalize();
+                if (0.4..0.999).contains(&normal.y) {
+                    assert!(
+                        tri.iter().all(|p| Vec3::from(*p)
+                            .xz()
+                            .abs()
+                            .cmplt(plot.footprint * 0.5)
+                            .all())
+                    );
+                    slopes[usize::from(normal.x + normal.z > 0.)] = true;
+                }
+            }
+            assert_eq!(slopes, [true, true]);
+        }
+    }
+
+    #[test]
+    fn barn_ridges_follow_the_long_axis_of_the_footprint() {
+        let board = Board::new(0);
+        for metres in [vec2(66., 35.), vec2(12., 38.)] {
+            let plot = Plot {
+                centre: Vec2::ZERO,
+                footprint: metres / board.scale,
+                height: 11. / board.scale,
+                kind: b'c',
+                variant: 1,
+            };
+            let mut geo = Geometry::default();
+            board.structure(&mut geo, plot, false, false);
+            let top = geo
+                .land
+                .points
+                .iter()
+                .map(|p| p[1])
+                .fold(f32::NEG_INFINITY, f32::max);
+            let span = geo
+                .land
+                .points
+                .iter()
+                .filter(|p| p[1] == top)
+                .map(|p| Vec3::from(*p).xz().abs() * board.scale * 2.)
+                .fold(Vec2::ZERO, Vec2::max);
+            let long = if metres.x > metres.y {
+                Vec2::X
+            } else {
+                Vec2::Y
+            };
+            assert!(
+                span.abs_diff_eq(metres * long, 0.001),
+                "{metres} barn has {span} ridge"
+            );
+        }
+    }
 
     #[test]
     fn every_map_has_mixed_use_neighbourhoods() {

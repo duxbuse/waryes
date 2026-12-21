@@ -3,18 +3,24 @@ use std::f32::consts::TAU;
 #[derive(Default)]
 pub(super) struct Batch {
     pub(super) points: Vec<[f32; 3]>,
+    pub(super) uv: Vec<[f32; 2]>,
     normals: Vec<[f32; 3]>,
     colors: Vec<[f32; 4]>,
 }
 impl Batch {
     pub(super) fn mesh(self) -> Mesh {
-        Mesh::new(
+        debug_assert!(self.uv.is_empty() || self.uv.len() == self.points.len());
+        let mut mesh = Mesh::new(
             PrimitiveTopology::TriangleList,
             RenderAssetUsages::RENDER_WORLD,
         )
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.points)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.colors)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.colors);
+        if !self.uv.is_empty() {
+            mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, self.uv);
+        }
+        mesh
     }
     pub(super) fn tri(&mut self, a: Vec3, b: Vec3, c: Vec3, rgb: u32) {
         self.colored_tri(a, b, c, [rgb; 3]);
@@ -27,9 +33,19 @@ impl Batch {
         self.shaded_tri([a, b, c], colors, [normal; 3]);
     }
     pub(super) fn shaded_tri(&mut self, points: [Vec3; 3], colors: [u32; 3], normals: [Vec3; 3]) {
+        self.shaded_tri_alpha(points, colors, normals, [1.; 3]);
+    }
+    pub(super) fn shaded_tri_alpha(
+        &mut self,
+        points: [Vec3; 3],
+        colors: [u32; 3],
+        normals: [Vec3; 3],
+        alpha: [f32; 3],
+    ) {
         self.points.extend(points.map(|v| v.to_array()));
         self.normals.extend(normals.map(|v| v.to_array()));
-        self.colors.extend(colors.map(|rgb| {
+        self.colors.extend([0, 1, 2].map(|i| {
+            let rgb = colors[i];
             static CHANNEL: std::sync::OnceLock<[f32; 256]> = std::sync::OnceLock::new();
             let lut = CHANNEL.get_or_init(|| {
                 std::array::from_fn(|n| Color::srgb_u8(n as u8, 0, 0).to_linear().red)
@@ -38,7 +54,7 @@ impl Batch {
                 lut[(rgb >> 16) as u8 as usize],
                 lut[(rgb >> 8) as u8 as usize],
                 lut[rgb as u8 as usize],
-                1.,
+                alpha[i],
             ]
         }));
     }

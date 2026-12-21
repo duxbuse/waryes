@@ -57,19 +57,21 @@ mod tests {
             let board = Board::new(index);
             let start = std::time::Instant::now();
             let scene = board.landscape();
+            let land = [&scene.land, &scene.woodland, &scene.fields];
+            let vertices = land.iter().map(|layer| layer.points.len()).sum::<usize>();
             println!(
                 "{}: {} land triangles in {:.1} ms",
                 board.map.name,
-                scene.land.points.len() / 3,
+                vertices / 3,
                 start.elapsed().as_secs_f32() * 1000.
             );
             assert!(scene.land.points.len() > 40_000);
+            assert!(!scene.woodland.points.is_empty());
+            assert!(!scene.fields.points.is_empty());
             assert!(!scene.water.points.is_empty());
             assert!(
-                scene
-                    .land
-                    .points
-                    .iter()
+                land.into_iter()
+                    .flat_map(|layer| &layer.points)
                     .all(|p| p.iter().all(|v| v.is_finite()))
             );
             let live = board.towns(|_| false);
@@ -86,8 +88,10 @@ mod woods;
 
 #[derive(Default)]
 struct Geometry {
-    grain: Option<(Handle<Image>, Handle<Image>, f32)>,
+    grain: Option<(grain::Grain, f32)>,
     land: Batch,
+    fields: Batch,
+    woodland: Batch,
     water: Batch,
     fire: Batch,
 }
@@ -129,7 +133,7 @@ pub fn draw(
         let grain = scene
             .grain
             .get_or_insert_with(|| grain::Grain::load(&mut images));
-        geo.grain = Some((grain.ground.clone(), grain.sea.clone(), board.scale));
+        geo.grain = Some((grain.clone(), board.scale));
         scene.landscape = geo.spawn(&mut commands, &mut meshes, &mut materials);
     }
     let rebuild = changed
@@ -147,7 +151,7 @@ pub fn draw(
             .collect();
         let mut towns = board.towns(|i| scene.destroyed[i]);
         if let Some(grain) = &scene.grain {
-            towns.grain = Some((grain.ground.clone(), grain.sea.clone(), board.scale * 3.));
+            towns.grain = Some((grain.clone(), board.scale * 3.));
         }
         scene.towns = towns.spawn(&mut commands, &mut meshes, &mut materials);
     }
@@ -194,33 +198,55 @@ impl Geometry {
         materials: &mut Assets<StandardMaterial>,
     ) -> Vec<Entity> {
         let mut ids = vec![];
-        for (mesh, glow, water) in [
-            (self.land, false, false),
-            (self.water, false, true),
-            (self.fire, true, false),
+        enum Layer {
+            Soil,
+            Water,
+            Fire,
+            Fields,
+            Woodland,
+        }
+        for (mesh, layer) in [
+            (self.land, Layer::Soil),
+            (self.water, Layer::Water),
+            (self.fire, Layer::Fire),
+            (self.fields, Layer::Fields),
+            (self.woodland, Layer::Woodland),
         ] {
             if mesh.points.is_empty() {
                 continue;
             }
             let mut mesh = mesh.mesh();
+            let glow = matches!(layer, Layer::Fire);
+            let water = matches!(layer, Layer::Water);
+            let woodland = matches!(layer, Layer::Woodland);
             let mut surface = Color::WHITE;
             let mut texture = None;
-            if !glow && let Some((soil, sea, scale)) = &self.grain {
-                let uv_scale = scale / if water { 1060. } else { 2300. };
-                let points = mesh
-                    .attribute(Mesh::ATTRIBUTE_POSITION)
-                    .unwrap()
-                    .as_float3()
-                    .unwrap();
-                let uv = points
-                    .iter()
-                    .map(|&[x, _, z]| [(x + z * 0.13) * uv_scale, (z - x * 0.13) * uv_scale])
-                    .collect::<Vec<_>>();
-                mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv);
-                texture = Some(if water { sea } else { soil }.clone());
+            if let Some((grain, scale)) = &self.grain {
+                let (image, repeat) = match layer {
+                    Layer::Soil => (Some(&grain.ground), Some(2300.)),
+                    Layer::Water => (Some(&grain.sea), Some(1060.)),
+                    Layer::Woodland => (Some(&grain.woodland), Some(woods::REPEAT)),
+                    // Furrows use UVs along the boundaries of each plot.
+                    Layer::Fields => (Some(&grain.fields), None),
+                    Layer::Fire => (None, None),
+                };
+                if let Some(repeat) = repeat {
+                    let uv_scale = scale / repeat;
+                    let points = mesh
+                        .attribute(Mesh::ATTRIBUTE_POSITION)
+                        .unwrap()
+                        .as_float3()
+                        .unwrap();
+                    let uv = points
+                        .iter()
+                        .map(|&[x, _, z]| [(x + z * 0.13) * uv_scale, (z - x * 0.13) * uv_scale])
+                        .collect::<Vec<_>>();
+                    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv);
+                }
+                texture = image.cloned();
                 surface = Color::linear_rgb(1.34, 1.34, 1.34);
             }
-            let material = StandardMaterial {
+            let mut material = StandardMaterial {
                 unlit: glow,
                 base_color_texture: texture,
                 base_color: if glow {
@@ -236,11 +262,19 @@ impl Geometry {
                 },
                 ..default()
             };
+            if woodland {
+                material.alpha_mode = AlphaMode::Mask(woods::RIM_CUTOFF);
+                // Low reflected light through the canopy keeps the ground
+                // legible where a steep bank catches the long tree shadows.
+                material.emissive_texture = material.base_color_texture.clone();
+                material.emissive_exposure_weight = 1.;
+                material.emissive = LinearRgba::rgb(4., 8., 3.);
+            }
             let mut node = commands.spawn((
                 Mesh3d(meshes.add(mesh)),
                 MeshMaterial3d(materials.add(material)),
             ));
-            if glow || water {
+            if glow || water || woodland {
                 node.insert(bevy::light::NotShadowCaster);
             }
             ids.push(node.id());
@@ -260,7 +294,7 @@ struct Colors {
 }
 const PALETTES: [Colors; maps::COUNT] = [
     Colors {
-        floor: [0x566353, 0x475d50, 0x736552],
+        floor: [0x6d7948, 0x526944, 0x83714c],
         cliff: 0x625e69,
         pine: [0x23433c, 0x3c6254],
         water: 0x21445b,
@@ -268,7 +302,7 @@ const PALETTES: [Colors; maps::COUNT] = [
         roof: 0x8b443d,
     },
     Colors {
-        floor: [0x575663, 0x49535d, 0x696060],
+        floor: [0x666250, 0x4c5944, 0x776555],
         cliff: 0x5f5b66,
         pine: [0x344444, 0x51605e],
         water: 0x203e4c,
@@ -276,7 +310,7 @@ const PALETTES: [Colors; maps::COUNT] = [
         roof: 0x854141,
     },
     Colors {
-        floor: [0x754d41, 0x6c584a, 0x9b6644],
+        floor: [0x79543d, 0x746141, 0x996842],
         cliff: 0x8c5d50,
         pine: [0x514133, 0xa75f36],
         water: 0x2e514c,
@@ -292,7 +326,7 @@ const PALETTES: [Colors; maps::COUNT] = [
         roof: 0xa74f42,
     },
     Colors {
-        floor: [0x777557, 0x4c6556, 0x89784b],
+        floor: [0x85804a, 0x516b43, 0x97804e],
         cliff: 0x635e5a,
         pine: [0x34503c, 0x7a7642],
         water: 0x234b5b,
@@ -352,11 +386,11 @@ impl Board {
     fn landscape(&self) -> Geometry {
         let mut geo = Geometry::default();
         self.ground(&mut geo);
-        self.meadows(&mut geo.land);
+        self.meadows(&mut geo.fields);
         self.terraces(&mut geo);
         self.roads(&mut geo);
         self.freight(&mut geo);
-        self.woods(&mut geo.land);
+        self.woods(&mut geo.woodland);
         self.parks(&mut geo);
         self.reservoirs(&mut geo);
         self.frontier(&mut geo);

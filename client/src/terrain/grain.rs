@@ -7,16 +7,20 @@ use bevy::{
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Grain {
     pub ground: Handle<Image>,
     pub sea: Handle<Image>,
+    pub fields: Handle<Image>,
+    pub woodland: Handle<Image>,
 }
 impl Grain {
     pub fn load(images: &mut Assets<Image>) -> Self {
         Self {
             ground: images.add(material(false)),
             sea: images.add(material(true)),
+            fields: images.add(meadows::texture()),
+            woodland: images.add(woods::texture()),
         }
     }
 }
@@ -27,7 +31,7 @@ fn grain(x: u32, y: u32) -> f32 {
     (h ^ (h >> 16)) as f32 / (u32::MAX as f32) - 0.5
 }
 /// Periodic value noise. Lattice frequencies are powers of two.
-fn pigment(p: Vec2, nu: u32, nv: u32) -> f32 {
+pub(super) fn pigment(p: Vec2, nu: u32, nv: u32) -> f32 {
     let t = p * vec2(nu as f32, nv as f32);
     let [i, j] = t.floor().as_ivec2().to_array().map(|v| v as u32);
     let [u, v] = (t - t.floor()).to_array().map(blend);
@@ -37,33 +41,42 @@ fn pigment(p: Vec2, nu: u32, nv: u32) -> f32 {
 }
 fn material(sea: bool) -> Image {
     const N: usize = 1024;
+    tile::<N>(|p| {
+        let wind = pigment(p, 8, 8);
+        let [x, y] = (p * N as f32).as_uvec2().to_array();
+        let grit = grain(x, y);
+        if sea {
+            let q = p + vec2(0., wind * 0.024 + pigment(p, 32, 16) * 0.006);
+            let ripple = pigment(q, 32, 512);
+            0.72 + wind * 0.34
+                + 0.24 * pigment(q, 16, 64)
+                + 0.33 * ripple
+                + if ripple > 0.35 { 0.21 } else { 0. }
+        } else {
+            let q = p + vec2(wind, pigment(p + 0.5, 16, 16)) * 0.042;
+            let drift = pigment(q, 32, 16);
+            0.76 + 0.34 * wind
+                + 0.29 * drift
+                + 0.27 * pigment(q, 64, 128)
+                + 0.22 * pigment(q, 256, 256)
+                + grit * 0.25
+        }
+    })
+}
+
+/// Bake a periodic greyscale albedo in linear space and filter the entire
+/// mip chain so subpixel features stay stable at tactical and overview zoom.
+pub(super) fn tile<const N: usize>(mut albedo: impl FnMut(Vec2) -> f32) -> Image {
+    assert!(N.is_power_of_two());
     let mut data = Vec::with_capacity(N * N * 6);
     for y in 0..N {
         for x in 0..N {
             let p = vec2(x as f32, y as f32) / N as f32;
-            let wind = pigment(p, 8, 8);
-            let grit = grain(x as u32, y as u32);
-            let a = if sea {
-                let q = p + vec2(0., wind * 0.024 + pigment(p, 32, 16) * 0.006);
-                let ripple = pigment(q, 32, 512);
-                0.72 + wind * 0.34
-                    + 0.24 * pigment(q, 16, 64)
-                    + 0.33 * ripple
-                    + if ripple > 0.35 { 0.21 } else { 0. }
-            } else {
-                let q = p + vec2(wind, pigment(p + 0.5, 16, 16)) * 0.042;
-                let drift = pigment(q, 32, 16);
-                0.76 + 0.34 * wind
-                    + 0.29 * drift
-                    + 0.27 * pigment(q, 64, 128)
-                    + 0.22 * pigment(q, 256, 256)
-                    + grit * 0.25
-            };
+            let a = albedo(p);
             let level = (a * 255.).clamp(20., 255.) as u8;
             data.extend([level, level, level, 255]);
         }
     }
-    // Store all eleven levels to keep the overview stable while zooming.
     let mut start = 0;
     let mut n = N;
     while n > 1 {

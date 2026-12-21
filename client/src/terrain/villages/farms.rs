@@ -16,7 +16,7 @@ impl Board {
                 if (p * 0.5).floor().as_ivec2() != tile {
                     continue;
                 }
-                yard.garden(|q, h| self.evergreen(&mut geo.land, q * u, h));
+                yard.garden(|q, h| self.street_tree(&mut geo.land, q * u, h));
                 if ruined {
                     continue;
                 }

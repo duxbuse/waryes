@@ -63,6 +63,33 @@ impl Farmyard {
     }
 }
 
+// Test the entire footprint in map metres. A diagonal road can pass
+// between samples in a large field without touching any of its corners.
+fn crosses(lo: Vec2, hi: Vec2, a: Vec2, b: Vec2) -> bool {
+    let centre = lo.midpoint(hi);
+    let half = (hi - lo) * 0.5 + Vec2::splat(19.);
+    let n = (b - a).perp();
+    a.min(b).cmple(centre + half).all()
+        && a.max(b).cmpge(centre - half).all()
+        && n.dot(centre - a).abs() <= n.abs().dot(half)
+}
+
+impl Map {
+    /// Reserve through roads, railways and waterworks for both farmyards
+    /// and open-country paddocks. Bounds are in metres.
+    pub fn field_crosses_route(&self, lo: Vec2, hi: Vec2) -> bool {
+        let centre = lo.midpoint(hi);
+        let half = (hi - lo) * 0.5;
+        self.water_lane_intersects(centre, half)
+            || self.railway().intersects(centre, half, 22.)
+            || self
+                .roads
+                .iter()
+                .chain(&self.secondary_roads)
+                .any(|&[a, b]| crosses(lo, hi, a.into(), b.into()))
+    }
+}
+
 impl Districts<'_> {
     // The hamlet landmark is one house. Only residential plots add
     // households. The store, co-op office, barns and glasshouses do not.
@@ -85,25 +112,11 @@ impl Districts<'_> {
     }
 
     pub fn road_crosses(&self, lo: Vec2, hi: Vec2, avenue: &[Vec2; 8], cross: [Vec2; 2]) -> bool {
-        let centre = lo.midpoint(hi);
-        let half = (hi - lo) * 0.5;
-        let crosses = |a: Vec2, b: Vec2| {
-            let n = (b - a).normalize().perp();
-            let v = half + Vec2::splat(19.);
-            a.min(b).cmple(centre + v).all()
-                && a.max(b).cmpge(centre - v).all()
-                && n.dot(centre - a).abs() <= n.abs().dot(v)
-        };
-        self.map.water_lane_intersects(centre, half)
-            || self.map.railway().intersects(centre, half, 22.)
-            || self
-                .map
-                .roads
-                .iter()
-                .chain(&self.map.secondary_roads)
-                .any(|&[a, b]| crosses(a.into(), b.into()))
-            || avenue.array_windows::<2>().any(|&[a, b]| crosses(a, b))
-            || crosses(cross[0], cross[1])
+        self.map.field_crosses_route(lo, hi)
+            || avenue
+                .array_windows::<2>()
+                .any(|&[a, b]| crosses(lo, hi, a, b))
+            || crosses(lo, hi, cross[0], cross[1])
     }
 
     pub fn farmland(&self, id: usize) -> Farmland {
