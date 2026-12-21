@@ -6,7 +6,7 @@ Stellar Siege is a real-time strategy game written in Rust with Bevy and Iroh. P
 
 Get the [latest desktop release](https://github.com/duxbuse/waryes/releases/latest). Use the same version on both machines. On Windows x64, choose **Extract All** on the ZIP and open `stellar-siege.exe`. The game plays sound through the default Windows device. Decks and settings live in `%APPDATA%\stellar-siege`.
 
-To play together, choose **Host game → Host online**. Send your friend the full code from **Copy invite** privately. They can use **Paste invite & join** on the main menu. Invites expire after five minutes.
+To play together, choose **Host game → Copy invite**. Send your friend the full code privately. They can use **Paste invite & join** on the main menu. Invites expire after five minutes.
 
 ## Play on Linux
 

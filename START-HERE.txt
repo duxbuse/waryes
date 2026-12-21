@@ -14,7 +14,7 @@ Use an up-to-date graphics driver. Maps, units, music and fonts are
 included. Both players need the same game version for multiplayer.
 
 PLAY WITH A FRIEND
-1. Choose Host game, then Host online. Use Copy invite to send the
+1. Choose Host game on the main menu. Use Copy invite to send the
    full SS3. code to your friend privately. It expires after five minutes.
 2. Your friend copies the code and chooses Paste invite & join at the
    main menu. Pressing Ctrl+V there also works.
