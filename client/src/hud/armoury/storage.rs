@@ -1,4 +1,5 @@
 //! Shared SS1 clipboard codes and local, versioned deck records.
+use crate::settings::UserFile;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use isle_rules::catalog::{CARD_OUTSIDE_DIVISION, Deck, catalog};
 use serde::{Deserialize, Serialize};
@@ -63,11 +64,7 @@ pub(super) struct Library {
 
 impl Default for Library {
     fn default() -> Self {
-        let dir = std::env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".local/share")));
-        Self::load(dir.map(|d| d.join("stellar-siege/armoury.json")))
+        Self::load(UserFile::Armoury.path())
     }
 }
 

@@ -1,3 +1,5 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 //! Native Stellar Siege. Gameplay data and simulation live in isle-rules.
 //! Only a seat's filtered state ever reaches the board, HUD and replay.
 mod advance;

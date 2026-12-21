@@ -7,14 +7,17 @@ mod mix;
 mod music;
 pub(super) use music::Playlist;
 mod synthesis;
+#[cfg(windows)]
+mod windows;
 
 use super::*;
 use isle_rules::Outcome;
 use mix::Mix;
 use order_feedback::Response;
+#[cfg(not(windows))]
+use std::process::{Command, Stdio};
 use std::{
     io::Write,
-    process::{Command, Stdio},
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -412,6 +415,14 @@ impl Output {
     }
 }
 
+#[cfg(windows)]
+fn play(rx: Inbox, control: Arc<AtomicU64>, atmosphere: Arc<AtomicU64>, tracks: Playlist) {
+    if let Some(output) = windows::Device::open() {
+        stream(output, rx, &control, &atmosphere, &tracks);
+    }
+}
+
+#[cfg(not(windows))]
 fn play(rx: Inbox, control: Arc<AtomicU64>, atmosphere: Arc<AtomicU64>, tracks: Playlist) {
     let Ok(mut child) = Command::new("pacat")
         .args([
@@ -461,6 +472,8 @@ fn render(
     }
 }
 
+const BLOCK: usize = RATE / 100;
+
 fn stream(
     mut output: impl Write,
     rx: Inbox,
@@ -468,7 +481,6 @@ fn stream(
     atmosphere: &AtomicU64,
     tracks: &Playlist,
 ) {
-    const BLOCK: usize = RATE / 100;
     const PERIOD: Duration = Duration::from_millis(10);
     let mut mix = Mix::default();
     let mut player = music::Player::default();
@@ -514,12 +526,13 @@ fn stream(
         if output.write_all(&bytes).is_err() {
             return;
         }
-        // Writing as fast as the pipe accepts can queue 340 ms of old
-        // sound ahead of pacat. Pace by sample time and skip missed deadlines
-        // after a stall rather than filling the pipe with catch-up blocks.
-        let now = Instant::now();
-        next = (next + PERIOD).max(now);
-        std::thread::sleep(next - now);
+        // WinMM paces writes by device completion. The pacat pipe can hold
+        // 340 ms of old sound, so pace it here and skip missed deadlines.
+        if !cfg!(windows) {
+            let now = Instant::now();
+            next = (next + PERIOD).max(now);
+            std::thread::sleep(next - now);
+        }
     }
 }
 

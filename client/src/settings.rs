@@ -7,6 +7,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn windows_saves_settings_and_armoury_under_roaming_appdata() {
+        let root = std::env::temp_dir().join("Roaming");
+        let lookup = |name: &str| (name == "APPDATA").then(|| root.clone());
+        for (file, name) in [
+            (UserFile::Settings, "settings.json"),
+            (UserFile::Armoury, "armoury.json"),
+        ] {
+            assert_eq!(
+                file.path_with(true, lookup),
+                Some(root.join("stellar-siege").join(name))
+            );
+        }
+    }
+
+    #[test]
+    fn linux_respects_absolute_xdg_directories_and_home_fallbacks() {
+        let root = std::env::temp_dir();
+        let lookup = |name: &str| match name {
+            "HOME" => Some(root.join("home")),
+            "XDG_CONFIG_HOME" => Some(root.join("config")),
+            "XDG_DATA_HOME" => Some(PathBuf::from("relative")),
+            _ => None,
+        };
+        assert_eq!(
+            UserFile::Settings.path_with(false, lookup),
+            Some(root.join("config/stellar-siege/settings.json"))
+        );
+        assert_eq!(
+            UserFile::Armoury.path_with(false, lookup),
+            Some(root.join("home/.local/share/stellar-siege/armoury.json"))
+        );
+    }
+
+    #[test]
     fn legacy_wasd_choice_is_ignored_without_losing_other_preferences() {
         for old in [false, true] {
             let loaded: Settings = serde_json::from_value(serde_json::json!({
@@ -242,22 +276,45 @@ impl Default for Settings {
         }
     }
 }
-impl Settings {
-    fn path() -> Option<PathBuf> {
-        std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-            .map(|p| p.join("stellar-siege/settings.json"))
+
+pub(super) enum UserFile {
+    Settings,
+    Armoury,
+}
+
+impl UserFile {
+    pub(super) fn path(self) -> Option<PathBuf> {
+        self.path_with(cfg!(windows), |key| {
+            std::env::var_os(key).map(PathBuf::from)
+        })
     }
+
+    fn path_with(self, windows: bool, lookup: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
+        let (name, xdg, fallback) = match self {
+            Self::Settings => ("settings.json", "XDG_CONFIG_HOME", ".config"),
+            Self::Armoury => ("armoury.json", "XDG_DATA_HOME", ".local/share"),
+        };
+        let dir = if windows {
+            lookup("APPDATA").filter(|p| p.is_absolute())
+        } else {
+            lookup(xdg)
+                .filter(|p| p.is_absolute())
+                .or_else(|| lookup("HOME").map(|h| h.join(fallback)))
+        }?;
+        Some(dir.join("stellar-siege").join(name))
+    }
+}
+
+impl Settings {
     pub fn load() -> Self {
-        Self::path()
+        UserFile::Settings
+            .path()
             .and_then(|p| fs::read(p).ok())
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default()
     }
     pub fn save(&self) {
-        if let Some(path) = Self::path()
+        if let Some(path) = UserFile::Settings.path()
             && let Some(dir) = path.parent()
             && fs::create_dir_all(dir).is_ok()
             && let Ok(data) = serde_json::to_vec_pretty(self)
