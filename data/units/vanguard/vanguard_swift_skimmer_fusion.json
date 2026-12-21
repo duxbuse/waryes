@@ -5,7 +5,7 @@
   "icon": "assets/icons/units/vanguard/vanguard_swift_skimmer_fusion.png",
   "health": 5,
   "speed": {
-    "road": 120,
+    "road": 156,
     "offRoad": 120,
     "rotation": 8
   },

@@ -5,13 +5,13 @@
   "description": "Truck-borne infantry and deep artillery reserves. No aircraft and few armed transports.",
   "playstyle": "Secure cover early, then use artillery to dislodge defenders.",
   "slotCosts": {
-    "LOG": [
+    "CMD": [
       1,
       1,
       1,
-      2,
-      2,
-      3
+      1,
+      1,
+      1
     ],
     "INF": [
       1,
@@ -35,8 +35,10 @@
     "AA": [
       1,
       1,
+      1,
       2,
-      2
+      2,
+      3
     ],
     "ART": [
       1,
@@ -61,13 +63,16 @@
   "roster": [
     {
       "unitId": "sdf_command_squad",
-      "maxCards": 1,
-      "transportOptions": ["sdf_transport_truck", "sdf_armored_transport"],
+      "maxCards": 3,
+      "transportOptions": [
+        "sdf_transport_truck",
+        "sdf_armored_transport"
+      ],
       "availability": {
         "rookie": 0,
-        "trained": 4,
-        "veteran": 2,
-        "elite": 1,
+        "trained": 3,
+        "veteran": 3,
+        "elite": 3,
         "legend": 0
       }
     },
@@ -361,17 +366,6 @@
       }
     },
     {
-      "unitId": "sdf_behemoth",
-      "maxCards": 1,
-      "availability": {
-        "trained": 2,
-        "legend": 0,
-        "rookie": 0,
-        "elite": 1,
-        "veteran": 2
-      }
-    },
-    {
       "unitId": "sdf_bastion_mbt_hunter",
       "maxCards": 2,
       "availability": {
@@ -381,6 +375,121 @@
         "elite": 2,
         "veteran": 3
       }
+    },
+    {
+      "unitId": "sdf_bastion_commander",
+      "maxCards": 2,
+      "availability": {
+        "rookie": 0,
+        "trained": 1,
+        "veteran": 1,
+        "elite": 1,
+        "legend": 0
+      }
+    },
+    {
+      "unitId": "sdf_command_rover",
+      "maxCards": 2,
+      "availability": {
+        "rookie": 0,
+        "trained": 2,
+        "veteran": 2,
+        "elite": 2,
+        "legend": 0
+      }
+    },
+    {
+      "unitId": "sdf_skywatch",
+      "maxCards": 2,
+      "availability": {
+        "rookie": 0,
+        "trained": 6,
+        "veteran": 4,
+        "elite": 3,
+        "legend": 0
+      },
+      "transportOptions": [
+        "sdf_armored_transport",
+        "sdf_transport_truck"
+      ]
+    },
+    {
+      "unitId": "sdf_cloudguard",
+      "maxCards": 2,
+      "availability": {
+        "rookie": 0,
+        "trained": 4,
+        "veteran": 3,
+        "elite": 2,
+        "legend": 0
+      }
+    },
+    {
+      "unitId": "sdf_sunflare",
+      "maxCards": 2,
+      "availability": {
+        "rookie": 0,
+        "trained": 3,
+        "veteran": 2,
+        "elite": 1,
+        "legend": 0
+      }
+    },
+    {
+      "unitId": "sdf_horizon",
+      "maxCards": 2,
+      "availability": {
+        "rookie": 0,
+        "trained": 2,
+        "veteran": 1,
+        "elite": 1,
+        "legend": 0
+      }
+    },
+    {
+      "unitId": "sdf_manpads",
+      "maxCards": 2,
+      "availability": {
+        "rookie": 0,
+        "trained": 8,
+        "veteran": 6,
+        "elite": 4,
+        "legend": 0
+      },
+      "transportOptions": [
+        "sdf_armored_transport",
+        "sdf_transport_truck"
+      ]
+    },
+    {
+      "unitId": "sdf_manpads_reserve",
+      "maxCards": 1,
+      "availability": {
+        "rookie": 0,
+        "trained": 10,
+        "veteran": 0,
+        "elite": 0,
+        "legend": 0
+      },
+      "transportOptions": [
+        "sdf_armored_transport",
+        "sdf_transport_truck"
+      ]
+    },
+    {
+      "unitId": "sdf_manpads_sf",
+      "maxCards": 1,
+      "availability": {
+        "rookie": 0,
+        "trained": 0,
+        "veteran": 0,
+        "elite": 6,
+        "legend": 0
+      },
+      "transportOptions": [
+        "sdf_armored_transport",
+        "sdf_transport_truck"
+      ]
     }
   ]
 }

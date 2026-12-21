@@ -1,0 +1,40 @@
+{
+  "id": "sdf_manpads_reserve",
+  "name": "Reserve MANPADS",
+  "cost": 5,
+  "icon": "assets/icons/categories/aa.svg",
+  "modelCount": 2,
+  "health": 4,
+  "speed": {
+    "road": 30,
+    "offRoad": 25,
+    "rotation": 15
+  },
+  "armor": {
+    "front": 0,
+    "side": 0,
+    "rear": 0,
+    "top": 0
+  },
+  "optics": "Good",
+  "stealth": "Good",
+  "forwardDeploy": 0,
+  "isCommander": false,
+  "weapons": [
+    {
+      "weaponId": "aa_manpads",
+      "count": 1,
+      "maxAmmo": 3,
+      "turretMounted": false
+    }
+  ],
+  "category": "AA",
+  "tags": [],
+  "commanderAuraRadius": 0,
+  "transportCapacity": 0,
+  "canBeTransported": true,
+  "transportSize": 1,
+  "veterancyBonus": 0.1,
+  "airDefence": "manpads",
+  "maxVeterancy": 0
+}

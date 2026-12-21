@@ -101,6 +101,44 @@ fn byte(seed: u32, index: u32) -> f32 {
     ((seed >> (index * 8)) & 255) as f32 / 255.
 }
 
+// Vary the tree line once when baking the map. Mirrored atlas stands share
+// the same pattern relative to their approach, including on scaled maps.
+impl Grove {
+    pub(super) fn cover(&self, p: Point) -> f32 {
+        let centre = Vec2::from(self.pos);
+        let axes = Vec2::from(self.radii);
+        let delta = (Vec2::from(p) - centre) / axes;
+        let radius = delta.length_squared();
+        if radius >= 1.85 {
+            return 0.;
+        }
+        if radius <= 0.18 {
+            return 1.;
+        }
+        let local = delta * centre.signum();
+        let origin = centre.abs() / axes;
+        let noise = |at: Vec2| {
+            let grid = at.floor();
+            let cell = grid.as_ivec2();
+            let [x, z] = (at - grid).to_array().map(smooth);
+            let row = |j| {
+                let left = byte(pattern(cell + ivec2(0, j)), 1);
+                let right = byte(pattern(cell + ivec2(1, j)), 1);
+                left + x * (right - left)
+            };
+            (row(0) * (1. - z) + row(1) * z) * 2. - 1.
+        };
+        // Long fingers of trees with smaller inlets and open meadows
+        // between them. Keep the dense centre and soften the outer fringe.
+        let ridge = 2. * local.x * local.y / radius;
+        let stands = noise(origin * 7. + local * 2.7);
+        let gaps = noise(origin * 23. + local * 6.6);
+        let reach = 0.26 * ridge + 0.43 * stands + 0.22 * gaps;
+        let edge = 1. + smooth((radius - 0.18) / 0.42) * reach.clamp(-0.64, 0.8);
+        smooth((edge - radius) * 2.)
+    }
+}
+
 impl Map {
     pub fn park_clearing(&self, pos: Point) -> bool {
         self.parks.iter().any(|site| {

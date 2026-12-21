@@ -1,6 +1,6 @@
 {
   "name": "Heavy Kinetic Rifle (Tripod)",
-  "range": 1000,
+  "range": 1250,
   "penetration": 5,
   "damage": 0.5,
   "suppression": 50,

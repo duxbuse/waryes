@@ -2,14 +2,16 @@
   "id": "sdf_212th_heavy_armor",
   "name": "212th Heavy Armored Regiment",
   "factionId": "sdf",
-  "description": "The largest armoured reserve and a dedicated Bastion commander, backed by a smaller infantry contingent.",
+  "description": "The only Behemoth heavy tanks, a deep Bastion reserve and a small infantry contingent.",
   "playstyle": "Hold a few objectives with transported squads while heavy armour concentrates on one flank.",
   "slotCosts": {
-    "LOG": [
+    "CMD": [
       1,
       1,
-      2,
-      2
+      1,
+      1,
+      1,
+      1
     ],
     "INF": [
       1,
@@ -36,6 +38,8 @@
       3
     ],
     "AA": [
+      1,
+      1,
       1,
       2,
       2,
@@ -117,7 +121,11 @@
     {
       "unitId": "sdf_trooper",
       "maxCards": 2,
-      "transportOptions": ["sdf_armored_transport", "sdf_centurion_mk1", "sdf_transport_truck"],
+      "transportOptions": [
+        "sdf_armored_transport",
+        "sdf_centurion_mk1",
+        "sdf_transport_truck"
+      ],
       "availability": {
         "trained": 12,
         "legend": 0,
@@ -311,7 +319,7 @@
     },
     {
       "unitId": "sdf_bastion_commander",
-      "maxCards": 1,
+      "maxCards": 3,
       "availability": {
         "rookie": 0,
         "trained": 1,
@@ -319,6 +327,125 @@
         "elite": 0,
         "legend": 0
       }
+    },
+    {
+      "unitId": "sdf_command_squad",
+      "maxCards": 2,
+      "availability": {
+        "rookie": 0,
+        "trained": 3,
+        "veteran": 3,
+        "elite": 3,
+        "legend": 0
+      },
+      "transportOptions": [
+        "sdf_armored_transport",
+        "sdf_centurion_apc"
+      ]
+    },
+    {
+      "unitId": "sdf_command_rover",
+      "maxCards": 2,
+      "availability": {
+        "rookie": 0,
+        "trained": 2,
+        "veteran": 2,
+        "elite": 2,
+        "legend": 0
+      }
+    },
+    {
+      "unitId": "sdf_skywatch",
+      "maxCards": 2,
+      "availability": {
+        "rookie": 0,
+        "trained": 6,
+        "veteran": 4,
+        "elite": 3,
+        "legend": 0
+      },
+      "transportOptions": [
+        "sdf_armored_transport",
+        "sdf_centurion_apc"
+      ]
+    },
+    {
+      "unitId": "sdf_cloudguard",
+      "maxCards": 2,
+      "availability": {
+        "rookie": 0,
+        "trained": 4,
+        "veteran": 3,
+        "elite": 2,
+        "legend": 0
+      }
+    },
+    {
+      "unitId": "sdf_sunflare",
+      "maxCards": 2,
+      "availability": {
+        "rookie": 0,
+        "trained": 3,
+        "veteran": 2,
+        "elite": 1,
+        "legend": 0
+      }
+    },
+    {
+      "unitId": "sdf_horizon",
+      "maxCards": 2,
+      "availability": {
+        "rookie": 0,
+        "trained": 2,
+        "veteran": 1,
+        "elite": 1,
+        "legend": 0
+      }
+    },
+    {
+      "unitId": "sdf_manpads",
+      "maxCards": 2,
+      "availability": {
+        "rookie": 0,
+        "trained": 8,
+        "veteran": 6,
+        "elite": 4,
+        "legend": 0
+      },
+      "transportOptions": [
+        "sdf_armored_transport",
+        "sdf_centurion_apc"
+      ]
+    },
+    {
+      "unitId": "sdf_manpads_reserve",
+      "maxCards": 1,
+      "availability": {
+        "rookie": 0,
+        "trained": 10,
+        "veteran": 0,
+        "elite": 0,
+        "legend": 0
+      },
+      "transportOptions": [
+        "sdf_armored_transport",
+        "sdf_centurion_apc"
+      ]
+    },
+    {
+      "unitId": "sdf_manpads_sf",
+      "maxCards": 1,
+      "availability": {
+        "rookie": 0,
+        "trained": 0,
+        "veteran": 0,
+        "elite": 6,
+        "legend": 0
+      },
+      "transportOptions": [
+        "sdf_armored_transport",
+        "sdf_centurion_apc"
+      ]
     }
   ]
 }

@@ -170,7 +170,7 @@ impl Spec {
             json!({"deck":deck.id,"difficulty":DIFFICULTIES[self.level[team]],
                 "openingCost":START_CREDITS-opening[team],"openingCredits":opening[team],
                 "deployed":deployed[team],"mounted":mounted[team],"remaining":s.units.iter().filter(|u|u.team==team&&u.hp>0.).count(),
-                "kills":s.kills[team],"credits":s.credits[team],"decisions":{"creditsSpent":spent,
+                "kills":s.kills[team],"credits":s.credits[team],"decisions":{"creditsSpent":spent,"plan":s.bot_memory.report(team),
                     "remainingStock":s.remaining[team].iter().sum::<u32>(),
                     "comeback":s.winner==Some(team)&&early==Some(1-team)}})
         };
@@ -220,6 +220,9 @@ impl Session {
             .map(|u| {
                 let mut data = json!(u);
                 data["unitType"] = json!(units[u.kind].id);
+                if u.team == seat && u.plane() {
+                    data["fuelTicks"] = json!(u.fuel_left(state.tick));
+                }
                 data["passengerTypes"] = json!(
                     state
                         .units
@@ -234,7 +237,7 @@ impl Session {
         json!({"type":"snapshot","tick":state.tick,"phase":state.phase,"winner":state.winner.map(|i|SIDES[i]),
             "playerId":SIDES[seat],"credits":state.credits[seat],"remainingByCard":state.remaining[seat],
             "scores":{"player":state.scores[0],"enemy":state.scores[1]},"units":roster,"zones":state.zones,
-            "relay":state.relay,"deliveries":state.deliveries,"buildings":state.buildings,"overtime":state.overtime})
+            "relay":state.relay,"hangar":state.hangar,"deliveries":state.deliveries,"buildings":state.buildings,"overtime":state.overtime})
     }
 
     pub fn handle(&mut self, action: &str, mut input: Value) -> Reply {
@@ -354,6 +357,15 @@ impl Session {
             13 => Action::ReturnFire(c["value"].as_bool().ok_or("Expected true or false")?),
             14 => return self.reinforcement(seat, &c),
             15 => Action::Sell,
+            16 => Action::Evacuate,
+            17 => {
+                return Ok(Order::Relaunch {
+                    id: number(&c["aircraftId"])?,
+                    pos: point()?,
+                    gate: c.get("gate").map(number).transpose()?.map(|v| v as usize),
+                    movement: Travel::Attack,
+                });
+            }
             _ => return Err("Unsupported command type".into()),
         };
         let ids = c["unitIds"]

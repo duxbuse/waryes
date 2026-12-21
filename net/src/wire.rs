@@ -150,8 +150,8 @@ impl Link {
                 let bytes =
                     timeout(IDLE, codec::receive(&mut self.rx, codec::MAX_ORDER_BYTES)).await??;
                 if !bytes.is_empty() {
-                    let (round, order) = codec::read_order(&bytes)?;
-                    events.send(Event::Order(seat, round, order)).await?;
+                    let (round, id, order) = codec::read_order(&bytes)?;
+                    events.send(Event::Order(seat, round, id, order)).await?;
                 }
             }
             #[allow(unreachable_code)]
@@ -180,10 +180,12 @@ impl Link {
                         v.status = status;
                     });
                 } else {
-                    let state = codec::read_snapshot(&bytes)?;
+                    let (state, receipts) = codec::read_view(&bytes)?;
                     let (path, rtt) = route(&self.conn);
                     let present = state.human_seats();
-                    output.send_replace(connected(state, present, path, rtt));
+                    let mut view = connected(state, present, path, rtt);
+                    view.receipts = receipts;
+                    output.send_replace(view);
                 }
             }
             #[allow(unreachable_code)]
@@ -196,8 +198,8 @@ impl Link {
                 _=self.conn.closed()=>anyhow::bail!("Closed"),
                 _=heartbeat.tick()=>vec![0;4],
                 order=orders.recv()=>{
-                    let (round,order)=order.context("Guest left")?;
-                    codec::order(round,order)?
+                    let (round,id,order)=order.context("Guest left")?;
+                    codec::order(round,id,order)?
                 }
             };
             timeout(IDLE, self.tx.write_all(&bytes)).await??;
@@ -237,7 +239,7 @@ mod tests {
             let mut link = Link::connect(&ep, &ticket.addr, ticket.token, resume)
                 .await
                 .unwrap();
-            let body = codec::order(1, Order::Ready).unwrap();
+            let body = codec::order(1, 1, Order::Ready).unwrap();
             link.tx.write_all(&body).await.unwrap();
             while !host.view().connected {
                 sleep(Duration::from_millis(10)).await;
@@ -309,7 +311,7 @@ mod tests {
             }
             extra
                 .tx
-                .write_all(&codec::order(1, Order::Ready).unwrap())
+                .write_all(&codec::order(1, 1, Order::Ready).unwrap())
                 .await
                 .unwrap();
             while other.view().state.tick < 4 {

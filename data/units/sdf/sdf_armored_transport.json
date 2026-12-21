@@ -5,7 +5,7 @@
   "icon": "assets/icons/categories/apc.png",
   "health": 10,
   "speed": {
-    "road": 80,
+    "road": 104,
     "offRoad": 55,
     "rotation": 8
   },

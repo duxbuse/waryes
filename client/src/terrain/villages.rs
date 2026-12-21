@@ -179,7 +179,7 @@ impl Board {
             );
         };
         layer(16., 0., 0x998875);
-        layer(13., 0.01, 0x44424a);
+        layer(maps::STREET_WIDTH, 0.01, 0x44424a);
         layer(0.45, 0.02, 0xc5ab7b);
     }
 
@@ -951,7 +951,14 @@ mod tests {
                 for pair in layout.avenue.windows(2).chain(layout.cross.windows(2)) {
                     for step in 0..=12 {
                         let p = b.pos(pair[0].lerp(pair[1], step as f32 / 12.));
-                        assert!(b.map.paved(p) && b.map.walkable(p));
+                        assert!(
+                            b.map.paved(p) && b.map.walkable(p),
+                            "{} {} at {p:?} paved={} walkable={}",
+                            b.map.name,
+                            b.map.buildings[id].name,
+                            b.map.paved(p),
+                            b.map.walkable(p)
+                        );
                     }
                 }
             }
@@ -1000,7 +1007,14 @@ mod tests {
                         assert!(Vec2::from(site.pos).distance(block.centre * b.scale) < 0.01);
                     } else if block.kind != b'p' {
                         block.plots(b.scale, id * 41 + n, |p, lot, plot| {
-                            assert!(plot.footprint.min_element() * b.scale > 10.);
+                            assert!(
+                                plot.footprint.min_element() * b.scale > 10.,
+                                "{} {} at {:?}: {:?}",
+                                b.map.name,
+                                site.name,
+                                plot.centre,
+                                plot.footprint * b.scale
+                            );
                             let extent = (plot.centre - p).abs() + plot.footprint * 0.5;
                             assert!((extent + Vec2::splat(2. / b.scale)).cmple(lot * 0.5).all());
                             let hull = (plot.centre - block.centre).abs() + plot.footprint * 0.5;
@@ -1117,7 +1131,7 @@ mod tests {
                 .fire
                 .points
                 .iter()
-                .map(|v| Vec3::from(*v).xz() * b.scale + Vec2::splat(4000.))
+                .map(|v| Vec3::from(*v).xz() * b.scale + Vec2::splat(4. * b.scale))
                 .filter(|p| (0.0..15.).contains(&(p.x * sign)) && (32.0..180.).contains(&p.y))
                 .count();
             assert!(lights > 0);

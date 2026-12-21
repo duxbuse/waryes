@@ -45,7 +45,7 @@ fn capture_is_rectangular_timed_and_contested_before_payout() {
     let at = |f: f32| [zone.pos[0] + f * zone.size[0], zone.pos[1]];
     let unit = Unit {
         id: 1,
-        kind: s.decks[0].cards[3].unit,
+        kind: kind("sdf_bastion_commander"),
         hp: 100.,
         morale: 100.,
         return_fire: true,
@@ -60,15 +60,34 @@ fn capture_is_rectangular_timed_and_contested_before_payout() {
     s.units.push(Unit {
         team: 1,
         id: 2,
+        kind: kind("sdf_trooper"),
         pos: at(0.5),
         ..unit
     });
-    advance(&mut s, HZ);
+    s.step();
+    assert!(!s.zones[0].contested);
+    s.units[1].kind = kind("vanguard_command_skimmer");
+    advance(&mut s, HZ - 1);
     assert!(s.zones[0].contested);
     assert_eq!(s.scores, [0, 0]);
-    s.units.clear();
+    s.units.remove(1);
+    s.units[0].kind = kind("sdf_trooper");
     advance(&mut s, SCORE_TICKS);
     assert_eq!(s.scores, [zone.points, 0]);
+    s.units.push(Unit {
+        id: 3,
+        team: 1,
+        kind: kind("vanguard_command_skimmer"),
+        pos: at(0.5),
+        hp: 10.,
+        morale: 100.,
+        return_fire: true,
+        ..Default::default()
+    });
+    advance(&mut s, 3 * HZ - 1);
+    assert_eq!(s.zones[0].owner, Some(0));
+    s.step();
+    assert_eq!(s.zones[0].owner, Some(1));
 }
 
 #[test]
@@ -83,7 +102,7 @@ fn income_stops_at_the_bell_and_contest_extends_once() {
         s.units.push(Unit {
             id: team as u32 + 1,
             team,
-            kind: s.decks[0].cards[3].unit,
+            kind: kind("sdf_bastion_commander"),
             pos,
             hp: 20.,
             return_fire: true,
@@ -108,12 +127,14 @@ fn per_gate_dispatch_is_atomic_and_exactly_three_seconds_apart() {
     assert!(!s.apply(0, Order::Wave(vec![(0, pos), (usize::MAX, pos)])));
     assert_eq!(s, before);
     assert!(s.apply(0, Order::Wave(vec![(0, pos), (1, pos)])));
+    assert!(s.deliveries.iter().all(|d| d.movement == Travel::Fast));
     assert_eq!(s.deliveries[1].tick, 6 * HZ);
     advance(&mut s, 3 * HZ - 1);
     assert!(s.units.is_empty());
     s.step();
     assert_eq!(s.units.len(), 2);
     assert_eq!(s.units[1].mounted, Some(s.units[0].id));
+    assert_eq!(s.units[0].orders, [Action::Fast(pos)]);
     assert!(!s.units[0].path.is_empty());
     advance(&mut s, 3 * HZ);
     assert_eq!(s.units.len(), 4);
@@ -138,6 +159,328 @@ fn squad() -> State {
     assert!(s.apply(0, Order::Ready));
     assert!(s.apply(1, Order::Ready));
     s
+}
+
+#[test]
+fn boarding_closes_the_gap_from_both_sides_and_stops_at_contact() {
+    let mut s = tactical_fixture(&["sdf_transport_truck", "sdf_trooper"]);
+    s.units[0].pos = [-5000., 0.];
+    s.units[1].pos = [-4400., 0.];
+    assert!(order(&mut s, 2, Action::Mount(1)));
+    advance(&mut s, HZ);
+    assert!(s.units[1].pos[0] < -4400.);
+    assert!(
+        s.units[0].pos[0] > -5000.,
+        "the truck must come to meet the squad"
+    );
+    // 600 m at 120 + 15 km/h takes 16 s. A truck alone needs 18 s.
+    advance(&mut s, 15 * HZ);
+    assert_eq!(s.units[1].mounted, Some(1));
+    let pickup = s.units[0].pos;
+    assert!((pickup[0] + 4468.).abs() < 3.);
+    advance(&mut s, HZ);
+    assert_eq!(s.units[0].pos, pickup);
+    assert_eq!(s.units[1].pos, pickup);
+    assert!(s.units[0].path.is_empty() && s.units[0].orders.is_empty());
+}
+
+#[test]
+fn boarding_does_not_steer_an_allied_commanders_transport() {
+    let mut s = tactical_fixture(&["sdf_transport_truck", "sdf_trooper"]);
+    s.units[0].owner = 2;
+    s.units[0].pos = [-5000., 0.];
+    s.units[1].pos = [-4970., 0.];
+    assert!(!order(&mut s, 1, Action::Pickup(2)));
+    assert!(order(&mut s, 2, Action::Mount(1)));
+    advance(&mut s, 8 * HZ);
+    assert_eq!(s.units[0].pos, [-5000., 0.]);
+    assert_eq!(s.units[1].mounted, Some(1));
+}
+
+#[test]
+fn boarding_resumes_interrupted_travel_but_honours_later_orders() {
+    let mut s = tactical_fixture(&["sdf_transport_truck", "sdf_trooper"]);
+    s.units[0].pos = [-4700., 0.];
+    s.units[1].pos = [-4400., 0.];
+    let onward = Action::Fast([-5000., 0.]);
+    assert!(!order(&mut s, 1, Action::Pickup(2)));
+    assert!(order(&mut s, 1, onward));
+    assert!(order(&mut s, 2, Action::Mount(1)));
+    assert_eq!(s.units[0].orders, [Action::Pickup(2), onward]);
+    advance(&mut s, HZ);
+    let pickup_leg = s.units[0].pos;
+    assert!(pickup_leg[0] > -4700.);
+
+    let mut stopped = s.clone();
+    assert!(order(&mut stopped, 1, Action::Stop));
+    advance(&mut stopped, 2 * HZ);
+    assert_eq!(stopped.units[0].pos, pickup_leg);
+    assert!(stopped.units[0].orders.is_empty());
+
+    let mut cancelled = s.clone();
+    assert!(order(&mut cancelled, 2, Action::Stop));
+    advance(&mut cancelled, HZ);
+    assert!(cancelled.units[0].pos[0] < pickup_leg[0]);
+    assert_eq!(cancelled.units[0].orders, [onward]);
+
+    advance(&mut s, 8 * HZ);
+    assert_eq!(s.units[1].mounted, Some(1));
+    assert_eq!(s.units[0].orders, [onward]);
+    advance(&mut s, 20 * HZ);
+    assert_eq!(s.units[1].pos, [-5000., 0.]);
+}
+
+#[test]
+fn boarding_routes_around_obstacles_with_either_unit_moving_first() {
+    for (carrier, squad) in [(0, 1), (1, 0)] {
+        let mut s = tactical_fixture(&["sdf_armored_transport", "sdf_trooper"]);
+        s.units[0].pos = [-1945., -1800.];
+        s.units[1].pos = [-1655., -1800.];
+        assert!(!s.map().segment_open(s.units[0].pos, s.units[1].pos));
+        s.units.swap(carrier, 0);
+        s.units[0].id = 1;
+        s.units[1].id = 2;
+        let target = s.units[carrier].id;
+        let passenger = s.units[squad].id;
+        assert!(order(&mut s, passenger, Action::Mount(target)));
+        for _ in 0..30 * HZ {
+            let old = [s.units[0].pos, s.units[1].pos];
+            s.step();
+            for (from, u) in old.into_iter().zip(&s.units) {
+                assert!(s.map().segment_open(from, u.pos));
+            }
+            if s.units[squad].mounted.is_some() {
+                break;
+            }
+        }
+        assert_eq!(s.units[squad].mounted, Some(target));
+        assert!(s.units[carrier].orders.is_empty());
+    }
+}
+
+#[test]
+fn boarding_recovers_when_traffic_deflects_the_squad_off_the_shared_route() {
+    let mut s = tactical_fixture(&["sdf_transport_truck", "sdf_trooper"]);
+    s.units[0].pos = [-5000., 0.];
+    s.units[1].pos = [-4400., 0.];
+    assert!(order(&mut s, 2, Action::Mount(1)));
+    advance(&mut s, 14 * HZ);
+    s.units[1].pos[1] += 6.;
+    advance(&mut s, 3 * HZ);
+    assert_eq!(s.units[1].mounted, Some(1));
+}
+
+#[test]
+fn boarding_a_helicopter_meets_on_ground_and_aborts_when_the_squad_is_lost() {
+    let mut s = tactical_fixture(&["sdf_grav_lander", "sdf_trooper"]);
+    s.units[0].pos = [-5000., 0.];
+    s.units[1].pos = [-4400., 0.];
+    assert!(order(&mut s, 2, Action::Mount(1)));
+    advance(&mut s, HZ);
+    assert!(s.units[0].pos[0] > -5000. && s.units[1].pos[0] < -4400.);
+    let mut lost = s.clone();
+    lost.units[1].hp = 0.;
+    advance(&mut lost, HZ);
+    assert_eq!(lost.units[0].pos, s.units[0].pos);
+    assert!(lost.units[0].orders.is_empty() && lost.units[0].path.is_empty());
+    advance(&mut s, 13 * HZ);
+    assert_eq!(s.units[1].mounted, Some(1));
+    assert!(s.map().walkable(s.units[0].pos));
+}
+
+#[test]
+fn boarding_a_group_serves_the_nearest_squad_first_without_extra_movement() {
+    let mut s = tactical_fixture(&["sdf_transport_truck", "sdf_trooper", "sdf_trooper"]);
+    s.units[0].pos = [-4700., 0.];
+    s.units[1].pos = [-5000., 0.];
+    s.units[2].pos = [-4600., 0.];
+    assert_eq!(s.command_count(0, &[2, 3], Action::Mount(1), false), 2);
+    assert_eq!(s.units[0].orders, [Action::Pickup(3)]);
+    advance(&mut s, HZ);
+    assert!((s.units[0].pos[0] + 4666.667).abs() < 0.01);
+    advance(&mut s, 2 * HZ);
+    assert_eq!(s.units[2].mounted, Some(1));
+    assert_eq!(s.units[0].orders, [Action::Pickup(2)]);
+    advance(&mut s, 12 * HZ);
+    assert_eq!(s.units[1].mounted, Some(1));
+    assert!(s.units[0].orders.is_empty());
+}
+
+#[test]
+fn boarding_helps_the_first_ready_squad_when_two_pickups_are_queued() {
+    let mut s = tactical_fixture(&["sdf_transport_truck", "sdf_trooper", "sdf_trooper"]);
+    s.units[0].pos = [-4700., 0.];
+    s.units[1].pos = [-4800., 0.];
+    s.units[2].pos = [-4550., 0.];
+    assert!(order(&mut s, 2, Action::Move([-4900., 0.])));
+    assert!(order(&mut s, 3, Action::Move([-4555., 0.])));
+    assert!(s.command(0, &[2, 3], Action::Mount(1), true));
+    advance(&mut s, 6 * HZ);
+    assert_eq!(s.units[2].mounted, Some(1));
+    assert_eq!(s.units[1].orders.first(), Some(&Action::Move([-4900., 0.])));
+}
+
+#[test]
+fn boarding_now_takes_priority_over_waiting_for_a_queued_squad() {
+    let mut s = tactical_fixture(&["sdf_transport_truck", "sdf_trooper", "sdf_trooper"]);
+    s.units[0].pos = [-4700., 0.];
+    s.units[1].pos = [-5000., 0.];
+    s.units[2].pos = [-4600., 0.];
+    assert!(order(&mut s, 2, Action::Move([-4950., 0.])));
+    assert!(s.command(0, &[2], Action::Mount(1), true));
+    advance(&mut s, HZ);
+    assert_eq!(s.units[0].pos, [-4700., 0.]);
+    assert!(order(&mut s, 3, Action::Mount(1)));
+    advance(&mut s, 3 * HZ);
+    assert_eq!(s.units[2].mounted, Some(1));
+    advance(&mut s, 20 * HZ);
+    assert_eq!(s.units[1].mounted, Some(1));
+}
+
+#[test]
+fn shift_boarding_and_garrison_preserve_the_current_move() {
+    let mut s = squad();
+    let [carrier, infantry] = [s.units[0].id, s.units[1].id];
+    assert!(order(&mut s, carrier, Action::Unload));
+    let first = Action::Move(s.map().zones[0].pos);
+    assert!(order(&mut s, infantry, first));
+    for next in [
+        Action::Move(s.map().zones[1].pos),
+        Action::Mount(carrier),
+        Action::Garrison(0),
+    ] {
+        let mut test = s.clone();
+        assert!(test.command(0, &[infantry], next, true));
+        assert_eq!(test.units[1].orders, [first, next]);
+        assert_eq!(test.units[1].path, s.units[1].path);
+        assert!(order(&mut test, infantry, next));
+        assert_eq!(test.units[1].orders, [next]);
+    }
+}
+
+#[test]
+fn shift_boarding_in_a_mixed_group_tracks_the_moving_carrier() {
+    let mut s = squad();
+    let [carrier, infantry] = [s.units[0].id, s.units[1].id];
+    assert!(order(&mut s, carrier, Action::Unload));
+    let [x, z] = s.units[0].pos;
+    let waypoint = [x + 24., z];
+    let pickup = [x + 60., z];
+    assert!(order(&mut s, carrier, Action::Move(pickup)));
+    assert!(order(&mut s, infantry, Action::Move(waypoint)));
+    assert!(s.command(0, &[carrier, infantry], Action::Mount(carrier), true));
+    assert_eq!(s.units[0].orders, [Action::Move(pickup)]);
+    assert_eq!(
+        s.units[1].orders,
+        [Action::Move(waypoint), Action::Mount(carrier)]
+    );
+    advance(&mut s, 25 * HZ);
+    assert_eq!(s.units[1].mounted, Some(carrier));
+    assert_eq!(s.units[1].pos, pickup);
+    assert!(s.units[1].path.is_empty() && s.units[1].orders.is_empty());
+}
+
+#[test]
+fn shift_boarding_waits_briefly_for_an_unreachable_carrier() {
+    let mut s = tactical_fixture(&["sdf_grav_lander", "sdf_trooper"]);
+    let [x, z] = s.units[1].pos;
+    let waypoint = [x + 8., z];
+    assert!(order(&mut s, 2, Action::Move(waypoint)));
+    assert!(s.command(0, &[2], Action::Mount(1), true));
+    let water = [-0.10, -0.15].map(|v| v * s.map().size);
+    assert!(!s.map().walkable(water));
+    s.units[0].pos = water;
+    advance(&mut s, 2 * HZ);
+    assert_eq!(s.units[1].orders, [Action::Mount(1)]);
+    let mut returning = s.clone();
+    advance(&mut s, 3 * HZ);
+    assert!(s.units[1].orders.is_empty());
+    assert_eq!(s.units[1].pos, waypoint);
+    assert_eq!(s.units[1].mounted, None);
+    let pickup = [x + 80., z];
+    assert!(order(&mut returning, 1, Action::Move(pickup)));
+    advance(&mut returning, 4 * HZ);
+    assert_eq!(returning.units[1].orders, [Action::Mount(1)]);
+    // Skip the long flight. The final approach on foot still exceeds the retry window.
+    returning.units[0].pos = pickup;
+    advance(&mut returning, 30 * HZ);
+    assert_eq!(returning.units[1].mounted, Some(1));
+}
+
+#[test]
+fn shift_boarding_rechecks_capacity_when_the_squad_arrives() {
+    let mut s = squad();
+    let [carrier, infantry] = [s.units[0].id, s.units[1].id];
+    assert!(order(&mut s, carrier, Action::Unload));
+    let [x, z] = s.units[0].pos;
+    let waypoint = [x + 20., z];
+    assert!(order(&mut s, infantry, Action::Move(waypoint)));
+    assert!(s.command(0, &[infantry], Action::Mount(carrier), true));
+    for _ in 0..s.units[0].data().capacity {
+        let mut passenger = s.units[1].clone();
+        passenger.stop();
+        passenger.mounted = Some(carrier);
+        passenger.id = s.next_id;
+        s.next_id += 1;
+        s.units.push(passenger);
+    }
+    advance(&mut s, 12 * HZ);
+    assert_eq!(s.units[1].mounted, None);
+    assert_eq!(s.units[1].pos, waypoint);
+    assert!(s.units[1].path.is_empty() && s.units[1].orders.is_empty());
+}
+
+#[test]
+fn shift_boarding_checks_the_door_again_after_motion() {
+    let mut s = squad();
+    let [carrier, infantry] = [s.units[0].id, s.units[1].id];
+    assert!(order(&mut s, carrier, Action::Unload));
+    let center = s.map().buildings[0].pos;
+    let door = s.map().nearby_ground(center).unwrap();
+    let start = [0, 1].map(|i| door[i] + (door[i] - center[i]) * 10. / distance(center, door));
+    assert!(s.map().segment_open(start, door));
+    s.units[1].pos = start;
+    assert!(order(&mut s, infantry, Action::Move(door)));
+    assert!(s.command(0, &[carrier, infantry], Action::Garrison(0), true));
+    assert!(s.units[0].orders.is_empty());
+    s.step();
+    assert_ne!(s.units[1].pos, start);
+    assert_ne!(s.units[1].pos, door);
+    let mut destroyed = s.clone();
+    destroyed.buildings[0] = 0.;
+    advance(&mut destroyed, 7 * HZ);
+    assert_eq!(destroyed.units[1].building, None);
+    assert_eq!(destroyed.units[1].pos, door);
+    assert!(destroyed.units[1].orders.is_empty());
+    advance(&mut s, 7 * HZ);
+    assert_eq!(s.units[1].building, Some(0));
+    assert!(s.units[1].orders.is_empty());
+}
+
+#[test]
+fn shift_boarding_refuses_overflow_and_impossible_followups() {
+    let mut s = squad();
+    let [carrier, infantry] = [s.units[0].id, s.units[1].id];
+    assert!(order(&mut s, carrier, Action::Unload));
+    let first = Action::Move(s.map().zones[0].pos);
+    for _ in 0..31 {
+        assert!(s.command(0, &[infantry], first, true));
+    }
+    for action in [Action::Mount(carrier), Action::Garrison(0)] {
+        let mut full = s.clone();
+        assert!(full.command(0, &[infantry], first, true));
+        assert!(!full.command(0, &[infantry], action, true));
+        assert_eq!(full.units[1].orders, [first; 32]);
+        assert!(order(&mut full, infantry, action));
+        assert!(!full.command(0, &[infantry], first, true));
+        assert!(!full.command(0, &[infantry], action, true));
+        assert_eq!(full.units[1].orders, [action]);
+        // Stationed troops can still attack. Passengers cannot.
+        assert_eq!(
+            full.command(0, &[infantry], Action::AttackBuilding(1), true),
+            matches!(action, Action::Garrison(_))
+        );
+    }
 }
 
 #[test]
@@ -188,6 +531,24 @@ fn normal_foot_squad_can_occupy_leave_and_dig_in() {
     assert_eq!(s.buildings.len(), id + 1);
     assert_eq!(s.units[1].building, Some(id));
     assert!(s.units[1].dug_in);
+}
+
+#[test]
+fn repeating_dig_in_keeps_progress_and_the_queued_attack() {
+    let mut s = squad();
+    let [carrier, infantry] = [s.units[0].id, s.units[1].id];
+    assert!(order(&mut s, carrier, Action::Unload));
+    assert!(order(&mut s, infantry, Action::DigIn));
+    let attack = Action::AttackBuilding(0);
+    assert!(s.command(0, &[infantry], attack, true));
+    advance(&mut s, DIG_IN_TICKS - 1);
+    assert!(order(&mut s, infantry, Action::DigIn));
+    assert_eq!(s.units[1].elapsed, DIG_IN_TICKS - 1);
+    assert_eq!(s.units[1].orders, [Action::DigIn, attack]);
+    s.step();
+    assert!(s.units[1].dug_in);
+    assert_eq!(s.defenses.len(), 1);
+    assert_eq!(s.units[1].orders, [attack]);
 }
 
 #[test]
@@ -293,12 +654,12 @@ fn computer_uses_real_cards_holds_flags_and_spends_income() {
     assert!(!s.units.is_empty());
     assert!(s.apply(0, Order::Ready));
     let opening = s.credits[1];
-    for _ in 0..70 * HZ {
+    for _ in 0..72 * HZ {
         s.bot(1);
         s.step();
     }
-    assert!(s.scores[1] > 0);
     assert!(s.credits[1] < opening + INCOME);
+    assert!(s.scores[1] > 0);
     assert_eq!(s.scores[0], 0);
 }
 
@@ -404,6 +765,11 @@ fn every_starter_has_a_legal_opening_on_all_five_maps() {
             assert!(s.apply(0, Order::Setup { map, difficulty: 1 }));
             assert!(s.apply(0, Order::Deck(deck.clone())));
             assert!(s.apply(0, Order::Starter));
+            assert!(
+                s.units.iter().any(|u| u.data().commander),
+                "{} {map}",
+                deck.id
+            );
             assert!(s.credits[0] >= 100);
             assert!(s.units.iter().all(|u| s.deployable(0, u.card, u.pos)));
             assert!(
@@ -536,6 +902,21 @@ fn return_fire_can_defend_without_canceling_a_move() {
 }
 
 #[test]
+fn reverse_turns_do_not_delay_turret_return_fire() {
+    let mut s = aa_match("sdf_bastion_mbt", "vanguard_hunter_tank", [-4900., 0.]);
+    s.units[0].pos = [-4900., 0.];
+    assert!(order(&mut s, 1, Action::ReturnFire(true)));
+    assert!(order(&mut s, 1, Action::Reverse([-4900., 100.])));
+    s.units[0].retaliate = Some(2);
+    advance(&mut s, HZ / 2 - 1);
+    assert!(s.units[0].shot.is_none());
+    s.step();
+    assert!(s.units[0].shot.is_some());
+    assert!(s.units[0].pos[1] > 0.);
+    assert!(s.units[0].heading.sin() < -0.99);
+}
+
+#[test]
 fn hidden_contacts_drop_their_chase_route_from_the_local_snapshot() {
     let mut s = skirmish();
     let (id, enemy) = (s.units[0].id, s.units[1].id);
@@ -628,25 +1009,111 @@ fn cpu_uses_the_full_role_based_deployment_budget_with_seeded_positions() {
             assert!(s.apply(0, Order::Setup { map, difficulty: 1 }));
             assert!(s.apply(0, Order::Deck(deck.clone())));
             s.bot(0);
+            assert!(
+                s.units.iter().any(|u| u.data().commander),
+                "{} {map}",
+                deck.id
+            );
             assert!(s.units.len() >= 8 && s.units.iter().all(|u| s.deployable(0, u.card, u.pos)));
         }
     }
 }
 
 #[test]
-fn kilometre_maps_keep_the_shared_travel_pace_on_open_ground() {
-    let mut s = skirmish();
+fn fast_order_drives_the_highway_and_beats_the_cross_country_trip() {
+    let mut s = State::default();
     let map = s.map();
-    let u = &mut s.units[0];
-    let start = (0..100)
-        .map(|n| [-4700., -4000. + n as f32 * 80.])
-        .find(|&p| map.walkable(p) && !map.road(p))
+    let start = map.entries[0][1];
+    let end = [0., 0.];
+    assert!(s.apply(
+        0,
+        Order::Buy {
+            card: 0,
+            pos: start
+        }
+    ));
+    let id = s.units[0].id;
+    let mut trip = |action| {
+        s.units[0].pos = start;
+        assert!(order(&mut s, id, action));
+        let unit = &mut s.units[0];
+        let mut ticks = 0;
+        while !unit.path.is_empty() {
+            if matches!(action, Action::Fast(_)) {
+                assert!(map.highway(unit.pos), "left the road at {:?}", unit.pos);
+            }
+            unit.move_tick(map, false);
+            ticks += 1;
+            assert!(ticks < 60 * 60 * HZ);
+        }
+        assert_eq!(unit.pos, end);
+        ticks
+    };
+    let normal = trip(Action::Move(end));
+    let fast = trip(Action::Fast(end));
+    eprintln!("normal {normal} ticks, fast {fast} ticks");
+    assert!(fast < normal);
+}
+
+#[test]
+fn transport_truck_drives_at_catalogue_kilometres_per_hour() {
+    let map = maps::get(0);
+    let seconds = 30;
+    for (z, kmh) in [(0., 120.), (80., 50.)] {
+        let mut truck = Unit {
+            kind: kind("sdf_transport_truck"),
+            pos: [-5000., z],
+            path: vec![[-3600., z]],
+            ..Default::default()
+        };
+        let start = truck.pos;
+        for _ in 0..seconds * HZ {
+            assert_eq!(map.paved(truck.pos), z == 0.);
+            truck.move_tick(map, false);
+        }
+        let metres = distance(start, truck.pos);
+        let actual_kmh = metres / 1000. * 3600. / seconds as f32;
+        assert!(
+            (actual_kmh - kmh).abs() < 0.01,
+            "expected {kmh} km/h, got {actual_kmh}"
+        );
+    }
+}
+
+#[test]
+fn ground_speed_changes_at_the_pavement_edge_even_within_the_causeway_band() {
+    let map = maps::get(0);
+    let kind = catalog()
+        .units
+        .iter()
+        .position(|u| u.id == "sdf_armored_transport")
         .unwrap();
-    u.pos = start;
-    u.path = vec![[start[0] + 200., start[1]]];
-    u.move_tick(map, false);
-    let pace = u.data().road * (1. + 0.2 * u.data().veterancy_bonus * u.veterancy as f32);
-    assert!((distance(start, u.pos) - pace * STEP).abs() < 0.001);
+    for (z, paved) in [(0., true), (10., true), (12., false), (200., false)] {
+        for reverse in [false, true] {
+            let start = [-2000., z];
+            assert!(map.road(start));
+            let mut unit = Unit {
+                kind,
+                pos: start,
+                path: vec![[-1800., z]],
+                veterancy: 1,
+                ..Default::default()
+            };
+            let data = unit.data();
+            let pace = if paved {
+                data.road_mps()
+            } else {
+                data.field_mps()
+            };
+            let step =
+                pace * STEP * (1. + 0.2 * data.veterancy_bonus) * if reverse { 0.5 } else { 1. };
+            unit.move_tick(map, reverse);
+            assert!(
+                (distance(start, unit.pos) - step).abs() < 0.001,
+                "z={z}, reverse={reverse}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -767,7 +1234,9 @@ fn armed_mechanized_carriers_escort_while_other_drivers_prioritize_travel() {
             .iter()
             .find(|u| {
                 u.team == team
-                    && s.units.iter().any(|v| v.mounted == Some(u.id))
+                    && s.units
+                        .iter()
+                        .any(|v| v.mounted == Some(u.id) && !v.data().commander)
                     && !u.data().weapons.is_empty()
             })
             .unwrap();
@@ -925,6 +1394,7 @@ fn private_human_slots_vote_control_and_redeploy_on_the_other_side() {
     assert!(s.apply(3, Order::Buy { card: 1, pos: dest }));
     let guest = s.for_seat(3);
     assert_eq!(guest.deliveries[0].owner, 0);
+    assert_eq!(guest.deliveries[0].movement, Travel::Fast);
     assert!(s.for_seat(0).deliveries.is_empty());
     let before = s.cpu[1].credits;
     s.step();
@@ -984,4 +1454,1731 @@ fn a_squad_walks_to_the_landmark_door_and_leaves_on_the_street() {
     advance(&mut s, 4 * HZ);
     assert!(s.map().walkable(s.units[1].pos));
     assert!(distance(s.units[1].pos, site) < 80.);
+}
+
+fn kind(id: &str) -> usize {
+    catalog().units.iter().position(|u| u.id == id).unwrap()
+}
+
+#[test]
+fn regular_units_cannot_capture_a_flag() {
+    let mut s = playing();
+    s.units.push(Unit {
+        id: 1,
+        kind: kind("sdf_trooper"),
+        pos: s.map().zones[0].pos,
+        hp: 10.,
+        morale: 100.,
+        ..Default::default()
+    });
+    advance(&mut s, SCORE_TICKS);
+    assert_eq!(s.zones[0], Control::default());
+    assert_eq!(s.scores, [0; 2]);
+}
+
+#[test]
+fn aircraft_cruise_at_the_listed_kmh_at_every_rank() {
+    let map = maps::get(0);
+    for (kind, data) in catalog()
+        .units
+        .iter()
+        .enumerate()
+        .filter(|(_, u)| u.can_fly())
+    {
+        for veterancy in 0..=2 {
+            let start = [-20_000., 12_000.];
+            let mut aircraft = Unit {
+                kind,
+                veterancy,
+                pos: start,
+                path: vec![[0., 12_000.]],
+                ..Default::default()
+            };
+            for _ in 0..36 * HZ {
+                aircraft.move_tick(map, false);
+            }
+            // 36 seconds is one hundredth of an hour.
+            let metres = distance(start, aircraft.pos);
+            assert!(
+                (metres - data.road * 10.).abs() < 0.01,
+                "{} at rank {veterancy} flew {metres} m",
+                data.id
+            );
+        }
+    }
+}
+
+#[test]
+fn planes_keep_flying_at_stop_arrival_and_the_map_edge_while_helicopters_hover() {
+    let mut s = playing();
+    let edge = s.map().size * 0.5;
+    for (id, name) in [(1, "sdf_nova_fighter_asf"), (2, "sdf_falcon_gunship_at")] {
+        s.units.push(Unit {
+            id,
+            kind: kind(name),
+            pos: [edge, edge],
+            hp: 10.,
+            ammo: catalog().units[kind(name)]
+                .weapons
+                .iter()
+                .map(|w| w.ammo)
+                .collect(),
+            morale: 100.,
+            ..Default::default()
+        });
+    }
+    let minimum = s.units[0].data().field_mps() * 0.5 * STEP;
+    for tick in 0..20 * HZ {
+        let start = s.units[0].pos;
+        if tick == 1 {
+            assert!(order(&mut s, 1, Action::Move(start)));
+        }
+        if tick == 2 {
+            assert!(order(&mut s, 1, Action::Stop));
+        }
+        s.step();
+        let end = s.units[0].pos;
+        assert!(
+            distance(start, end) >= minimum - 0.01,
+            "{tick} {start:?} {end:?}"
+        );
+        assert!(end.iter().all(|v| v.abs() <= edge));
+        assert_eq!(s.units[1].pos, [edge, edge]);
+    }
+}
+
+#[test]
+fn a_cpu_command_squad_dismounts_to_capture_and_boards_for_the_next_flag() {
+    let mut s = State::default();
+    let card = s.decks[0]
+        .cards
+        .iter()
+        .position(|c| catalog().units[c.unit].commander)
+        .unwrap();
+    assert!(s.apply(
+        0,
+        Order::Buy {
+            card,
+            pos: s.map().entries[0][1]
+        }
+    ));
+    for seat in 0..2 {
+        assert!(s.apply(seat, Order::Ready));
+    }
+    for unit in &mut s.units {
+        unit.pos = maps::get(0).zones[0].pos;
+    }
+    advance(&mut s, 3 * HZ);
+    assert_eq!(s.zones[0].owner, None);
+    for _ in 0..20 * HZ {
+        s.bot(0);
+        s.step();
+    }
+    assert_eq!(s.zones[0].owner, Some(0));
+    assert_eq!(s.units[1].mounted, Some(s.units[0].id));
+    assert!(matches!(s.units[0].orders.first(), Some(Action::Fast(_))));
+}
+
+#[test]
+fn aiming_and_firing_do_not_freeze_a_plane() {
+    let mut s = playing();
+    for (i, name) in ["sdf_nova_fighter_asf", "vanguard_raven_hunter"]
+        .into_iter()
+        .enumerate()
+    {
+        let kind = kind(name);
+        let data = &catalog().units[kind];
+        s.units.push(Unit {
+            kind,
+            id: i as u32 + 1,
+            team: i,
+            pos: [500. * i as f32, 0.],
+            hp: data.hp,
+            morale: 100.,
+            ammo: data.weapons.iter().map(|w| w.ammo).collect(),
+            timers: vec![0.; data.weapons.len()],
+            return_fire: i == 1,
+            ..Default::default()
+        });
+    }
+    assert!(order(&mut s, 1, Action::Attack(2)));
+    for _ in 0..5 * HZ {
+        let p = s.units[0].pos;
+        s.step();
+        assert!(distance(p, s.units[0].pos) >= 0.5 * s.units[0].data().field_mps() * STEP - 0.01);
+        if s.units[0].shot.is_some() {
+            return;
+        }
+    }
+    panic!("plane never fired");
+}
+
+fn aa_match(defender: &str, target: &str, offset: Point) -> State {
+    let mut s = playing();
+    for (team, name) in [defender, target].into_iter().enumerate() {
+        let kind = kind(name);
+        let data = &catalog().units[kind];
+        s.units.push(Unit {
+            kind,
+            id: team as u32 + 1,
+            team,
+            pos: if team == 0 { [0., 0.] } else { offset },
+            hp: data.hp,
+            morale: 100.,
+            ammo: data.weapons.iter().map(|w| w.ammo).collect(),
+            timers: vec![0.; data.weapons.len()],
+            return_fire: team == 1,
+            ..Default::default()
+        });
+    }
+    s
+}
+
+// A firing lane across a blocked street on Black Isle. A friendly observer
+// on the far side can see the target even when the gun cannot.
+fn spotted_across_a_street(shooter: &str) -> State {
+    spotted_pair(shooter, [-10945., -17280.], [-10655., -17280.])
+}
+
+fn spotted_pair(shooter: &str, source: Point, target: Point) -> State {
+    let mut s = aa_match(shooter, "vanguard_hunter_tank", target);
+    s.units[0].pos = source;
+    s.units[1].owner = 1;
+    let mut observer = s.units[0].clone();
+    observer.id = 3;
+    observer.pos = [target[0] + 5., target[1]];
+    observer.return_fire = true;
+    s.units.push(observer);
+    assert!(s.visible(&s.units[1]));
+    assert!(!s.clear_sight(s.units[0].pos, target));
+    assert!(s.units[0].can_reach(s.units[1].target_class(), distance(s.units[0].pos, target)));
+    assert!(order(&mut s, 1, Action::Attack(2)));
+    s
+}
+
+#[test]
+fn obstructed_attack_does_not_stall_the_queued_move() {
+    let mut s = spotted_across_a_street("sdf_bastion_mbt");
+    let dest = s.map().zones[0].pos;
+    assert!(s.command(0, &[1], Action::Move(dest), true));
+    let mut clear = s.clone();
+    clear.units[0].pos = clear.units[2].pos;
+    advance(&mut clear, 10 * HZ);
+    assert!(clear.units[0].shot.is_some());
+    let start = s.units[0].pos;
+    advance(&mut s, 3 * HZ);
+    assert_eq!(s.units[0].orders, [Action::Attack(2), Action::Move(dest)]);
+    assert_eq!(s.units[0].pos, start);
+    assert!(s.units[0].shot.is_none());
+    s.step();
+    assert_eq!(s.units[0].orders, [Action::Move(dest)]);
+    advance(&mut s, HZ);
+    assert_ne!(s.units[0].pos, start);
+}
+
+#[test]
+fn blocked_direct_fire_cancels_a_stale_chase_and_restarts_aim() {
+    let mut s = spotted_across_a_street("sdf_bastion_mbt");
+    let from = s.units[0].pos;
+    let enemy = s.units[1].pos;
+    // The unit had been chasing a distant target when it entered range.
+    s.units[0].path = vec![enemy];
+    s.units[0].aim = HZ;
+    s.step();
+    assert_eq!(s.units[0].aim, 0);
+    assert!(s.units[0].shot.is_none());
+    assert!(!s.units[0].path.contains(&enemy));
+    assert!(distance(s.units[0].pos, enemy) >= distance(from, enemy));
+    assert_eq!(s.units[0].orders, [Action::Attack(2)]);
+}
+
+fn spotted_near_a_corner() -> State {
+    spotted_pair("sdf_bastion_mbt", [-10870., -17441.], [-10730., -17441.])
+}
+
+#[test]
+fn blocked_side_step_finds_a_lane() {
+    let mut s = spotted_near_a_corner();
+    let from = s.units[0].pos;
+    let enemy = s.units[1].pos;
+    assert!(s.attack_blocked(&s.units[0], 2));
+    s.step();
+    let lane = s.units[0].path[0];
+    assert_eq!(lane, [from[0], from[1] + 4.]);
+    assert!(s.map().segment_open(from, lane));
+    assert!(s.clear_sight(lane, enemy));
+    advance(&mut s, 7 * HZ);
+    let tank = &s.units[0];
+    assert_eq!(tank.pos[0], from[0]);
+    assert!(distance(tank.pos, from) <= 4.);
+    assert!(s.clear_sight(tank.pos, enemy));
+    assert!(tank.shot.is_some());
+}
+
+#[test]
+fn blocked_shot_does_not_chase_a_target_that_leaves_range() {
+    let mut s = spotted_near_a_corner();
+    let dest = s.map().zones[0].pos;
+    assert!(s.command(0, &[1], Action::Move(dest), true));
+    s.step();
+    let p = s.units[0].pos;
+    assert!(!s.units[0].path.is_empty());
+    let far = s.map().entries[1][0];
+    s.units[1].pos = far;
+    s.units[2].pos = far;
+    assert!(s.visible(&s.units[1]));
+    s.step();
+    assert_eq!(s.units[0].pos, p);
+    assert_eq!(s.units[0].orders, [Action::Move(dest)]);
+}
+
+#[test]
+fn blocked_moving_target_reacquires_and_hidden_contact_drops_the_side_step() {
+    let mut s = spotted_near_a_corner();
+    let dest = s.map().zones[0].pos;
+    assert!(s.command(0, &[1], Action::Move(dest), true));
+    assert!(s.for_seat(0).attack_blocked(&s.units[0], 2));
+    s.step();
+    let p = s.units[0].pos;
+    let mut lost = s.clone();
+    lost.units[1].pos = lost.map().entries[1][0];
+    let view = lost.for_seat(0);
+    assert!(!view.attack_blocked(&view.units[0], 2));
+    assert_eq!(view.units[0].orders, [Action::Move(dest)]);
+    assert!(view.units[0].path.is_empty());
+    lost.step();
+    assert_eq!(lost.units[0].pos, p);
+    assert_eq!(lost.units[0].orders, [Action::Move(dest)]);
+    assert_eq!(lost.units[0].path.last(), Some(&dest));
+    s.units[1].pos = [p[0] - 5., p[1]];
+    assert!(!s.attack_blocked(&s.units[0], 2));
+    s.step();
+    assert_eq!(s.units[0].pos, p);
+    assert!(s.units[0].path.is_empty());
+    assert_eq!(s.units[0].aim, 1);
+}
+
+#[test]
+fn garrison_rejects_impossible_attacks_but_can_queue_one_after_exiting() {
+    let mut s = aa_match("sdf_trooper", "vanguard_hunter_tank", [8100., 0.]);
+    s.units[0].pos = [-8100., 0.];
+    s.units[1].owner = 1;
+    let mut scout = s.units[0].clone();
+    scout.id = 3;
+    scout.pos = [8105., 0.];
+    scout.return_fire = true;
+    s.units.push(scout);
+    s.dig_in(0);
+    assert!(s.visible(&s.units[1]));
+    assert!(order(&mut s, 1, Action::Ungarrison));
+    s.step();
+    let mut close = s.clone();
+    close.units[1].pos = [-8104., 0.];
+    assert!(order(&mut close, 1, Action::Attack(2)));
+    assert_eq!(close.units[0].orders, [Action::Attack(2)]);
+    let mut queued = s.clone();
+    assert!(queued.command(0, &[1], Action::Attack(2), true));
+    assert_eq!(
+        queued.units[0].orders,
+        [Action::Ungarrison, Action::Attack(2)]
+    );
+    let before = s.units[0].clone();
+    assert!(!order(&mut s, 1, Action::Attack(2)));
+    assert_eq!(s.units[0], before);
+    assert!(!order(&mut s, 1, Action::AttackBuilding(0)));
+    assert_eq!(s.units[0], before);
+    advance(&mut s, 3 * HZ);
+    assert!(s.units[0].building.is_none());
+    advance(&mut queued, 3 * HZ);
+    assert!(queued.units[0].building.is_none());
+    assert_eq!(queued.units[0].orders, [Action::Attack(2)]);
+    assert!(!queued.units[0].path.is_empty());
+}
+
+#[test]
+fn blocked_garrison_cannot_replace_an_exit_with_a_shot_through_cover() {
+    let mut s = spotted_across_a_street("sdf_trooper");
+    s.dig_in(0);
+    assert!(order(&mut s, 1, Action::Ungarrison));
+    s.step();
+    assert!(!order(&mut s, 1, Action::Attack(2)));
+    assert_eq!(s.units[0].orders, [Action::Ungarrison]);
+    assert_eq!(s.units[0].elapsed, 1);
+}
+
+#[test]
+fn blocked_garrison_holds_cover_then_drops_an_impossible_attack() {
+    let mut s = spotted_across_a_street("sdf_trooper");
+    s.dig_in(0);
+    let pos = s.units[0].pos;
+    let building = s.units[0].building;
+    advance(&mut s, 3 * HZ);
+    assert_eq!(s.units[0].orders, [Action::Attack(2)]);
+    s.step();
+    assert_eq!(s.units[0].building, building);
+    assert_eq!(s.units[0].pos, pos);
+    assert!(s.units[0].shot.is_none() && s.units[0].orders.is_empty());
+}
+
+#[test]
+fn blocked_ground_sight_does_not_interrupt_indirect_fire() {
+    let mut s = spotted_across_a_street("sdf_barrage_launcher");
+    let start = s.units[0].pos;
+    assert!(!s.attack_blocked(&s.units[0], 2));
+    advance(&mut s, 7 * HZ);
+    assert!(s.units[0].shot.is_some());
+    assert_eq!(s.units[0].pos, start);
+}
+
+#[test]
+fn aa_radar_extends_only_plane_contacts_and_allows_long_range_fire() {
+    let mut s = aa_match("sdf_horizon", "vanguard_star_fighter", [3600., 0.]);
+    assert_eq!(s.for_seat(0).units.len(), 2);
+    for _ in 0..2 * HZ {
+        s.engage(0, None);
+    }
+    assert!(s.units[0].shot.is_some());
+    for other in ["vanguard_raven_hunter", "vanguard_hunter_tank"] {
+        s.units[1].kind = kind(other);
+        assert_eq!(s.for_seat(0).units.len(), 1);
+    }
+    s.units[1].kind = kind("vanguard_star_fighter");
+    s.units[0].kind = kind("sdf_sunflare");
+    assert_eq!(s.for_seat(0).units.len(), 1);
+}
+
+#[test]
+fn aa_missile_stock_requires_resupply_and_cannot_attack_ground_units() {
+    let mut s = aa_match("vanguard_skyguard", "sdf_falcon_gunship_at", [500., 0.]);
+    s.units[0].ammo[0] = 1;
+    advance(&mut s, 5 * HZ);
+    assert_eq!(s.units[0].ammo, [0]);
+    s.units.pop();
+    s.units[0].pos = s.map().entries[0][0];
+    advance(&mut s, 4 * HZ);
+    assert_eq!(s.units[0].ammo, [s.units[0].data().weapons[0].ammo]);
+    let mut s = aa_match("vanguard_skyguard", "sdf_bastion_mbt", [1., 0.]);
+    assert!(!order(&mut s, 1, Action::Attack(2)));
+}
+
+#[test]
+fn direct_flyovers_give_ready_aa_a_shot_except_manpads_against_the_fastest_planes() {
+    use catalog::AirDefence;
+    let units = &catalog().units;
+    for aa in units.iter().filter(|u| u.air_defence.is_some()) {
+        for plane in units.iter().filter(|u| u.category == "AIR") {
+            let expected = aa.air_defence != Some(AirDefence::Manpads) || plane.road < 1800.;
+            assert_eq!(
+                fired_during_pass(&aa.id, &plane.id, 0., 0),
+                expected,
+                "{} vs {} at {} km/h",
+                aa.id,
+                plane.id,
+                plane.road,
+            );
+        }
+    }
+}
+
+#[test]
+fn direct_flyovers_are_consistent_across_scan_phases() {
+    for delay in 1..=HZ / 4 {
+        for (defender, plane, fired) in [
+            ("sdf_manpads", "vanguard_talon_strike", true),
+            ("sdf_manpads", "vanguard_talon_interceptor", false),
+            ("sdf_cloudguard", "vanguard_talon_interceptor", true),
+        ] {
+            assert_eq!(
+                fired_during_pass(defender, plane, 0., delay),
+                fired,
+                "{defender} vs {plane}, scan {delay}"
+            );
+        }
+    }
+}
+
+#[test]
+fn manpads_can_still_fire_at_a_fast_interceptor_that_circles_in_range() {
+    let mut s = aa_match("sdf_manpads", "vanguard_talon_interceptor", [-600., 0.]);
+    advance(&mut s, 4 * HZ);
+    assert!(s.units[0].shot.is_some());
+}
+
+fn fired_during_pass(defender: &str, plane: &str, offset: f32, scan: u32) -> bool {
+    let mut s = aa_match(defender, plane, [-5000., offset]);
+    s.units[0].scan = scan;
+    let end = [5000., offset];
+    s.units[1].orders.push(Action::Move(end));
+    s.units[1].path.push(end);
+    // Stop at the far waypoint so circling cannot create a second opportunity.
+    let ticks = (10_000. / s.units[1].data().road_mps() * HZ as f32).ceil() as u32;
+    for _ in 0..ticks {
+        s.step();
+        if s.units[0].shot.is_some() {
+            return true;
+        }
+    }
+    false
+}
+
+#[test]
+fn aa_guided_aim_needs_a_continuous_pass() {
+    let pass = |offset| fired_during_pass("sdf_cloudguard", "sdf_nova_fighter_asf", offset, 0);
+    assert!(pass(0.));
+    // Graze the edge of the 1,840 m detection range too briefly to finish aiming.
+    assert!(!pass(1820.));
+}
+
+#[test]
+fn aa_bot_returns_empty_launchers_for_supply_and_calls_a_reserve_commander() {
+    let mut s = playing();
+    let card = s.decks[0]
+        .cards
+        .iter()
+        .position(|c| catalog().units[c.unit].id == "sdf_horizon")
+        .unwrap();
+    let first = s.decks[0]
+        .cards
+        .iter()
+        .position(|c| catalog().units[c.unit].commander)
+        .unwrap();
+    s.remaining[0][first] = 0;
+    s.units.push(Unit {
+        id: 1,
+        card,
+        kind: kind("sdf_horizon"),
+        hp: 8.,
+        morale: 100.,
+        pos: s.map().zones[0].pos,
+        ammo: vec![0],
+        timers: vec![0.],
+        ..Default::default()
+    });
+    s.next_id = 2;
+    s.bot(0);
+    assert!(
+        matches!(s.units[0].orders.first(), Some(Action::Fast(p)) if s.map().entries[0].contains(p))
+    );
+    let replacement = s.deliveries[0].card;
+    assert_ne!(first, replacement);
+    assert!(catalog().units[s.decks[0].cards[replacement].unit].commander);
+}
+
+#[test]
+fn aa_auto_target_prefers_the_matching_air_class() {
+    for (defender, preferred, other) in [
+        (
+            "sdf_horizon",
+            "vanguard_star_fighter",
+            "vanguard_raven_hunter",
+        ),
+        (
+            "sdf_cloudguard",
+            "vanguard_raven_hunter",
+            "vanguard_star_fighter",
+        ),
+        (
+            "sdf_skysweeper",
+            "vanguard_raven_hunter",
+            "vanguard_infantry",
+        ),
+    ] {
+        let mut s = aa_match(defender, other, [10., 0.]);
+        let mut target = s.units[1].clone();
+        target.pos = [400., 0.];
+        target.kind = kind(preferred);
+        target.id = 3;
+        s.units.push(target);
+        assert!(s.engage(0, None));
+        assert_eq!(s.units[0].target, Some(3));
+    }
+}
+
+#[test]
+fn aa_damage_reflects_aircraft_roles_even_against_heavy_fliers() {
+    let damage = |defender: &str, target: &str| {
+        let setup = aa_match(defender, target, [450., 0.]);
+        let mut loss = 0.;
+        for seed in 0..32 {
+            let mut s = setup.clone();
+            s.rng = seed;
+            // Hold the target in range so this measures the matchup alone.
+            for _ in 0..5 * HZ {
+                s.tick += 1;
+                s.engage(0, None);
+                s.units[0].timers[0] = (s.units[0].timers[0] - STEP).max(0.);
+                if !s.units[1].alive() {
+                    break;
+                }
+            }
+            loss += setup.units[1].hp - s.units[1].hp;
+        }
+        loss / 32.
+    };
+    let heli = "vanguard_raven_hunter";
+    let plane = "vanguard_star_fighter";
+    let gun = damage("sdf_skysweeper", heli);
+    assert!(
+        gun > 3. && gun > damage("sdf_skysweeper", plane),
+        "gun {gun}"
+    );
+    let guided = damage("sdf_cloudguard", heli);
+    assert!(
+        guided > 3. && guided > damage("sdf_cloudguard", plane),
+        "guided {guided}"
+    );
+    let heat = damage("sdf_sunflare", plane);
+    assert!(
+        heat > 3. && heat > damage("sdf_sunflare", heli),
+        "heat {heat}"
+    );
+}
+
+#[test]
+fn aa_fighter_spots_air_contacts_at_distance_without_revealing_ground() {
+    let mut s = aa_match("sdf_nova_aa", "vanguard_star_fighter", [5800., 0.]);
+    for id in ["vanguard_star_fighter", "vanguard_raven_hunter"] {
+        s.units[1].kind = kind(id);
+        assert_eq!(s.for_seat(0).units.len(), 2);
+    }
+    s.units[1].kind = kind("vanguard_hunter_tank");
+    assert_eq!(s.for_seat(0).units.len(), 1);
+    s.units[1].kind = kind("vanguard_star_fighter");
+    s.units[1].pos = [8500., 0.];
+    assert_eq!(s.for_seat(0).units.len(), 1);
+}
+
+#[test]
+fn aa_fighters_fire_in_flight_without_rearming_at_a_gate() {
+    let mut s = aa_match("vanguard_talon_aa", "sdf_nova_fighter_asf", [2700., 0.]);
+    let start = s.units[0].pos;
+    let stock = s.units[0].ammo[0];
+    advance(&mut s, 2 * HZ);
+    assert_ne!(start, s.units[0].pos);
+    assert_eq!(s.units[0].ammo[0], stock - 1);
+    s.units.truncate(1);
+    let gate = s.map().entries[0][0];
+    s.units[0].pos = [gate[0] * 0.94, gate[1]];
+    assert!(order(&mut s, 1, Action::Fast(gate)));
+    advance(&mut s, 5 * HZ);
+    assert_eq!(s.units[0].ammo[0], stock - 1);
+}
+
+#[test]
+fn aa_helicopter_hovers_to_complete_guided_aim_and_ignores_ground_targets() {
+    let mut s = aa_match("sdf_falcon_aa", "vanguard_raven_hunter", [950., 0.]);
+    let stock = s.units[0].ammo[0];
+    advance(&mut s, 4 * HZ);
+    assert_eq!(s.units[0].ammo[0], stock);
+    advance(&mut s, HZ);
+    assert_eq!(s.units[0].ammo[0], stock - 1);
+    assert_eq!(s.units[0].pos, [0., 0.]);
+    let mut s = aa_match("vanguard_raven_aa", "sdf_bastion_mbt", [100., 0.]);
+    assert!(s.visible(&s.units[1]));
+    assert!(!order(&mut s, 1, Action::Attack(2)));
+    advance(&mut s, 6 * HZ);
+    assert!(s.units[0].shot.is_none());
+}
+
+fn fighter_card(s: &State) -> usize {
+    s.decks[0]
+        .cards
+        .iter()
+        .position(|c| catalog().units[c.unit].id == "sdf_nova_aa")
+        .unwrap()
+}
+
+#[test]
+fn ten_planes_cannot_be_bought_in_a_wave_even_before_delivery() {
+    let mut s = playing();
+    let card = fighter_card(&s);
+    s.credits[0] = 10000;
+    s.remaining[0][card] = 10;
+    let wave = |count| Order::Wave(vec![(card, [0., 0.]); count]);
+    let before = s.clone();
+    assert!(!s.apply(0, wave(10)));
+    assert_eq!(s, before);
+    assert!(s.apply(0, wave(9)));
+    assert!(!s.apply(0, wave(1)));
+}
+
+fn with_fighter() -> State {
+    let mut s = State::default();
+    let card = fighter_card(&s);
+    let pos = s.map().entries[0][0];
+    assert!(s.apply(0, Order::Buy { card, pos }));
+    let id = s.units[0].id;
+    assert!(!order(&mut s, id, Action::Evacuate));
+    for seat in 0..2 {
+        assert!(s.apply(seat, Order::Ready));
+    }
+    s.units[0].pos = [0., 0.];
+    s
+}
+
+fn relaunch(id: u32) -> Order {
+    Order::Relaunch {
+        id,
+        pos: [0., 0.],
+        gate: Some(1),
+        movement: Travel::Attack,
+    }
+}
+
+#[test]
+fn automatic_evac_uses_strict_health_threshold_and_the_last_round() {
+    let mut s = with_fighter();
+    let id = s.units[0].id;
+    s.units[0].hp = s.units[0].data().hp / 4.;
+    s.step();
+    assert!(!s.units[0].evacuating());
+    s.units[0].hp -= 0.01;
+    s.step();
+    assert!(s.units[0].evacuating());
+    assert!(!order(&mut s, id, Action::Stop));
+    assert!(!order(&mut s, id, Action::Move([0., 0.])));
+    assert!(s.units[0].pos[0] < 0.);
+
+    let mut s = with_fighter();
+    let u = &mut s.units[0];
+    u.kind = kind("sdf_nova_fighter_asf");
+    u.ammo = vec![0, 1];
+    u.timers = vec![0.; 2];
+    s.step();
+    assert!(!s.units[0].evacuating());
+    s.units[0].ammo.fill(0);
+    s.step();
+    assert!(s.units[0].evacuating());
+    let mut heli = aa_match(
+        "sdf_falcon_gunship_at",
+        "vanguard_star_fighter",
+        [20_000., 0.],
+    );
+    assert!(!order(&mut heli, 1, Action::Evacuate));
+}
+
+#[test]
+fn low_fuel_reserves_the_flight_home_and_counts_return_time() {
+    let mut s = with_fighter();
+    let total = s.units[0].data().fuel_ticks();
+    s.units[0].pos[0] = -s.map().size * 0.45;
+    s.tick = total * 85 / 100 - 2;
+    s.step();
+    assert!(!s.units[0].evacuating());
+    s.step();
+    assert!(s.units[0].evacuating());
+    let flight = (s.map().size * 0.05 / s.units[0].data().road_mps() * HZ as f32).ceil() as u32;
+    advance(&mut s, flight + 1);
+    assert_eq!(s.hangar[0].service, Service::Refuel);
+    assert!(s.hangar[0].ready > total * 85 / 100 + 102 * HZ);
+    let mut s = with_fighter();
+    s.units[0].pos[0] = s.map().size * 0.5;
+    let home = (s.map().size / s.units[0].data().road_mps() * HZ as f32).ceil() as u32;
+    s.tick = total - home;
+    s.step();
+    assert!(s.units[0].evacuating());
+    assert!(s.units[0].fuel_left(s.tick) > total * 15 / 100);
+}
+
+#[test]
+fn concurrent_service_uses_the_longest_job_and_preserves_the_crew() {
+    let mut s = with_fighter();
+    let u = &mut s.units[0];
+    let half = u.data().fuel_ticks() / 2;
+    u.ammo[0] /= 2;
+    u.hp *= 0.75;
+    let a = u.service(half);
+    assert_eq!((a.service, a.ready - half), (Service::Refuel, 60 * HZ));
+    u.ammo.fill(0);
+    let a = u.service(half);
+    assert_eq!((a.service, a.ready - half), (Service::Rearm, 90 * HZ));
+    u.hp = u.data().hp * 0.25;
+    let a = u.service(half);
+    assert_eq!((a.service, a.ready - half), (Service::Repair, 135 * HZ));
+
+    let card = fighter_card(&s);
+    let stock = s.remaining[0][card];
+    let id = s.units[0].id;
+    s.units[0].kills = 4;
+    s.units[0].veterancy = 1;
+    s.units[0].pos[0] = -s.map().size * 0.5 + 1.;
+    assert!(order(&mut s, id, Action::Evacuate));
+    s.step();
+    assert!(s.units.is_empty());
+    assert_eq!(s.kills, [0, 0]);
+    assert!(s.for_seat(1).hangar.is_empty());
+    assert_eq!(s.hangar[0].ready, s.tick + 135 * HZ);
+    advance(&mut s, 135 * HZ - 1);
+    assert!(!s.apply(0, relaunch(id)));
+    s.step();
+    s.credits[0] = 0;
+    assert_eq!(s.remaining[0][card], stock);
+    assert!(!s.apply(
+        0,
+        Order::Buy {
+            card,
+            pos: [0., 0.]
+        }
+    ));
+    assert!(!s.apply(1, relaunch(id)));
+    assert!(!s.apply(
+        0,
+        Order::Relaunch {
+            id,
+            pos: [f32::NAN, 0.],
+            gate: None,
+            movement: Travel::Normal
+        }
+    ));
+    assert!(s.apply(0, relaunch(id)));
+    assert!(!s.apply(0, relaunch(id)));
+    assert!(s.hangar.is_empty());
+    assert_eq!(s.deliveries[0].gate, 1);
+    advance(&mut s, 3 * HZ);
+    let u = &s.units[0];
+    assert_ne!(u.id, id);
+    assert_eq!((u.air_slot, u.veterancy, u.kills), (Some(0), 1, 4));
+    assert_eq!(u.hp, u.data().hp);
+    assert_eq!(u.ammo[0], u.data().weapons[0].ammo);
+    assert_eq!(u.fuel_left(s.tick), u.data().fuel_ticks());
+    assert_eq!(s.remaining[0][card], stock);
+    assert_eq!(s.credits[0], 0);
+}
+
+#[test]
+fn service_and_ready_planes_hold_slots_until_destroyed() {
+    let mut s = with_fighter();
+    let card = fighter_card(&s);
+    s.remaining[0][card] = 9;
+    s.credits[0] = 10000;
+    let buy = Order::Buy {
+        card,
+        pos: [0., 0.],
+    };
+    assert!(s.apply(0, Order::Wave(vec![(card, [0., 0.]); 8])));
+    let id = s.units[0].id;
+    s.units[0].pos[0] = -s.map().size * 0.5 + 1.;
+    assert!(order(&mut s, id, Action::Evacuate));
+    s.step();
+    assert!(!s.apply(0, buy.clone()));
+    advance(&mut s, HZ);
+    assert!(!s.apply(0, buy.clone()));
+    assert!(s.apply(0, relaunch(id)));
+    assert_eq!(s.air_slots(0).count(), 9);
+    advance(&mut s, 30 * HZ);
+    let id = s.units[0].id;
+    let slot = s.units[0].air_slot;
+    assert!(order(&mut s, id, Action::Evacuate));
+    s.units[0].hp = 0.;
+    s.step();
+    assert!(s.hangar.is_empty());
+    assert_eq!(s.air_slots(0).count(), 8);
+    assert!(s.apply(0, buy));
+    assert_eq!(s.deliveries[0].crew.unwrap().slot, slot.unwrap());
+    assert_eq!(s.remaining[0][card], 0);
+}
+
+#[test]
+fn manpads_see_and_engage_helicopters_at_full_range_without_extending_plane_range() {
+    for target in [
+        "sdf_grav_lander",
+        "sdf_falcon_gunship_at",
+        "vanguard_raven_hunter",
+    ] {
+        let mut s = aa_match("sdf_manpads", target, [2100., 0.]);
+        assert!(s.visible(&s.units[1]), "{target}");
+        advance(&mut s, HZ);
+        assert_eq!(s.units[0].ammo, [2], "{target}");
+        let mut far = aa_match("sdf_manpads", target, [2101., 0.]);
+        assert!(!far.engage(0, None));
+    }
+    let mut s = aa_match("vanguard_manpads", "sdf_nova_aa", [751., 0.]);
+    assert!(s.visible(&s.units[1]));
+    assert!(!s.engage(0, None));
+    s.units[1].pos[0] = 750.;
+    s.tick += HZ / 4; // Allow the next AA target scan.
+    assert!(s.engage(0, None));
+    let mut ground = aa_match("vanguard_manpads", "sdf_bastion_mbt", [10., 0.]);
+    assert!(!ground.engage(0, None));
+}
+
+#[test]
+fn manpads_stay_hidden_while_aiming_then_briefly_reveal_themselves_to_helicopters() {
+    for team in ["sdf_manpads_reserve", "sdf_manpads", "sdf_manpads_sf"] {
+        for helicopter in [
+            "vanguard_raven_hunter",
+            "sdf_falcon_gunship_rotary",
+            "sdf_falcon_aa",
+        ] {
+            let mut s = aa_match(team, helicopter, [1200., 0.]);
+            let map = s.map();
+            for pos in [map.entries[0][1], map.parks[1].centre(map.size / 100.)] {
+                s.units[0].pos = pos;
+                s.units[1].pos = [pos[0] + 1200., pos[1]];
+                s.units[0].aim = 0;
+                s.units[0].timers[0] = 0.;
+                s.units[0].shot = None;
+                for _ in 0..HZ - 1 {
+                    s.tick += 1;
+                    assert!(s.engage(0, None));
+                    assert!(!s.visible(&s.units[0]));
+                }
+                s.tick += 1;
+                assert!(s.engage(0, None));
+                assert!(s.units[0].shot.is_some());
+                assert_eq!(
+                    s.for_seat(1).units.len(),
+                    2,
+                    "{team} / {helicopter} at {pos:?}"
+                );
+                s.tick += 3 * HZ;
+                assert_eq!(s.for_seat(1).units.len(), 1);
+            }
+        }
+    }
+}
+
+#[test]
+fn forest_conceals_a_quiet_manpads_team_at_close_range() {
+    let mut s = aa_match("sdf_manpads", "vanguard_raven_hunter", [500., 0.]);
+    let map = s.map();
+    let open = map.entries[0][1];
+    let woods = map.parks[1].centre(map.size / 100.);
+    for (pos, seen) in [(open, true), (woods, false)] {
+        s.units[0].pos = pos;
+        s.units[1].pos = [pos[0] + 500., pos[1]];
+        assert_eq!(s.visible(&s.units[0]), seen);
+    }
+}
+
+#[test]
+fn infantry_cover_hides_commanders_and_squads_until_they_fire() {
+    let mut s = aa_match("sdf_command_squad", "vanguard_raven_hunter", [500., 0.]);
+    let pos = s.building(0).unwrap().pos;
+    s.units[0].pos = pos;
+    s.units[0].building = Some(0);
+    s.units[1].pos = [pos[0] + 500., pos[1]];
+    let mut commanders = 0;
+    for (kind, data) in catalog().units.iter().enumerate() {
+        s.units[0].kind = kind;
+        if data.category != "INF" || !s.units[0].on_foot() {
+            continue;
+        }
+        commanders += usize::from(data.commander);
+        assert!(!s.visible(&s.units[0]), "{}", data.id);
+        s.units[0].shot = Some((s.tick, s.units[1].pos));
+        assert!(s.visible(&s.units[0]), "{}", data.id);
+        s.tick += 3 * HZ;
+        assert!(!s.visible(&s.units[0]), "{}", data.id);
+    }
+    assert_eq!(commanders, 2);
+}
+
+#[test]
+fn infantry_cover_applies_in_woods_and_field_defences_but_leaves_vehicles_and_open_ground_alone() {
+    let mut s = aa_match("vanguard_command_squad", "sdf_falcon_gunship_at", [0., 0.]);
+    let map = s.map();
+    let open = map.entries[0][1];
+    let centre = map.parks[1].centre(map.size / 100.);
+    let woods = (0..400)
+        .map(|i| [centre[0] + i as f32 * 50., centre[1]])
+        .find(|&p| (0.4..0.55).contains(&map.cover(p)))
+        .unwrap();
+    for (pos, seen) in [(woods, false), (open, true)] {
+        s.units[0].pos = pos;
+        s.units[1].pos = [pos[0] + 600., pos[1]];
+        for id in [
+            "sdf_command_squad",
+            "vanguard_command_squad",
+            "sdf_trooper",
+            "vanguard_infantry",
+        ] {
+            s.units[0].kind = kind(id);
+            assert_eq!(s.visible(&s.units[0]), seen, "{id}");
+        }
+        for id in [
+            "sdf_bastion_commander",
+            "vanguard_command_skimmer",
+            "vanguard_apc",
+        ] {
+            s.units[0].kind = kind(id);
+            assert!(s.visible(&s.units[0]), "{id}");
+        }
+    }
+    s.units[0].kind = kind("vanguard_command_squad");
+    s.dig_in(0);
+    assert_eq!(s.for_seat(1).units.len(), 1);
+    s.units[1].pos[0] = open[0] + 300.;
+    assert_eq!(s.for_seat(1).units.len(), 2);
+}
+
+#[test]
+fn infantry_cover_conceals_a_dug_in_commander_from_ground_observers() {
+    let mut s = aa_match("sdf_command_squad", "vanguard_infantry", [0., 0.]);
+    let open = s.map().entries[0][1];
+    s.units[0].pos = open;
+    s.units[1].pos = [open[0] + 700., open[1]];
+    assert!(s.visible(&s.units[0]));
+    s.dig_in(0);
+    assert!(!s.visible(&s.units[0]));
+    s.units[0].shot = Some((s.tick, s.units[1].pos));
+    assert!(s.visible(&s.units[0]));
+}
+
+#[test]
+fn guided_air_optics_keep_air_contacts_without_providing_sniper_ground_sight() {
+    for id in [
+        "sdf_cloudguard",
+        "vanguard_skyguard",
+        "sdf_falcon_aa",
+        "vanguard_raven_aa",
+    ] {
+        let mut s = aa_match(id, "sdf_bastion_mbt", [0., 0.]);
+        let open = s.map().entries[0][1];
+        s.units[0].pos = open;
+        s.units[1].pos = [open[0] + 1700., open[1]];
+        assert_eq!(s.units[0].data().sight, 1650., "{id}");
+        assert!(!s.visible(&s.units[1]), "{id}");
+        for target in ["vanguard_raven_hunter", "sdf_nova_fighter_asf"] {
+            s.units[1].kind = kind(target);
+            assert!(s.visible(&s.units[1]), "{id} / {target}");
+        }
+        // A Medium-stealth Falcon is visible at 75% of the 2,000 m air optics.
+        s.units[1].kind = kind("sdf_falcon_gunship_at");
+        assert!(!s.visible(&s.units[1]), "{id}");
+        s.units[1].pos[0] = open[0] + 1500.;
+        assert!(s.visible(&s.units[1]), "{id}");
+    }
+}
+
+#[test]
+fn normal_optics_respect_open_ground_stealth_at_the_contact_boundary() {
+    let mut s = aa_match("sdf_falcon_gunship_rotary", "sdf_bastion_mbt", [0., 0.]);
+    let open = s.map().entries[0][1];
+    assert_eq!(s.map().cover(open), 0.);
+    assert_eq!(s.units[0].data().sight, 1500.);
+    s.units[1].pos = open;
+    for (target, limit) in [
+        ("sdf_bastion_mbt", 1500.),
+        ("vanguard_hunter_tank", 1380.),
+        ("sdf_hwt_missile", 1125.),
+        ("sdf_trooper", 780.),
+        ("vanguard_command_squad", 780.),
+        ("sdf_stormtrooper", 780.),
+        ("vanguard_infantry_recon", 780.),
+        ("sdf_manpads", 600.),
+        ("sdf_sniper_team", 375.),
+        ("vanguard_recon_sniper", 375.),
+    ] {
+        s.units[1].kind = kind(target);
+        s.units[0].pos = [open[0] + limit, open[1]];
+        assert!(s.visible(&s.units[1]), "{target}");
+        s.units[0].pos[0] += 1.;
+        assert!(!s.visible(&s.units[1]), "{target}");
+    }
+}
+
+#[test]
+fn quiet_cover_advances_one_stealth_tier_up_to_exceptional() {
+    let mut s = aa_match("sdf_trooper", "vanguard_raven_hunter", [0., 0.]);
+    let pos = s.building(0).unwrap().pos;
+    s.units[0].pos = pos;
+    s.units[0].building = Some(0);
+    // A building halves air observation range before the squad's stealth.
+    for (id, limit) in [
+        ("sdf_hwt_missile", 429.), // Medium to Good
+        ("sdf_trooper", 330.),     // Good to Very Good
+        ("vanguard_command_squad", 330.),
+        ("sdf_manpads", 206.25), // Very Good to Exceptional
+        ("vanguard_recon_sniper", 206.25),
+    ] {
+        s.units[0].kind = kind(id);
+        s.units[1].pos = [pos[0] + limit, pos[1]];
+        assert!(s.visible(&s.units[0]), "{id}");
+        s.units[1].pos[0] += 1.;
+        assert!(!s.visible(&s.units[0]), "{id}");
+    }
+}
+
+#[test]
+fn command_card_deployments_consume_one_slot_and_one_purchase_at_a_time() {
+    for (category, count) in [("INF", 3), ("LOG", 2), ("TNK", 1)] {
+        let mut s = State::default();
+        let card = s.decks[0]
+            .cards
+            .iter()
+            .position(|c| {
+                let u = &catalog().units[c.unit];
+                u.commander && u.category == category
+            })
+            .unwrap();
+        let cost = s.decks[0].cards[card].cost();
+        let pos = s.map().entries[0][1];
+        for n in 1..=count {
+            assert!(s.apply(0, Order::Buy { card, pos }));
+            assert_eq!(s.credits[0], START_CREDITS - n * cost);
+            assert_eq!(s.remaining[0][card], count - n);
+        }
+        assert!(!s.apply(0, Order::Buy { card, pos }));
+        assert_eq!(
+            s.units.iter().filter(|u| u.data().commander).count(),
+            count as usize
+        );
+    }
+}
+
+#[test]
+fn cpu_commanders_open_on_distinct_flags_and_dont_overbuy() {
+    for deck in &catalog().starters {
+        let mut s = State::default();
+        assert!(s.apply(0, Order::Deck(deck.clone())));
+        s.bot(0);
+        assert!(s.apply(1, Order::Ready));
+        s.bot(0);
+        let mut targets = Vec::new();
+        let mut flyers = 0;
+        for u in s.units.iter().filter(|u| u.data().commander) {
+            let mover = u.mounted.map_or(u, |id| &s.units[s.index(id).unwrap()]);
+            flyers += usize::from(mover.can_fly());
+            let dest = *mover.path.last().expect("assigned to an opening flag");
+            assert!(!targets.contains(&dest), "{}", deck.id);
+            targets.push(dest);
+        }
+        let has_lift = deck
+            .cards
+            .iter()
+            .any(|c| catalog().units[c.unit].helicopter && catalog().units[c.unit].commander);
+        if !has_lift {
+            assert!(
+                s.units
+                    .iter()
+                    .any(|u| u.data().commander && u.mounted.is_some()),
+                "{} needs an infantry commander for the third flag",
+                deck.id
+            );
+        }
+        assert_eq!(flyers, usize::from(has_lift), "{}", deck.id);
+        assert_eq!(targets.len(), if has_lift { 2 } else { 3 }, "{}", deck.id);
+        assert!(
+            !s.deliveries
+                .iter()
+                .any(|d| catalog().units[deck.cards[d.card].unit].commander)
+        );
+    }
+}
+
+#[test]
+fn command_helicopter_must_land_before_capturing_and_lift_before_moving() {
+    let mut s = aa_match("sdf_command_lift", "vanguard_infantry", [0., 0.]);
+    s.units.truncate(1);
+    let flag = s.map().zones[0].pos;
+    s.units[0].pos = flag;
+    assert!(s.units[0].airborne());
+    advance(&mut s, 2 * HZ - 1);
+    assert_eq!(s.zones[0].capturing, None);
+    assert!(s.units[0].airborne());
+    s.step();
+    assert!(!s.units[0].airborne());
+    assert_eq!(s.zones[0].capturing, Some(0));
+    advance(&mut s, 3 * HZ - 1);
+    assert_eq!(s.zones[0].owner, Some(0));
+    let water = [-0.10, -0.15].map(|v| v * s.map().size);
+    assert!(!s.map().walkable(water));
+    assert!(order(&mut s, 1, Action::Fast(water)));
+    s.step();
+    assert!(s.units[0].airborne());
+    advance(&mut s, 2 * HZ - 1);
+    assert_eq!(s.units[0].pos, flag);
+    s.step();
+    assert_ne!(s.units[0].pos, flag);
+    assert_eq!(s.zones[0].owner, Some(0));
+}
+
+#[test]
+fn airlifted_command_squads_must_unload_then_can_reboard() {
+    for deck in &catalog().starters {
+        let Some(card) = deck.cards.iter().position(|c| {
+            catalog().units[c.unit].commander
+                && c.transport.is_some_and(|i| catalog().units[i].helicopter)
+        }) else {
+            continue;
+        };
+        let mut s = State::default();
+        assert!(s.apply(0, Order::Deck(deck.clone())));
+        assert!(s.apply(
+            0,
+            Order::Buy {
+                card,
+                pos: s.map().entries[0][1]
+            }
+        ));
+        for seat in 0..2 {
+            assert!(s.apply(seat, Order::Ready));
+        }
+        let pos = s.map().zones[0].pos;
+        for u in &mut s.units {
+            u.pos = pos;
+        }
+        advance(&mut s, 5 * HZ);
+        assert_eq!(s.zones[0].capturing, None);
+        assert_eq!(s.zones[0].owner, None);
+        assert!(s.units[0].airborne());
+        for _ in 0..22 * HZ {
+            s.bot(0);
+            s.step();
+        }
+        assert_eq!(s.zones[0].owner, Some(0));
+        assert_eq!(s.units[1].mounted, Some(s.units[0].id));
+        assert!(matches!(s.units[0].orders.first(), Some(Action::Fast(_))));
+    }
+}
+
+#[test]
+fn command_helicopter_flyby_cannot_contest_a_capture() {
+    let mut s = aa_match("vanguard_command_lift", "sdf_command_squad", [0., 0.]);
+    let flag = s.map().zones[0].pos;
+    for u in &mut s.units {
+        u.pos = flag;
+        u.ammo.fill(0);
+    }
+    assert!(order(&mut s, 1, Action::Fast([flag[0] + 4000., flag[1]])));
+    advance(&mut s, 3 * HZ);
+    assert_eq!(s.zones[0].owner, Some(1));
+    assert_eq!(s.units[0].landing_ticks, 0);
+    assert!(!s.zones[0].contested);
+}
+
+#[test]
+fn bot_counts_a_queued_replacement_and_does_not_duplicate_its_target() {
+    let mut s = State::default();
+    assert!(s.apply(0, Order::Deck(catalog().starters[3].clone())));
+    s.bot(0);
+    assert!(s.apply(1, Order::Ready));
+    s.units.retain(|u| !(u.data().commander && u.can_fly()));
+    s.credits[0] = 500;
+    s.bot(0);
+    s.credits[0] = 500;
+    s.bot(0);
+    let queued: Vec<_> = s
+        .deliveries
+        .iter()
+        .filter(|d| catalog().units[s.decks[0].cards[d.card].unit].commander)
+        .collect();
+    assert_eq!(queued.len(), 1);
+    let survivor = s.units.iter().find(|u| u.data().commander).unwrap();
+    assert_ne!(survivor.path.last(), Some(&queued[0].pos));
+}
+
+#[test]
+fn cpu_holds_a_valuable_flag_until_losing_its_scoring_majority() {
+    let mut s = State::default();
+    let card = s.decks[0]
+        .cards
+        .iter()
+        .position(|c| catalog().units[c.unit].id == "sdf_command_rover")
+        .unwrap();
+    assert!(s.apply(
+        0,
+        Order::Buy {
+            card,
+            pos: s.map().entries[0][1]
+        }
+    ));
+    for seat in 0..2 {
+        assert!(s.apply(seat, Order::Ready));
+    }
+    s.units[0].pos = s.map().zones[5].pos;
+    for j in [0, 2, 4, 5] {
+        s.zones[j].owner = Some(0);
+    }
+    s.bot(0);
+    assert!(s.units[0].orders.is_empty());
+    s.zones[4].contested = true;
+    s.bot(0);
+    assert!(matches!(s.units[0].orders.first(), Some(Action::Fast(_))));
+}
+
+#[test]
+fn cpu_transport_crosses_friendly_flag_and_reboards_after_contact() {
+    let mut s = squad();
+    let (carrier, squad) = (s.units[0].id, s.units[1].id);
+    let start = s.map().zones[0].pos;
+    let dest = s.map().zones[4].pos;
+    s.zones[0].owner = Some(0);
+    for u in &mut s.units {
+        u.pos = start;
+    }
+    s.credits[0] = 0;
+    assert!(order(&mut s, carrier, Action::Fast(dest)));
+    s.bot(0);
+    assert_eq!(s.units[1].mounted, Some(carrier));
+    let enemy = Unit {
+        id: s.next_id,
+        owner: 1,
+        team: 1,
+        pos: start,
+        ..s.units[0].clone()
+    };
+    s.units.push(enemy);
+    s.next_id += 1;
+    s.bot(0);
+    assert_eq!(s.units[1].mounted, None);
+    s.bot(0);
+    assert!(s.units[1].orders.is_empty());
+    assert!(!s.units[0].returning);
+    s.units.pop();
+    s.bot(0);
+    assert_eq!(s.units[1].orders.first(), Some(&Action::Mount(carrier)));
+    advance(&mut s, 2 * HZ);
+    assert_eq!(s.units[1].mounted, Some(carrier));
+    s.tick = INCOME_TICKS;
+    s.bot(0);
+    assert_eq!(s.units[0].orders.first(), Some(&Action::Fast(dest)));
+    s.units[0].pos = dest;
+    s.bot(0);
+    assert_eq!(s.units[1].mounted, None);
+    assert_eq!(s.units[1].id, squad);
+}
+
+#[test]
+fn cpu_keeps_the_only_ground_guard_on_a_valuable_flag() {
+    let mut s = State::default();
+    let card = s.decks[0]
+        .cards
+        .iter()
+        .position(|c| {
+            let u = &catalog().units[c.unit];
+            u.category == "TNK" && !u.commander
+        })
+        .unwrap();
+    assert!(s.apply(
+        0,
+        Order::Buy {
+            card,
+            pos: s.map().entries[0][0]
+        }
+    ));
+    for seat in 0..2 {
+        assert!(s.apply(seat, Order::Ready));
+    }
+    s.units[0].pos = s.map().zones[4].pos;
+    s.zones[4].owner = Some(0);
+    s.bot(0);
+    assert!(s.units[0].orders.is_empty());
+}
+
+#[test]
+fn cpu_fills_a_missing_infantry_role_before_adding_more_armour() {
+    let mut s = playing();
+    for (i, c) in s.decks[0].cards.iter().enumerate() {
+        let u = &catalog().units[c.unit];
+        if u.commander || !matches!(u.category.as_str(), "INF" | "TNK") {
+            s.remaining[0][i] = 0;
+        }
+    }
+    s.credits[0] = 500;
+    s.bot(0);
+    let first = s.decks[0].cards[s.deliveries[0].card];
+    assert_eq!(catalog().units[first.unit].category, "INF");
+}
+
+#[test]
+fn cpu_motorised_and_scout_transports_use_fast_move_on_long_trips() {
+    for index in [5, 7] {
+        let mut s = State::default();
+        let deck = catalog().starters[index].clone();
+        assert!(s.apply(0, Order::Deck(deck)));
+        let card = s.decks[0]
+            .cards
+            .iter()
+            .position(|c| {
+                let u = &catalog().units[c.unit];
+                u.category == "INF" && !u.commander && c.transport.is_some()
+            })
+            .unwrap();
+        let pos = s.map().entries[0][1];
+        assert!(s.apply(0, Order::Buy { card, pos }));
+        for seat in 0..2 {
+            assert!(s.apply(seat, Order::Ready));
+        }
+        s.remaining[0].fill(0);
+        s.remaining[0][card] = 1;
+        s.bot(0);
+        assert!(matches!(s.units[0].orders.first(), Some(Action::Fast(_))));
+        assert_eq!(s.deliveries[0].movement, Travel::Fast);
+    }
+}
+
+#[test]
+fn cpu_opening_and_orders_depend_on_cards_not_deck_or_division_identity() {
+    let mut a = State::default();
+    let mut b = a.clone();
+    // Change only the metadata inside this fixture. The AI must examine
+    // the cards even when the roster label points to another archetype.
+    b.decks[0].id = "custom".to_owned();
+    b.decks[0].name = "No hints".to_owned();
+    b.decks[0].division = catalog().starters[3].division;
+    for s in [&mut a, &mut b] {
+        s.bot(0);
+        assert!(s.apply(1, Order::Ready));
+        s.bot(0);
+    }
+    let orders = |s: &State| {
+        s.units
+            .iter()
+            .map(|u| (u.kind, u.pos, u.orders.clone()))
+            .collect::<Vec<_>>()
+    };
+    assert!(orders(&a) == orders(&b));
+    assert_eq!(a.deliveries, b.deliveries);
+}
+
+fn tactical_fixture(kinds: &[&str]) -> State {
+    let mut s = playing();
+    s.credits.fill(0);
+    for (i, &name) in kinds.iter().enumerate() {
+        let kind = kind(name);
+        s.units.push(Unit {
+            id: i as u32 + 1,
+            kind,
+            hp: 5.,
+            morale: 100.,
+            pos: s.map().entries[0][1],
+            ammo: catalog().units[kind]
+                .weapons
+                .iter()
+                .map(|w| w.ammo)
+                .collect(),
+            ..Default::default()
+        });
+    }
+    s
+}
+
+#[test]
+fn cpu_sends_aa_with_armour_even_when_another_flag_is_nearer() {
+    let mut s = tactical_fixture(&["sdf_behemoth", "sdf_cloudguard"]);
+    let target = s.map().zones[6].pos;
+    s.units[0].path.push(target);
+    s.bot(0);
+    let escort = s.units[1].path.last().unwrap();
+    assert!(distance(*escort, target) < 1500.);
+}
+
+#[test]
+fn cpu_combat_helicopter_defends_a_threatened_friendly_flag() {
+    let mut s = tactical_fixture(&["sdf_falcon_gunship_at"]);
+    s.zones[6].owner = Some(0);
+    s.zones[6].capturing = Some(1);
+    s.bot(0);
+    let z = &s.map().zones[6];
+    assert!(inside(*s.units[0].path.last().unwrap(), z.pos, z.size));
+}
+
+#[test]
+fn cpu_artillery_targets_spotted_aa_and_planes_avoid_it_until_cleared() {
+    let mut s = tactical_fixture(&[
+        "sdf_barrage_launcher",
+        "sdf_nova_fighter_strike",
+        "vanguard_zenith",
+    ]);
+    let p = s.map().zones[5].pos;
+    s.units[0].pos = [p[0] - 9000., p[1]];
+    s.units[1].pos = [p[0] - 500., p[1]];
+    s.units[2].team = 1;
+    s.units[2].owner = 1;
+    s.units[2].pos = p;
+    // This AA battery has just fired at the incoming fighter.
+    s.units[2].shot = Some((0, s.units[1].pos));
+    s.units[2].plane_launch = Some((0, s.units[1].id));
+    assert!(s.visible(&s.units[2]));
+    s.bot(0);
+    assert_eq!(s.units[0].orders.first(), Some(&Action::Attack(3)));
+    assert!(
+        s.units[1].evacuating()
+            || s.units[1]
+                .path
+                .last()
+                .is_some_and(|q| distance(p, *q) > 4300.)
+    );
+}
+
+#[test]
+fn cpu_keeps_driving_inside_a_quiet_flag_until_the_drop_point() {
+    let mut s = squad();
+    let z = &s.map().zones[4];
+    for u in &mut s.units {
+        u.pos = [z.pos[0] - 2000., z.pos[1]];
+    }
+    let carrier = s.units[0].id;
+    s.credits[0] = 0;
+    assert!(order(&mut s, carrier, Action::Fast(z.pos)));
+    s.bot(0);
+    assert_eq!(s.units[1].mounted, Some(carrier));
+}
+
+#[test]
+fn cpu_artillery_spotters_search_contested_flags_without_knowing_enemy_positions() {
+    let mut s = tactical_fixture(&["sdf_scout_walker"]);
+    s.decks[0] = catalog().starters[2].clone();
+    let z = &s.map().zones[5];
+    s.units[0].pos = z.pos;
+    s.zones[5].contested = true;
+    s.bot(0);
+    let p = *s.units[0].path.last().expect("scout should search");
+    assert!(inside(p, z.pos, z.size) && distance(p, z.pos) > 1000.);
+    s.units[0].pos = p;
+    s.units[0].path.clear();
+    s.units[0].orders.clear();
+    s.bot(0);
+    assert_ne!(s.units[0].path.last(), Some(&p));
+    assert!(!s.units[0].path.is_empty());
+}
+
+#[test]
+fn cpu_protects_a_winning_position_when_another_trip_cannot_help() {
+    let mut s = tactical_fixture(&["sdf_command_rover"]);
+    s.units[0].card = s.decks[0]
+        .cards
+        .iter()
+        .position(|c| c.unit == s.units[0].kind)
+        .unwrap();
+    s.units[0].hp = s.units[0].data().hp;
+    s.units[0].pos = s.map().zones[0].pos;
+    s.tick = s.regulation() - INCOME_TICKS;
+    s.scores = [2200, 2000];
+    s.zones[0].owner = Some(0);
+    s.zones[5].owner = Some(1);
+    s.bot(0);
+    assert!(s.units[0].orders.is_empty());
+    s.scores = [2000, 2200];
+    s.bot(0);
+    assert!(!s.units[0].orders.is_empty());
+}
+
+#[test]
+fn cpu_recalls_damaged_armour_and_waits_for_repairs_before_returning() {
+    let mut s = tactical_fixture(&["sdf_behemoth"]);
+    let gate = s.map().entries[0][1];
+    s.units[0].hp = s.units[0].data().hp * 0.2;
+    s.units[0].pos = [gate[0] + 1800., gate[1]];
+    s.tick = INCOME_TICKS;
+    s.bot(0);
+    assert_eq!(s.units[0].orders.first(), Some(&Action::Fast(gate)));
+    s.units[0].pos = gate;
+    s.bot(0);
+    assert!(s.units[0].orders.is_empty());
+    s.units[0].hp = s.units[0].data().hp * 0.5;
+    s.bot(0);
+    assert!(s.units[0].orders.is_empty());
+    s.units[0].hp = s.units[0].data().hp;
+    s.bot(0);
+    assert!(!s.units[0].orders.is_empty());
+}
+
+#[test]
+fn cpu_groups_nearby_units_and_keeps_their_shared_destination() {
+    let mut s = tactical_fixture(&[
+        "sdf_scout_walker",
+        "sdf_bastion_mbt_hunter",
+        "sdf_cloudguard",
+    ]);
+    for u in &mut s.units {
+        u.hp = u.data().hp;
+    }
+    s.tick = 3 * INCOME_TICKS;
+    s.bot(0);
+    let dest = |s: &State| {
+        s.units
+            .iter()
+            .map(|u| {
+                let p = u.path.last().unwrap();
+                s.map()
+                    .zones
+                    .iter()
+                    .position(|z| inside(*p, z.pos, z.size))
+                    .unwrap()
+            })
+            .collect::<Vec<_>>()
+    };
+    let goals = dest(&s);
+    assert!(goals.iter().all(|j| *j == goals[0]));
+    s.tick += 420;
+    s.bot(0);
+    assert_eq!(dest(&s), goals);
+}
+
+#[test]
+fn cpu_keeps_a_credit_reserve_then_releases_it_for_an_emergency() {
+    let mut s = playing();
+    s.tick = 5 * INCOME_TICKS;
+    s.credits[0] = 100;
+    s.scores = [500, 100];
+    for j in [0, 2, 4, 5] {
+        s.zones[j].owner = Some(0);
+    }
+    for (i, c) in s.decks[0].cards.iter().enumerate() {
+        if catalog().units[c.unit].commander {
+            s.remaining[0][i] = 0;
+        }
+    }
+    s.bot(0);
+    assert!(s.deliveries.is_empty());
+    s.zones[5].capturing = Some(1);
+    s.bot(0);
+    assert!(!s.deliveries.is_empty());
+    assert_eq!(s.deliveries[0].pos, s.map().zones[5].pos);
+}
+
+#[test]
+fn assembling_group_waits_but_releases_stragglers_after_the_deadline() {
+    let mut s = tactical_fixture(&["sdf_scout_walker", "sdf_bastion_mbt_hunter"]);
+    for u in &mut s.units {
+        u.hp = u.data().hp;
+    }
+    s.units[1].pos[0] += 2000.;
+    s.tick = 3 * INCOME_TICKS;
+    s.bot(0);
+    assert!(s.units.iter().any(|u| u.orders.is_empty()));
+    assert!(
+        s.units
+            .iter()
+            .any(|u| matches!(u.orders.first(), Some(Action::Fast(_))))
+    );
+    s.tick += INCOME_TICKS;
+    s.bot(0);
+    assert!(
+        s.units
+            .iter()
+            .all(|u| matches!(u.orders.first(), Some(Action::AttackMove(_))))
+    );
+    assert_eq!(s.for_seat(1).bot_memory, BotMemory::default());
+    assert_eq!(s.for_seat(0).bot_memory, BotMemory::default());
+}
+
+#[test]
+fn suppressed_cpu_unit_waits_for_morale_before_it_rejoins() {
+    let mut s = tactical_fixture(&["sdf_scout_walker"]);
+    s.units[0].hp = s.units[0].data().hp;
+    s.units[0].suppression = 80.;
+    s.bot(0);
+    assert!(s.units[0].orders.is_empty());
+    s.units[0].suppression = 15.;
+    s.units[0].morale = 25.;
+    s.bot(0);
+    assert!(s.units[0].orders.is_empty());
+    s.units[0].morale = 60.;
+    s.bot(0);
+    assert!(!s.units[0].orders.is_empty());
+}
+
+#[test]
+fn plane_eyes_only_pick_up_air_contacts_and_ground_spotted_by_allies() {
+    for (idx, plane) in catalog()
+        .units
+        .iter()
+        .enumerate()
+        .filter(|(_, u)| u.category == "AIR")
+    {
+        let mut s = aa_match("sdf_nova_fighter_strike", "vanguard_hunter_tank", [20., 0.]);
+        s.units[0].kind = idx;
+        assert_eq!(
+            s.for_seat(0).units.len(),
+            1,
+            "{} discovered the tank",
+            plane.id
+        );
+        s.units[1].shot = Some((0, s.units[0].pos));
+        assert!(!s.visible(&s.units[1]));
+        s.units[1].shot = None;
+        s.units[1].kind = kind("vanguard_raven_hunter");
+        assert!(s.visible(&s.units[1]));
+        s.units[1].kind = kind("vanguard_star_fighter");
+        assert!(s.visible(&s.units[1]));
+        s.units[1].kind = kind("vanguard_hunter_tank");
+        let mut scout = s.units[0].clone();
+        scout.id = 3;
+        scout.kind = kind("sdf_falcon_gunship_at");
+        s.units.push(scout);
+        assert!(s.visible(&s.units[1]));
+        s.units[2].hp = 0.;
+        assert!(!s.visible(&s.units[1]));
+    }
+}
+
+#[test]
+fn plane_eyes_reveal_only_the_battery_that_actually_fired_for_three_seconds() {
+    let mut s = aa_match("sdf_horizon", "vanguard_star_fighter", [3600., 0.]);
+    let mut other = s.units[0].clone();
+    other.id = 3;
+    other.pos = [3540., 0.];
+    s.units.push(other);
+    s.enable_combat_feedback();
+    s.units[1].hp = 1000.;
+    for _ in 0..10 * HZ {
+        assert_eq!(s.for_seat(1).units.len(), 1, "revealed during aim");
+        s.tick += 1;
+        s.engage(0, None);
+        if s.units[0].shot.is_some() {
+            break;
+        }
+    }
+    assert!(s.units[0].shot.is_some());
+    let known = |s: &State| {
+        s.for_seat(1)
+            .units
+            .into_iter()
+            .map(|u| u.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(known(&s), [1, 2]);
+    assert_eq!(
+        s.for_seat(1).combat.last().unwrap().source.unwrap().unit.id,
+        1
+    );
+    s.units[0].target = None;
+    s.tick += 3 * HZ - 1;
+    assert_eq!(known(&s), [1, 2]);
+    s.tick += 1;
+    assert_eq!(known(&s), [2]);
+}
+
+#[test]
+fn plane_eyes_do_not_pick_up_a_launch_at_a_helicopter() {
+    let mut s = aa_match("sdf_manpads", "vanguard_raven_hunter", [750., 0.]);
+    let mut plane = s.units[1].clone();
+    plane.id = 3;
+    plane.kind = kind("vanguard_star_fighter");
+    s.units.push(plane);
+    for _ in 0..HZ {
+        s.tick += 1;
+        s.engage(0, None);
+    }
+    assert!(s.units[0].shot.is_some());
+    s.units[1].pos = [10000., 0.];
+    assert!(!s.visible(&s.units[0]));
+}
+
+#[test]
+fn fire_control_only_discloses_visible_locks_and_owner_reload() {
+    let mut s = aa_match("sdf_manpads", "vanguard_talon_interceptor", [300., 0.]);
+    s.units[1].owner = 1;
+    s.units[0].target = Some(2);
+    s.units[0].aim = HZ;
+    s.units[0].timers = vec![0.75];
+    let own = s.for_seat(0);
+    assert_eq!(own.units[0].target, Some(2));
+    assert_eq!(own.units[0].aim, HZ);
+    assert_eq!(own.units[0].timers, vec![0.75]);
+    s.units[0].owner = 2;
+    let ally = s.for_seat(0);
+    assert!(ally.units[0].target.is_none() && ally.units[0].timers.is_empty());
+    assert_eq!(ally.units[0].aim, 0);
+    s.units[0].owner = 0;
+    s.units[1].pos = [20_000., 20_000.];
+    let lost = s.for_seat(0);
+    assert_eq!(lost.units.len(), 1);
+    assert!(lost.units[0].target.is_none());
+    assert_eq!(lost.units[0].aim, 0);
+    assert_eq!(lost.units[0].timers, vec![0.75]);
 }

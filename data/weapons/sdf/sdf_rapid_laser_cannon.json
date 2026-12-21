@@ -12,5 +12,6 @@
   "supplyCost": 4,
   "id": "sdf_rapid_laser_cannon",
   "isAntiAir": true,
-  "canTargetGround": true
+  "canTargetGround": true,
+  "groundMountRange": 1000
 }

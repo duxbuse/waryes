@@ -5,7 +5,7 @@
   "icon": "assets/icons/units/vanguard/vanguard_recon_bike.png",
   "health": 3,
   "speed": {
-    "road": 160,
+    "road": 208,
     "offRoad": 110,
     "rotation": 12
   },

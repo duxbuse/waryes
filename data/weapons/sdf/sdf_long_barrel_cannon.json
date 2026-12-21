@@ -1,6 +1,6 @@
 {
   "name": "Vanquisher Cannon",
-  "range": 2500,
+  "range": 2000,
   "penetration": 220,
   "damage": 70,
   "suppression": 200,

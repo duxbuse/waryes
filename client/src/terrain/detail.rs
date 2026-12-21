@@ -3,9 +3,60 @@
 use super::*;
 use std::collections::HashMap;
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_jump_to_sector_zoom_never_uploads_every_tile_at_once() {
+        bevy::tasks::AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
+        let mut game = Game::default();
+        game.launch(crate::Room::Practice);
+        game.zoom = game.zoom_for_width(12_000.);
+        let board = Board::new(game.map_id());
+        let mut tiles = Tiles::default();
+        let start = std::time::Instant::now();
+        let mut changed = true;
+        while tiles.complete.is_none() {
+            let mut uploaded = 0;
+            tiles.update(&game, &board, changed, |_, _| {
+                uploaded += 1;
+                vec![]
+            });
+            assert!(uploaded <= 8, "uploaded {uploaded} tiles in one update");
+            assert!(tiles.pending.len() <= 16);
+            changed = false;
+            assert!(
+                start.elapsed().as_secs() < 5,
+                "sector did not finish loading"
+            );
+            std::thread::yield_now();
+        }
+        assert!(tiles.loaded.len() > 8 && tiles.pending.is_empty());
+        tiles.update(&game, &board, false, |_, _| panic!("rebuilt a static view"));
+        game.zoom = game.zoom_for_width(1050.);
+        tiles.update(&game, &board, false, |_, _| vec![]);
+        assert!(!tiles.pending.is_empty());
+        game.zoom = 1.;
+        tiles.update(&game, &board, false, |_, _| vec![]);
+        assert!(tiles.pending.is_empty() && tiles.loaded.is_empty());
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct TileView {
+    center: Vec2,
+    width: f32,
+    field: Rect,
+    size: Vec2,
+    title: bool,
+}
+
 #[derive(Default)]
 pub(super) struct Tiles {
     loaded: HashMap<IVec2, Vec<Entity>>,
+    pending: HashMap<IVec2, Task<Geometry>>,
+    complete: Option<TileView>,
     fine: bool,
 }
 
@@ -25,6 +76,16 @@ impl Tiles {
         };
         let fine = width <= 6_000.;
         let enabled = width <= 20_000.;
+        let view = TileView {
+            center: g.center(),
+            width,
+            field: g.field_rect(),
+            size: g.size,
+            title,
+        };
+        if !changed && self.complete == Some(view) {
+            return;
+        }
         let (mut lo, mut hi) = (IVec2::ONE, IVec2::ZERO);
         if enabled {
             let rect = if title {
@@ -50,19 +111,55 @@ impl Tiles {
             }
             true
         });
+        // Dropping work on a board or quality change also prevents a delayed
+        // tile from restoring an intact building after it was destroyed.
+        self.pending
+            .retain(|&p, _| !clear && p.cmpge(lo).all() && p.cmple(hi).all());
+        let mut missing = vec![];
         for y in lo.y..=hi.y {
             for x in lo.x..=hi.x {
                 let tile = ivec2(x, y);
-                self.loaded.entry(tile).or_insert_with(|| {
-                    let mut geo = Geometry::default();
-                    b.trees(&mut geo.land, tile, fine);
-                    b.scrub(&mut geo.land, tile, fine);
-                    if fine {
-                        b.sleepers(&mut geo.land, tile);
-                        b.main_detail(&mut geo.land, tile);
-                        b.town_details(&mut geo, tile, |i| g.destroyed(i));
-                    }
-                    replace(Vec::new(), geo)
+                if !self.loaded.contains_key(&tile) {
+                    missing.push(tile);
+                }
+            }
+        }
+        self.complete = missing.is_empty().then_some(view);
+        missing.sort_unstable_by_key(|&p| (2 * p - lo - hi).length_squared());
+        // Build detail away from the input and drawing thread. Limit pending
+        // meshes as well as uploads, with the nearest tiles taking precedence.
+        let budget = if fine { 2 } else { 8 };
+        let mut uploads = 0;
+        for tile in missing {
+            if uploads < budget
+                && let Some(geo) = self.pending.get_mut(&tile).and_then(check_ready)
+            {
+                self.pending.remove(&tile);
+                self.loaded.insert(tile, replace(Vec::new(), geo));
+                uploads += 1;
+            } else if self.pending.len() < 2 * budget {
+                self.pending.entry(tile).or_insert_with(|| {
+                    let map = b.id;
+                    let destroyed = if fine {
+                        (0..b.map.buildings.len())
+                            .map(|i| g.destroyed(i))
+                            .collect::<Vec<_>>()
+                    } else {
+                        vec![]
+                    };
+                    AsyncComputeTaskPool::get().spawn(async move {
+                        let b = Board::new(map);
+                        let mut geo = Geometry::default();
+                        b.trees(&mut geo.land, tile, fine);
+                        b.scrub(&mut geo.land, tile, fine);
+                        if fine {
+                            b.undergrowth(&mut geo.land, tile);
+                            b.sleepers(&mut geo.land, tile);
+                            b.main_detail(&mut geo.land, tile);
+                            b.town_details(&mut geo, tile, |i| destroyed[i]);
+                        }
+                        geo
+                    })
                 });
             }
         }

@@ -57,7 +57,20 @@ fn schedule(seeds: &[u32], count: usize) -> Vec<Pair> {
 
 // The revision detects stale data, including custom decks with an unchanged ID.
 fn revision(map: usize, decks: &[Deck]) -> String {
-    let bytes = serde_json::to_vec(&(env!("CARGO_PKG_VERSION"), map, decks)).unwrap();
+    let speeds: Vec<_> = catalog()
+        .units
+        .iter()
+        .map(|u| (&u.id, u.road_mps(), u.field_mps()))
+        .collect();
+    let bytes = serde_json::to_vec(&(
+        env!("CARGO_PKG_VERSION"),
+        "scout-screen-v14",
+        map,
+        maps::get(map).size,
+        speeds,
+        decks,
+    ))
+    .unwrap();
     let hash = bytes.iter().fold(0xcbf29ce484222325u64, |h, b| {
         (h ^ u64::from(*b)).wrapping_mul(0x100000001b3)
     });
@@ -210,4 +223,10 @@ fn round_robin_has_all_pairs_and_an_exact_floor() {
             flag
         );
     }
+}
+
+#[test]
+fn route_aware_purchases_do_not_resume_old_field_speed_results() {
+    // Black Isle, all eight starters, from the previous flyover rules.
+    assert_ne!(revision(0, &catalog().starters), "aa25ae1276028c56");
 }

@@ -15,7 +15,7 @@ const PAGES: &[Page] = &[
         rows: [
             (
                 "Skirmish",
-                "Choose a deck and a map. Black Isle spans 100 km. The brass line marks the map edge.",
+                "Choose a deck and a map. Each map spans {km} km. The brass line marks the map edge.",
             ),
             (
                 "P   /   Starter",
@@ -23,7 +23,7 @@ const PAGES: &[Page] = &[
             ),
             (
                 "Cards",
-                "Pick a card, then click clear ground behind your line. Some scouts can start farther ahead.",
+                "Each command card supplies three INF squads, two LOG vehicles or one TNK commander.",
             ),
             (
                 "Groups",
@@ -31,7 +31,7 @@ const PAGES: &[Page] = &[
             ),
             (
                 "Plan a route",
-                "Select a unit and right-click a flag before you start. It moves once the match begins.",
+                "Send CMD to a flag. CMD+ carries a command squad. Unload it with E on arrival.",
             ),
             (
                 "Enter   /   Ready",
@@ -46,7 +46,7 @@ const PAGES: &[Page] = &[
         rows: [
             (
                 "Capture   /   3 sec",
-                "Keep a unit inside a flag area for three seconds without opposition to take ownership.",
+                "Only commanders (CMD) capture. Keep one in the area for three seconds without routing.",
             ),
             (
                 "Score   /   4 sec",
@@ -54,7 +54,7 @@ const PAGES: &[Page] = &[
             ),
             (
                 "Contested   /   !",
-                "When both sides are present, capture pauses. A contested or changing flag pays neither side.",
+                "Only enemy commanders contest. A contested or changing flag pays neither side.",
             ),
             (
                 "Recovery relay",
@@ -69,7 +69,7 @@ const PAGES: &[Page] = &[
                 "Lead at 51 minutes or win early on points. A close contest can add 30 seconds.",
             ),
         ],
-        example: "A +2 flag held through five scoring ticks earns 10 points. A contested tick earns zero.",
+        example: "LOG command helicopters land on clear ground in a flag in 2s. Move to lift off. Use E to unload CMD+.",
     },
     Page {
         tab: "Controls",
@@ -77,7 +77,7 @@ const PAGES: &[Page] = &[
         rows: [
             (
                 "Left click   /   Drag",
-                "Click or box-select. Shift toggles a unit. Double-click selects your units of that type.",
+                "Click any visible unit to inspect. Drag to select yours. Shift toggles. Double-click selects a type.",
             ),
             (
                 "Ctrl + A",
@@ -89,7 +89,7 @@ const PAGES: &[Page] = &[
             ),
             (
                 "Right click   /   Shift",
-                "Move or target an enemy. Right-drag to draw a formation. Shift queues an order.",
+                "Press to preview a move or lock a target. Release to order. Drag for formation. Shift queues.",
             ),
             (
                 "Wheel   /   Home",
@@ -97,10 +97,10 @@ const PAGES: &[Page] = &[
             ),
             (
                 "WASD   /   Arrows",
-                "WASD pans with no units selected. Arrows, screen edges and middle drag also pan.",
+                "WASD always pans, even with units selected. Arrows, screen edges and middle drag also pan.",
             ),
         ],
-        example: "Hold C to check sight. Clear ground is in view, dim ground explored, dark ground unseen.",
+        example: "Hold C to check sight. Clear terrain is in view. Shaded terrain is outside current sight.",
     },
     Page {
         tab: "Orders",
@@ -108,30 +108,92 @@ const PAGES: &[Page] = &[
         rows: [
             (
                 "M   /   F   /   R",
-                "M restores normal movement. Hold F or R and right-click for fast travel or reverse.",
+                "Tap F for fast move or R for reverse, then click. Hold to repeat. M restores normal movement.",
             ),
             (
-                "A   /   Attack move",
-                "Hold A and right-click ground to advance and engage, or a building to target it.",
+                "T   /   Attack move",
+                "Tap or hold T, then click ground to advance and engage, or a building to target it.",
             ),
             (
-                "S   /   Z   /   H",
-                "S stops. Z toggles return fire for each unit. H sets one policy for the group.",
+                "Q   /   Z   /   H",
+                "Q stops orders. Planes circle at half speed. Z toggles return fire. H sets a group policy.",
             ),
             (
                 "E   /   Unload",
                 "Leave a building or unload passengers. Right-click a friendly carrier to board.",
             ),
             (
-                "G   /   U   /   D",
-                "Right-click a building to occupy it or use G. U exits. D tells infantry to dig in.",
+                "G   /   U   /   Y",
+                "Right-click or G to occupy. U exits. After E unloads infantry, Y digs in over 30s.",
             ),
             (
                 "Contacts",
-                "Cover and stealth shorten spotting range. Units that lose all morale retreat on their own.",
+                "Misses can lower morale. Glancing hits cost some HP. At zero morale, units retreat.",
             ),
         ],
         example: "Left-click an occupied building to select the units inside. Press E to send them out.",
+    },
+    Page {
+        tab: "Air defence",
+        title: "Choose an AA card",
+        rows: [
+            (
+                "Gun AA",
+                "Cheap, short-range guns favour helicopters and can damage infantry and light vehicles.",
+            ),
+            (
+                "Towed or tracked",
+                "Unload a towed crew with E. Tracked AA travels independently.",
+            ),
+            (
+                "Guided",
+                "Guided AA aims for 3.8s at planes or 4.2s at helis. Hold C for 2,000 m air and 1,650 m ground optics.",
+            ),
+            (
+                "Heat seekers",
+                "Self-guided AA favours planes. Select radar AA and hold C to see its gold plane ring.",
+            ),
+            (
+                "MANPADS",
+                "Trained, Veteran and Elite teams hit for 4, 5 and 6 HP at 30%, 55% and 80%. Firing reveals them for 3s.",
+            ),
+            (
+                "Resupply",
+                "Planes rearm off the map. Stop ground AA and helicopters at a friendly gate for four seconds.",
+            ),
+        ],
+        example: "Hold C on MANPADS for the 2,100 m heli ring. At 1,800 km/h, planes leave the 750 m radius before a 3.1s lock.",
+    },
+    Page {
+        tab: "Sorties",
+        title: "Bring planes home",
+        rows: [
+            (
+                "Fuel",
+                "Select a plane to see seconds of fuel left. It turns back at 15% or sooner on a long flight home.",
+            ),
+            (
+                "Auto Evac",
+                "Planes also evacuate when all ammo runs out or health drops below 25%.",
+            ),
+            (
+                "V   /   Evac",
+                "Send selected planes home now. They cannot take more orders and can still be shot down.",
+            ),
+            (
+                "Service",
+                "Refuelling, repairs and rearming run together. Airwing shows the longest job.",
+            ),
+            (
+                "B   /   Airwing",
+                "Choose Call in free and click a destination. Planes keep their rank and kills.",
+            ),
+            (
+                "Losses",
+                "Each plane takes one of nine slots until destroyed. Buy new planes under AIR.",
+            ),
+        ],
+        example: "If repairs take 60 seconds and rearming takes 90, the plane is ready 90 seconds after leaving the map.",
     },
     Page {
         tab: "Economy",
@@ -147,11 +209,11 @@ const PAGES: &[Page] = &[
             ),
             (
                 "Reinforcements",
-                "Choose cards, gate and arrival order. Left-click a destination or right-click to cancel.",
+                "Reinforcements default to Fast Move. To change it, pick an arrival order before the destination.",
             ),
             (
-                "W   /   Plan wave",
-                "With units selected press W, or click Plan wave. Pick cards or groups and destinations.",
+                "N   /   Plan wave",
+                "In battle, press N or click Plan wave. Pick cards or groups and destinations.",
             ),
             (
                 "Confirm wave",
@@ -193,7 +255,7 @@ const PAGES: &[Page] = &[
                 "Both players can vote for another round on the results screen. You will swap starting sides.",
             ),
         ],
-        example: "Review a capture in slow steps. Pause the replay with Space and use the arrow keys to seek.",
+        example: "Next fight, Next kill and Next flag centre the action. Pause first to step through simultaneous events.",
     },
     Page {
         tab: "Map key",
@@ -224,7 +286,7 @@ const PAGES: &[Page] = &[
                 "Inspect a village to see its homes and fields. Some co-ops have their own freight platforms.",
             ),
         ],
-        example: "Clear the selection and hover over the map or minimap. Click the minimap to move the camera.",
+        example: "Foot units gain one stealth tier in cover, up to Exceptional. Firing suspends the bonus for 3s.",
     },
 ];
 
@@ -234,9 +296,6 @@ impl Layout {
         let n = PAGES.len();
         let index = index.min(n - 1);
         let page = &PAGES[index];
-        for item in &mut self.0 {
-            item.action = None;
-        }
         let [x, y] = ((g.size - vec2(1104., 610.)) * 0.5).to_array();
         self.block([x, y, 1104., 610.], INK);
         self.block([x + 24., y + 21., 5., 32.], GOLD);
@@ -250,21 +309,34 @@ impl Layout {
         );
         let pitch = 1062. / n as f32;
         for (i, tab) in PAGES.iter().enumerate() {
-            self.button(
-                [x + 24. + pitch * i as f32, y + 72., pitch - 6., 40.],
+            let left = x + 24. + pitch * i as f32;
+            let active = index == i;
+            self.text(
+                [left, y + 72., pitch - 6., 36.],
                 tab.tab,
-                Action::Guide(Some(i)),
-                index == i,
-            );
+                14.,
+                if active { GOLD } else { IVORY },
+                if active { SELECTED } else { NAVY },
+            )
+            .action = Some(Action::Guide(Some(i)));
+            if active {
+                self.block([left, y + 106., pitch - 6., 2.], GOLD);
+            }
         }
         self.label([x + 25., y + 125., 1040., 43.], page.title, 22., GOLD);
-        for (i, (key, description)) in page.rows.iter().enumerate() {
+        for (i, row) in page.rows.into_iter().enumerate() {
             let top = y + 181. + i as f32 * 47.;
             if i % 2 == 0 {
                 self.block([x + 24., top, 1056., 46.], NAVY);
             }
-            self.label([x + 39., top, 197., 46.], *key, 16., IVORY);
-            self.label([x + 242., top, 824., 46.], *description, 15., MUTED);
+            self.label([x + 39., top, 197., 46.], row.0, 16., IVORY);
+            let description = if row.1.contains("{km}") {
+                row.1
+                    .replace("{km}", &(maps::PLAYABLE_SIZE / 1000).to_string())
+            } else {
+                row.1.to_owned()
+            };
+            self.label([x + 242., top, 824., 46.], description, 15., MUTED);
         }
         self.block([x + 24., y + 478., 1056., 47.], NAVY);
         self.label([x + 39., y + 478., 120., 47.], "Example", 15., GOLD);
@@ -306,6 +378,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn guide_reserves_unmodified_wasd_for_the_camera() {
+        for page in PAGES {
+            for (label, _) in page.rows {
+                for shortcut in label.split('/').map(str::trim) {
+                    assert!(!matches!(shortcut, "W" | "A" | "S" | "D"), "{label}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn first_match_guide_reports_the_playable_width() {
+        let game = Game {
+            guide: Some(0),
+            ..Default::default()
+        };
+        let guide = layout(&game);
+        for board in 0..maps::COUNT {
+            let width = format!("{} km", maps::get(board).size / 1000.);
+            assert!(guide.iter().any(|item| item.content.contains(&width)));
+        }
+    }
+
+    #[test]
     fn all_guide_pages_fit_and_close_without_issuing_a_game_order() {
         let mut game = Game {
             size: vec2(1280., 720.),
@@ -314,12 +410,10 @@ mod tests {
         assert!(PAGES.iter().any(|page| page.tab == "Map key"));
         for i in 0..PAGES.len() {
             game.guide = Some(i);
-            let mut l = Layout::default();
-            l.button([2., 2., 50., 50.], "Behind", Action::Vote, false);
-            l.guide(&game);
+            let items = layout(&game);
             let mut buttons = Vec::<Rect>::new();
             let mut close = false;
-            for item in &l.0 {
+            for item in &items {
                 assert!(
                     item.rect.min.cmpge(Vec2::ZERO).all() && item.rect.max.cmple(game.size).all()
                 );

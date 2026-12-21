@@ -7,18 +7,22 @@ includes its maps, units and font. Sound uses pacat if available.
 Run STELLAR_SILENT=1 ./stellar-siege for silence.
 
 YOUR FIRST MATCH
-1. Select Skirmish. Start on Black Isle, a 100 km crossing fight. Choose
-   a deck and CPU difficulty, then Deploy vs CPU. The clock is stopped.
-2. Press P to buy and select a starter force. Or pick unit cards
-   and click deployment ground. Reset refunds the opening. Changing a deck
-   is possible before the first purchase, or after resetting.
-3. Deployment shows a 16 km sector. Shift+Tab inspects a unit. Press
-   Home to see all your units. Right-click a flag to plan a move.
-   Select other units to assign more flags. Press Enter to begin.
-4. Hold a flag area unopposed for three seconds. Once yours, it pays its
-   marked points every four seconds. Contested flags stop paying. Reach
-   the target or lead at 51 minutes. Allow about 45 minutes for a match.
-   An unbeatable lead ends it early. Close disputes can add 30 seconds.
+Release on the same menu button to confirm. Drag off or press Esc to cancel.
+1. Select Skirmish. Start on Black Isle, a 45 km crossing fight. Choose
+   a deck and CPU difficulty. Check flag values on the map, then select
+   Deploy vs CPU. The clock is stopped.
+2. Press P for a starter force or open Unit cards at the top left,
+   pick a card and click deployment ground. Reset refunds the opening.
+   You can change decks before your first purchase or after a reset.
+3. Deployment shows at least 16 km. Shift+Tab inspects a unit. Press
+   Home to see all your units. Send a commander (CMD) or its transport
+   (CMD+) to a flag. Press Enter to begin. Use E to unload on arrival.
+4. Only commanders can capture or contest flags. Hold for three seconds
+   with a dismounted commander in good order. The flag stays yours until
+   an opposing commander takes it. Flags pay every four seconds unless
+   contested or changing hands. Reach the target or lead at 51 minutes.
+   Allow about 45 minutes for a match. An unbeatable lead ends it early.
+   Close disputes can add 30 seconds.
 5. You have 1,500 credits at deployment and earn 200 each minute before
    regulation ends. Click Plan wave. Choose cards or groups, pick
    the gate and movement if needed and click destinations. Confirm sends
@@ -26,15 +30,115 @@ YOUR FIRST MATCH
 6. After a match, review the tactical replay or vote to swap sides and
    start a fresh deployment. Leaving the match clears the replay.
 
-On the field and minimap, clear ground is in team sight, dim ground has
-been explored and dark ground is unseen. Settings > Gameplay > Fog of war
-hides the shading when turned off. Hidden enemies stay hidden.
+In battle, click Reinforce at the top left to open the card list.
+Close cards folds it away, even during wave planning. Select a unit to see
+commands and their shortcuts. Adjust the size of the interface under
+Settings > Graphics > Interface size. Adaptive is the default.
+
+Watch the tip by the minimap for help with your first commander, flag and
+reinforcements. Click the cross to hide it for the rest of the session.
+
+Each map is 45 km across. A Transport Truck does 120 km/h on roads
+and 50 km/h off-road. One clear road kilometre takes 30 game seconds.
+New reinforcements default to Fast Move so drivers can use quicker road
+routes. Choose another arrival order before clicking the destination.
+
+In solo play, choose 8× to next event to speed through travel. New orders,
+contacts, shots, arrivals and flag activity return you to normal speed.
+When a location is known, a gold frame briefly marks it on the minimap.
+Left-click Show to look there and keep your selection. Releasing a right
+click over Show cancels the order and leaves your queue intact.
+Near the finish the scoreboard shows the gap and points per four seconds.
+
+FLYING COMMANDERS
+The 101st Airborne and 8th Assault can fly command squads. Unload with E.
+Those divisions, 10th Scout and 2nd Battle Motorised also have dedicated
+LOG command helicopters. Stop on clear ground inside a flag to land in
+two seconds. Only a landed helicopter can capture or contest. Issue a
+move order to take off again. It takes two seconds before travel starts.
+
+On the field and minimap, clear ground is in team sight. All other ground
+has the same shading, even after a visit. Turn off Settings > Gameplay >
+Fog of war to hide the shading. Hidden enemies stay hidden.
+Regular infantry and command squads have Good stealth. Foot units gain
+one tier in cover, up to Exceptional. Firing suspends it for 3 seconds.
 
 The gold ruler shows horizontal distance. From a distance, coloured
 symbols mark unit positions. Up close, models and streets are visible.
-Fast moves favour the main highways and thinner local roads. Use the
-minimap to trace the links between towns. Only the marked crossings
+Fast Move takes highways, local roads and town streets when they save
+time. Ground units use road speed on pavement and field speed elsewhere.
+Faster units pass slower allies when there is room. The arrow shows the
+direction of travel, including in reverse. At rest it shows facing.
+Use the minimap to trace links between towns. Only the marked crossings
 span water. Hold C over a pass to check sight along the slopes.
+
+Find commanders under INF, TNK and LOG. Each starter includes four to
+six commander cards. Each gives three INF deployments, two LOG vehicles
+or one TNK commander. Unload towed AA and MANPADS with E. Select radar
+AA and hold C for its gold plane ring. Select MANPADS and hold C
+for their 2,100 m helicopter ring. Plane range is 750 m. Cover helps
+conceal teams. Firing exposes them to nearby helicopters for 3 seconds.
+Only a 1,800 km/h plane can cross directly overhead faster than MANPADS
+can aim. Other ready AA can fire on every direct pass. Find AA fighters
+in AIR.
+Only 101st Airborne and 8th Assault have Ace fighters and guided AA
+helicopters in HEL. Helicopters and ground AA resupply after four
+seconds stopped at a friendly gate.
+
+Planes spot aircraft. Ground AA that fires at a plane gives away its
+position for up to three seconds. Allies can spot other ground targets
+for your planes. Hold C with a plane selected to see its air sight range.
+Buy new planes in AIR. Open Airwing with B to see your nine slots.
+Choose Locate to select a plane and press V to evacuate. Planes also
+leave on low fuel, empty ammo or below 25% HP. They can be shot down
+on the way out. Airwing shows the longest service job and time left.
+Choose Call in free and click a destination once a plane is ready.
+Only a loss frees a slot during battle. See Sorties in the F2 guide.
+
+Planes cruise at 600–1,800 km/h. Q cancels their orders and they circle
+at half speed. Helicopters cruise at 150–350 km/h and can hover.
+The Armoury lists cruise speed. The selection panel shows HP and morale.
+Glancing hits cost a little HP. Even misses can lower morale and cause
+a retreat.
+
+If a direct shot is blocked, the unit may sidestep for a better angle.
+After three seconds without a clear shot, the next order takes over.
+Watch the selection panel for Shot blocked, Repositioning or Suppressed.
+A suppressed unit cannot fire. Routing takes priority in the panel.
+Select AA to see lock progress and the reload countdown. Lock lost means
+the launcher lost its aim before firing.
+
+Gate shows when your next delivery reaches the map. Goal estimates arrival
+at the destination. Select a single moving unit for its remaining travel
+time. Combat and traffic can delay it. Fuel limit warns that a plane will
+turn back early.
+
+Look for dust on a ground miss, sparks on a glancing hit and a flash
+with smoke on penetration. Stereo sound follows your view. A hidden
+attacker can hit your unit without giving away the firing position.
+Click Commander hit or Commander lost to see where it happened. The
+minimap marks recent threats. Click a flag capture or loss to see the flag.
+Settings > Gameplay > Reduce flashes dims combat effects.
+Up close, moving vehicles raise dust. A confirmed ground vehicle loss
+leaves smoke, debris and a fading wreck. Low quality hides these details.
+Under Settings, the arrows beside the song title cycle through five tracks.
+Music sets the score volume. It dips under nearby fire and commander alerts.
+Under Settings > Audio, Ambience controls the wind. Sound effects controls
+engines, aircraft, gunfire, order sounds and alerts. Zoom in near a fight
+to hear the units. Their sounds fade as you pan away or zoom out.
+You can still hear orders and commander alerts at any zoom.
+
+Hover over a dimmed command to see why it is unavailable. For a mixed
+group, hover to see how many units can act. A click confirms acceptance.
+If only part of a group takes the order, look for a count such as 1 of 2.
+E counts troops exiting buildings and vehicles unloading cargo together.
+A double knock signals rejection. Green rings mark queued destinations.
+
+In multiplayer, Pending means an order is awaiting host confirmation.
+Accepted confirms the order. Rejected by host means it failed. If you
+see No confirmation, check your orders and arrivals before trying again.
+The game keeps a rejected wave for editing. It never resends it for you.
+Selecting another unit or clearing selection overrides delayed purchases.
 
 Each district has one health pool, including its outlying farmsteads.
 When the district falls, occupants leave. Rubble blocks movement but
@@ -90,40 +194,57 @@ game open. You can play without an account or separate server.
 • Everyone joining a room must use the same version of Stellar Siege.
 
 CONTROLS
-Click or drag     Select units. Shift-click toggles. Shift-drag adds.
+Click or drag     Select on press. Drag to see the group as the box moves.
+                  Shift-click toggles. Shift-drag adds even if Shift
+                  comes up before the mouse button.
 Double-click      Select your available units of that type. Ctrl+A selects all.
 Tab / Shift+Tab   Cycle types in a mixed group / inspect the closest selection.
 Ctrl+digit        Save group. Tap the digit to recall, double-tap to centre.
-Right-click       Move or target an enemy. Hold Shift to queue.
+Right-click       Preview on press, issue on release. Shift queues the order.
+                  The click follows a moving target. Lost contact cancels it.
 Right-drag        Draw a formation. Green markers preview destinations.
                   Shift queues the release point instead.
-F / R / A         Hold while right-clicking for fast, reverse or attack move.
-                  A + right-click a building targets the structure.
-M / S             Normal movement / stop
+F / R / T         Fast move / reverse / attack move. Tap the key, then click
+                  a destination, or hold the key for repeated orders.
+                  Esc or M cancels a pending movement command.
+                  T + right-click a building targets the structure.
+M / Q             Normal movement / stop
 E / U             E unloads or leaves a building. U leaves a building.
-                  Right-click a friendly carrier with infantry to board.
-G / D             Occupy a building / dig in. Infantry can also right-click
+                  With infantry selected, right-click your transport.
+                  Both move to meet. The carrier resumes its route after
+                  pickup. Boarding an ally's vehicle leaves its route alone.
+                  Shift queues boarding or occupation after the route.
+                  Boarding ends the queue. Unload before giving new orders.
+G / Y             Occupy a building / dig in. Infantry can also right-click
                   a building. Click a building to select your occupants.
+                  E unloads and selects the troops. Dismounted INF build
+                  cover in 30 game seconds. DIG shows progress and DUG
+                  marks completed cover. U exits the trench or bunker.
 Z / H             Toggle return fire per unit / set the whole selection
 C                 Hold to see line of sight at the pointer, selection optional.
 L / Delete        Refund selected deployments before readying up.
 X                 Send an empty unarmed carrier back for a refund in battle.
+N                 Open or close the wave planner in battle, selection optional.
 Ctrl+F1–F8        Choose a stocked category in deck order.
 Shift+F1–F12      Pick an available card from this page onward. F4–F12
                   also work without Shift. Left-click places a card.
                   Shift repeats placement. Right-click cancels.
-Wheel             Zoom over terrain, turn pages over the deck
+Wheel / trackpad  Zoom towards the pointer, turn pages over the deck
 Home              Return to the whole battlefield
-WASD              Pan with no selection or while waiting after Ready.
-                  With units selected, W plans a wave during play and
-                  A, S and D give the orders listed above.
+WASD              Pan the map, even with units selected or during replay.
 Arrows            Pan with or without a selection. Middle drag also pans.
 Minimap           Click to focus, right-click to send the selection.
 Space             Pause solo play or replay
-F1 / Esc          Match menu. Esc also cancels placement.
-F2 / ? / F3       Field guide / controls / performance and GPU
-Replay            Click the timeline or seek 10 seconds with Left or Right.
-                  Click the replay time to cycle speed. Esc returns to results.
+F1 / Esc          Match menu. Esc first cancels a drag, order or placement.
+F2 / ? / F3       Field guide / controls / FPS, p95 frame time and GPU
+Replay            Drag the timeline or seek 10 seconds with Left or Right.
+                  Dragging to the end and back keeps playback running.
+                  CMD+ and SUP show known status at the recorded time.
+                  Next fight, Next kill and Next flag focus recorded events.
+                  Pause to step through events at the same time.
+                  Combat sounds play during playback. Seeking is silent.
+                  Click a flag or relay label to centre the replay on it.
+                  Click the speed multiplier to cycle speed. Esc shows results.
 
 THE ARMOURY
 Clone a starter to edit it. Choose its division, cards, transports, ranks

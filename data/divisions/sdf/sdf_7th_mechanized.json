@@ -5,12 +5,13 @@
   "description": "The deepest infantry reserves, carried by tracked Centurions with limited specialist support.",
   "playstyle": "Bring several squads together, dismount and keep the IFVs supporting them. Replace losses in waves.",
   "slotCosts": {
-    "LOG": [
+    "CMD": [
       1,
       1,
-      2,
-      2,
-      3
+      1,
+      1,
+      1,
+      1
     ],
     "INF": [
       1,
@@ -38,6 +39,8 @@
     ],
     "AA": [
       1,
+      1,
+      1,
       2,
       2,
       3
@@ -63,13 +66,27 @@
     {
       "unitId": "sdf_stormtrooper_mech",
       "maxCards": 2,
-      "transportOptions": ["sdf_centurion_apc", "sdf_wheeled_apc_mk3"],
-      "availability": { "rookie": 0, "trained": 6, "veteran": 4, "elite": 3, "legend": 0 }
+      "transportOptions": [
+        "sdf_centurion_apc",
+        "sdf_wheeled_apc_mk3"
+      ],
+      "availability": {
+        "rookie": 0,
+        "trained": 6,
+        "veteran": 4,
+        "elite": 3,
+        "legend": 0
+      }
     },
     {
       "unitId": "sdf_trooper",
       "maxCards": 4,
-      "transportOptions": ["sdf_centurion_apc", "sdf_wheeled_apc_mk1", "sdf_armored_transport", "sdf_transport_truck"],
+      "transportOptions": [
+        "sdf_centurion_apc",
+        "sdf_wheeled_apc_mk1",
+        "sdf_armored_transport",
+        "sdf_transport_truck"
+      ],
       "availability": {
         "trained": 12,
         "legend": 0,
@@ -297,6 +314,147 @@
         "rookie": 3,
         "elite": 2,
         "veteran": 2
+      }
+    },
+    {
+      "unitId": "sdf_command_squad",
+      "maxCards": 3,
+      "transportOptions": [
+        "sdf_centurion_apc",
+        "sdf_armored_transport"
+      ],
+      "availability": {
+        "rookie": 0,
+        "trained": 3,
+        "veteran": 3,
+        "elite": 3,
+        "legend": 0
+      }
+    },
+    {
+      "unitId": "sdf_bastion_commander",
+      "maxCards": 2,
+      "availability": {
+        "rookie": 0,
+        "trained": 1,
+        "veteran": 1,
+        "elite": 1,
+        "legend": 0
+      }
+    },
+    {
+      "unitId": "sdf_command_rover",
+      "maxCards": 2,
+      "availability": {
+        "rookie": 0,
+        "trained": 2,
+        "veteran": 2,
+        "elite": 2,
+        "legend": 0
+      }
+    },
+    {
+      "unitId": "sdf_skywatch",
+      "maxCards": 2,
+      "availability": {
+        "rookie": 0,
+        "trained": 6,
+        "veteran": 4,
+        "elite": 3,
+        "legend": 0
+      },
+      "transportOptions": [
+        "sdf_centurion_apc",
+        "sdf_armored_transport"
+      ]
+    },
+    {
+      "unitId": "sdf_cloudguard",
+      "maxCards": 2,
+      "availability": {
+        "rookie": 0,
+        "trained": 4,
+        "veteran": 3,
+        "elite": 2,
+        "legend": 0
+      }
+    },
+    {
+      "unitId": "sdf_sunflare",
+      "maxCards": 2,
+      "availability": {
+        "rookie": 0,
+        "trained": 3,
+        "veteran": 2,
+        "elite": 1,
+        "legend": 0
+      }
+    },
+    {
+      "unitId": "sdf_horizon",
+      "maxCards": 2,
+      "availability": {
+        "rookie": 0,
+        "trained": 2,
+        "veteran": 1,
+        "elite": 1,
+        "legend": 0
+      }
+    },
+    {
+      "unitId": "sdf_manpads",
+      "maxCards": 2,
+      "availability": {
+        "rookie": 0,
+        "trained": 8,
+        "veteran": 6,
+        "elite": 4,
+        "legend": 0
+      },
+      "transportOptions": [
+        "sdf_centurion_apc",
+        "sdf_armored_transport"
+      ]
+    },
+    {
+      "unitId": "sdf_manpads_reserve",
+      "maxCards": 1,
+      "availability": {
+        "rookie": 0,
+        "trained": 10,
+        "veteran": 0,
+        "elite": 0,
+        "legend": 0
+      },
+      "transportOptions": [
+        "sdf_centurion_apc",
+        "sdf_armored_transport"
+      ]
+    },
+    {
+      "unitId": "sdf_manpads_sf",
+      "maxCards": 1,
+      "availability": {
+        "rookie": 0,
+        "trained": 0,
+        "veteran": 0,
+        "elite": 6,
+        "legend": 0
+      },
+      "transportOptions": [
+        "sdf_centurion_apc",
+        "sdf_armored_transport"
+      ]
+    },
+    {
+      "unitId": "sdf_nova_aa",
+      "maxCards": 1,
+      "availability": {
+        "rookie": 0,
+        "trained": 2,
+        "veteran": 1,
+        "elite": 0,
+        "legend": 0
       }
     }
   ]

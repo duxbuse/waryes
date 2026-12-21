@@ -6,8 +6,23 @@ use super::*;
 pub(crate) struct Preview {
     pub origin: Point,
     pub radius: f32,
+    pub air_ring: Option<(&'static str, f32)>,
     tile_radius: f32,
     pub optics: Option<usize>,
+}
+
+pub(crate) fn air_ring(unit: &isle_rules::catalog::UnitType) -> Option<(&'static str, f32)> {
+    if unit.air_sight > 0. {
+        Some(("Air", unit.air_sight))
+    } else if unit.ground_sight().is_none() {
+        Some(("Air", unit.sight))
+    } else if unit.plane_sight > 0. {
+        Some(("Planes", unit.plane_sight))
+    } else if let Some(radius) = unit.air_optics {
+        Some(("Air optics", radius))
+    } else {
+        unit.helicopter_sight().map(|radius| ("Helis", radius))
+    }
 }
 
 impl Game {
@@ -15,6 +30,7 @@ impl Game {
         if !self.field_open()
             || self.options
             || self.confirm
+            || self.airwing
             || self.guide.is_some()
             || self.history.cursor.is_some()
             || self.state().phase == Phase::Finished
@@ -32,8 +48,9 @@ impl Game {
             .selected
             .first()
             .and_then(|&id| self.unit(id))
+            .or_else(|| self.inspected_unit())
             .map(|u| &catalog().units[u.kind]);
-        let radius = selected.map_or(2000., |u| u.sight);
+        let radius = selected.map_or(2000., |u| u.ground_sight().unwrap_or(0.));
         let optics = selected.and_then(|u| RINGS.iter().position(|r| r.0 == u.optics));
         // At street zoom, spend the texture resolution on visible metres.
         let bounds = self.visible_world();
@@ -43,6 +60,7 @@ impl Game {
         Some(Preview {
             origin,
             radius,
+            air_ring: selected.and_then(air_ring),
             optics,
             tile_radius,
         })
@@ -137,7 +155,7 @@ pub(super) fn survey(
     mut cache: Local<Option<Overlay>>,
 ) {
     g.sight = g.preview(&keys);
-    let Some(preview) = g.sight else {
+    let Some(preview) = g.sight.filter(|p| p.radius > 0.) else {
         if let Some(old) = cache.take() {
             commands.entity(old.entity).despawn();
         }
@@ -229,12 +247,99 @@ mod tests {
     }
 
     #[test]
+    fn inspected_contacts_use_public_optics_only_while_visible() {
+        let mut g = Game::default();
+        g.launch(Room::Practice);
+        g.view.state.phase = Phase::Playing;
+        let kind = catalog()
+            .units
+            .iter()
+            .position(|u| u.id == "sdf_nova_aa")
+            .unwrap();
+        g.view.state.units = vec![Unit {
+            id: 10,
+            owner: 1,
+            team: 1,
+            kind,
+            hp: 5.,
+            ..default()
+        }];
+        g.cursor = Some(g.field_rect().center());
+        let mut keys = ButtonInput::default();
+        keys.press(KeyCode::KeyC);
+        let generic = g.preview(&keys);
+        g.perform(Action::Select(10));
+        let view = g.preview(&keys).unwrap();
+        assert_eq!(view.radius, 0.);
+        assert_eq!(
+            view.air_ring,
+            Some(("Air", catalog().units[kind].air_sight))
+        );
+        g.view.connected = false;
+        g.sync_selection();
+        assert!(g.inspected.is_none());
+        assert_eq!(g.preview(&keys), generic);
+    }
+
+    #[test]
+    fn radar_adds_a_separate_plane_ring_without_expanding_ground_sight() {
+        let mut g = Game::default();
+        g.launch(Room::Practice);
+        g.perform(Action::Starter);
+        let radar = catalog()
+            .units
+            .iter()
+            .position(|u| u.plane_sight > 0.)
+            .unwrap();
+        let id = g.selected[0];
+        g.sim
+            .as_mut()
+            .unwrap()
+            .units
+            .iter_mut()
+            .find(|u| u.id == id)
+            .unwrap()
+            .kind = radar;
+        g.sync();
+        g.cursor = Some(g.field_rect().center());
+        let mut keys = ButtonInput::default();
+        keys.press(KeyCode::KeyC);
+        let preview = g.preview(&keys).unwrap();
+        assert_eq!(preview.radius, catalog().units[radar].sight);
+        assert_eq!(
+            preview.air_ring,
+            Some(("Planes", catalog().units[radar].plane_sight))
+        );
+        assert!(preview.air_ring.unwrap().1 > preview.radius);
+    }
+
+    #[test]
+    fn air_rings_distinguish_fighters_guided_aa_and_ordinary_helicopters() {
+        let by_id = |id| catalog().units.iter().find(|u| u.id == id).unwrap();
+        let fighter = by_id("sdf_nova_aa");
+        assert_eq!(air_ring(fighter), Some(("Air", fighter.air_sight)));
+        assert!(fighter.air_sight > fighter.sight);
+        assert_eq!(
+            air_ring(by_id("sdf_falcon_aa")),
+            Some(("Air optics", 2000.))
+        );
+        assert_eq!(
+            air_ring(by_id("vanguard_skyguard")),
+            Some(("Air optics", 2000.))
+        );
+        assert_eq!(air_ring(by_id("vanguard_raven_hunter")), None);
+        assert_eq!(air_ring(by_id("sdf_manpads")), Some(("Helis", 2100.)));
+    }
+
+    #[test]
     fn a_destroyed_landmark_loses_its_shadow_in_the_cursor_preview() {
         let mut g = Game::default();
         g.launch(Room::Practice);
+        let [x, z] = g.atlas_position(-4., -4.);
         let tile = Preview {
-            origin: [-4070., -4000.],
+            origin: [x - 70., z],
             radius: 2000.,
+            air_ring: None,
             tile_radius: 190.,
             optics: None,
         };
@@ -243,10 +348,92 @@ mod tests {
         tile.raster(&g, &mut pixels);
         assert_eq!(pixels[0..4], [0; 4]);
         assert_eq!(&pixels[point..point + 4], &MASKED);
-        let landmark = g.map().structure_at([-4000., -4000.]).unwrap();
+        let landmark = g.map().structure_at([x, z]).unwrap();
         g.sim.as_mut().unwrap().buildings[landmark] = 0.;
         g.sync();
         tile.raster(&g, &mut pixels);
         assert_eq!(&pixels[point..point + 4], &CLEAR);
+    }
+}
+
+#[test]
+fn sight_legend_leaves_objective_and_commander_clickable() {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    g.perform(Action::Vote);
+    g.guidance_dismissed = true;
+    g.selected.clear();
+    let pos = g.map().zones[5].pos;
+    g.zoom = g.zoom_for_width(1500.);
+    g.focus_point(pos);
+    let corner = g.field_rect().min + vec2(8., 8.);
+    let legend = Rect::from_corners(corner, corner + vec2(182., 166.));
+    let delta = g.project(pos) - legend.center();
+    g.focus += delta * vec2(1., 1.25) * g.span() / g.size.x;
+    assert!(legend.contains(g.project(pos)));
+    g.cursor = Some(g.field_rect().center());
+    let mut keys = ButtonInput::default();
+    keys.press(KeyCode::KeyC);
+    g.sight = g.preview(&keys);
+    g.view.state.units = vec![Unit {
+        id: 1,
+        hp: 8.,
+        pos,
+        kind: catalog()
+            .units
+            .iter()
+            .position(|k| k.id == "sdf_command_squad")
+            .unwrap(),
+        ..default()
+    }];
+    let items = hud::layout(&g);
+    assert!(items.iter().any(|i| i.rect == legend));
+    for action in [Action::Target(pos), Action::Select(1)] {
+        let button = items.iter().find(|i| i.action == Some(action)).unwrap();
+        assert_eq!(button.rect.intersect(legend).area(), 0.);
+        assert!(hud::hit(&g, button.rect.center()) == Some(action));
+    }
+    g.diagnostics = Some("Frame timings".into());
+    let items = hud::layout(&g);
+    let area = |size| items.iter().find(|i| i.rect.size() == size).unwrap().rect;
+    let legend = area(legend.size());
+    let timings = area(vec2(500., 54.));
+    assert_eq!(legend.intersect(timings).area(), 0.);
+    for action in [Action::Target(pos), Action::Select(1)] {
+        let button = items.iter().find(|i| i.action == Some(action)).unwrap();
+        assert_eq!(button.rect.intersect(legend).area(), 0.);
+        assert_eq!(button.rect.intersect(timings).area(), 0.);
+        assert!(hud::hit(&g, button.rect.center()) == Some(action));
+    }
+}
+
+#[test]
+fn selecting_a_plane_shows_only_its_air_ring() {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    g.perform(Action::Starter);
+    let id = g.selected[0];
+    let mut keys = ButtonInput::default();
+    keys.press(KeyCode::KeyC);
+    for (kind, unit) in catalog()
+        .units
+        .iter()
+        .enumerate()
+        .filter(|(_, k)| k.category == "AIR")
+    {
+        g.view
+            .state
+            .units
+            .iter_mut()
+            .find(|u| u.id == id)
+            .unwrap()
+            .kind = kind;
+        g.cursor = Some(g.field_rect().center());
+        let preview = g.preview(&keys).unwrap();
+        assert_eq!(preview.radius, 0.);
+        assert_eq!(
+            preview.air_ring,
+            Some(("Air", unit.air_sight.max(unit.sight)))
+        );
     }
 }

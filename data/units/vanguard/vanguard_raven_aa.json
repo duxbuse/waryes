@@ -1,0 +1,45 @@
+{
+  "id": "vanguard_raven_aa",
+  "name": "Raven AA Helicopter",
+  "cost": 145,
+  "icon": "assets/icons/units/vanguard/vanguard_raven_hunter.png",
+  "health": 8,
+  "speed": {
+    "road": 350,
+    "offRoad": 350,
+    "rotation": 8
+  },
+  "armor": {
+    "front": 60,
+    "side": 60,
+    "rear": 50,
+    "top": 50
+  },
+  "fuel": 2000,
+  "autonomy": {
+    "road": 2000,
+    "offRoad": 2000
+  },
+  "optics": "Good",
+  "airOptics": "Exceptional",
+  "stealth": "Poor",
+  "forwardDeploy": 0,
+  "weapons": [
+    {
+      "weaponId": "vanguard_skyguard_missile",
+      "count": 1,
+      "maxAmmo": 4,
+      "turretMounted": true
+    }
+  ],
+  "category": "HEL",
+  "tags": [],
+  "isCommander": false,
+  "commanderAuraRadius": 0,
+  "transportCapacity": 0,
+  "canBeTransported": false,
+  "transportSize": 1,
+  "veterancyBonus": 0.1,
+  "modelCount": 1,
+  "airDefence": "guided"
+}

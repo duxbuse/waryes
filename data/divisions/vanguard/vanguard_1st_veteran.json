@@ -6,10 +6,13 @@
   "description": "Elite infantry and heavy IFVs with few replacement squads.",
   "playstyle": "Preserve experienced teams and defend valuable ground.",
   "slotCosts": {
-    "LOG": [
+    "CMD": [
       1,
-      2,
-      3
+      1,
+      1,
+      1,
+      1,
+      1
     ],
     "INF": [
       1,
@@ -33,6 +36,10 @@
       4
     ],
     "AA": [
+      1,
+      1,
+      1,
+      2,
       2,
       3
     ],
@@ -52,12 +59,12 @@
   "roster": [
     {
       "unitId": "vanguard_command_skimmer",
-      "maxCards": 1,
+      "maxCards": 2,
       "availability": {
         "rookie": 0,
-        "trained": 4,
+        "trained": 2,
         "veteran": 2,
-        "elite": 1,
+        "elite": 2,
         "legend": 0
       }
     },
@@ -212,7 +219,11 @@
     {
       "unitId": "vanguard_heavy_support_auto",
       "maxCards": 1,
-      "transportOptions": ["vanguard_heavy_ifv_mk1", "vanguard_apc", "vanguard_supply_transport"],
+      "transportOptions": [
+        "vanguard_heavy_ifv_mk1",
+        "vanguard_apc",
+        "vanguard_supply_transport"
+      ],
       "availability": {
         "trained": 12,
         "legend": 0,
@@ -238,24 +249,16 @@
     {
       "unitId": "vanguard_recon",
       "maxCards": 1,
-      "transportOptions": ["vanguard_supply_transport", "vanguard_apc"],
+      "transportOptions": [
+        "vanguard_supply_transport",
+        "vanguard_apc"
+      ],
       "availability": {
         "trained": 4,
         "legend": 0,
         "rookie": 6,
         "elite": 2,
         "veteran": 3
-      }
-    },
-    {
-      "unitId": "vanguard_fortress_tank",
-      "maxCards": 3,
-      "availability": {
-        "trained": 3,
-        "legend": 0,
-        "rookie": 0,
-        "elite": 1,
-        "veteran": 2
       }
     },
     {
@@ -316,7 +319,10 @@
     {
       "unitId": "vanguard_recon_sniper",
       "maxCards": 1,
-      "transportOptions": ["vanguard_supply_transport", "vanguard_apc"],
+      "transportOptions": [
+        "vanguard_supply_transport",
+        "vanguard_apc"
+      ],
       "availability": {
         "trained": 2,
         "legend": 0,
@@ -390,6 +396,114 @@
         "elite": 0,
         "veteran": 1
       }
+    },
+    {
+      "unitId": "vanguard_command_squad",
+      "maxCards": 2,
+      "availability": {
+        "rookie": 0,
+        "trained": 3,
+        "veteran": 3,
+        "elite": 3,
+        "legend": 0
+      },
+      "transportOptions": [
+        "vanguard_apc_mk1",
+        "vanguard_apc"
+      ]
+    },
+    {
+      "unitId": "vanguard_hunter_command",
+      "maxCards": 2,
+      "availability": {
+        "rookie": 0,
+        "trained": 1,
+        "veteran": 1,
+        "elite": 1,
+        "legend": 0
+      }
+    },
+    {
+      "unitId": "vanguard_wingclip",
+      "maxCards": 2,
+      "availability": {
+        "rookie": 0,
+        "trained": 6,
+        "veteran": 4,
+        "elite": 3,
+        "legend": 0
+      },
+      "transportOptions": [
+        "vanguard_apc_mk1",
+        "vanguard_apc"
+      ]
+    },
+    {
+      "unitId": "vanguard_tempest",
+      "maxCards": 2,
+      "availability": {
+        "rookie": 0,
+        "trained": 4,
+        "veteran": 3,
+        "elite": 2,
+        "legend": 0
+      }
+    },
+    {
+      "unitId": "vanguard_zenith",
+      "maxCards": 2,
+      "availability": {
+        "rookie": 0,
+        "trained": 2,
+        "veteran": 1,
+        "elite": 1,
+        "legend": 0
+      }
+    },
+    {
+      "unitId": "vanguard_manpads",
+      "maxCards": 2,
+      "availability": {
+        "rookie": 0,
+        "trained": 8,
+        "veteran": 6,
+        "elite": 4,
+        "legend": 0
+      },
+      "transportOptions": [
+        "vanguard_apc_mk1",
+        "vanguard_apc"
+      ]
+    },
+    {
+      "unitId": "vanguard_manpads_reserve",
+      "maxCards": 1,
+      "availability": {
+        "rookie": 0,
+        "trained": 10,
+        "veteran": 0,
+        "elite": 0,
+        "legend": 0
+      },
+      "transportOptions": [
+        "vanguard_apc_mk1",
+        "vanguard_apc"
+      ]
+    },
+    {
+      "unitId": "vanguard_manpads_sf",
+      "maxCards": 1,
+      "availability": {
+        "rookie": 0,
+        "trained": 0,
+        "veteran": 0,
+        "elite": 6,
+        "legend": 0
+      },
+      "transportOptions": [
+        "vanguard_apc_mk1",
+        "vanguard_apc"
+      ]
     }
   ]
 }

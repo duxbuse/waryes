@@ -140,8 +140,8 @@ mod tests {
         for r in map.reservoirs {
             assert_ne!(at(r.centre(scale).into()), rgb(WATER));
         }
-        assert_eq!(at(vec2(0., 7000.)), rgb(WATER));
-        assert_eq!(at(vec2(0., -4000.)), rgb(HIGHWAY));
+        assert_eq!(at(vec2(0., 7. * scale)), rgb(WATER));
+        assert_eq!(at(vec2(0., -4. * scale)), rgb(HIGHWAY));
         for b in &maps::get(3).buildings {
             let kind = b.settlement;
             let ink = if kind.is_city() {

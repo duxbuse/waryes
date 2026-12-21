@@ -1,17 +1,17 @@
 {
   "id": "vanguard_skyguard",
-  "name": "Skyguard Platform",
-  "cost": 75,
-  "icon": "assets/icons/units/vanguard/vanguard_skyguard.png",
-  "health": 6,
+  "name": "Skyguard Guided AA",
+  "cost": 90,
+  "icon": "assets/icons/categories/aa.svg",
+  "health": 9,
   "speed": {
-    "road": 60,
-    "offRoad": 45,
-    "rotation": 6
+    "road": 91,
+    "offRoad": 48,
+    "rotation": 15
   },
   "armor": {
-    "front": 10,
-    "side": 8,
+    "front": 15,
+    "side": 10,
     "rear": 5,
     "top": 5
   },
@@ -21,13 +21,14 @@
     "offRoad": 350
   },
   "optics": "Good",
+  "airOptics": "Exceptional",
   "stealth": "Poor",
   "forwardDeploy": 0,
   "weapons": [
     {
       "weaponId": "vanguard_skyguard_missile",
-      "count": 2,
-      "maxAmmo": 12,
+      "count": 1,
+      "maxAmmo": 6,
       "turretMounted": true
     }
   ],
@@ -38,5 +39,7 @@
   "transportCapacity": 0,
   "canBeTransported": false,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "modelCount": 1,
+  "airDefence": "guided"
 }

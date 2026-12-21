@@ -10,6 +10,8 @@ struct Saved {
     division_id: String,
     units: Vec<SavedCard>,
     #[serde(default)]
+    fixed_command_stock: bool,
+    #[serde(default)]
     groups: Vec<Group>,
     #[serde(default)]
     description: String,
@@ -36,7 +38,7 @@ impl Deck {
         }).collect::<Vec<_>>();
         json!({"id":self.id,"name":self.name,"description":self.description,"emblem":self.emblem,
             "divisionId":c.divisions[self.division].id,"activationPoints":self.points().unwrap_or(0),
-            "groups":self.groups,"units":cards})
+            "fixedCommandStock":true,"groups":self.groups,"units":cards})
     }
 
     pub fn from_saved(input: Value) -> Result<Self, String> {
@@ -90,6 +92,19 @@ impl Deck {
             }
             if balance.values().any(|&n| n != 0) {
                 return Err("Review transport pairings".into());
+            }
+        }
+        // Older deck codes stored the previous rank-specific commander counts.
+        // Refresh stock after matching any legacy transport rows.
+        if !saved.fixed_command_stock {
+            let roster = &c.divisions[division].roster;
+            for card in &mut cards {
+                if c.units[card.unit].commander
+                    && let Some(row) = roster.iter().find(|r| r.unit == card.unit)
+                    && let Some(&stock) = row.availability.get(card.veterancy as usize)
+                {
+                    card.quantity = stock;
+                }
             }
         }
         let mut groups = saved.groups;

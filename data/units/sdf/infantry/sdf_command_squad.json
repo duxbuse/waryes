@@ -17,7 +17,7 @@
     "top": 0
   },
   "optics": "Good",
-  "stealth": "Poor",
+  "stealth": "Good",
   "forwardDeploy": 0,
   "isCommander": true,
   "weapons": [
@@ -28,7 +28,7 @@
       "turretMounted": false
     }
   ],
-  "category": "LOG",
+  "category": "INF",
   "tags": [],
   "commanderAuraRadius": 0,
   "transportCapacity": 0,

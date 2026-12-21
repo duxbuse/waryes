@@ -1,0 +1,45 @@
+{
+  "id": "sdf_falcon_aa",
+  "name": "Falcon AA Helicopter",
+  "cost": 145,
+  "icon": "assets/icons/units/sdf/sdf_falcon_gunship_at.png",
+  "modelCount": 1,
+  "health": 6,
+  "speed": {
+    "road": 350,
+    "offRoad": 350,
+    "rotation": 8
+  },
+  "armor": {
+    "front": 15,
+    "side": 15,
+    "rear": 10,
+    "top": 10
+  },
+  "fuel": 1000,
+  "autonomy": {
+    "road": 800,
+    "offRoad": 800
+  },
+  "optics": "Good",
+  "airOptics": "Exceptional",
+  "stealth": "Medium",
+  "forwardDeploy": 0,
+  "weapons": [
+    {
+      "weaponId": "vanguard_skyguard_missile",
+      "count": 1,
+      "maxAmmo": 4,
+      "turretMounted": true
+    }
+  ],
+  "category": "HEL",
+  "tags": [],
+  "isCommander": false,
+  "commanderAuraRadius": 0,
+  "transportCapacity": 0,
+  "canBeTransported": false,
+  "transportSize": 1,
+  "veterancyBonus": 0.1,
+  "airDefence": "guided"
+}

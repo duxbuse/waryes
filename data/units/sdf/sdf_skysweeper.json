@@ -1,22 +1,21 @@
 {
   "id": "sdf_skysweeper",
-  "name": "Skysweeper",
-  "cost": 70,
-  "icon": "assets/icons/units/sdf/sdf_skysweeper.png",
-  "modelCount": 2,
-  "health": 14,
+  "name": "Skysweeper Tracked AA",
+  "cost": 55,
+  "icon": "assets/icons/categories/aa.svg",
+  "health": 12,
   "speed": {
-    "road": 55,
-    "offRoad": 40,
-    "rotation": 8
+    "road": 84.5,
+    "offRoad": 45,
+    "rotation": 15
   },
   "armor": {
-    "front": 60,
-    "side": 40,
-    "rear": 20,
-    "top": 15
+    "front": 35,
+    "side": 23,
+    "rear": 11,
+    "top": 11
   },
-  "fuel": 400,
+  "fuel": 350,
   "autonomy": {
     "road": 500,
     "offRoad": 350
@@ -27,23 +26,21 @@
   "weapons": [
     {
       "weaponId": "sdf_skysweeper_cannon",
-      "count": 2,
-      "maxAmmo": 10,
-      "turretMounted": true
-    },
-    {
-      "weaponId": "sdf_heavy_auto_cannon_hull",
       "count": 1,
-      "maxAmmo": 10,
+      "maxAmmo": 90,
       "turretMounted": true
     }
   ],
   "category": "AA",
-  "tags": [],
+  "tags": [
+    "tracked"
+  ],
   "isCommander": false,
   "commanderAuraRadius": 0,
   "transportCapacity": 0,
   "canBeTransported": false,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "modelCount": 1,
+  "airDefence": "gun"
 }

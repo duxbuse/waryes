@@ -2,15 +2,37 @@ use super::*;
 use serde_json::json;
 
 #[test]
+fn aircraft_cruise_speeds_span_their_class_ranges() {
+    for (helicopter, min, max) in [(true, 150., 350.), (false, 600., 1800.)] {
+        let mut speeds = Vec::new();
+        for unit in catalog()
+            .units
+            .iter()
+            .filter(|u| u.can_fly() && u.helicopter == helicopter)
+        {
+            assert_eq!(unit.speed, unit.road, "{}", unit.id);
+            assert!(
+                (min..=max).contains(&unit.road),
+                "{} at {} km/h",
+                unit.id,
+                unit.road
+            );
+            speeds.push(unit.road);
+        }
+        assert!(speeds.contains(&min) && speeds.contains(&max));
+    }
+}
+
+#[test]
 fn catalogue_is_complete_and_starter_costs_and_saved_decks_are_stable() {
     let c = catalog();
     assert_eq!(
         (c.starters.len(), c.units.len(), c.divisions.len()),
-        (8, 99, 8)
+        (8, 124, 8)
     );
-    let costs = [480, 810, 580, 410, 710, 420, 555, 350];
+    let costs = [465, 795, 580, 410, 545, 470, 555, 400];
     for (i, d) in c.starters.iter().enumerate() {
-        assert_eq!(d.points(), Ok([46, 47, 45, 45, 43, 43, 49, 46][i]));
+        assert_eq!(d.points(), Ok([49, 49, 49, 50, 46, 49, 50, 49][i]));
         assert_eq!(d.groups.len(), 3);
         assert_eq!(
             d.groups[0]
@@ -73,4 +95,412 @@ fn rank_stock_and_category_limits_apply_per_division() {
     assert_eq!(Deck::from_saved(save(&cards)).unwrap().points(), Ok(9));
     cards.push(extra);
     assert!(Deck::from_saved(save(&cards)).unwrap_err().contains("INF"));
+}
+
+#[test]
+fn starters_have_infantry_and_armoured_command_reserves_and_layered_aa() {
+    let c = catalog();
+    for deck in &c.starters {
+        let profiles: Vec<_> = deck.cards.iter().map(|card| &c.units[card.unit]).collect();
+        let commanders: Vec<_> = profiles.iter().filter(|u| u.commander).collect();
+        assert!((4..=6).contains(&commanders.len()), "{}", deck.name);
+        for category in ["INF", "TNK", "LOG"] {
+            assert!(commanders.iter().any(|u| u.category == category));
+        }
+        let aa: Vec<_> = profiles.iter().filter(|u| u.category == "AA").collect();
+        assert!(aa.len() >= 4, "{}", deck.name);
+        assert!(aa.iter().any(|u| u.can_be_transported));
+        assert!(
+            aa.iter()
+                .any(|u| u.weapons.iter().any(|w| w.air && w.ground))
+        );
+        assert!(
+            aa.iter()
+                .any(|u| u.weapons.iter().any(|w| w.air && !w.ground))
+        );
+    }
+}
+
+#[test]
+fn divisions_offer_light_command_vehicles_and_the_full_aa_roster() {
+    let c = catalog();
+    for division in &c.divisions {
+        let profiles = || division.roster.iter().map(|entry| &c.units[entry.unit]);
+        let command = |category| {
+            profiles()
+                .find(|u| u.commander && u.category == category)
+                .unwrap()
+        };
+        let vehicle = command("LOG");
+        let tank = command("TNK");
+        assert!(vehicle.armor[0] < tank.armor[0] && vehicle.hp < tank.hp);
+        assert_eq!(vehicle.weapons.len(), 1);
+        assert!(vehicle.weapons[0].damage < tank.weapons[0].damage);
+
+        let aa = |class, carried| {
+            profiles()
+                .find(|u| u.air_defence == Some(class) && u.can_be_transported == carried)
+                .unwrap()
+        };
+        let team = aa(AirDefence::Manpads, true);
+        let towed = aa(AirDefence::Gun, true);
+        let tracked = aa(AirDefence::Gun, false);
+        let guided = aa(AirDefence::Guided, false);
+        let radar = profiles().find(|u| u.plane_sight > 0.).unwrap();
+        assert_eq!(radar.air_defence, Some(AirDefence::Heat));
+        assert!(radar.plane_sight >= radar.weapons[0].range);
+        assert!(
+            towed.cost < tracked.cost && tracked.cost < guided.cost && guided.cost < radar.cost
+        );
+        assert!(
+            tracked.weapons[0].range < guided.weapons[0].range
+                && guided.weapons[0].range < radar.weapons[0].range
+        );
+        for u in profiles().filter(|u| u.category == "AA") {
+            assert!(u.air_defence.is_some());
+            let w = &u.weapons[0];
+            assert!(w.air);
+            assert_eq!(w.ground, u.air_defence == Some(AirDefence::Gun));
+            if u.air_defence != Some(AirDefence::Manpads) {
+                assert!(
+                    team.cost < u.cost
+                        && team.weapons[0].range < w.range
+                        && (w.ground || team.weapons[0].damage_at(2) < w.damage)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn specialist_aircraft_and_heavy_tanks_are_limited_to_their_divisions() {
+    let c = catalog();
+    for d in &c.divisions {
+        let rows = || d.roster.iter().map(|r| (&c.units[r.unit], r));
+        let specialist = matches!(d.id.as_str(), "sdf_101st_airborne" | "vanguard_8th_assault");
+        let fighter_access = specialist
+            || matches!(
+                d.id.as_str(),
+                "sdf_7th_mechanized" | "vanguard_2nd_battle" | "vanguard_10th_scout"
+            );
+        assert!(
+            !rows().any(|(u, _)| u.id == "vanguard_fortress_tank"),
+            "{}",
+            d.name
+        );
+        assert_eq!(
+            rows().any(|(u, _)| u.id == "sdf_behemoth"),
+            d.id == "sdf_212th_heavy_armor"
+        );
+        let fighter = |u: &UnitType| u.category == "AIR" && u.air_defence.is_some();
+        let heli = |u: &UnitType| u.category == "HEL" && u.air_defence.is_some();
+        let fighters = rows().filter(|(u, _)| fighter(u)).collect::<Vec<_>>();
+        assert_eq!(
+            fighters.len(),
+            usize::from(fighter_access) + usize::from(specialist),
+            "{}",
+            d.name
+        );
+        assert_eq!(rows().any(|(u, _)| heli(u)), specialist);
+        for (u, _) in rows().filter(|(u, _)| fighter(u) || heli(u)) {
+            assert!(u.limited_ammo() && !u.weapons.is_empty());
+            assert!(u.weapons.iter().all(|w| w.air && !w.ground && w.ammo > 0));
+            if fighter(u) {
+                assert!(u.air_sight > u.weapons[0].range && u.weapons[0].range > u.sight);
+            } else {
+                let ground = rows()
+                    .find(|(g, _)| g.category == "AA" && g.air_defence == Some(AirDefence::Guided))
+                    .unwrap()
+                    .0;
+                assert_eq!(u.weapons[0].id, ground.weapons[0].id);
+                assert_eq!(u.air_defence, Some(AirDefence::Guided));
+            }
+        }
+        let deck = c
+            .starters
+            .iter()
+            .find(|s| c.divisions[s.division].id == d.id)
+            .unwrap();
+        let cards = || deck.cards.iter().map(|a| (&c.units[a.unit], a.quantity));
+        assert_eq!(cards().any(|(u, _)| heli(u)), specialist);
+        let stock: u32 = cards().filter(|(u, _)| fighter(u)).map(|(_, n)| n).sum();
+        if specialist {
+            let (base, row) = fighters.iter().min_by_key(|(u, _)| u.cost).unwrap();
+            let (elite, _) = fighters.iter().max_by_key(|(u, _)| u.cost).unwrap();
+            assert!(
+                elite.air_sight > base.air_sight && elite.weapons[0].ammo > base.weapons[0].ammo
+            );
+            assert!(row.max_cards > 1 && row.availability[0] > 2);
+            assert!(stock > 2);
+        } else {
+            assert_eq!(stock, if fighter_access { 2 } else { 0 });
+        }
+    }
+}
+
+#[test]
+fn every_fixed_wing_profile_has_fuel_and_finite_ammunition() {
+    for unit in &catalog().units {
+        if unit.category == "AIR" {
+            assert!(unit.fuel_ticks() > 0 && unit.road > 0., "{}", unit.id);
+            assert!(unit.limited_ammo() && !unit.weapons.is_empty());
+            assert!(unit.weapons.iter().all(|w| w.ammo > 0));
+        } else {
+            assert_eq!(unit.fuel_ticks(), 0);
+        }
+    }
+}
+
+#[test]
+fn helicopters_use_light_medium_and_heavy_health_pools() {
+    let helis = catalog().units.iter().filter(|u| u.helicopter);
+    for u in helis {
+        let hp = match u.id.as_str() {
+            "sdf_grav_lander"
+            | "sdf_command_lift"
+            | "vanguard_command_lift"
+            | "vanguard_kestrel" => 4.,
+            "sdf_falcon_aa" | "sdf_falcon_gunship_at" | "sdf_falcon_gunship_rotary" => 6.,
+            "vanguard_raven_aa" | "vanguard_raven_dropship" | "vanguard_raven_hunter" => 8.,
+            _ => panic!("Assign a helicopter class to {}", u.id),
+        };
+        assert_eq!(u.hp, hp, "{}", u.id);
+    }
+}
+
+#[test]
+fn manpads_rank_limits_are_validated_in_every_division_and_saved_deck() {
+    let c = catalog();
+    for starter in &c.starters {
+        let division = &c.divisions[starter.division];
+        let teams: Vec<_> = division
+            .roster
+            .iter()
+            .filter(|row| c.units[row.unit].air_defence == Some(AirDefence::Manpads))
+            .collect();
+        assert_eq!(teams.len(), 3);
+        for row in teams {
+            let u = &c.units[row.unit];
+            let w = &u.weapons[0];
+            assert_eq!((w.range, w.helicopter_range), (750., Some(2100.)));
+            let allowed = if u.id.ends_with("_reserve") {
+                assert_eq!(u.max_veterancy, Some(0));
+                [true, false, false]
+            } else if u.id.ends_with("_sf") {
+                [false, false, true]
+            } else {
+                [true; 3]
+            };
+            for (rank, valid) in allowed.into_iter().enumerate() {
+                let mut deck = starter.clone();
+                let team = deck
+                    .cards
+                    .iter_mut()
+                    .find(|card| c.units[card.unit].air_defence == Some(AirDefence::Manpads))
+                    .unwrap();
+                team.unit = row.unit;
+                team.quantity = 1;
+                team.veterancy = rank as u32;
+                assert_eq!(deck.validate().is_ok(), valid, "{} {rank}", u.id);
+                assert_eq!(Deck::from_saved(deck.to_saved()).is_ok(), valid);
+            }
+        }
+    }
+}
+
+#[test]
+fn spotting_profiles_distinguish_tanks_squads_and_recon() {
+    for u in &catalog().units {
+        let sniper = u.tags.iter().any(|t| t == "sniper");
+        if sniper {
+            assert_eq!(
+                (u.optics.as_str(), u.stealth_rating.as_str()),
+                ("Exceptional", "Exceptional"),
+                "{}",
+                u.id
+            );
+        }
+        match u.category.as_str() {
+            "TNK" => assert!(
+                matches!(u.stealth_rating.as_str(), "None" | "Poor"),
+                "{}",
+                u.id
+            ),
+            "INF" if u.can_be_transported && u.capacity == 0 => {
+                assert!(
+                    matches!(
+                        u.stealth_rating.as_str(),
+                        "Medium" | "Good" | "Very Good" | "Exceptional"
+                    ),
+                    "{}",
+                    u.id
+                );
+            }
+            "REC" => assert!(
+                matches!(u.optics.as_str(), "Very Good" | "Exceptional"),
+                "{}",
+                u.id
+            ),
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn command_cards_have_fixed_stock_per_role_in_every_starter_and_division() {
+    let c = catalog();
+    for deck in &c.starters {
+        for row in &c.divisions[deck.division].roster {
+            let unit = &c.units[row.unit];
+            if !unit.commander {
+                continue;
+            }
+            let expected = match unit.category.as_str() {
+                "INF" => 3,
+                "LOG" => 2,
+                "TNK" => 1,
+                _ => panic!("{}", unit.id),
+            };
+            assert!(
+                row.availability.iter().all(|n| *n == 0 || *n == expected),
+                "{}",
+                unit.id
+            );
+            for card in deck.cards.iter().filter(|a| a.unit == row.unit) {
+                assert_eq!(card.quantity, expected, "{} in {}", unit.id, deck.name);
+            }
+        }
+    }
+}
+
+#[test]
+fn foot_squads_have_good_stealth_and_support_teams_have_medium() {
+    for u in &catalog().units {
+        if u.category != "INF" || !u.can_be_transported || u.capacity > 0 {
+            continue;
+        }
+        let crew = u.id.contains("_hwt_")
+            || u.id.contains("_heavy_support_")
+            || matches!(u.id.as_str(), "sdf_mortar_team" | "sdf_rocket_team");
+        assert_eq!(
+            u.stealth_rating,
+            if crew || u.model_count > 8 {
+                "Medium"
+            } else {
+                "Good"
+            },
+            "{}",
+            u.id
+        );
+    }
+}
+
+#[test]
+fn ground_support_ranges_follow_the_mount_and_keep_aircraft_ranges() {
+    for u in &catalog().units {
+        for w in &u.weapons {
+            let ground = !matches!(u.category.as_str(), "HEL" | "AIR");
+            let range = match w.id.as_str() {
+                "sdf_at_launcher" | "vanguard_at_launcher" | "vanguard_fusion_gun" => 750.0..=750.0,
+                "sdf_heavy_auto_cannon_hull" if !ground => 800.0..=800.0,
+                "vanguard_heavy_bolter_pintle" if !ground => 600.0..=600.0,
+                _ if !ground => continue,
+                "sdf_laser_rifle_pintle"
+                | "sdf_heavy_auto_cannon_hull"
+                | "sdf_heavy_auto_cannon_tripod"
+                | "sdf_rapid_laser_cannon"
+                | "vanguard_heavy_bolter_pintle"
+                | "vanguard_twin_kinetic_rifle"
+                | "vanguard_twin_heavy_auto_cannon"
+                | "vanguard_heavy_auto_cannon" => 1000.0..=1500.0,
+                "sdf_cannon_120mm"
+                | "sdf_long_barrel_cannon"
+                | "sdf_behemoth_cannon"
+                | "sdf_siege_mortar"
+                | "sdf_rotary_cannon_tank"
+                | "vanguard_hunter_kinetic_cannon"
+                | "vanguard_hunter_laser_cannon"
+                | "vanguard_twin_heavy_laser_cannon"
+                | "vanguard_heavy_laser_cannon"
+                | "sdf_heavy_laser_cannon_tripod"
+                | "vanguard_rotary_assault_cannon"
+                | "vanguard_heavy_fusion_cannon" => 1500.0..=2000.0,
+                _ => continue,
+            };
+            assert!(range.contains(&w.range), "{} {} {}", u.id, w.id, w.range);
+        }
+    }
+}
+
+#[test]
+fn old_decks_refresh_commander_stock_without_changing_ranks_or_groups() {
+    let c = catalog();
+    for d in &c.starters {
+        let mut legacy = d.to_saved();
+        legacy.as_object_mut().unwrap().remove("fixedCommandStock");
+        for (i, card) in d.cards.iter().enumerate() {
+            if c.units[card.unit].commander {
+                legacy["units"][i]["quantity"] = json!(1);
+            }
+        }
+        assert_eq!(&Deck::from_saved(legacy).unwrap(), d);
+        let mut incorrect = d.clone();
+        let commander = incorrect
+            .cards
+            .iter_mut()
+            .find(|card| c.units[card.unit].commander && card.quantity > 1)
+            .unwrap();
+        commander.quantity = 1;
+        assert!(incorrect.validate().is_err());
+        assert!(Deck::from_saved(incorrect.to_saved()).is_err());
+    }
+}
+
+#[test]
+fn command_squads_have_helicopter_transports_only_in_air_divisions() {
+    let c = catalog();
+    for deck in &c.starters {
+        let d = &c.divisions[deck.division];
+        let air = matches!(d.id.as_str(), "sdf_101st_airborne" | "vanguard_8th_assault");
+        let command = |id: usize| c.units[id].commander && c.units[id].category == "INF";
+        let heli = |id: usize| c.units[id].category == "HEL" && c.units[id].capacity > 0;
+        let row = d.roster.iter().find(|r| command(r.unit)).unwrap();
+        assert_eq!(row.transports.iter().copied().any(heli), air, "{}", d.id);
+        assert_eq!(
+            deck.cards
+                .iter()
+                .any(|a| command(a.unit) && a.transport.is_some_and(heli)),
+            air,
+            "{}",
+            d.id
+        );
+    }
+}
+
+#[test]
+fn only_selected_divisions_offer_light_log_command_helicopters() {
+    let c = catalog();
+    for deck in &c.starters {
+        let d = &c.divisions[deck.division];
+        let available = matches!(
+            d.id.as_str(),
+            "sdf_101st_airborne"
+                | "vanguard_8th_assault"
+                | "vanguard_10th_scout"
+                | "vanguard_2nd_battle"
+        );
+        let command_heli = |i: usize| {
+            let u = &c.units[i];
+            u.commander && u.category == "LOG" && u.tags.iter().any(|t| t == "helicopter")
+        };
+        let count = d.roster.iter().filter(|r| command_heli(r.unit)).count();
+        assert_eq!(count, usize::from(available), "{}", d.id);
+        let cards: Vec<_> = deck.cards.iter().filter(|a| command_heli(a.unit)).collect();
+        assert_eq!(cards.len(), count);
+        for card in cards {
+            let u = &c.units[card.unit];
+            assert_eq!((u.hp, card.quantity, u.slot_category()), (4., 2, "CMD"));
+            assert!(u.armor.iter().all(|&v| v <= 3.));
+        }
+    }
 }

@@ -1,6 +1,6 @@
 {
   "name": "AT Launcher",
-  "range": 800,
+  "range": 750,
   "penetration": 22,
   "damage": 12,
   "suppression": 25,

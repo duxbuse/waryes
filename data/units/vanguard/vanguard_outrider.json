@@ -5,7 +5,7 @@
   "icon": "assets/icons/units/vanguard/vanguard_outrider.png",
   "health": 4,
   "speed": {
-    "road": 140,
+    "road": 182,
     "offRoad": 100,
     "rotation": 10
   },

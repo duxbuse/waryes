@@ -2,13 +2,16 @@
   "id": "sdf_101st_airborne",
   "name": "101st Airborne Drop Regiment",
   "factionId": "sdf",
-  "description": "Forward airborne infantry, fast landers and a deep aircraft roster. Only one small armour card.",
+  "description": "Forward infantry and fast landers, protected by AA helicopters and a deep reserve of Nova fighters including the Ace variant.",
   "playstyle": "Race to early objectives and keep a mobile reserve for distant fights.",
   "slotCosts": {
-    "LOG": [
+    "CMD": [
       1,
-      2,
-      2
+      1,
+      1,
+      1,
+      1,
+      1
     ],
     "INF": [
       1,
@@ -31,6 +34,9 @@
     ],
     "AA": [
       1,
+      1,
+      1,
+      2,
       2,
       3
     ],
@@ -213,12 +219,16 @@
     {
       "unitId": "sdf_command_squad",
       "maxCards": 2,
-      "transportOptions": ["sdf_scout_carrier", "sdf_transport_truck"],
+      "transportOptions": [
+        "sdf_scout_carrier",
+        "sdf_transport_truck",
+        "sdf_grav_lander"
+      ],
       "availability": {
-        "trained": 4,
+        "trained": 3,
         "legend": 0,
         "rookie": 0,
-        "elite": 2,
+        "elite": 3,
         "veteran": 3
       }
     },
@@ -363,6 +373,165 @@
         "rookie": 3,
         "elite": 0,
         "veteran": 1
+      }
+    },
+    {
+      "unitId": "sdf_bastion_commander",
+      "maxCards": 2,
+      "availability": {
+        "rookie": 0,
+        "trained": 1,
+        "veteran": 1,
+        "elite": 1,
+        "legend": 0
+      }
+    },
+    {
+      "unitId": "sdf_command_rover",
+      "maxCards": 2,
+      "availability": {
+        "rookie": 0,
+        "trained": 2,
+        "veteran": 2,
+        "elite": 2,
+        "legend": 0
+      }
+    },
+    {
+      "unitId": "sdf_skywatch",
+      "maxCards": 2,
+      "availability": {
+        "rookie": 0,
+        "trained": 6,
+        "veteran": 4,
+        "elite": 3,
+        "legend": 0
+      },
+      "transportOptions": [
+        "sdf_scout_carrier",
+        "sdf_transport_truck"
+      ]
+    },
+    {
+      "unitId": "sdf_cloudguard",
+      "maxCards": 2,
+      "availability": {
+        "rookie": 0,
+        "trained": 4,
+        "veteran": 3,
+        "elite": 2,
+        "legend": 0
+      }
+    },
+    {
+      "unitId": "sdf_sunflare",
+      "maxCards": 2,
+      "availability": {
+        "rookie": 0,
+        "trained": 3,
+        "veteran": 2,
+        "elite": 1,
+        "legend": 0
+      }
+    },
+    {
+      "unitId": "sdf_horizon",
+      "maxCards": 2,
+      "availability": {
+        "rookie": 0,
+        "trained": 2,
+        "veteran": 1,
+        "elite": 1,
+        "legend": 0
+      }
+    },
+    {
+      "unitId": "sdf_manpads",
+      "maxCards": 2,
+      "availability": {
+        "rookie": 0,
+        "trained": 8,
+        "veteran": 6,
+        "elite": 4,
+        "legend": 0
+      },
+      "transportOptions": [
+        "sdf_scout_carrier",
+        "sdf_transport_truck"
+      ]
+    },
+    {
+      "unitId": "sdf_manpads_reserve",
+      "maxCards": 1,
+      "availability": {
+        "rookie": 0,
+        "trained": 10,
+        "veteran": 0,
+        "elite": 0,
+        "legend": 0
+      },
+      "transportOptions": [
+        "sdf_scout_carrier",
+        "sdf_transport_truck"
+      ]
+    },
+    {
+      "unitId": "sdf_manpads_sf",
+      "maxCards": 1,
+      "availability": {
+        "rookie": 0,
+        "trained": 0,
+        "veteran": 0,
+        "elite": 6,
+        "legend": 0
+      },
+      "transportOptions": [
+        "sdf_scout_carrier",
+        "sdf_transport_truck"
+      ]
+    },
+    {
+      "unitId": "sdf_nova_aa",
+      "maxCards": 2,
+      "availability": {
+        "rookie": 0,
+        "trained": 3,
+        "veteran": 2,
+        "elite": 1,
+        "legend": 0
+      }
+    },
+    {
+      "unitId": "sdf_falcon_aa",
+      "maxCards": 2,
+      "availability": {
+        "rookie": 0,
+        "trained": 2,
+        "veteran": 1,
+        "elite": 1,
+        "legend": 0
+      }
+    },
+    {
+      "unitId": "sdf_nova_aa_ace",
+      "maxCards": 1,
+      "availability": {
+        "rookie": 0,
+        "trained": 2,
+        "veteran": 1,
+        "elite": 1,
+        "legend": 0
+      }
+    },
+    {
+      "unitId": "sdf_command_lift",
+      "maxCards": 1,
+      "availability": {
+        "rookie": 0,
+        "trained": 2,
+        "veteran": 2,
+        "elite": 2,
+        "legend": 0
       }
     }
   ]

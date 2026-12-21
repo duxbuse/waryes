@@ -1,0 +1,16 @@
+{
+  "id": "aa_airborne",
+  "name": "Comet Air-to-Air Missile",
+  "range": 3800,
+  "penetration": 55,
+  "damage": 8,
+  "suppression": 30,
+  "rateOfFire": 15,
+  "accuracy": 0.88,
+  "aimTime": 1.2,
+  "reloadTime": 4,
+  "salvoLength": 1,
+  "supplyCost": 10,
+  "isAntiAir": true,
+  "canTargetGround": false
+}

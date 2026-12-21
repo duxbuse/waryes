@@ -5,8 +5,8 @@
   "icon": "assets/icons/units/vanguard/vanguard_titan_dropship.png",
   "health": 12,
   "speed": {
-    "road": 300,
-    "offRoad": 300,
+    "road": 600,
+    "offRoad": 600,
     "rotation": 8
   },
   "armor": {

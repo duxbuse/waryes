@@ -80,7 +80,7 @@ fn black_isle_scales() -> [&'static Map; 2] {
                 size: 10_000,
                 ..atlas::PLATES[0]
             },
-            Some(0),
+            None,
         )
     });
     [small, get(0)]
@@ -105,19 +105,31 @@ fn river_orders_detour_to_crossings_and_refuse_open_water() {
 #[test]
 fn intervening_roofs_block_sight_until_destroyed() {
     for map in black_isle_scales() {
-        let at = |x, z| [x, z].map(|v| v * map.size / 100.);
-        let shrine = at(-4., -4.);
-        let west = at(-5.8, -4.);
-        let east = at(-2.2, -4.);
-        let north = at(-4., -5.6);
+        let site = map
+            .buildings
+            .iter()
+            .find(|b| b.name == "Saint Orra")
+            .unwrap();
+        let shrine = site.pos;
+        // The prototype uses the entire district as a roof. On a playable
+        // board the landmark is surrounded by streets and individual houses.
+        let scale = if map.index.is_some() {
+            site.landmark_scale()
+        } else {
+            map.size / 100.
+        };
+        let at = |x: f32, z: f32| [shrine[0] + x * scale, shrine[1] + z * scale];
+        let west = at(-1.8, 0.);
+        let east = at(1.8, 0.);
+        let north = at(0., -1.6);
         assert!(map.clear_sight(west, shrine));
         assert!(map.clear_sight(shrine, east));
         assert!(!map.clear_sight(west, east));
         assert!(!map.clear_sight(east, west));
         assert!(map.clear_sight(north, shrine));
-        assert!(!map.clear_sight(north, at(-4., -2.4)));
+        assert!(!map.clear_sight(north, at(0., 1.6)));
         assert!(map.clear_sight_with(west, east, |id| map.buildings[id].pos != shrine));
-        assert!(map.clear_sight(at(-5.8, -2.35), at(-2.2, -2.35)));
+        assert!(map.clear_sight(at(-1.8, 1.65), at(1.8, 1.65)));
     }
 }
 
@@ -137,10 +149,15 @@ fn no_peak_hides_the_ground_from_the_overhead_camera() {
 #[test]
 fn abbey_has_a_fast_route_to_its_southern_hamlet() {
     let isle = get(0);
-    let start = [-4100., -2100.];
-    let end = [-4100., 1700.];
-    assert!(isle.paved(start) && isle.paved(end));
-    assert_eq!(isle.route(start, end, true), vec![end]);
+    let scale = isle.size / 100.;
+    let start = [-4.1, -2.1].map(|v| v * scale);
+    let end = [-4.1, 1.7].map(|v| v * scale);
+    let path = isle.route(start, end, true);
+    assert!(!isle.paved(start) && !isle.paved(end));
+    assert_eq!(isle.route(start, end, false), vec![end]);
+    assert_eq!(path.last(), Some(&end));
+    assert!(path.len() >= 3);
+    assert!(path[..path.len() - 1].iter().all(|&p| isle.paved(p)));
 }
 
 #[test]
@@ -242,16 +259,50 @@ fn each_town_has_multiple_exits_a_highway_connection_and_a_neighbour() {
 }
 
 #[test]
+fn a_short_road_detour_only_pays_for_units_with_enough_road_speed() {
+    let map = get(0);
+    let start = [-8000., 250.];
+    let end = [-6000., 250.];
+    assert_eq!(map.route_with_field_cost(start, end, 1.2), vec![end]);
+    let path = map.route_with_field_cost(start, end, 80. / 55.);
+    assert_eq!(path.last(), Some(&end));
+    assert!(path.len() >= 3, "{path:?}");
+    assert!(path[..path.len() - 1].iter().all(|&p| map.highway(p)));
+}
+
+#[test]
+fn fast_move_stays_on_the_highway_from_the_west_gate_to_the_abbey() {
+    let map = get(0);
+    let start = map.entries[0][1];
+    let end = [0., 0.];
+    let path = map.route(start, end, true);
+    assert_eq!(path.last(), Some(&end));
+    let mut a = start;
+    for &b in &path {
+        let steps = (length(a, b) / 10.).ceil() as usize;
+        for i in 0..steps {
+            let p = interpolate(a, b, i as f32 / steps as f32);
+            assert!(
+                map.roads.iter().any(|&edge| offset(p, edge) <= 11.),
+                "{p:?} off highway on {path:?}"
+            );
+        }
+        a = b;
+    }
+}
+
+#[test]
 fn fast_orders_follow_the_west_bank_road_around_the_bend() {
     let isle = get(0);
-    let abbey = isle.nearby_ground([-4000., -4000.]).unwrap();
-    let jetty = isle.nearby_ground([-3000., 23000.]).unwrap();
+    let scale = isle.size / 100.;
+    let abbey = isle.nearby_ground([-4. * scale, -4. * scale]).unwrap();
+    let jetty = isle.nearby_ground([-3. * scale, 23. * scale]).unwrap();
     assert_eq!(isle.route(abbey, jetty, false).last(), Some(&jetty));
     let fast = isle.route(abbey, jetty, true);
     assert_eq!(fast.last(), Some(&jetty));
     assert!(
         fast.iter()
-            .any(|&p| p[0] < -4500. && p[1] > 14000. && !isle.road(p) && isle.paved(p))
+            .any(|&p| p[0] < -4.5 * scale && p[1] > 14. * scale && !isle.road(p) && isle.paved(p))
     );
 }
 
@@ -269,9 +320,10 @@ fn place_names_are_unique_and_fit_the_inspector() {
 #[test]
 fn soldiers_cannot_walk_through_the_abbey() {
     let map = get(0);
-    let west = [-5150., -4000.];
-    let east = [-2850., -4000.];
-    assert!(!map.walkable([-4000., -4000.]));
+    let scale = map.size / 100.;
+    let west = [-5.15 * scale, -4. * scale];
+    let east = [-2.85 * scale, -4. * scale];
+    assert!(!map.walkable([-4. * scale, -4. * scale]));
     assert!(!map.segment_open(west, east));
     for fast in [false, true] {
         let path = map.route(west, east, fast);
@@ -287,12 +339,13 @@ fn soldiers_cannot_walk_through_the_abbey() {
 #[test]
 fn coldwatch_has_two_high_points_with_a_saddle_between_them() {
     let isle = get(0);
-    let at = |x: f32, z: f32| isle.height([x * 1000., z * 1000.]);
+    let scale = isle.size / 100.;
+    let at = |x: f32, z: f32| isle.height([x * scale, z * scale]);
     let peaks = at(-43., -37.).min(at(-29., -43.));
     let pass = at(-36., -40.);
     let flanks = at(-39., -47.).max(at(-33., -33.));
     assert!(
-        peaks > pass + 500. && pass > flanks + 500.,
+        peaks > pass + 0.5 * scale && pass > flanks + 0.5 * scale,
         "lower summit {peaks}, pass {pass}, upper flank {flanks}"
     );
 }
@@ -347,4 +400,51 @@ fn sight_samples_the_same_diagonal_as_the_rendered_mountains() {
             }
         }
     }
+}
+
+#[test]
+fn grove_edges_meander_around_a_dense_core() {
+    let mut passed = 0;
+    for id in 0..COUNT {
+        let m = get(id);
+        let mut varied = 0;
+        let mut deviation = 0.;
+        for grove in &m.groves {
+            // Measure the extent of each stand relative to its atlas axes,
+            // before roads, other stands and shorelines break the outline.
+            let radii = (0..96)
+                .map(|i| {
+                    let (z, x) = (std::f32::consts::TAU * i as f32 / 96.).sin_cos();
+                    let [cx, cz] = grove.pos;
+                    let [rx, rz] = grove.radii;
+                    (1..=80)
+                        .rev()
+                        .map(|j| j as f32 / 50.)
+                        .find(|r| grove.cover([cx + r * x * rx, cz + r * z * rz]) >= 0.5)
+                        .unwrap()
+                })
+                .collect::<Vec<_>>();
+            let mean = radii.iter().sum::<f32>() / radii.len() as f32;
+            let sigma =
+                (radii.iter().map(|r| (r - mean).powi(2)).sum::<f32>() / radii.len() as f32).sqrt();
+            if sigma > 0.08 && (0.70..1.).contains(&mean) {
+                varied += 1;
+            }
+            deviation += sigma;
+        }
+        let wooded = m
+            .samples
+            .iter()
+            .filter(|s| s.cover > WOODLAND_THRESHOLD)
+            .count();
+        let dense = m.samples.iter().filter(|s| s.cover > 0.5).count();
+        println!(
+            "{}: {varied}/{} varied, mean radial deviation {:.3}, wooded {wooded}, dense {dense}",
+            m.name,
+            m.groves.len(),
+            deviation / m.groves.len() as f32
+        );
+        passed += usize::from(varied == m.groves.len());
+    }
+    assert_eq!(passed, COUNT);
 }

@@ -1,29 +1,63 @@
+mod airwing;
+mod alert;
 pub mod armoury;
 mod board;
+mod guidance;
 mod guide;
+mod icons;
+mod interaction;
 mod minimap;
 mod preferences;
+mod presentation;
 mod teams;
 
 use super::{Action, Command, Game, Mode, Room};
 use bevy::prelude::*;
-pub(super) use board::{mini, panel_at, roster_area};
+#[cfg(test)]
+pub(super) use board::roster_area;
+#[cfg(test)]
+pub(super) use icons::Icon;
+
+pub(super) use board::{hit, mini, over_roster, panel_at, target_at};
+pub(super) use interaction::Target;
 use isle_net::Path;
 use isle_rules::{HZ, Phase, catalog::catalog, maps};
 
-const INK: u32 = 0x101820;
-const NAVY: u32 = 0x1e2a35;
-const RAISED: u32 = 0x304250;
-const IVORY: u32 = 0xf7f4e7;
-const MUTED: u32 = 0xaac0c6;
-const GOLD: u32 = 0xf9c472;
-const GREEN: u32 = 0x88e3ad;
-const TEAM: [u32; 2] = [0x5cd2ff, 0xff856a];
+fn travel_speed(card: isle_rules::catalog::Card) -> String {
+    let mover = &catalog().units[card.transport.unwrap_or(card.unit)];
+    let label = if card.transport.is_some() {
+        "Carrier"
+    } else if mover.can_fly() {
+        "Cruise"
+    } else {
+        "Road"
+    };
+    format!("{label} {} km/h", mover.road)
+}
+
+fn aa_aim(weapon: &isle_rules::catalog::Weapon) -> String {
+    match weapon.plane_aim {
+        Some(plane) => format!("Aim  HEL {}s · AIR {plane}s", weapon.aim),
+        None => format!("{}s aim", weapon.aim),
+    }
+}
+
+const INK: u32 = 0x0b151d;
+const NAVY: u32 = 0x14232d;
+const RAISED: u32 = 0x20333f;
+const IVORY: u32 = 0xe9eff1;
+const MUTED: u32 = 0xa7bbc4;
+const GOLD: u32 = 0xeec076;
+const GREEN: u32 = 0x81dfbd;
+const TEAM: [u32; 2] = [0x66cefc, 0xff8d79];
 const CLEAR: u32 = 0x1000000;
+const MENU_SHADE: u32 = 0x1000001;
+const RULE: u32 = 0x314553;
+const SELECTED: u32 = 0x263d4b;
 const SIDE: [&str; 2] = ["AZURE", "EMBER"];
 
 fn color(hex: u32) -> Color {
-    if hex == CLEAR {
+    if matches!(hex, CLEAR | MENU_SHADE) {
         Color::NONE
     } else {
         Color::srgb_u8((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
@@ -31,11 +65,26 @@ fn color(hex: u32) -> Color {
 }
 
 #[derive(Resource)]
-pub(crate) struct Typeface(Handle<Font>);
+pub(crate) struct HudAssets {
+    icons: Handle<Image>,
+    bold: Handle<Font>,
+    regular: Handle<Font>,
+}
 
-pub fn setup(mut commands: Commands, mut fonts: ResMut<Assets<Font>>) {
-    let font = Font::from_bytes(include_bytes!("../fonts/DejaVuSansCondensed-Bold.ttf").to_vec());
-    commands.insert_resource(Typeface(fonts.add(font)));
+pub fn setup(
+    mut commands: Commands,
+    mut fonts: ResMut<Assets<Font>>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    commands.insert_resource(HudAssets {
+        icons: images.add(icons::sheet()),
+        bold: fonts.add(Font::from_bytes(
+            include_bytes!("../fonts/DejaVuSansCondensed-Bold.ttf").to_vec(),
+        )),
+        regular: fonts.add(Font::from_bytes(
+            include_bytes!("../fonts/DejaVuSansCondensed.ttf").to_vec(),
+        )),
+    });
 }
 
 #[derive(PartialEq)]
@@ -46,15 +95,56 @@ pub(crate) struct Item {
     size: f32,
     ink: u32,
     fill: u32,
+    edge: u32,
+    disabled: bool,
     left: bool,
+    icon: Option<icons::Icon>,
     minimap: Option<usize>,
     fog: Option<Handle<Image>>,
+}
+
+impl Item {
+    pub(crate) fn caption(&self) -> (&str, Option<&str>) {
+        if self.icon.is_some()
+            && let Some((text, key)) = self.content.split_once("   ")
+        {
+            return (text, Some(key));
+        }
+        (&self.content, None)
+    }
+
+    fn background(&self) -> Color {
+        // Preserve contrast on small tactical badges and on the minimap.
+        let alpha = match self.fill {
+            INK if self.rect.height() >= 300. && self.rect.width() >= 320. => 0.98,
+            INK if self.rect.height() >= 30. => 0.94,
+            NAVY if self.minimap.is_none() => 0.92,
+            RAISED => 0.95,
+            _ => return color(self.fill),
+        };
+        color(self.fill).with_alpha(alpha)
+    }
+
+    fn regular(&self) -> bool {
+        // Short map labels must remain readable over both snow and woods.
+        self.size >= 11.
+            && self.size <= 16.
+            && (self.ink == MUTED || (self.size >= 13. && self.ink == IVORY && self.fill != GOLD))
+            && !matches!(self.action, Some(Action::Select(_) | Action::Target(_)))
+    }
 }
 
 #[derive(Default)]
 struct Layout(Vec<Item>);
 
 impl Layout {
+    fn suspend_controls(&mut self) {
+        for item in &mut self.0 {
+            item.action = None;
+            item.disabled = false;
+        }
+    }
+
     fn text(
         &mut self,
         [x, y, w, h]: [f32; 4],
@@ -70,7 +160,10 @@ impl Layout {
             size,
             ink,
             fill,
+            edge: CLEAR,
+            disabled: false,
             left: false,
+            icon: None,
             minimap: None,
             fog: None,
         });
@@ -81,6 +174,16 @@ impl Layout {
     }
     fn block(&mut self, rect: [f32; 4], fill: u32) {
         self.text(rect, "", 1., IVORY, fill);
+    }
+    fn disabled(&mut self, rect: [f32; 4], title: impl Into<String>) {
+        self.text(rect, title, 14., MUTED, NAVY).disabled = true;
+    }
+    fn small_if(&mut self, rect: [f32; 4], title: &str, action: Action, enabled: bool) {
+        if enabled {
+            self.small(rect, title, action, false);
+        } else {
+            self.disabled(rect, title);
+        }
     }
     fn button(&mut self, rect: [f32; 4], title: &str, action: Action, primary: bool) {
         let (fg, bg) = if primary {
@@ -117,25 +220,19 @@ pub(crate) struct Panels(Vec<(Entity, Entity, Item)>);
 // Stable slots keep the HUD in the UI tree while markers and the clock move.
 pub fn paint(
     g: Res<Game>,
-    font: Res<Typeface>,
+    assets: Res<HudAssets>,
+    pointer: interaction::Pointer,
     mut slots: Local<Panels>,
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
     mut maps: Local<[Option<Handle<Image>>; maps::COUNT]>,
 ) {
-    let items = layout(&g);
+    let mut items = layout(&g);
+    pointer.present(&g, &mut items, &mut commands);
     while slots.0.len() > items.len() {
         commands.entity(slots.0.pop().unwrap().0).despawn();
     }
-    for (i, mut item) in items.into_iter().enumerate() {
-        if item.action.is_some() && g.cursor.is_some_and(|p| item.rect.contains(p)) {
-            if item.content.is_empty() {
-                item.fill = RAISED;
-            } else {
-                item.fill = if item.fill == GOLD { IVORY } else { GOLD };
-                item.ink = INK;
-            }
-        }
+    for (i, item) in items.into_iter().enumerate() {
         let previous = slots.0.get(i);
         if previous.is_some_and(|(_, _, last)| *last == item) {
             continue;
@@ -148,6 +245,7 @@ pub fn paint(
             (panel, text)
         };
         let r = item.rect;
+        let has_caption = item.icon.is_some() && !item.content.is_empty();
         commands.entity(panel).insert((
             Node {
                 position_type: PositionType::Absolute,
@@ -155,18 +253,51 @@ pub fn paint(
                 top: px(r.min.y),
                 width: px(r.width()),
                 height: px(r.height()),
-                align_items: AlignItems::Center,
+                align_items: if has_caption {
+                    AlignItems::End
+                } else {
+                    AlignItems::Center
+                },
+                padding: UiRect::bottom(px(if has_caption { 5. } else { 0. })),
                 justify_content: if item.left {
                     JustifyContent::Start
                 } else {
                     JustifyContent::Center
                 },
-                border_radius: BorderRadius::all(px(5.)),
+                border_radius: BorderRadius::all(px(if r.height() < 8. || r.width() < 8. {
+                    0.
+                } else {
+                    2.
+                })),
                 ..default()
             },
-            BackgroundColor(color(item.fill)),
+            BackgroundColor(item.background()),
         ));
-        if let Some(id) = item.minimap {
+        if item.fill == MENU_SHADE {
+            let base = color(INK);
+            commands
+                .entity(panel)
+                .insert(BackgroundGradient::from(LinearGradient::to_right(vec![
+                    ColorStop::percent(base.with_alpha(0.98), 0.),
+                    ColorStop::percent(base.with_alpha(0.93), 55.),
+                    ColorStop::percent(base.with_alpha(0.), 100.),
+                ])));
+        } else if previous.is_some_and(|(_, _, last)| last.fill == MENU_SHADE) {
+            commands.entity(panel).remove::<BackgroundGradient>();
+        }
+        if item.edge != CLEAR || previous.is_some_and(|(_, _, last)| last.edge != CLEAR) {
+            commands
+                .entity(panel)
+                .insert(Outline::new(px(1.), px(0.), color(item.edge)));
+        }
+        if let Some(icon) = item.icon {
+            commands.entity(panel).insert(ImageNode {
+                image: assets.icons.clone(),
+                color: color(item.ink),
+                rect: Some(icon.rect()),
+                ..default()
+            });
+        } else if let Some(id) = item.minimap {
             let handle = maps[id].get_or_insert_with(|| images.add(minimap::image(id)));
             commands
                 .entity(panel)
@@ -175,17 +306,27 @@ pub fn paint(
             commands
                 .entity(panel)
                 .insert(ImageNode::new(handle.clone()));
-        } else if previous.is_some_and(|(_, _, last)| last.minimap.is_some() || last.fog.is_some())
-        {
+        } else if previous.is_some_and(|(_, _, last)| {
+            last.minimap.is_some() || last.fog.is_some() || last.icon.is_some()
+        }) {
             commands.entity(panel).remove::<ImageNode>();
         }
         if previous.is_none_or(|(_, _, last)| {
-            last.content != item.content || last.size != item.size || last.ink != item.ink
+            last.icon != item.icon
+                || last.content != item.content
+                || last.size != item.size
+                || last.ink != item.ink
+                || last.regular() != item.regular()
         }) {
             commands.entity(text).insert((
-                Text::new(&item.content),
+                Text::new(item.caption().0),
                 TextFont {
-                    font: font.0.clone().into(),
+                    font: if item.regular() {
+                        assets.regular.clone()
+                    } else {
+                        assets.bold.clone()
+                    }
+                    .into(),
                     font_size: FontSize::Px(item.size),
                     ..default()
                 },
@@ -216,218 +357,6 @@ impl Layout {
         };
         self.text(rect, title, 14., ink, fill).action = Some(action);
     }
-    fn menu(&mut self, g: &Game) {
-        let x = 38.;
-        let y = (g.size.y - 612.) * 0.5;
-        self.block([x, y, 403., 612.], INK);
-        self.block([x + 28., y + 28., 43., 4.], GOLD);
-        self.label(
-            [x + 83., y + 14., 271., 32.],
-            concat!("CONQUEST    /    v", env!("CARGO_PKG_VERSION")),
-            15.,
-            GOLD,
-        );
-        if g.room == Room::Home {
-            self.small(
-                [x + 276., y + 13., 101., 33.],
-                "F2   Guide",
-                Action::Guide(Some(0)),
-                false,
-            );
-            self.label([x + 24., y + 65., 350., 68.], "STELLAR", 66., IVORY);
-            self.label([x + 24., y + 122., 350., 68.], "SIEGE", 66., IVORY);
-            self.label(
-                [x + 29., y + 207., 350., 29.],
-                "ASHFALL   /   FIVE BATTLEFIELDS",
-                16.,
-                MUTED,
-            );
-            self.button(
-                [x + 28., y + 262., 347., 53.],
-                "Skirmish",
-                Action::Setup,
-                true,
-            );
-            self.button(
-                [x + 28., y + 325., 347., 49.],
-                "Armoury",
-                Action::Editor,
-                false,
-            );
-            self.button(
-                [x + 28., y + 384., 347., 49.],
-                "Host game",
-                Action::Launch(Room::Online),
-                false,
-            );
-            self.button(
-                [x + 28., y + 443., 347., 49.],
-                "Paste invite & join",
-                Action::Join,
-                false,
-            );
-            self.small(
-                [x + 28., y + 502., 116., 41.],
-                "Host on LAN",
-                Action::Launch(Room::Lan),
-                false,
-            );
-            self.small(
-                [x + 152., y + 502., 119., 41.],
-                "Settings",
-                Action::Settings,
-                false,
-            );
-            self.small([x + 279., y + 502., 96., 41.], "Quit", Action::Exit, false);
-            self.text(
-                [x + 28., y + 555., 347., 34.],
-                format!("{}    /    {}", g.map().name, short(&g.chosen().name, 20)),
-                13.,
-                MUTED,
-                NAVY,
-            )
-            .action = Some(Action::Setup);
-        } else if g.room == Room::Setup {
-            self.label([x + 26., y + 53., 350., 56.], "Battle setup", 36., IVORY);
-            self.label([x + 28., y + 112., 300., 25.], "BATTLEFIELD", 13., MUTED);
-            for i in 0..maps::COUNT {
-                let map = maps::get(i);
-                self.small(
-                    [x + 28., y + 141. + i as f32 * 38., 347., 33.],
-                    format!("{}     /     {} km", map.name, map.size as u32 / 1000),
-                    Action::Board(i),
-                    g.board == i,
-                );
-            }
-            for (i, title, deck) in [
-                (0, "YOUR DECK", g.chosen()),
-                (1, "CPU DECK", g.cpu_deck(g.opponent)),
-            ] {
-                let top = y + 334. + i as f32 * 68.;
-                self.label([x + 28., top, 160., 23.], title, 13., MUTED);
-                let action = |d| {
-                    if i == 0 {
-                        Action::Deck(d)
-                    } else {
-                        Action::Opponent(d)
-                    }
-                };
-                self.small([x + 28., top + 24., 34., 35.], "‹", action(-1), false);
-                self.text(
-                    [x + 66., top + 24., 271., 35.],
-                    short(&deck.name, 31),
-                    14.,
-                    IVORY,
-                    NAVY,
-                );
-                self.small([x + 341., top + 24., 34., 35.], "›", action(1), false);
-            }
-            self.small(
-                [x + 28., y + 477., 160., 37.],
-                ["Easy", "Medium", "Hard"][g.difficulty],
-                Action::Difficulty,
-                false,
-            );
-            self.small(
-                [x + 196., y + 477., 179., 37.],
-                "Armoury",
-                Action::Editor,
-                false,
-            );
-            self.small([x + 28., y + 531., 97., 52.], "Back", Action::Back, false);
-            self.button(
-                [x + 134., y + 531., 241., 52.],
-                if g.with_friends() {
-                    "Host online"
-                } else {
-                    "Deploy vs CPU"
-                },
-                Action::Launch(if g.with_friends() {
-                    Room::Online
-                } else {
-                    Room::Practice
-                }),
-                true,
-            );
-            self.team_setup(g);
-            let width = (g.size.x - 510.).min(790.);
-            let x = g.size.x - width - 35.;
-            self.block([x, g.size.y - 117., width, 93.], INK);
-            self.label(
-                [x + 18., g.size.y - 111., width - 36., 33.],
-                format!(
-                    "{}    /    {} flags    /    {} min",
-                    g.map().name,
-                    g.map().zones.len(),
-                    isle_rules::REGULATION_MINUTES
-                ),
-                20.,
-                GOLD,
-            );
-            self.label(
-                [x + 18., g.size.y - 79., width - 36., 47.],
-                g.map().description,
-                15.,
-                IVORY,
-            );
-            self.small(
-                [g.size.x - 338., 22., 150., 39.],
-                "Host online",
-                Action::Launch(Room::Online),
-                false,
-            );
-            self.small(
-                [g.size.x - 180., 22., 145., 39.],
-                "Host on LAN",
-                Action::Launch(Room::Lan),
-                false,
-            );
-        } else {
-            let (status, color) = link(g);
-            self.label(
-                [x + 28., y + 63., 350., 58.],
-                match g.room {
-                    Room::Guest => "Join game",
-                    Room::Lan => "LAN lobby",
-                    _ => "Host game",
-                },
-                36.,
-                IVORY,
-            );
-            self.label([x + 28., y + 139., 346., 67.], status, 17., color);
-            self.label(
-                [x + 28., y + 211., 346., 57.],
-                short(&g.chosen().name, 36),
-                16.,
-                IVORY,
-            );
-            if matches!(g.room, Room::Online | Room::Lan) && !g.view.invites.is_empty() {
-                if g.with_friends() {
-                    self.lobby(g);
-                    self.label([x+28.,y+289.,350.,116.],"Copy one invite per guest. Send each privately. They expire in five minutes. Deployment opens when everyone joins.",16.,MUTED);
-                } else {
-                    self.label(
-                        [x + 28., y + 279., 350., 80.],
-                        "Share this one-use invite privately. It expires in five minutes.",
-                        17.,
-                        MUTED,
-                    );
-                    self.button(
-                        [x + 28., y + 389., 347., 53.],
-                        "Copy invite",
-                        Action::Copy(1),
-                        true,
-                    );
-                }
-            }
-            self.button(
-                [x + 28., y + 529., 347., 49.],
-                "Back to menu",
-                Action::Leave,
-                false,
-            );
-        }
-    }
     fn pause(&mut self, g: &Game) {
         let x = g.size.x * 0.5 - 308.;
         let y = g.size.y * 0.5 - 244.;
@@ -451,13 +380,13 @@ impl Layout {
         );
         for (i, line) in [
             "P deploys your starter. Right-click a flag to plan an advance.",
-            "Hold a zone for 3s. Captured flags pay every 4s until contested.",
+            "Hold a zone with CMD for 3s. Captured flags pay every 4s.",
             "Drag a selection. Ctrl+number saves it. Shift queues orders.",
-            "A attack move   •   F fast move   •   R reverse   •   S stop",
-            "E unload   •   D dig in   •   H hold fire until attacked",
+            "T attack move   •   F fast move   •   R reverse   •   Q stop",
+            "E unload   •   Y dig in   •   H hold fire until attacked",
             "Right-click a friendly transport to board. X sells empty carriers.",
-            "G occupy a building   •   U exit   •   W plan a wave",
-            "Tab cycles types. Shift+Tab inspects. Home fits the map.",
+            "G occupy a building   •   U exit   •   N plan wave",
+            "WASD pans. Tab cycles types. Shift+Tab inspects. Home fits the map.",
             "Space pauses solo play. F2 opens the field guide.",
         ]
         .iter()
@@ -494,150 +423,65 @@ impl Layout {
             true,
         );
     }
-    fn result(&mut self, g: &Game) {
-        let s = g.state();
-        let x = (g.size.x - 478.) * 0.5;
-        let y = (g.size.y - 342.) * 0.5;
-        self.block([x, y, 478., 342.], INK);
-        self.block([x + 24., y + 20., 430., 3.], GOLD);
-        if !g.view.connected {
-            self.text(
-                [x, y + 43., 478., 55.],
-                if g.view.error.is_some() {
-                    "Connection ended"
-                } else {
-                    "Match paused"
-                },
-                27.,
-                IVORY,
-                CLEAR,
-            );
-            self.text(
-                [x + 24., y + 112., 430., 69.],
-                &g.view.status,
-                16.,
-                MUTED,
-                CLEAR,
-            );
-        } else {
-            self.text(
-                [x, y + 33., 478., 60.],
-                match s.winner {
-                    Some(w) if w == g.team() => "Victory",
-                    Some(_) => "Defeat",
-                    None => "Draw",
-                },
-                36.,
-                IVORY,
-                CLEAR,
-            );
-            self.text(
-                [x, y + 96., 478., 44.],
-                format!("AZURE   {}     /     {}   EMBER", s.scores[0], s.scores[1]),
-                22.,
-                GOLD,
-                CLEAR,
-            );
-            self.text(
-                [x, y + 141., 478., 34.],
-                format!(
-                    "Units lost    {}   /   {}      •      {}s elapsed",
-                    s.kills[1],
-                    s.kills[0],
-                    s.tick / HZ
-                ),
-                15.,
-                MUTED,
-                CLEAR,
-            );
-            let when = |v: Option<u32>| v.map_or("—".to_string(), |s| format!("{s}s"));
-            self.text(
-                [x + 12., y + 170., 454., 30.],
-                format!(
-                    "First order  {}    •    First contest  {}    •    Lead changes  {}",
-                    when(g.history.first_order),
-                    when(g.history.first_contest),
-                    g.history.lead_changes
-                ),
-                12.,
-                MUTED,
-                CLEAR,
-            );
-            if s.ready[g.seat()] {
-                self.text(
-                    [x + 24., y + 205., 430., 49.],
-                    "Waiting for the other commander",
-                    15.,
-                    GREEN,
-                    NAVY,
-                );
-            } else {
-                self.button(
-                    [x + 24., y + 205., 430., 49.],
-                    "Play again   /   Swap sides",
-                    Action::Vote,
-                    true,
-                );
-            }
-        }
-        self.small(
-            [x + 24., y + 268., 221., 46.],
-            "Tactical replay",
-            Action::Replay,
-            false,
-        );
-        self.small(
-            [x + 253., y + 268., 201., 46.],
-            "Main menu",
-            Action::Leave,
-            false,
-        );
+}
+
+pub(super) fn show_at(g: &Game, p: Vec2) -> bool {
+    alert::area(g).is_some_and(|rect| rect.contains(p))
+}
+
+fn notice_area(g: &Game) -> Option<Rect> {
+    if g.airwing || g.notice_time <= 0. || g.advance_focus.is_some() {
+        return None;
     }
+    let width = (g.notice.chars().count() as f32 * 8.5 + 24.).clamp(164., 442.);
+    let x = (g.size.x - width) * 0.5;
+    let y = if g.field_open() {
+        g.field_rect().max.y
+    } else {
+        g.size.y - 101.
+    } - 49.;
+    Some(Rect::new(x, y, x + width, y + 39.))
+}
+
+#[cfg(test)]
+pub(super) fn stat_value(items: &[Item], icon: Icon) -> Option<&str> {
+    items
+        .array_windows()
+        .find_map(|[symbol, value]| (symbol.icon == Some(icon)).then_some(value.content.as_str()))
 }
 
 pub(crate) fn layout(g: &Game) -> Vec<Item> {
     let mut l = Layout::default();
-    if g.room == Room::Editor {
-        armoury::draw(&mut l, g);
-    } else if !g.field_open() {
-        l.menu(g);
-    } else {
-        l.board(g);
-    }
     let result = g.field_open()
         && (g.state().phase == Phase::Finished || !g.view.connected)
         && g.history.cursor.is_none();
-    if g.options || g.confirm || result {
-        for i in &mut l.0 {
-            i.action = None;
-        }
-        if g.options {
-            l.preferences(g);
-        } else if g.confirm {
-            l.pause(g);
-        } else {
-            l.result(g);
-        }
-    } else if g.notice_time > 0. {
-        l.text(
-            [
-                g.size.x * 0.5 - 221.,
-                (if g.field_open() {
-                    g.field_rect().max.y
-                } else {
-                    g.size.y - 101.
-                }) - 49.,
-                442.,
-                39.,
-            ],
-            &g.notice,
-            15.,
-            GOLD,
-            INK,
-        );
-    }
     if g.guide.is_some() {
         l.guide(g);
+    } else if g.options {
+        l.preferences(g);
+    } else if g.confirm {
+        l.pause(g);
+    } else if result {
+        l.result(g);
+    } else {
+        if g.room == Room::Editor {
+            armoury::draw(&mut l, g);
+        } else if !g.field_open() {
+            l.menu(g);
+        } else {
+            l.board(g);
+        }
+        if g.airwing {
+            l.airwing(g);
+        } else if let Some(r) = notice_area(g) {
+            l.text(
+                [r.min.x, r.min.y, r.width(), r.height()],
+                &g.notice,
+                15.,
+                GOLD,
+                INK,
+            );
+        }
     }
     l.diagnostics(g);
     l.0
@@ -646,6 +490,28 @@ pub(crate) fn layout(g: &Game) -> Vec<Item> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn centred_dialogs_do_not_leave_cut_off_panels_behind_them() {
+        let mut g = Game::default();
+        let shows = |g: &Game, text: &str| layout(g).iter().any(|item| item.content == text);
+        assert!(shows(&g, "STELLAR"));
+        g.perform(Action::Settings);
+        assert!(shows(&g, "Ambience"));
+        assert!(!shows(&g, "STELLAR"));
+        g.perform(Action::Settings);
+        g.perform(Action::Guide(Some(0)));
+        assert!(shows(&g, "FIELD GUIDE"));
+        assert!(!shows(&g, "STELLAR"));
+        g.perform(Action::Guide(None));
+        assert!(shows(&g, "STELLAR"));
+        g.launch(Room::Practice);
+        g.perform(Action::Menu);
+        g.perform(Action::Guide(Some(0)));
+        assert!(!shows(&g, "Match menu"));
+        g.perform(Action::Guide(None));
+        assert!(shows(&g, "Match menu"));
+    }
+
     #[test]
     fn unit_badges_never_cover_the_flag_buttons() {
         let mut g = Game::default();

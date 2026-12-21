@@ -1,0 +1,263 @@
+//! Per-unit choices shared by all deck styles.
+use super::*;
+use glam::Vec2;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Contact {
+    pub id: u32,
+    pub pos: Point,
+    pub building: Option<usize>,
+    pub airborne: bool,
+    pub confidence: f32,
+    pub plane_range: f32,
+    pub helicopter_range: f32,
+}
+
+impl Contact {
+    pub fn spotted(u: &Unit) -> Self {
+        let mut c = Self {
+            id: u.id,
+            confidence: 1.,
+            pos: u.pos,
+            building: u.building,
+            airborne: u.airborne(),
+            ..Default::default()
+        };
+        if !u.can_fly() && u.data().air_defence.is_some() {
+            for w in u.data().weapons.iter().filter(|w| w.air) {
+                c.plane_range = c.plane_range.max(w.range);
+                c.helicopter_range = c
+                    .helicopter_range
+                    .max(w.helicopter_range.unwrap_or(w.range));
+            }
+        }
+        c
+    }
+
+    pub fn ground_aa(&self) -> bool {
+        self.plane_range > 0. || self.helicopter_range > 0.
+    }
+
+    fn blocks(&self, from: Point, dest: Point, plane: bool) -> bool {
+        let radius = if plane {
+            self.plane_range
+        } else {
+            self.helicopter_range
+        };
+        if radius == 0. {
+            return false;
+        }
+        let start = Vec2::from(from);
+        let path = Vec2::from(dest) - start;
+        let delta = Vec2::from(self.pos) - start;
+        let t = (delta.dot(path) / path.length_squared().max(1.)).clamp(0., 1.);
+        // An aircraft already inside the circle may still fly out of it.
+        (delta - path * t).length() <= radius && (t > 0. || distance(dest, self.pos) <= radius)
+    }
+}
+
+pub(super) fn safe_flight(contacts: &[Contact], from: Point, to: Point, plane: bool) -> bool {
+    !contacts.iter().any(|c| c.blocks(from, to, plane))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Role {
+    Infantry,
+    Recon,
+    Armour,
+    AntiAir,
+    Helicopter,
+    Plane,
+    Other,
+}
+
+impl Role {
+    pub fn of(u: &UnitType) -> Self {
+        match u.category.as_str() {
+            "INF" => Self::Infantry,
+            "REC" => Self::Recon,
+            "TNK" if u.weapons.iter().any(|w| w.ground && w.range >= 1500.) => Self::Armour,
+            "AA" => Self::AntiAir,
+            "HEL" => Self::Helicopter,
+            "AIR" => Self::Plane,
+            _ => Self::Other,
+        }
+    }
+}
+
+impl State {
+    // A contested flag signals the presence of another commander without
+    // revealing its location. Search the edges for artillery contacts.
+    pub(super) fn scout_patrol(&self, u: &Unit, j: usize) -> Option<Point> {
+        let map = self.map();
+        let z = &map.zones[j];
+        let points = [
+            [0.46, 0.],
+            [0.42, 0.4],
+            [0., 0.45],
+            [-0.35, 0.35],
+            [-0.45, 0.],
+            [-0.35, -0.35],
+            [0., -0.45],
+            [0.42, -0.4],
+        ];
+        let positions = points
+            .into_iter()
+            .map(|[x, y]| {
+                [
+                    z.pos[0] - sign(u.team) * x * z.size[0],
+                    z.pos[1] - sign(u.team) * y * z.size[1],
+                ]
+            })
+            .filter(|&p| map.walkable(p))
+            .collect::<Vec<_>>();
+        if positions.len() < 2 {
+            return None;
+        }
+        let next = positions
+            .iter()
+            .position(|&p| distance(p, u.pos) < 200.)
+            .map_or(0, |n| (n + 1) % positions.len());
+        Some(positions[next])
+    }
+
+    pub(super) fn field_role(&self, u: &Unit) -> Role {
+        if u.data().capacity > 0
+            && let Some(squad) = self
+                .units
+                .iter()
+                .find(|s| s.mounted == Some(u.id) && s.alive())
+        {
+            return Role::of(squad.data());
+        }
+        Role::of(u.data())
+    }
+
+    pub(super) fn artillery_target(&self, u: &Unit, contacts: &[Contact]) -> Option<Action> {
+        let in_range = |c: &&Contact| {
+            !c.airborne && u.can_reach(combat::TargetClass::Ground, distance(u.pos, c.pos))
+        };
+        contacts
+            .iter()
+            .filter(in_range)
+            .filter(|c| c.ground_aa())
+            .min_by(|a, b| distance(u.pos, a.pos).total_cmp(&distance(u.pos, b.pos)))
+            .map(|c| Action::Attack(c.id))
+            .or_else(|| {
+                contacts
+                    .iter()
+                    .filter(in_range)
+                    .find_map(|c| c.building.map(Action::AttackBuilding))
+            })
+    }
+
+    pub(super) fn field_position(
+        &self,
+        team: usize,
+        role: Role,
+        unit: &UnitType,
+        j: usize,
+        flag: &Objective,
+        dest: Point,
+    ) -> Point {
+        let map = self.map();
+        let z = &map.zones[j];
+        let rear = sign(team);
+        if role == Role::AntiAir
+            && let Some(p) = flag.armour
+        {
+            let escort = [p[0] + rear * 350., p[1]];
+            if inside(escort, z.pos, z.size) && map.walkable(escort) {
+                return escort;
+            }
+            return p;
+        }
+        if role == Role::Armour {
+            // Keep a firing lane to the objective from the friendly side.
+            let range = unit
+                .weapons
+                .iter()
+                .filter(|w| w.ground)
+                .map(|w| w.range)
+                .fold(0., f32::max);
+            for fraction in [0.8, 0.55, 0.3] {
+                let d = range * fraction;
+                for (x, y) in [(1., 0.), (0.8, 0.6), (0.8, -0.6)] {
+                    let p = [dest[0] + rear * d * x, dest[1] + d * y];
+                    if inside(p, z.pos, z.size)
+                        && map.walkable(p)
+                        && map.cover(p) <= maps::WOODLAND_THRESHOLD
+                        && self.clear_sight(p, z.pos)
+                    {
+                        return p;
+                    }
+                }
+            }
+        }
+        if matches!(role, Role::Infantry | Role::Recon)
+            && let Some(p) = flag.woods
+        {
+            return p;
+        }
+        dest
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn routes_use_each_aircraft_class_and_reopen_when_aa_is_gone() {
+        let contacts = [Contact {
+            pos: [0., 1000.],
+            plane_range: 750.,
+            helicopter_range: 2100.,
+            ..Default::default()
+        }];
+        let (start, end) = ([-5000., 0.], [5000., 0.]);
+        assert!(safe_flight(&contacts, start, end, true));
+        assert!(!safe_flight(&contacts, start, end, false));
+        assert!(safe_flight(&[], start, end, false));
+        assert!(safe_flight(&contacts, [0., 0.], [0., -5000.], false));
+    }
+
+    #[test]
+    fn tanks_find_open_sight_lines_and_squads_use_woodland_on_the_playable_maps() {
+        let mut s = State::default();
+        let tank = catalog()
+            .units
+            .iter()
+            .find(|u| u.id == "sdf_behemoth")
+            .unwrap();
+        let infantry = catalog()
+            .units
+            .iter()
+            .find(|u| u.id == "sdf_trooper")
+            .unwrap();
+        let mut cover = 0;
+        for map in 0..maps::COUNT {
+            assert!(s.apply(0, Order::Setup { map, difficulty: 1 }));
+            let flags = s.objectives(0, &vec![None; s.zones.len()], &[]);
+            let mut open = 0;
+            for (j, flag) in flags.iter().enumerate() {
+                let z = &s.map().zones[j];
+                let p = s.field_position(0, Role::of(tank), tank, j, flag, z.pos);
+                if p != z.pos {
+                    assert!(inside(p, z.pos, z.size) && s.map().walkable(p));
+                    assert!(s.map().cover(p) <= maps::WOODLAND_THRESHOLD);
+                    assert!(distance(p, z.pos) <= tank.weapons[0].range && s.clear_sight(p, z.pos));
+                    open += 1;
+                }
+                if flag.woods.is_some() {
+                    let p = s.field_position(0, Role::of(infantry), infantry, j, flag, z.pos);
+                    assert!(inside(p, z.pos, z.size) && s.map().walkable(p));
+                    assert!(s.map().cover(p) > maps::WOODLAND_THRESHOLD);
+                    cover += 1;
+                }
+            }
+            assert!(open > 0, "map {map}");
+        }
+        assert!(cover > 0);
+    }
+}

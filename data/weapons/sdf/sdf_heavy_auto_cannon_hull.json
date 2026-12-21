@@ -12,5 +12,6 @@
   "supplyCost": 5,
   "id": "sdf_heavy_auto_cannon_hull",
   "isAntiAir": false,
-  "canTargetGround": true
+  "canTargetGround": true,
+  "groundMountRange": 1000
 }

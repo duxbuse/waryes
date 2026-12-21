@@ -1,6 +1,6 @@
 {
   "name": "Behemoth Cannon",
-  "range": 3000,
+  "range": 2000,
   "penetration": 250,
   "damage": 100,
   "suppression": 400,

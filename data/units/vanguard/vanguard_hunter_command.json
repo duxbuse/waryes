@@ -1,0 +1,44 @@
+{
+  "id": "vanguard_hunter_command",
+  "name": "Hunter Command Tank",
+  "cost": 190,
+  "icon": "assets/icons/units/vanguard/vanguard_hunter_tank.png",
+  "health": 14,
+  "speed": {
+    "road": 130,
+    "offRoad": 75,
+    "rotation": 6
+  },
+  "armor": {
+    "front": 80,
+    "side": 50,
+    "rear": 30,
+    "top": 20
+  },
+  "fuel": 500,
+  "autonomy": {
+    "road": 400,
+    "offRoad": 280
+  },
+  "optics": "Good",
+  "stealth": "Poor",
+  "forwardDeploy": 0,
+  "weapons": [
+    {
+      "weaponId": "vanguard_hunter_kinetic_cannon",
+      "count": 1,
+      "maxAmmo": 15,
+      "turretMounted": true
+    }
+  ],
+  "category": "TNK",
+  "tags": [
+    "medium_tank"
+  ],
+  "isCommander": true,
+  "commanderAuraRadius": 150,
+  "transportCapacity": 0,
+  "canBeTransported": false,
+  "transportSize": 3,
+  "veterancyBonus": 0.1
+}

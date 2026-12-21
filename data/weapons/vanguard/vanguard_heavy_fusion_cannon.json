@@ -12,5 +12,6 @@
   "supplyCost": 15,
   "id": "vanguard_heavy_fusion_cannon",
   "isAntiAir": false,
-  "canTargetGround": true
+  "canTargetGround": true,
+  "groundMountRange": 1500
 }

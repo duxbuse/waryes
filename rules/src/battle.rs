@@ -3,13 +3,17 @@
 use super::*;
 use catalog::{UnitType, catalog};
 use std::f32::consts::PI;
+use std::sync::Arc;
 
-mod bot;
+pub(crate) mod bot;
 mod clock;
 mod combat;
 mod deploy;
+mod estimate;
+pub(crate) mod feedback;
 mod movement;
 mod sites;
+mod sorties;
 #[cfg(test)]
 mod tests;
 
@@ -44,8 +48,17 @@ impl Unit {
     pub fn present(&self) -> bool {
         self.alive() && self.mounted.is_none()
     }
+    pub fn can_fly(&self) -> bool {
+        self.data().can_fly()
+    }
+    pub fn landed(&self) -> bool {
+        self.landing_ticks == LANDING_TICKS
+    }
     pub fn airborne(&self) -> bool {
-        matches!(self.data().category.as_str(), "AIR" | "HEL")
+        self.can_fly() && !self.landed()
+    }
+    pub fn plane(&self) -> bool {
+        self.data().category == "AIR"
     }
     fn on_foot(&self) -> bool {
         self.data().can_be_transported && self.data().capacity == 0
@@ -84,16 +97,20 @@ impl State {
             decks,
             remaining,
             units: Vec::new(),
+            combat: Vec::new(),
+            combat_history: None,
             zones: vec![Control::default(); map.zones.len()],
             buildings,
             defenses: Vec::new(),
             overtime: false,
             winner: None,
             deliveries: Vec::new(),
+            hangar: Vec::new(),
             cpu: Vec::new(),
             relay: None,
             next_id: 1,
             rng: map_id as u32 + 1,
+            bot_memory: BotMemory::default(),
         }
     }
 
@@ -198,6 +215,9 @@ impl State {
             decks.swap(0, 1);
         }
         let mut next = Self::fresh(self.round + u32::from(rematch), map, difficulty, decks);
+        if self.combat_history.is_some() {
+            next.enable_combat_feedback();
+        }
         // Preserve the index used for each authenticated connection.
         for mut c in self.cpu.drain(..) {
             c.team ^= usize::from(rematch);
@@ -214,15 +234,22 @@ impl State {
     }
 
     pub fn apply(&mut self, seat: usize, order: Order) -> bool {
+        self.apply_count(seat, order) > 0
+    }
+
+    /// Number of units accepting a tactical order, or 1 for other accepted
+    /// requests. Zero means rejection. Count at dispatch, before a later
+    /// order or a simulation tick can change a unit's plan.
+    pub fn apply_count(&mut self, seat: usize, order: Order) -> usize {
         let ready = if seat < 2 {
             self.ready[seat]
         } else if let Some(c) = self.cpu.get(seat - 2).filter(|c| c.human) {
             c.ready
         } else {
-            return false;
+            return 0;
         };
         if self.view_team.is_some() || self.phase != Phase::Playing && ready {
-            return false;
+            return 0;
         }
         let team = self.team(seat);
         let owner = if seat < 2 { team } else { seat };
@@ -246,18 +273,49 @@ impl State {
                 self.reset_deployment(owner);
             }
             (Phase::Lobby, Order::ResetPlan) => self.reset_deployment(owner),
-            (Phase::Lobby, Order::Starter) => return self.deploy_group(owner, None),
-            (Phase::Lobby, Order::Group(i)) => return self.deploy_group(owner, Some(i)),
-            (Phase::Lobby | Phase::Playing, Order::Buy { card, pos }) => {
-                return self.purchase(owner, &[(card, pos)]);
+            (Phase::Lobby, Order::Starter) => return usize::from(self.deploy_group(owner, None)),
+            (Phase::Lobby, Order::Group(i)) => {
+                return usize::from(self.deploy_group(owner, Some(i)));
             }
-            (Phase::Playing, Order::Reinforce(wave)) => return self.reinforce(owner, &wave),
-            (Phase::Playing, Order::Wave(wave)) => return self.purchase(owner, &wave),
+            (Phase::Lobby | Phase::Playing, Order::Buy { card, pos }) => {
+                return usize::from(self.purchase(owner, &[(card, pos)]));
+            }
+            (Phase::Playing, Order::Reinforce(wave)) => {
+                return usize::from(self.reinforce(owner, &wave));
+            }
+            (
+                Phase::Playing,
+                Order::Relaunch {
+                    id,
+                    pos,
+                    gate,
+                    movement,
+                },
+            ) => return usize::from(self.relaunch(owner, id, pos, gate, movement)),
+            (Phase::Playing, Order::Wave(wave)) => return usize::from(self.purchase(owner, &wave)),
             (Phase::Lobby | Phase::Playing, Order::Command { ids, action, queue }) => {
-                return self.command(owner, &ids, action, queue);
+                return self.command_count(owner, &ids, action, queue);
+            }
+            (Phase::Playing, Order::Disembark(ids)) => {
+                return self.split_command_count(
+                    owner,
+                    &ids,
+                    |u| u.building.is_some(),
+                    Action::Ungarrison,
+                    Action::Unload,
+                );
+            }
+            (Phase::Lobby | Phase::Playing, Order::ToggleFire(ids)) => {
+                return self.split_command_count(
+                    owner,
+                    &ids,
+                    |u| u.return_fire,
+                    Action::ReturnFire(false),
+                    Action::ReturnFire(true),
+                );
             }
             (Phase::Lobby | Phase::Playing, Order::Formation { movement, slots }) => {
-                return self.drawn_formation(owner, movement, &slots);
+                return self.drawn_formation_count(owner, movement, &slots);
             }
             (Phase::Lobby, Order::Ready) => {
                 if self.vote(seat) {
@@ -269,9 +327,9 @@ impl State {
                     self.reset_battle(self.map_id, self.difficulty, true);
                 }
             }
-            _ => return false,
+            _ => return 0,
         }
-        true
+        1
     }
 
     pub fn step(&mut self) {
@@ -284,6 +342,11 @@ impl State {
             }
         }
         self.tick += 1;
+        if let Some(history) = &mut self.combat_history {
+            for stream in Arc::make_mut(history) {
+                stream.expire(self.tick);
+            }
+        }
         self.advance_units();
         self.score();
         self.deliver();
@@ -297,6 +360,10 @@ impl State {
         }
         let team = self.team(seat);
         let mut view = self.clone();
+        if let Some(history) = view.combat_history.take() {
+            // Cloning the host state shares history. Copy only this team's cues.
+            view.combat.clone_from(&history[team].events);
+        }
         if seat >= 2 {
             // Present the guest's own account in the ordinary primary slot.
             // Keep every unit ID stable, changing only presentation ownership.
@@ -320,6 +387,21 @@ impl State {
             for u in &mut view.units {
                 u.owner = normalize(u.owner);
             }
+            for report in &mut view.combat {
+                if let Some(source) = &mut report.source {
+                    source.unit.owner = normalize(source.unit.owner);
+                }
+                if let Some(target) = report
+                    .impact
+                    .as_mut()
+                    .and_then(|strike| strike.unit.as_mut())
+                {
+                    target.owner = normalize(target.owner);
+                }
+            }
+            for plane in &mut view.hangar {
+                plane.owner = normalize(plane.owner);
+            }
             for d in &mut view.deliveries {
                 d.owner = normalize(d.owner);
             }
@@ -328,6 +410,7 @@ impl State {
         view.remaining[1 - team].clear();
         view.credits[1 - team] = 0;
         view.deliveries.retain(|d| d.owner == team);
+        view.hangar.retain(|plane| plane.owner == team);
         for cpu in &mut view.cpu {
             cpu.remaining.clear();
             cpu.credits = 0;
@@ -336,15 +419,30 @@ impl State {
             }
         }
         view.rng = 0;
+        view.bot_memory = BotMemory::default();
         view.units
             .retain(|u| u.team == team || (self.phase != Phase::Lobby && self.visible(u)));
         let visible: Vec<_> = view.units.iter().map(|u| u.id).collect();
         for u in &mut view.units {
             u.movement_residual = [0.; 2];
-            u.target = None;
+            // A newly spotted gun must not disclose shots from before contact.
+            u.shot = None;
+            u.plane_launch = None;
             u.retaliate = None;
-            u.timers.clear();
             u.scan = 0;
+            if u.team != team || u.owner != team {
+                u.air_slot = None;
+                u.timers.clear();
+                u.target = None;
+                u.aim = 0;
+            } else if u
+                .target
+                .is_some_and(|id| visible.binary_search(&id).is_err())
+            {
+                // A contact may have moved out of sight later in this tick.
+                u.target = None;
+                u.aim = 0;
+            }
             if u.team != team {
                 u.orders.clear();
                 u.path.clear();
@@ -354,7 +452,6 @@ impl State {
                 u.returning = false;
                 u.supply = 0;
                 u.elapsed = 0;
-                u.aim = 0;
             } else {
                 let hidden = |order: &Action| matches!(order,Action::Attack(id) if visible.binary_search(id).is_err());
                 if u.orders.first().is_some_and(hidden) {

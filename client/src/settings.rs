@@ -1,16 +1,23 @@
 use super::*;
 use serde::{Deserialize, Serialize};
-use std::{
-    fs,
-    io::Write,
-    path::PathBuf,
-    process::{Command as Process, Stdio},
-    sync::mpsc,
-};
+use std::{fs, path::PathBuf};
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_wasd_choice_is_ignored_without_losing_other_preferences() {
+        for old in [false, true] {
+            let loaded: Settings = serde_json::from_value(serde_json::json!({
+                "fixed_wasd": old, "scroll": 70, "master": 15, "grid": true
+            }))
+            .unwrap();
+            let saved = serde_json::to_value(loaded).unwrap();
+            assert!(saved.get("fixed_wasd").is_none());
+            assert_eq!((loaded.scroll, loaded.master, loaded.grid), (70, 15, true));
+        }
+    }
 
     #[test]
     fn reset_restores_defaults_including_legacy_preferences() {
@@ -19,6 +26,10 @@ mod tests {
         assert_eq!(s.quality, Quality::High);
         assert_eq!(s.health_bars, HealthBars::Always);
         assert!(s.fog);
+        assert!(!s.reduced_flashes);
+        s.adjust(REDUCED_FLASHES, 1);
+        let saved: Settings = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+        assert!(saved.reduced_flashes);
         s.adjust(FOG, 1);
         assert!(!s.fog);
         s.adjust(QUALITY, 1);
@@ -56,12 +67,55 @@ mod tests {
     }
 
     #[test]
+    fn interface_size_round_trips_and_preserves_layout_minima() {
+        let mut s: Settings = serde_json::from_str("{}").unwrap();
+        let hd = vec2(1920., 1080.);
+        assert_eq!(s.interface.scale(hd), 1.2);
+        for expected in [
+            InterfaceSize::Large,
+            InterfaceSize::Compact,
+            InterfaceSize::Adaptive,
+        ] {
+            s.adjust(INTERFACE, 1);
+            let restored: Settings =
+                serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+            assert_eq!(restored.interface, expected);
+            for size in [
+                vec2(800., 480.),
+                vec2(1280., 720.),
+                vec2(1265., 1545.),
+                hd,
+                hd * 2.,
+            ] {
+                let logical = size / s.interface.scale(size);
+                assert!(logical.x >= 1279.99 && logical.y >= 719.99);
+            }
+        }
+        s.adjust(INTERFACE, -1);
+        assert!(s.interface.scale(hd) < InterfaceSize::Adaptive.scale(hd));
+        assert_eq!(InterfaceSize::Large.scale(hd), 1.5);
+    }
+
+    #[test]
     fn frame_counter_averages_elapsed_time_and_discards_previous_window() {
         let mut counter = FrameRate::default();
         assert_eq!(counter.sample(0.), None);
-        assert_eq!(counter.sample(0.125), None);
-        assert_eq!(counter.sample(0.375), Some(4.));
-        assert_eq!(counter.sample(0.5), Some(2.));
+        assert!(counter.sample(0.125).is_none());
+        assert_eq!(counter.sample(0.375).unwrap().fps, 4.);
+        assert_eq!(counter.sample(0.5).unwrap().fps, 2.);
+    }
+
+    #[test]
+    fn frame_percentiles_preserve_long_frames_and_use_real_time() {
+        let mut intervals = vec![0.010; 100];
+        intervals[0] = 0.270;
+        intervals[1..6].fill(0.040);
+        let stats = FrameSummary::measure(&mut intervals);
+        assert_eq!(stats.p50_ms, 10.);
+        assert_eq!(stats.p95_ms, 40.);
+        assert_eq!(stats.p99_ms, 40.);
+        assert_eq!(stats.max_ms, 270.);
+        assert_eq!(stats.over_33_ms, 6);
     }
 }
 
@@ -110,39 +164,80 @@ impl HealthBars {
     }
 }
 
+pub(super) const SCORE: usize = 14;
 pub(super) const QUALITY: usize = 8;
 pub(super) const BARS: usize = 9;
 pub(super) const RESET: usize = 10;
 pub(super) const FOG: usize = 11;
+pub(super) const REDUCED_FLASHES: usize = 13;
+pub(super) const INTERFACE: usize = 15;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum InterfaceSize {
+    Compact,
+    #[default]
+    Adaptive,
+    Large,
+}
+
+impl InterfaceSize {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Compact => "Compact",
+            Self::Adaptive => "Adaptive",
+            Self::Large => "Large",
+        }
+    }
+
+    pub fn scale(self, window: Vec2) -> f32 {
+        // Keep the 1280 × 720 layout usable on small windows. Larger screens
+        // get more terrain instead of scaling every panel to fill the edge.
+        let fit = (window.x / 1280.).min(window.y / 720.);
+        match self {
+            Self::Compact => (fit * 0.7).max(0.9).min(fit),
+            Self::Adaptive => (fit * 0.8).max(1.).min(fit),
+            Self::Large => fit,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct Settings {
     pub quality: Quality,
+    pub interface: InterfaceSize,
     pub health_bars: HealthBars,
     pub shadows: bool,
     pub vsync: bool,
     pub grid: bool,
     pub fog: bool,
+    pub reduced_flashes: bool,
     pub edge: i32,
     pub scroll: i32,
     pub master: i32,
-    pub music: i32,
+    // Older builds stored the ambience slider under this name.
+    #[serde(rename = "music")]
+    pub ambience: i32,
+    pub score: i32,
     pub effects: i32,
 }
 impl Default for Settings {
     fn default() -> Self {
         Self {
             quality: Quality::High,
+            interface: InterfaceSize::default(),
             health_bars: HealthBars::Always,
             shadows: true,
             vsync: true,
             grid: false,
             fog: true,
+            reduced_flashes: false,
             edge: 35,
             scroll: 50,
             master: 40,
-            music: 25,
+            ambience: 25,
+            score: 40,
             effects: 70,
         }
     }
@@ -189,7 +284,8 @@ impl Settings {
             3 => self.edge = (self.edge + d).clamp(0, 100),
             4 => self.scroll = (self.scroll + d).clamp(10, 100),
             5 => self.master = (self.master + d).clamp(0, 100),
-            6 => self.music = (self.music + d).clamp(0, 100),
+            SCORE => self.score = (self.score + d).clamp(0, 100),
+            6 => self.ambience = (self.ambience + d).clamp(0, 100),
             7 => self.effects = (self.effects + d).clamp(0, 100),
             QUALITY => {
                 self.quality =
@@ -199,32 +295,66 @@ impl Settings {
                 self.health_bars =
                     HealthBars::ALL[(self.health_bars as i32 + d.signum()).rem_euclid(3) as usize]
             }
+            INTERFACE => {
+                use InterfaceSize::*;
+                self.interface = [Compact, Adaptive, Large]
+                    [(self.interface as i32 + d.signum()).rem_euclid(3) as usize];
+            }
             FOG => self.fog = !self.fog,
+            REDUCED_FLASHES => self.reduced_flashes = !self.reduced_flashes,
             RESET => *self = Self::default(),
             _ => (),
         }
     }
 }
 
-/// Average actual elapsed time over half a second. This stays independent
-/// of the fixed-rate simulation, fast-forward and the local pause state.
+/// Real frame intervals, including hitches beyond the virtual clock's cap.
+#[derive(Debug, PartialEq, Serialize)]
+pub(super) struct FrameSummary {
+    pub frames: usize,
+    pub fps: f64,
+    pub p50_ms: f64,
+    pub p95_ms: f64,
+    pub p99_ms: f64,
+    pub max_ms: f64,
+    pub over_33_ms: usize,
+}
+impl FrameSummary {
+    pub fn measure(samples: &mut [f64]) -> Self {
+        let frames = samples.len();
+        let seconds: f64 = samples.iter().sum();
+        samples.sort_unstable_by(f64::total_cmp);
+        let percentile = |p: usize| samples[(frames * p).div_ceil(100) - 1] * 1000.;
+        Self {
+            frames,
+            fps: frames as f64 / seconds,
+            p50_ms: percentile(50),
+            p95_ms: percentile(95),
+            p99_ms: percentile(99),
+            max_ms: percentile(100),
+            over_33_ms: samples.iter().filter(|&&dt| dt > 1. / 30.).count(),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct FrameRate {
     seconds: f64,
-    frames: u32,
+    samples: Vec<f64>,
 }
 impl FrameRate {
-    fn sample(&mut self, delta: f64) -> Option<f64> {
-        if delta <= 0. {
+    fn sample(&mut self, delta: f64) -> Option<FrameSummary> {
+        if !delta.is_finite() || delta <= 0. {
             return None;
         }
         self.seconds += delta;
-        self.frames += 1;
+        self.samples.push(delta);
         if self.seconds < 0.5 {
             return None;
         }
-        let rate = f64::from(self.frames) / self.seconds;
-        *self = Self::default();
+        let rate = FrameSummary::measure(&mut self.samples);
+        self.seconds = 0.;
+        self.samples.clear();
         Some(rate)
     }
 }
@@ -249,90 +379,14 @@ pub(super) fn diagnose(
     );
     let pace = fps.map_or_else(
         || "Measuring frame rate…".to_string(),
-        |fps| format!("{fps:.0} FPS   /   {:.2} ms", 1000. / fps),
+        |m| {
+            format!(
+                "{:.0} FPS   /   {:.1} ms   /   p95 {:.1} ms",
+                m.fps,
+                1000. / m.fps,
+                m.p95_ms
+            )
+        },
     );
     *line = format!("{pace}\n{gpu}");
-}
-
-// Optional PulseAudio / PipeWire sink. Never block the simulation on an
-// audio device. Synthesis is independent of simulation time and RNG.
-#[derive(Default)]
-pub(super) struct Mixer {
-    sender: Option<mpsc::SyncSender<(Settings, bool)>>,
-    last: u32,
-}
-fn mix(rx: mpsc::Receiver<(Settings, bool)>) {
-    let Ok(mut child) = Process::new("pacat")
-        .args([
-            "--playback",
-            "--raw",
-            "--rate=22050",
-            "--channels=1",
-            "--format=s16le",
-            "--latency-msec=60",
-            "--client-name=Stellar Siege",
-        ])
-        .stdin(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-    else {
-        return;
-    };
-    let mut s = Settings::default();
-    let mut n = 0u64;
-    let mut hit = 0f32;
-    let mut seed = 337u32;
-    if let Some(mut output) = child.stdin.take() {
-        'mix: loop {
-            loop {
-                match rx.try_recv() {
-                    Ok((settings, shot)) => {
-                        s = settings;
-                        if shot {
-                            hit = 1.;
-                        }
-                    }
-                    Err(mpsc::TryRecvError::Empty) => break,
-                    Err(mpsc::TryRecvError::Disconnected) => break 'mix,
-                }
-            }
-            let mut block = [0u8; 882];
-            for frame in block.as_chunks_mut::<2>().0 {
-                let t = n as f64 / 22050.;
-                let tone = |hz: f64| (t * std::f64::consts::TAU * hz).sin() as f32;
-                let drone =
-                    (tone(55.) + 0.8 * tone(82.5) + 0.5 * tone(110.1)) * (0.6 + 0.3 * tone(0.12));
-                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-                let pulse = hit * (tone(98.) + hit * (seed as i32 as f32 / i32::MAX as f32));
-                let v =
-                    (drone * s.music as f32 * 0.48 + pulse * s.effects as f32) * s.master as f32;
-                frame.copy_from_slice(&(v as i16).to_le_bytes());
-                hit *= 0.9988;
-                n += 1;
-            }
-            if output.write_all(&block).is_err() {
-                break;
-            }
-        }
-    }
-    let _ = child.wait();
-}
-pub(super) fn sound(g: Res<Game>, mut mixer: Local<Mixer>) {
-    if cfg!(feature = "playtest") || std::env::var_os("STELLAR_SILENT").is_some() {
-        return;
-    }
-    if mixer.sender.is_none() {
-        let (tx, rx) = mpsc::sync_channel(4);
-        std::thread::spawn(move || mix(rx));
-        mixer.sender = Some(tx);
-    }
-    let s = g.state();
-    let hit = s.tick > mixer.last
-        && s.units
-            .iter()
-            .any(|u| u.shot.is_some_and(|(tick, _)| tick > mixer.last));
-    mixer.last = s.tick;
-    if let Some(sender) = &mixer.sender {
-        let _ = sender.try_send((g.settings, hit));
-    }
 }

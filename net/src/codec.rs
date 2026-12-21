@@ -1,9 +1,11 @@
 //! Each direction of the authenticated QUIC stream carries length-prefixed
 //! frames. A full conquest snapshot can be much larger than a QUIC datagram.
+use super::Receipts;
 use anyhow::{Result, ensure};
 use iroh::endpoint::RecvStream;
 use isle_rules::{
-    Action, HZ, INCOME, INCOME_TICKS, Order, START_CREDITS, State,
+    AIRWING_LIMIT, Action, Aircraft, DIG_IN_TICKS, HZ, INCOME, INCOME_TICKS, Order, START_CREDITS,
+    State,
     catalog::{Deck, catalog},
     maps,
 };
@@ -31,18 +33,22 @@ pub async fn receive(rx: &mut RecvStream, limit: usize) -> Result<Vec<u8>> {
     }
     Ok(bytes)
 }
+#[cfg(test)]
 pub fn snapshot(state: &State) -> Result<Vec<u8>> {
-    packet(state, MAX_SNAPSHOT_BYTES)
+    view(state, &Receipts::default())
 }
-pub fn order(round: u32, order: Order) -> Result<Vec<u8>> {
-    packet(&(round, order), MAX_ORDER_BYTES)
+pub fn view(state: &State, receipts: &Receipts) -> Result<Vec<u8>> {
+    packet(&(state, receipts), MAX_SNAPSHOT_BYTES)
+}
+pub fn order(round: u32, id: u64, order: Order) -> Result<Vec<u8>> {
+    packet(&(round, id, order), MAX_ORDER_BYTES)
 }
 fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
     let (out, rest) = postcard::take_from_bytes(bytes)?;
     ensure!(rest.is_empty(), "Trailing bytes");
     Ok(out)
 }
-pub fn read_order(bytes: &[u8]) -> Result<(u32, Order)> {
+pub fn read_order(bytes: &[u8]) -> Result<(u32, u64, Order)> {
     ensure!(bytes.len() <= MAX_ORDER_BYTES, "Oversize order");
     decode(bytes)
 }
@@ -76,11 +82,139 @@ fn validate_rosters(s: &State, team: usize) -> Result<u32> {
     Ok(max_orders)
 }
 
+fn validate_airwing(s: &State, team: usize) -> Result<()> {
+    let deck = &s.decks[team];
+    let is_plane = |card: usize| {
+        deck.cards
+            .get(card)
+            .is_some_and(|c| catalog().units[c.unit].category == "AIR")
+    };
+    let mut occupied = [false; AIRWING_LIMIT];
+    for slot in s.air_slots(team) {
+        ensure!(
+            slot < AIRWING_LIMIT && !occupied[slot],
+            "Invalid Airwing slot"
+        );
+        occupied[slot] = true;
+    }
+    let mut purchased = deck
+        .cards
+        .iter()
+        .zip(&s.remaining[team])
+        .map(|(c, &n)| c.quantity - n)
+        .collect::<Vec<_>>();
+    let mut claim = |card: usize| -> Result<()> {
+        ensure!(
+            is_plane(card) && purchased[card] > 0,
+            "Invalid aircraft card"
+        );
+        purchased[card] -= 1;
+        Ok(())
+    };
+    for (i, a) in s.hangar.iter().enumerate() {
+        ensure!(
+            a.owner == team
+                && a.id > 0
+                && a.id < s.next_id
+                && a.ready <= s.tick + Aircraft::MAX_SERVICE_TICKS
+                && a.crew.veterancy <= 2
+                && !s.hangar[..i].iter().any(|b| b.id == a.id)
+                && !s.units.iter().any(|u| u.id == a.id),
+            "Invalid off-map aircraft"
+        );
+        claim(a.card)?;
+    }
+    for d in &s.deliveries {
+        ensure!(
+            d.crew.is_some() == is_plane(d.card),
+            "Invalid aircraft delivery"
+        );
+        if let Some(c) = d.crew {
+            ensure!(c.veterancy <= 2, "Invalid crew");
+            claim(d.card)?;
+        }
+    }
+    for u in &s.units {
+        ensure!(
+            u.air_slot.is_some() == (u.owner == team && u.plane()),
+            "Invalid flying aircraft"
+        );
+        if u.air_slot.is_some() {
+            claim(u.card)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+pub fn read_snapshot(bytes: &[u8]) -> Result<State> {
+    Ok(read_view(bytes)?.0)
+}
+fn validate_combat(s: &State, point: impl Fn(&[f32; 2]) -> bool) -> Result<()> {
+    use isle_rules::{COMBAT_WINDOW, CombatUnit, MAX_COMBAT_EVENTS, Outcome};
+    ensure!(
+        s.combat.len() <= MAX_COMBAT_EVENTS,
+        "Too many combat events"
+    );
+    // A snapshot may legitimately no longer contain the victim or the gun.
+    let valid = |u: CombatUnit| {
+        u.id > 0
+            && u.id < s.next_id
+            && u.owner < 2 + s.cpu.len()
+            && point(&u.pos)
+            && catalog().units.get(u.kind).is_some_and(|kind| {
+                u.airborne == kind.can_fly() || !u.airborne && kind.commander && kind.helicopter
+            })
+    };
+    let (mut last_id, mut last_tick) = (0, 0);
+    for e in &s.combat {
+        ensure!(
+            e.id > last_id
+                && e.tick >= last_tick
+                && e.tick <= s.tick
+                && s.tick - e.tick < COMBAT_WINDOW
+                && (e.source.is_some() || e.impact.is_some()),
+            "Invalid combat event"
+        );
+        if let Some(launch) = e.source {
+            ensure!(
+                valid(launch.unit) && launch.slot < catalog().units[launch.unit.kind].weapons.len(),
+                "Invalid launch"
+            );
+        }
+        if let Some(hit) = e.impact {
+            ensure!(
+                point(&hit.pos)
+                    && match hit.unit {
+                        Some(u) =>
+                            valid(u) && hit.pos == u.pos && hit.outcome != Outcome::StructureHit,
+                        None => matches!(
+                            hit.outcome,
+                            Outcome::Miss | Outcome::StructureHit | Outcome::Destroyed
+                        ),
+                    },
+                "Invalid impact"
+            );
+        }
+        (last_id, last_tick) = (e.id, e.tick);
+    }
+    Ok(())
+}
+
 // A peer receives the guest's projection, including friendly CPU units but
 // only its own purchases. No client index may depend on unchecked owner IDs.
-pub fn read_snapshot(bytes: &[u8]) -> Result<State> {
+pub fn read_view(bytes: &[u8]) -> Result<(State, Receipts)> {
     ensure!(bytes.len() <= MAX_SNAPSHOT_BYTES, "Oversize snapshot");
-    let s: State = decode(bytes)?;
+    let (s, receipts): (State, Receipts) = decode(bytes)?;
+    ensure!(
+        receipts.groups.len() <= 64
+            && receipts
+                .groups
+                .iter()
+                .all(|&(ticket, n)| (2..=MAX_ORDER_BYTES).contains(&n)
+                    && receipts.result(ticket) == Some(true)),
+        "Invalid group receipt"
+    );
     ensure!(
         s.map_id < maps::COUNT && s.round > 0 && s.difficulty <= 2,
         "Unknown board"
@@ -113,8 +247,9 @@ pub fn read_snapshot(bytes: &[u8]) -> Result<State> {
     let deck = &s.decks[team];
     let max_orders = validate_rosters(&s, team)?;
     let point = |p: &[f32; 2]| p.iter().all(|v| v.is_finite() && v.abs() <= map.size * 0.5);
+    validate_combat(&s, point)?;
     ensure!(
-        s.defenses.is_empty() || s.tick >= 30 * HZ,
+        s.defenses.is_empty() || s.tick >= DIG_IN_TICKS,
         "Premature field works"
     );
     for (i, defense) in s.defenses.iter().enumerate() {
@@ -178,6 +313,11 @@ pub fn read_snapshot(bytes: &[u8]) -> Result<State> {
                 && u.id < s.next_id
                 && u.born <= s.tick
                 && u.kind < catalog().units.len()
+                && (u.landing_ticks == 0
+                    || (u.landing_ticks <= isle_rules::LANDING_TICKS
+                        && catalog().units[u.kind].helicopter
+                        && catalog().units[u.kind].commander
+                        && map.walkable(u.pos)))
                 && u.hp.is_finite()
                 && u.alive()
                 && u.heading.is_finite()
@@ -227,19 +367,101 @@ pub fn read_snapshot(bytes: &[u8]) -> Result<State> {
                     | Action::Reverse(p)
                     | Action::AttackMove(p) => point(p),
                     Action::Garrison(b) | Action::AttackBuilding(b) => *b < s.buildings.len(),
-                    Action::Mount(id) | Action::Attack(id) => *id > 0 && *id < s.next_id,
+                    Action::Mount(id) | Action::Pickup(id) | Action::Attack(id) => {
+                        *id > 0 && *id < s.next_id
+                    }
                     _ => true,
                 }),
             "Invalid planned order"
         );
     }
-    Ok(s)
+    validate_airwing(&s, team)?;
+    Ok((s, receipts))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use isle_rules::Relay;
+
+    #[test]
+    fn guest_sees_command_helicopter_landing_progress() {
+        let mut s = State::default();
+        let deck = catalog().starters[3].clone();
+        let card = deck
+            .cards
+            .iter()
+            .position(|c| catalog().units[c.unit].id == "sdf_command_lift")
+            .unwrap();
+        assert!(s.apply(1, Order::Deck(deck)));
+        assert!(s.apply(
+            1,
+            Order::Buy {
+                card,
+                pos: s.map().entries[1][1]
+            }
+        ));
+        for seat in 0..2 {
+            assert!(s.apply(seat, Order::Ready));
+        }
+        s.units[0].pos = s.map().zones[1].pos;
+        for ticks in [HZ, isle_rules::LANDING_TICKS] {
+            for _ in 0..HZ {
+                s.step();
+            }
+            let view = s.for_seat(1);
+            let decoded = read_snapshot(&snapshot(&view).unwrap()[4..]).unwrap();
+            assert_eq!(decoded.units[0].landing_ticks, ticks);
+            rejects(&view, |s| {
+                s.units[0].landing_ticks = isle_rules::LANDING_TICKS + 1
+            });
+        }
+    }
+
+    #[test]
+    fn guest_pickup_round_trips_without_disclosing_orders_to_the_opponent() {
+        let mut s = State::default();
+        assert!(s.add_guest(0, s.decks[0].clone()));
+        for seat in [2, 1] {
+            let pos = s.map().entries[s.team(seat)][1];
+            assert!(s.apply(seat, Order::Buy { card: 0, pos }));
+        }
+        for seat in s.human_seats() {
+            assert!(s.apply(seat, Order::Ready));
+        }
+        let (carrier, squad) = (s.units[0].id, s.units[1].id);
+        assert!(s.apply(2, Order::Disembark(vec![carrier])));
+        s.units[0].pos = [-5000., 0.];
+        s.units[1].pos = [-4800., 0.];
+        // Both units are in plain sight of the opposing carrier.
+        s.units[2].pos = [-4900., 0.];
+        let board = Order::Command {
+            ids: vec![squad],
+            action: Action::Mount(carrier),
+            queue: false,
+        };
+        let frame = order(s.round, 1, board).unwrap();
+        let (_, _, request) = read_order(&frame[4..]).unwrap();
+        assert_eq!(s.apply_count(2, request), 1);
+        s.step();
+
+        let round_trip = |seat| {
+            let view = s.for_seat(seat);
+            let bytes = snapshot(&view).unwrap();
+            let decoded = read_snapshot(&bytes[4..]).unwrap();
+            assert_eq!(decoded, view);
+            decoded
+        };
+        let opponent = round_trip(1);
+        for id in [carrier, squad] {
+            let seen = opponent.units.iter().find(|u| u.id == id).unwrap();
+            assert!(seen.orders.is_empty() && seen.path.is_empty());
+        }
+        let guest = round_trip(2);
+        assert_eq!(guest.units[1].orders, [Action::Mount(carrier)]);
+        assert_eq!(guest.units[0].orders, [Action::Pickup(squad)]);
+        assert!(!guest.units[0].path.is_empty() && !guest.units[1].path.is_empty());
+    }
 
     #[test]
     fn drawn_formation_round_trips_as_one_guest_order() {
@@ -258,8 +480,9 @@ mod tests {
             movement: isle_rules::Travel::Fast,
             slots: slots.clone(),
         };
-        let frame = order(s.round, request.clone()).unwrap();
-        let (round, received) = read_order(&frame[4..]).unwrap();
+        let frame = order(s.round, 32, request.clone()).unwrap();
+        let (round, ticket, received) = read_order(&frame[4..]).unwrap();
+        assert_eq!(ticket, 32);
         assert_eq!(round, s.round);
         assert_eq!(received, request);
         assert!(s.apply(1, received));
@@ -288,6 +511,135 @@ mod tests {
         let mut invalid = input.clone();
         change(&mut invalid);
         assert!(read_snapshot(&snapshot(&invalid).unwrap()[4..]).is_err());
+    }
+
+    #[test]
+    fn combat_reports_are_bounded_ordered_and_checked_before_playback() {
+        use isle_rules::{CombatEvent, CombatUnit, Impact, Launch, MAX_COMBAT_EVENTS, Outcome};
+        let mut s = incoming();
+        s.tick = HZ;
+        let unit = CombatUnit::from(
+            s.units
+                .iter()
+                .find(|u| !catalog().units[u.kind].weapons.is_empty())
+                .unwrap(),
+        );
+        let opponent = CombatUnit {
+            id: s.next_id,
+            owner: 0,
+            ..unit
+        };
+        s.next_id += 1;
+        let sample = CombatEvent {
+            id: 1,
+            tick: s.tick,
+            source: Some(Launch { unit, slot: 0 }),
+            impact: Some(Impact {
+                pos: opponent.pos,
+                unit: Some(opponent),
+                outcome: Outcome::Glance,
+            }),
+        };
+        let baseline_bytes = snapshot(&s).unwrap().len();
+        for id in 1..=MAX_COMBAT_EVENTS as u32 {
+            s.combat.push(CombatEvent { id, ..sample });
+        }
+        let bytes = snapshot(&s).unwrap();
+        assert!(bytes.len() - baseline_bytes < 8192);
+        assert_eq!(read_snapshot(&bytes[4..]).unwrap(), s);
+        rejects(&s, |s| {
+            s.combat.push(CombatEvent {
+                id: MAX_COMBAT_EVENTS as u32 + 1,
+                ..sample
+            })
+        });
+        rejects(&s, |s| s.combat[0].tick += 1);
+        rejects(&s, |s| s.combat[0].tick = 1);
+        rejects(&s, |s| s.combat[1].id = 1);
+        rejects(&s, |s| {
+            s.combat[0].source.as_mut().unwrap().slot = usize::MAX
+        });
+        rejects(&s, |s| {
+            s.combat[0].source.as_mut().unwrap().unit.kind = usize::MAX
+        });
+        rejects(&s, |s| {
+            s.combat[0].source.as_mut().unwrap().unit.owner = usize::MAX
+        });
+        rejects(&s, |s| {
+            s.combat[0].source.as_mut().unwrap().unit.pos[0] = f32::NAN
+        });
+        rejects(&s, |s| {
+            s.combat[0].impact.as_mut().unwrap().pos[1] = f32::MAX
+        });
+        rejects(&s, |s| {
+            s.combat[0].impact = None;
+            s.combat[0].source = None;
+        });
+    }
+
+    #[test]
+    fn only_the_owning_guest_sees_and_can_relaunch_a_serviced_plane() {
+        let mut s = State::default();
+        let deck = s.decks[0].clone();
+        let card = deck
+            .cards
+            .iter()
+            .position(|c| catalog().units[c.unit].category == "AIR")
+            .unwrap();
+        assert!(s.add_guest(0, deck));
+        for seat in s.human_seats() {
+            assert!(s.apply(seat, Order::Ready));
+        }
+        let pos = s.map().entries[0][0];
+        assert!(s.apply(2, Order::Buy { card, pos }));
+        let check = |s: &State| {
+            let view = s.for_seat(2);
+            assert_eq!(view.air_slots(0).count(), 1);
+            assert_eq!(read_snapshot(&snapshot(&view).unwrap()[4..]).unwrap(), view);
+            assert_eq!(s.for_seat(0).air_slots(0).count(), 0);
+            assert!(s.for_seat(1).hangar.is_empty());
+            view
+        };
+        let incoming = check(&s);
+        rejects(&incoming, |v| v.deliveries[0].crew = None);
+        for _ in 0..3 * HZ {
+            s.step();
+        }
+        check(&s);
+        let id = s.units[0].id;
+        s.units[0].pos[0] = -s.map().size * 0.5 + 1.;
+        assert!(s.apply(
+            2,
+            Order::Command {
+                ids: vec![id],
+                action: Action::Evacuate,
+                queue: false
+            }
+        ));
+        s.step();
+        let view = check(&s);
+        rejects(&view, |v| v.hangar[0].owner = 2);
+        rejects(&view, |v| v.hangar[0].crew.slot = AIRWING_LIMIT);
+        rejects(&view, |v| v.hangar[0].card = usize::MAX);
+        rejects(&view, |v| v.hangar[0].ready = u32::MAX);
+        rejects(&view, |v| v.hangar.push(v.hangar[0].clone()));
+        for _ in 0..HZ {
+            s.step();
+        }
+        let launch = Order::Relaunch {
+            id,
+            pos,
+            gate: None,
+            movement: isle_rules::Travel::Normal,
+        };
+        assert!(!s.apply(0, launch.clone()));
+        assert!(s.apply(2, launch));
+        check(&s);
+        assert!(s.apply(0, Order::Forfeit));
+        for seat in s.human_seats() {
+            assert!(s.apply(seat, Order::Rematch));
+        }
+        assert_eq!(s.air_slots(2).count(), 0);
     }
 
     #[test]
@@ -405,7 +757,10 @@ mod tests {
             s.units[0].orders.push(Action::Move([0., f32::INFINITY]))
         });
         rejects(&s, |s| s.units[0].orders.push(Action::Garrison(usize::MAX)));
+        rejects(&s, |s| s.units[0].orders.push(Action::Pickup(0)));
+        rejects(&s, |s| s.units[0].orders.push(Action::Pickup(s.next_id)));
         rejects(&s, |s| s.units[0].pos = [s.map().size, 0.]);
+        rejects(&s, |s| s.units[0].landing_ticks = 1);
         rejects(&s, |s| s.units[0].ammo = vec![u32::MAX; 2]);
         rejects(&s, |s| s.zones[0].progress = 1.5);
         rejects(&s, |s| s.buildings[0] = f32::NAN);
@@ -428,13 +783,14 @@ mod tests {
                 }
             ));
         }
-        for _ in 0..30 * HZ {
+        for _ in 0..DIG_IN_TICKS {
             s.step();
         }
         let mut view = s.for_seat(1);
         let id = view.units[1].building.unwrap();
         view.units[0].orders.push(Action::AttackBuilding(id));
         assert_eq!(read_snapshot(&snapshot(&view).unwrap()[4..]).unwrap(), view);
+        rejects(&view, |s| s.tick = DIG_IN_TICKS - 1);
         rejects(&view, |s| s.defenses[0].heading = f32::NAN);
         rejects(&view, |s| s.defenses[0].pos[1] = f32::INFINITY);
         rejects(&view, |s| s.defenses.clear());
@@ -479,8 +835,8 @@ mod tests {
     fn every_starter_fits_the_stream_and_round_trips() {
         for deck in &catalog().starters {
             let req = Order::Deck(deck.clone());
-            let body = order(9, req.clone()).unwrap();
-            assert_eq!(read_order(&body[4..]).unwrap(), (9, req));
+            let body = order(9, 1, req.clone()).unwrap();
+            assert_eq!(read_order(&body[4..]).unwrap(), (9, 1, req));
         }
     }
 }

@@ -5,7 +5,7 @@
   "icon": "assets/icons/units/vanguard/vanguard_apc.png",
   "health": 16,
   "speed": {
-    "road": 80,
+    "road": 104,
     "offRoad": 58,
     "rotation": 8
   },

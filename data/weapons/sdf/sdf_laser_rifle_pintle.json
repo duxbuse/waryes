@@ -1,7 +1,7 @@
 {
   "id": "sdf_laser_rifle_pintle",
   "name": "Laser Rifle (Pintle)",
-  "range": 600,
+  "range": 1000,
   "penetration": 3,
   "damage": 1,
   "suppression": 20,

@@ -5,7 +5,7 @@
   "icon": "assets/icons/units/vanguard/vanguard_ion_battery.png",
   "health": 6,
   "speed": {
-    "road": 6,
+    "road": 7.8,
     "offRoad": 4,
     "rotation": 4
   },

@@ -1,7 +1,10 @@
 //! Shared low-poly meshes. A small render pool retains the high-water mark
 //! across snapshots. Game IDs never double as indices into render storage.
+mod atmosphere;
+mod effects;
 mod marks;
 mod models;
+mod motion;
 use super::*;
 use bevy::{
     asset::RenderAssetUsages,
@@ -13,14 +16,30 @@ use bevy::{
     render::render_resource::PrimitiveTopology,
 };
 use marks::*;
+pub(super) use motion::replay_stride;
 
 #[derive(Resource)]
 pub(super) struct Art {
     chassis: Vec<Handle<Mesh>>,
+    rigs: Vec<Rig>,
+    earthworks: usize,
     paint: Handle<StandardMaterial>,
     markings: Handle<Mesh>,
+    haze: Handle<Mesh>,
+    haze_entity: Entity,
     overlay: Entity,
 }
+const STEPS: usize = 12;
+const CROUCH_STEPS: usize = 5;
+
+struct Rig {
+    body: usize,
+    mount: Option<usize>,
+    barrel: Option<usize>,
+    strides: Option<usize>,
+    crouches: Option<usize>,
+}
+
 pub(super) fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -70,11 +89,42 @@ pub(super) fn setup(
         Transform::from_xyz(-55., 61., -41.).looking_at(Vec3::ZERO, Vec3::Y),
     ));
     let mut chassis = vec![];
+    let mut rigs = Vec::new();
+    let mut store = |part| {
+        chassis.push(meshes.add(part));
+        chassis.len() - 1
+    };
     for team in 0..2 {
         for kind in models::KINDS {
-            chassis.push(meshes.add(models::model(team, kind)));
+            let parts = models::parts(team, kind, None);
+            let body = store(parts.body);
+            let mount = parts.mount.map(&mut store);
+            let barrel = parts.barrel.map(&mut store);
+            let strides = matches!(kind, models::Kind::Squad | models::Kind::Walker).then(|| {
+                let mut last = 0;
+                for i in 0..STEPS {
+                    let phase = std::f32::consts::TAU * i as f32 / STEPS as f32;
+                    last = store(models::parts(team, kind, Some(phase)).body);
+                }
+                last + 1 - STEPS
+            });
+            let crouches = (kind == models::Kind::Squad).then(|| {
+                let mut last = 0;
+                for i in 1..=CROUCH_STEPS {
+                    last = store(models::crouch(team, i as f32 / CROUCH_STEPS as f32));
+                }
+                last + 1 - CROUCH_STEPS
+            });
+            rigs.push(Rig {
+                body,
+                mount,
+                barrel,
+                strides,
+                crouches,
+            });
         }
     }
+    let earthworks = chassis.len();
     for heavy in [false, true] {
         for ruined in [false, true] {
             chassis.push(meshes.add(models::earthwork(heavy, ruined)));
@@ -86,6 +136,22 @@ pub(super) fn setup(
     let mut initial = Marks::begin(&mut overlay_mesh);
     initial.tri(Vec3::ZERO, Vec3::X, Vec3::Z, INK);
     initial.finish(&mut overlay_mesh);
+    let haze = meshes.add(overlay_mesh.clone());
+    let haze_entity = commands
+        .spawn((
+            Mesh3d(haze.clone()),
+            MeshMaterial3d(mats.add(StandardMaterial {
+                unlit: true,
+                cull_mode: None,
+                fog_enabled: false,
+                alpha_mode: AlphaMode::Blend,
+                ..default()
+            })),
+            NoFrustumCulling,
+            NotShadowCaster,
+            Visibility::Hidden,
+        ))
+        .id();
     let markings = meshes.add(overlay_mesh);
     let overlay = commands
         .spawn((
@@ -103,11 +169,15 @@ pub(super) fn setup(
         .id();
     commands.insert_resource(Art {
         chassis,
+        rigs,
+        earthworks,
         paint: mats.add(StandardMaterial {
             perceptual_roughness: 0.61,
             ..default()
         }),
         markings,
+        haze,
+        haze_entity,
         overlay,
     });
 }
@@ -118,6 +188,8 @@ pub(super) struct Pool {
     visible: usize,
     field: bool,
     quality: Option<settings::Quality>,
+    poses: motion::Poses,
+    air: atmosphere::Air,
 }
 
 impl Pool {
@@ -157,6 +229,16 @@ fn role(u: &Unit) -> models::Kind {
     models::classify(&catalog().units[u.kind])
 }
 
+/// Allow normal snapshot gaps even at high game speeds, but do not animate
+/// almost a second of missed travel as a short burst of acceleration.
+pub(super) fn position_jump(u: &Unit, delta: Vec2) -> bool {
+    let data = &catalog().units[u.kind];
+    delta.length_squared()
+        > (data.road_mps().max(data.field_mps()) * 0.9)
+            .max(32.)
+            .powi(2)
+}
+
 /// At street level the wearing surface is above the terrain under it.
 /// The navigation road band includes verges, so measure the actual lane.
 fn vehicle_lift(g: &Game, p: Vec2) -> f32 {
@@ -184,9 +266,9 @@ fn vehicle_lift(g: &Game, p: Vec2) -> f32 {
     0.
 }
 
-fn elevation(g: &Game, kind: models::Kind, p: Vec2) -> f32 {
-    if kind.altitude() > 0. || g.metres_per_pixel() > 3. {
-        kind.altitude()
+fn elevation(g: &Game, u: &Unit, p: Vec2) -> f32 {
+    if u.airborne() || g.metres_per_pixel() > 3. {
+        role(u).altitude() * (1. - u.landing_ticks as f32 / isle_rules::LANDING_TICKS as f32)
     } else {
         vehicle_lift(g, p)
     }
@@ -194,7 +276,7 @@ fn elevation(g: &Game, kind: models::Kind, p: Vec2) -> f32 {
 
 /// Picking and HUD tags follow the same vertical lift as the airframe.
 pub(super) fn unit_anchor(g: &Game, u: &Unit, p: Point) -> Vec2 {
-    g.project(p) - Vec2::Y * (0.6 * elevation(g, role(u), p.into()) / g.metres_per_pixel())
+    g.project(p) - Vec2::Y * (0.6 * elevation(g, u, p.into()) / g.metres_per_pixel())
 }
 
 pub(super) fn label_gap(g: &Game, u: &Unit) -> f32 {
@@ -212,6 +294,7 @@ struct Painter<'a> {
     ink: Marks,
     pixel: f32,
     visible: Rect,
+    muzzles: HashMap<u32, Vec3>,
 }
 impl<'a> Painter<'a> {
     fn begin(g: &'a Game, mesh: &mut Mesh) -> Self {
@@ -220,6 +303,7 @@ impl<'a> Painter<'a> {
             g,
             ink: Marks::begin(mesh),
             pixel,
+            muzzles: HashMap::new(),
             visible: g.visible_world().inflate(24. * pixel),
         }
     }
@@ -237,6 +321,84 @@ impl<'a> Painter<'a> {
         let slope = |v| (y(p - v * k) - y(p + v * k)) / (2. * k);
         let up = vec3(slope(Vec2::X), 1., slope(Vec2::Y)).normalize();
         Quat::from_rotation_arc(Vec3::Y, up) * Quat::from_rotation_y(-heading)
+    }
+
+    fn order_pulse(&mut self) {
+        use order_feedback::Response;
+        let Some(mark) = self.g.order_feedback.pulse else {
+            return;
+        };
+        let pos = Vec2::from(mark.pos) * self.g.scale();
+        if !self.g.can_order() || !self.visible.contains(pos) {
+            return;
+        }
+        let fade = 1. - mark.progress;
+        let radius = 10. + 13. * fade * fade;
+        let mut ring = self.symbol(pos, self.pixel);
+        ring.p += OVERLAY * 0.045;
+        let color = match mark.response {
+            Response::Accepted => GOLD,
+            Response::Queued => vec3(0.26, 1.24, 0.68),
+            Response::Rejected => vec3(1.5, 0.15, 0.08),
+            Response::Unconfirmed => BONE,
+        };
+        let color = if self.g.settings.reduced_flashes {
+            color.min(Vec3::ONE)
+        } else {
+            color
+        };
+        if mark.response == Response::Rejected {
+            for sign in [-1., 1.] {
+                self.ink.line(
+                    ring.at(-5., -5. * sign),
+                    ring.at(5., 5. * sign),
+                    self.pixel * 2.5 * fade.sqrt(),
+                    color,
+                );
+            }
+        }
+        for n in 0..4 {
+            let a = n as f32 * 0.25;
+            ring.arc(
+                &mut self.ink,
+                radius,
+                2.6 * fade.sqrt(),
+                a - 0.075 * fade..a + 0.075 * fade,
+                color,
+            );
+        }
+        if mark.response == Response::Queued {
+            ring.arc(&mut self.ink, radius + 4., 1.5 * fade, 0.0..1., color);
+        }
+    }
+
+    // These are intentions, not a route through the terrain. Only the first
+    // selected unit needs a connecting trail when a whole column is selected.
+    fn queued_leg(&mut self, from: Vec2, to: Vec2, color: Vec3) {
+        let Some((lo, hi)) = clip(self.visible, from, to) else {
+            return;
+        };
+        let length = from.distance(to);
+        if length < 16. * self.pixel {
+            return;
+        }
+        let count = (length / (18. * self.pixel)).ceil();
+        let forward = (to - from) / length;
+        let along = |v: Vec2| vec3(v.x, 0., v.y) * self.pixel;
+        for i in (lo * count).floor() as usize..(hi * count).ceil() as usize {
+            let t = (i as f32 + 0.5) / count;
+            let center = self.ground(from.lerp(to, t)) + OVERLAY;
+            if i % 4 == 3 {
+                Base {
+                    p: center,
+                    x: along(forward),
+                    z: along(forward.perp()),
+                }
+                .chevron(&mut self.ink, 2., 3., color);
+            } else {
+                self.ink.diamond(center, 1.4 * self.pixel, color);
+            }
+        }
     }
 
     fn orders(&mut self, u: &Unit, mut p: Vec2) {
@@ -297,25 +459,74 @@ impl<'a> Painter<'a> {
         {
             end.arc(&mut self.ink, 0.98, 0.26, 0.0..1., color);
         }
+        let lead = self.g.selected.first() == Some(&u.id);
         for order in u.orders.iter().skip(1) {
-            if let Command::Move(pos)
-            | Command::Fast(pos)
-            | Command::AttackMove(pos)
-            | Command::Reverse(pos) = order
-            {
-                let target = self.symbol(Vec2::from(*pos) * scale, 7. * self.pixel);
-                target.arc(&mut self.ink, 0.67, 0.21, 0.0..1., BONE);
+            let destination = match order {
+                Command::Move(pos)
+                | Command::Fast(pos)
+                | Command::Reverse(pos)
+                | Command::AttackMove(pos) => *pos,
+                Command::Mount(id) | Command::Attack(id) if lead => {
+                    let Some(target) = self.g.unit(*id) else {
+                        continue;
+                    };
+                    target.pos
+                }
+                Command::Garrison(id) | Command::AttackBuilding(id) if lead => {
+                    let Some(site) = self.g.state().building(*id).filter(|site| site.hp > 0.)
+                    else {
+                        continue;
+                    };
+                    site.pos
+                }
+                _ => continue,
+            };
+            let color = match order {
+                Command::AttackMove(_) | Command::Attack(_) | Command::AttackBuilding(_) => {
+                    vec3(1.5, 0.26, 0.1)
+                }
+                _ => vec3(0.26, 1.24, 0.68),
+            };
+            let next = Vec2::from(destination) * scale;
+            if lead {
+                self.queued_leg(p, next, color * 0.75);
             }
+            if self.visible.contains(next) {
+                let mark = self.symbol(next, self.pixel);
+                mark.arc(&mut self.ink, 5.5, 1.5, 0.0..1., color);
+            }
+            p = next;
+        }
+    }
+
+    // The camera foreshortens the north-south axis and terrain height
+    // changes the apparent bearing. Project the route first, then construct
+    // both wings perpendicular to it in the camera plane at either zoom.
+    fn bearing(&self, u: &Unit, p: Vec2, body: Vec3, radius: f32) -> Base {
+        let travel = if self.g.history.cursor.is_some() {
+            self.g.history.travel(u.id)
+        } else {
+            self.g.travel.get(&u.id).copied()
+        };
+        let dir = travel
+            .and_then(Vec2::try_normalize)
+            .unwrap_or_else(|| Vec2::from_angle(u.heading));
+        let step = dir * (5. * self.g.scale());
+        let slope = self.ground(p + step) - self.ground(p - step);
+        let forward = (slope - OVERLAY * slope.dot(OVERLAY)).normalize_or(Vec3::X);
+        Base {
+            p: body + OVERLAY,
+            x: forward * radius,
+            z: forward.cross(OVERLAY) * radius,
         }
     }
 
     fn unit(&mut self, u: &Unit, p: Vec2, pip: f32, selected: bool) -> (usize, Transform) {
         let class = role(u);
         let k = class.metres() * self.g.scale();
-        let flying = class.altitude() > 0.;
+        let flying = u.airborne();
         let ground = self.ground(p);
-        let body =
-            ground + Vec3::Y * (elevation(self.g, class, p / self.g.scale()) * self.g.scale());
+        let body = ground + Vec3::Y * (elevation(self.g, u, p / self.g.scale()) * self.g.scale());
         let face = Quat::from_rotation_y(-u.heading);
         let rotation = if flying {
             face
@@ -336,31 +547,8 @@ impl<'a> Painter<'a> {
             self.symbol(p, 3. * self.pixel)
                 .arc(&mut self.ink, 1., 0.45, 0.0..1., TEAM[u.team]);
         }
-        let base = Base {
-            p: body + OVERLAY,
-            x: face * Vec3::X * radius,
-            z: face * Vec3::Z * radius,
-        };
+        let base = self.bearing(u, p, body, radius);
         base.token(&mut self.ink, u, selected, distant, self.pixel);
-        if let Some((tick, to)) = u.shot
-            && self.g.state().tick.saturating_sub(tick) < 15
-        {
-            let a = body + Vec3::Y * k;
-            let b = self.ground(Vec2::from(to) * self.g.scale()) + Vec3::Y * k;
-            let t = (self.g.state().tick.saturating_sub(tick) as f32 / 11.).min(1.);
-            let fire = vec3(12., 4., 0.8);
-            let width = (0.10 * k).max(1.4 * self.pixel);
-            self.ink
-                .line(a.lerp(b, t), a.lerp(b, (t + 0.26).min(1.)), width, fire);
-            if t == 1. {
-                let life = (15 - (self.g.state().tick - tick)) as f32 / 4.;
-                for i in 0..5 {
-                    let spark = vec2((i as f32 * 1.26).cos(), (i as f32 * 1.26).sin());
-                    let v = vec3(spark.x, 0.6, spark.y) * k.max(2. * self.pixel) * (2.3 - life);
-                    self.ink.line(b + v * 0.27, b + v, width, fire * life);
-                }
-            }
-        }
         let transform = Transform::from_translation(body)
             .with_scale(Vec3::splat(k))
             .with_rotation(rotation);
@@ -429,7 +617,7 @@ impl Formation {
 }
 
 pub(super) fn animate(
-    g: Res<Game>,
+    (g, clock): (Res<Game>, Option<Res<Time<Real>>>),
     mut commands: Commands,
     art: Res<Art>,
     mut pool: Local<Pool>,
@@ -502,11 +690,16 @@ pub(super) fn animate(
             Visibility::Hidden
         });
     }
+    let seconds = clock.map_or(0., |t| t.delta_secs());
+    let dt = pool.poses.begin(&g, seconds);
+    pool.air
+        .begin(&g, if g.room == Room::Home { seconds } else { dt });
     if pool.field {
         let mut mesh = meshes.get_mut(&art.markings).expect("field markings");
         let mut painter = Painter::begin(&g, &mut mesh);
         let pip = 4. * painter.pixel;
         painter.objectives();
+        painter.order_pulse();
         let mut group = Formation::default();
         let scale = g.scale();
         let mut visible = vec![];
@@ -529,15 +722,31 @@ pub(super) fn animate(
             if u.building.is_none() {
                 group.add(u.id, p * scale);
             }
-            visible.push((u, p * scale, selected));
+            visible.push((u, p * scale, selected || g.inspected == Some(u.id)));
         }
         for (u, p, selected) in visible {
             let (kind, t) = painter.unit(u, p, group.size(u.id, p, pip), selected);
             if u.building.is_some() || t.scale.x * 3.7 < 8. * painter.pixel {
                 continue;
             }
-            pool.place(&mut commands, &art, count, kind, t);
+            let rig = &art.rigs[kind];
+            let motion = pool.poses.update(&g, u, p / scale, dt);
+            pool.air.vehicle(u, t, motion);
+            let (body, t) = motion.body(u, t, rig);
+            pool.place(&mut commands, &art, count, body, t);
             count += 1;
+            if let Some(mount) = rig.mount {
+                let (turret, barrel, muzzle) = motion.attachments(role(u), t);
+                pool.place(&mut commands, &art, count, mount, turret);
+                count += 1;
+                if let Some(gun) = rig.barrel {
+                    pool.place(&mut commands, &art, count, gun, barrel);
+                    count += 1;
+                }
+                if rig.barrel.is_some() || role(u) == models::Kind::Battery {
+                    painter.muzzles.insert(u.id, muzzle + OVERLAY * 1.02);
+                }
+            }
         }
         // The footprint of an empty or ruined site still matches its hit box.
         let state = g.state();
@@ -550,8 +759,7 @@ pub(super) fn animate(
                 continue;
             }
             let p = Vec2::from(site.pos) * scale;
-            let kind =
-                models::KINDS.len() * 2 + 2 * usize::from(site.heavy) + usize::from(site.hp <= 0.);
+            let kind = art.earthworks + 2 * usize::from(site.heavy) + usize::from(site.hp <= 0.);
             if site.size[0] * scale < painter.pixel * 6. {
                 let marker = painter.symbol(p, 3.5 * painter.pixel);
                 let color = if site.hp > 0. { BONE } else { INK };
@@ -571,15 +779,44 @@ pub(super) fn animate(
             pool.place(&mut commands, &art, count, kind, t);
             count += 1;
         }
+        painter.combat(&mut pool.air);
         if let Some(preview) = g.sight {
             painter.optics(preview);
         }
         painter.ink.finish(&mut mesh);
     }
+    pool.air.draw(&g, pose, &art, &mut meshes, &mut commands);
     for &(id, _) in pool.slots.iter().take(pool.visible).skip(count) {
         commands.entity(id).insert(Visibility::Hidden);
     }
     pool.visible = count;
+}
+
+#[test]
+fn order_pulses_land_on_screen_expire_and_keep_queued_actions_distinct() {
+    use order_feedback::Response;
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    let pos = g.ground(g.field_rect().center());
+    let draw = |g: &Game| {
+        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all());
+        let mut painter = Painter::begin(g, &mut mesh);
+        painter.order_pulse();
+        painter.ink.finish(&mut mesh);
+        mesh.count_vertices()
+    };
+    g.order_feedback.record(Response::Accepted, Some(pos));
+    let accepted = draw(&g);
+    assert!(accepted > 0);
+    g.order_feedback.record(Response::Queued, Some(pos));
+    assert!(draw(&g) > accepted);
+    g.order_feedback.reject(Some(pos));
+    assert!(draw(&g) > accepted);
+    g.history.cursor = Some(0);
+    assert_eq!(draw(&g), 0);
+    g.history.cursor = None;
+    g.order_feedback.advance(0.5);
+    assert_eq!(draw(&g), 0);
 }
 
 #[test]
@@ -683,8 +920,8 @@ fn street_level_shadows_fit_the_ground_under_the_camera() {
         .single(world)
         .unwrap();
     let g = world.resource::<Game>();
-    let depth = range.bounds[0] - range.minimum_distance;
-    assert!(depth < 2., "shadow depth covers {} m", depth / g.scale());
+    let depth_m = (range.bounds[0] - range.minimum_distance) / g.scale();
+    assert!(depth_m < 1000., "shadow depth covers {depth_m} m");
     assert!(light.shadow_depth_bias / g.scale() < 0.5);
 }
 
@@ -696,7 +933,7 @@ fn a_vehicle_follows_the_bridge_and_an_aircraft_keeps_its_anchor() {
     };
     g.launch(Room::Practice);
     g.zoom = g.zoom_for_width(300.);
-    let point = [0., -4000.];
+    let point = g.atlas_position(0., -4.);
     g.focus_point(point);
     let p = Vec2::from(point) * g.scale();
     for (kind, expected_lift) in [(models::Kind::Carrier, 0.4), (models::Kind::Jet, 64.)] {
@@ -746,7 +983,12 @@ impl Painter<'_> {
             }
         };
         if sight.optics.is_some() {
-            ring(sight.radius, 0x72c8ff);
+            if sight.radius > 0. {
+                ring(sight.radius, 0x72c8ff);
+            }
+            if let Some((_, radius)) = sight.air_ring {
+                ring(radius, 0xffcb60);
+            }
         } else {
             for (_, r, rgb) in crate::sight::RINGS {
                 ring(r, rgb);

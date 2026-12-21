@@ -12,6 +12,7 @@ use iroh::{
 };
 use isle_rules::{Order, State};
 use room::host;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::{fmt, thread, time::Duration};
 use tokio::{
     sync::{mpsc, watch},
@@ -27,9 +28,68 @@ pub enum Path {
     Direct,
 }
 
+/// Per-seat acknowledgements ride along with replaceable snapshots. A gap
+/// (e.g. a queue overflow or reconnect) is never treated as a rejection.
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct Receipts {
+    newest: u64,
+    seen: u64,
+    accepted: u64,
+    // Most replies are single accept/reject bits. Only multi-unit results
+    // need extra space, and they age out with the same 64-ticket window.
+    #[serde(default)]
+    groups: Vec<(u64, usize)>,
+}
+
+impl Receipts {
+    fn record(&mut self, id: u64, count: usize) {
+        if id > self.newest {
+            let shift = (id - self.newest).min(64) as u32;
+            self.seen = self.seen.checked_shl(shift).unwrap_or(0);
+            self.accepted = self.accepted.checked_shl(shift).unwrap_or(0);
+            self.newest = id;
+        }
+        if let Some(bit) = self.bit(id) {
+            self.seen |= bit;
+            self.accepted &= !bit;
+            self.groups
+                .retain(|&(ticket, _)| ticket != id && self.newest - ticket < 64);
+            if count > 0 {
+                self.accepted |= bit;
+                if count > 1 {
+                    self.groups.push((id, count));
+                }
+            }
+        }
+    }
+
+    fn bit(&self, id: u64) -> Option<u64> {
+        let offset = self.newest.checked_sub(id)?;
+        (offset < 64).then(|| 1 << offset)
+    }
+
+    pub fn count(&self, id: u64) -> Option<usize> {
+        if !self.result(id)? {
+            return Some(0);
+        }
+        Some(
+            self.groups
+                .iter()
+                .find(|(ticket, _)| *ticket == id)
+                .map_or(1, |&(_, n)| n),
+        )
+    }
+
+    pub fn result(&self, id: u64) -> Option<bool> {
+        let bit = self.bit(id)?;
+        (self.seen & bit != 0).then_some(self.accepted & bit != 0)
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct View {
     pub state: State,
+    pub receipts: Receipts,
     pub connected: bool,
     /// Seat 1 mirror retained for a two-player room.
     pub invite: Option<String>,
@@ -57,11 +117,12 @@ impl fmt::Debug for View {
 }
 
 type Output = watch::Sender<View>;
-type Input = mpsc::Receiver<(u32, Order)>;
+type Input = mpsc::Receiver<(u32, u64, Order)>;
 type Result<T> = std::result::Result<T, &'static str>;
 
 pub struct Session {
-    orders: mpsc::Sender<(u32, Order)>,
+    orders: mpsc::Sender<(u32, u64, Order)>,
+    next_id: AtomicU64,
     views: watch::Receiver<View>,
 }
 
@@ -70,13 +131,32 @@ enum Role {
     Join(String),
 }
 
+#[test]
+fn each_published_view_is_consumed_once_including_a_final_disconnect() {
+    let (tx, views) = watch::channel(View::default());
+    let (orders, _) = mpsc::channel(1);
+    let mut session = Session {
+        orders,
+        next_id: AtomicU64::new(1),
+        views,
+    };
+    tx.send_modify(|v| v.connected = true);
+    assert!(session.next_view().unwrap().connected);
+    assert!(session.next_view().is_none());
+    tx.send_modify(|v| v.connected = false);
+    drop(tx);
+    assert!(!session.next_view().unwrap().connected);
+    assert!(session.next_view().is_none());
+}
+
 impl Session {
     /// LAN tickets work without a relay or internet connection.
     pub fn host(lan: bool) -> Self {
         Self::host_match(lan, State::default())
     }
 
-    pub fn host_match(lan: bool, state: State) -> Self {
+    pub fn host_match(lan: bool, mut state: State) -> Self {
+        state.enable_combat_feedback();
         Self::spawn(Role::Host(lan, Box::new(state)))
     }
 
@@ -88,17 +168,33 @@ impl Session {
         self.views.borrow().clone()
     }
 
+    /// At display rates above the snapshot rate, keep the previous projection
+    /// until a fresh packet or status arrives. Preserve the final disconnect.
+    pub fn next_view(&mut self) -> Option<View> {
+        let view = self.views.borrow_and_update();
+        view.has_changed().then(|| view.clone())
+    }
+
     /// A bounded queue keeps the UI responsive under backpressure. The host
     /// independently authenticates the seat and validates the order and round.
     pub fn order(&self, order: Order) {
+        let _ = self.try_order(order);
+    }
+
+    /// Return a local ticket, or None if the order could not be queued.
+    /// Only View::receipts can confirm that the host accepted it.
+    pub fn try_order(&self, order: Order) -> Option<u64> {
         let v = self.views.borrow();
-        if v.connected {
-            let _ = self.orders.try_send((v.state.round, order));
+        if !v.connected {
+            return None;
         }
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        self.orders.try_send((v.state.round, id, order)).ok()?;
+        Some(id)
     }
 
     fn spawn(role: Role) -> Self {
-        let (output, views) = watch::channel(View {
+        let (output, mut views) = watch::channel(View {
             status: if matches!(role, Role::Host(..)) {
                 "Opening room"
             } else {
@@ -107,6 +203,7 @@ impl Session {
             .into(),
             ..View::default()
         });
+        views.mark_changed();
         let (orders, mut input) = mpsc::channel(64);
         let failed = output.clone();
         let worker = thread::Builder::new()
@@ -124,7 +221,11 @@ impl Session {
         if worker.is_err() {
             fail(&failed, "Cannot start networking");
         }
-        Self { orders, views }
+        Self {
+            orders,
+            views,
+            next_id: AtomicU64::new(1),
+        }
     }
 }
 
@@ -187,8 +288,11 @@ const INVITE_LIFE: Duration = Duration::from_secs(300);
 const RESUME_WINDOW: Duration = Duration::from_secs(30);
 // Version both the map and wire contract here. A mismatched build fails
 // during the QUIC handshake, before accepting any application messages.
-const ALPN: &[u8] =
-    concat!("stellar-siege/conquest/3/rooms/", env!("CARGO_PKG_VERSION")).as_bytes();
+const ALPN: &[u8] = concat!(
+    "stellar-siege/conquest/14/rooms/",
+    env!("CARGO_PKG_VERSION")
+)
+.as_bytes();
 
 async fn run(role: Role, output: &Output, input: &mut Input) -> Result<()> {
     let (lan, invite, initial) = match role {
@@ -255,4 +359,26 @@ async fn guest(ep: &Endpoint, invite: Invite, output: &Output, input: &mut Input
         .await
         .map_err(|_| "Host disconnected")?;
     }
+}
+
+#[test]
+fn group_counts_survive_coalescing_and_expire_with_receipts() {
+    let mut r = Receipts::default();
+    r.record(1, 4);
+    r.record(3, 0);
+    r.record(4, 1);
+    assert_eq!(r.count(1), Some(4));
+    assert_eq!(r.count(2), None);
+    assert_eq!(r.count(3), Some(0));
+    assert_eq!(r.count(4), Some(1));
+    r.record(2, 7);
+    let packet = codec::view(&State::default(), &r).unwrap();
+    let (_, mut view) = codec::read_view(&packet[4..]).unwrap();
+    assert_eq!(view.count(2), Some(7));
+    view.record(65, 5);
+    assert_eq!(view.count(1), None);
+    assert_eq!(view.count(2), Some(7));
+    assert_eq!(view.count(65), Some(5));
+    view.record(200, 1);
+    assert!(view.groups.is_empty());
 }

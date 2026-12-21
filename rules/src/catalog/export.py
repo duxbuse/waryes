@@ -12,7 +12,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 DATA = HERE.parents[2] / "data"
 SIGHT = {"Poor": 1200, "Normal": 1500, "Good": 1650, "Very Good": 1800, "Exceptional": 2000}
-STEALTH = {"None": 0, "Poor": 0.08, "Medium": 0.25, "Good": 0.48, "Exceptional": 0.75}
+STEALTH = {"None": 0, "Poor": 0.08, "Medium": 0.25, "Good": 0.48, "Very Good": 0.60, "Exceptional": 0.75}
+STEALTH_TIERS = tuple(STEALTH)
 
 
 def source(category):
@@ -40,11 +41,16 @@ def generate():
     ids = {key: index for index, key in enumerate(rows)}
     division_ids = {key: index for index, key in enumerate(divisions)}
 
-    def resolve(slot):
+    def resolve(slot, airborne):
         w = weapons[slot["weaponId"]]
         smoke = w.get("smokeEffect")
+        reach = w["range"] if airborne else w.get("groundMountRange", w["range"])
         return dict(
-            id=w["id"], name=w["name"], range=w["range"], accuracy=w["accuracy"],
+            id=w["id"], name=w["name"], range=reach, accuracy=w["accuracy"],
+            **({"helicopter_range": w["helicopterRange"]} if "helicopterRange" in w else {}),
+            **({"plane_aim": w["planeAimTime"]} if "planeAimTime" in w else {}),
+            **({"accuracy_per_rank": w["accuracyPerRank"]} if "accuracyPerRank" in w else {}),
+            **({"damage_per_rank": w["damagePerRank"]} if "damagePerRank" in w else {}),
             damage=w["damage"], penetration=w["penetration"], suppression=w["suppression"],
             rate=w["rateOfFire"], reload=w["reloadTime"], aim=w["aimTime"],
             ammo=slot["maxAmmo"], count=slot["count"], turret=slot["turretMounted"],
@@ -55,6 +61,8 @@ def generate():
         )
 
     def unit(u):
+        helicopter = u["category"] == "HEL" or "helicopter" in u["tags"]
+        next_tier = min(STEALTH_TIERS.index(u["stealth"]) + 1, len(STEALTH_TIERS) - 1)
         return dict(
             id=u["id"], name=u["name"], category=u["category"], tags=u["tags"],
             cost=u["cost"], forward=u["forwardDeploy"], hp=u["health"],
@@ -62,10 +70,18 @@ def generate():
             armor=[u["armor"][face] for face in ("front", "side", "rear", "top")],
             optics=u["optics"], stealth_rating=u["stealth"],
             sight=SIGHT[u["optics"]], stealth=STEALTH[u["stealth"]], commander=u["isCommander"],
+            covered_stealth=STEALTH[STEALTH_TIERS[next_tier]],
+            **({"helicopter": True} if helicopter else {}),
+            **({"air_optics": SIGHT[u["airOptics"]]} if "airOptics" in u else {}),
+            **({"max_veterancy": u["maxVeterancy"]} if "maxVeterancy" in u else {}),
+            **({"fuel": u["fuel"]} if u["category"] == "AIR" else {}),
+            **({"air_defence": u["airDefence"]} if "airDefence" in u else {}),
+            **({"air_sight": u["airSight"]} if "airSight" in u else {}),
+            **({"plane_sight": u["planeSight"]} if "planeSight" in u else {}),
             aura=u["commanderAuraRadius"], capacity=u["transportCapacity"],
             can_be_transported=u["canBeTransported"], transport_size=u["transportSize"],
             model_count=u.get("modelCount", 1), veterancy_bonus=u["veterancyBonus"],
-            weapons=[resolve(w) for w in u["weapons"]],
+            weapons=[resolve(w, helicopter or u["category"] == "AIR") for w in u["weapons"]],
         )
 
     def entry(r):

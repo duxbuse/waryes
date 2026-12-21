@@ -5,7 +5,7 @@
   "icon": "assets/icons/units/sdf/sdf_bastion_commander.png",
   "health": 24,
   "speed": {
-    "road": 60,
+    "road": 78,
     "offRoad": 40,
     "rotation": 40
   },
@@ -32,7 +32,7 @@
       "turretMounted": true
     }
   ],
-  "category": "LOG",
+  "category": "TNK",
   "tags": [],
   "commanderAuraRadius": 0,
   "transportCapacity": 0,

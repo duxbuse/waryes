@@ -5,8 +5,8 @@
   "icon": "assets/icons/units/sdf/sdf_skyfortress_destroyer.png",
   "health": 12,
   "speed": {
-    "road": 550,
-    "offRoad": 550,
+    "road": 1050,
+    "offRoad": 1050,
     "rotation": 8
   },
   "armor": {

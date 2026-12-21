@@ -131,8 +131,18 @@ impl Districts<'_> {
                 if n == id {
                     return false;
                 }
-                let to = Vec2::from(other.pos) - centre;
-                (p - centre - to * 0.5).dot(to) + margin.dot(to.abs()) > 0.
+                let other_centre = Vec2::from(other.pos);
+                if other.settlement.is_city() || other.settlement.is_farm() {
+                    let to = other_centre - centre;
+                    (p - centre - to * 0.5).dot(to) + margin.dot(to.abs()) > 0.
+                } else {
+                    // A regional town has no outlying fields or suburbs.
+                    // Neighbouring blocks can extend to the town boundary.
+                    (p - other_centre)
+                        .abs()
+                        .cmplt(Vec2::from(other.size) * 0.5 + margin)
+                        .all()
+                }
             }) {
                 return false;
             }

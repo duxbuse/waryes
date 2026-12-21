@@ -97,7 +97,7 @@ impl Board {
             return;
         }
 
-        yard.station(geo, kind);
+        yard.station(geo, kind, west);
         yard.freight(geo, kind, east);
         if detail.is_none() {
             // The through shed opens onto the line to the next station.
@@ -232,7 +232,7 @@ impl Yard<'_> {
         }
     }
 
-    fn station(&self, g: &mut Geometry, kind: Settlement) {
+    fn station(&self, g: &mut Geometry, kind: Settlement, west: f32) {
         let passenger = kind == Settlement::Exchange;
         let half = station::hall_half_width(kind);
         let roof = if passenger { COPPER } else { OXIDE };
@@ -325,7 +325,8 @@ impl Yard<'_> {
             }
         }
         self.train(land, -390., 4., 12, passenger);
-        self.train(land, -766., 28., 14, false);
+        // Keep the rearmost wagon beyond the buffer stop on short sidings.
+        self.train(land, (west + 52.).max(-766.), 28., 14, false);
         if passenger {
             self.train(land, 85., -16., 11, true);
         }
@@ -398,8 +399,10 @@ impl Yard<'_> {
         } else {
             1
         };
+        // Keep the outer crane on the apron at compact port terminals.
+        let spacing = ((east - x - 20.) / (cranes - 1).max(1) as f32).min(137.);
         for i in 0..cranes {
-            let x = x + i as f32 * 137.;
+            let x = x + i as f32 * spacing;
             let top = if port { 42. } else { 31. };
             let paint = if steel { OXIDE } else { GOLD };
             for z in [16., 65.] {
@@ -539,8 +542,16 @@ fn every_city_terminal_fits_its_strip_and_leaves_a_level_crossing() {
             for &v in yard.land.points.iter().chain(&yard.fire.points) {
                 let p = Vec3::from(v);
                 let offset = p.xz() * b.scale - Vec2::from(site.pos);
-                assert!(offset.x.abs() <= width / 2.);
-                assert!((depth * 2.5 / 7. ..=depth / 2.).contains(&offset.y));
+                assert!(
+                    offset.x.abs() <= width / 2.,
+                    "{} yard {offset:?} width {width}",
+                    site.name
+                );
+                assert!(
+                    (depth * 2.5 / 7. ..=depth / 2.).contains(&offset.y),
+                    "{} yard {offset:?} depth {depth}",
+                    site.name
+                );
                 let h = (p.y - b.surface(p.xz())) * b.scale;
                 if h > 1. {
                     assert!(

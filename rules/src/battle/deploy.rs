@@ -89,18 +89,24 @@ impl State {
             "INF", "TNK", "REC", "INF", "AA", "TNK", "INF", "ART", "HEL", "AIR",
         ]);
         let mut stock = remaining.to_vec();
+        let mut free_slots = self.free_air_slots(owner).len();
         let mut budget = credits.min(START_CREDITS - INCOME / 2);
         let mut cards = (0..deck.cards.len())
             .filter(|&i| stock[i] > 0)
             .collect::<Vec<_>>();
         let mut opening = Vec::new();
-        let role = |i: usize| catalog().units[deck.cards[i].unit].category.as_str();
+        let role = |i: usize| catalog().units[deck.cards[i].unit].slot_category();
+        let commander = cards
+            .iter()
+            .copied()
+            .find(|&i| catalog().units[deck.cards[i].unit].commander);
         let mut core = deck
             .groups
             .first()
             .filter(|_| catalog().starters.iter().any(|d| d.id == deck.id))
             .into_iter()
-            .flat_map(|g| g.cards.iter().copied());
+            .flat_map(|g| g.cards.iter().copied())
+            .chain(commander);
         while !cards.is_empty() && opening.len() < 55 {
             let slot = if let Some(index) = core.next() {
                 let Some(slot) = cards
@@ -127,6 +133,12 @@ impl State {
                 break;
             };
             let i = cards.remove(slot);
+            if role(i) == "AIR" {
+                if free_slots == 0 {
+                    continue;
+                }
+                free_slots -= 1;
+            }
             budget -= deck.cards[i].cost();
             opening.push(i);
             stock[i] -= 1;
@@ -201,7 +213,7 @@ impl State {
         self.map().entries[team][self.nearest_gate(team, dest)]
     }
 
-    fn nearest_gate(&self, team: usize, dest: Point) -> usize {
+    pub(super) fn nearest_gate(&self, team: usize, dest: Point) -> usize {
         self.map().entries[team]
             .iter()
             .enumerate()
@@ -217,7 +229,7 @@ impl State {
                 card,
                 pos,
                 gate: None,
-                movement: Travel::Attack,
+                movement: Travel::Fast,
             })
             .collect::<Vec<_>>();
         self.reinforce(owner, &orders)
@@ -230,6 +242,8 @@ impl State {
         let team = self.side(owner);
         let (deck, mut balance, available) = self.account(owner);
         let mut stock = available.to_vec();
+        let mut slots = self.free_air_slots(owner);
+        let mut crews = Vec::with_capacity(batch.len());
         for &Reinforcement {
             card: index,
             pos: dest,
@@ -249,11 +263,23 @@ impl State {
                     .all(|v| v.is_finite() && v.abs() <= self.map().size * 0.5)
                 || self.phase == Phase::Lobby && !self.deployable(owner, index, dest)
                 || self.phase == Phase::Playing
-                    && !matches!(catalog().units[card.unit].category.as_str(), "AIR" | "HEL")
+                    && !catalog().units[card.transport.unwrap_or(card.unit)].can_fly()
                     && !self.map().walkable(dest)
             {
                 return false;
             }
+            crews.push(if catalog().units[card.unit].category == "AIR" {
+                let Some(slot) = slots.pop() else {
+                    return false;
+                };
+                Some(Aircrew {
+                    slot,
+                    kills: 0,
+                    veterancy: card.veterancy,
+                })
+            } else {
+                None
+            });
             let Some(next) = balance.checked_sub(card.cost()) else {
                 return false;
             };
@@ -268,38 +294,44 @@ impl State {
             cpu.credits = balance;
             cpu.remaining = stock;
         }
-        for &Reinforcement {
-            card,
-            pos,
-            gate,
-            movement,
-        } in batch
-        {
+        for (&item, crew) in batch.iter().zip(crews) {
             if self.phase == Phase::Lobby {
-                self.spawn_pair(owner, card, pos);
+                self.spawn_pair(owner, item.card, item.pos, crew);
             } else {
-                let gate = gate.unwrap_or_else(|| self.nearest_gate(team, pos));
-                let last = self
-                    .deliveries
-                    .iter()
-                    .rev()
-                    .find(|d| d.team == team && d.gate == gate)
-                    .map_or(self.tick, |d| d.tick);
-                self.deliveries.push(Delivery {
-                    gate,
-                    movement,
-                    team,
-                    owner,
-                    card,
-                    pos,
-                    tick: last + DELAY,
-                });
+                self.enqueue(owner, item, crew);
             }
         }
         true
     }
 
-    fn spawn_pair(&mut self, owner: usize, card: usize, pos: Point) -> u32 {
+    pub(super) fn next_delivery_tick(&self, team: usize, gate: usize) -> u32 {
+        let last = self
+            .deliveries
+            .iter()
+            .rev()
+            .find(|d| d.team == team && d.gate == gate)
+            .map_or(self.tick, |d| d.tick.max(self.tick));
+        last + DELAY
+    }
+
+    pub(super) fn enqueue(&mut self, owner: usize, item: Reinforcement, crew: Option<Aircrew>) {
+        let team = self.side(owner);
+        let gate = item
+            .gate
+            .unwrap_or_else(|| self.nearest_gate(team, item.pos));
+        self.deliveries.push(Delivery {
+            crew,
+            gate,
+            movement: item.movement,
+            team,
+            owner,
+            card: item.card,
+            pos: item.pos,
+            tick: self.next_delivery_tick(team, gate),
+        });
+    }
+
+    fn spawn_pair(&mut self, owner: usize, card: usize, pos: Point, crew: Option<Aircrew>) -> u32 {
         let id = self.next_id;
         let team = self.side(owner);
         let entry = self.account(owner).0.cards[card];
@@ -329,6 +361,12 @@ impl State {
             spawn(kind, 0, None);
         }
         spawn(entry.unit, entry.veterancy, entry.transport.map(|_| id));
+        if let Some(crew) = crew {
+            let u = self.units.last_mut().unwrap();
+            u.air_slot = Some(crew.slot);
+            u.kills = crew.kills;
+            u.veterancy = crew.veterancy;
+        }
         id
     }
 
@@ -341,7 +379,7 @@ impl State {
             }
             let d = self.deliveries.remove(i);
             let gate = self.map().entries[d.team][d.gate];
-            let id = self.spawn_pair(d.owner, d.card, gate);
+            let id = self.spawn_pair(d.owner, d.card, gate, d.crew);
             let action = d.movement.order_at(d.pos);
             self.command(d.owner, &[id], action, false);
         }

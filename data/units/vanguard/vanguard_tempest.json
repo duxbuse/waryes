@@ -1,0 +1,46 @@
+{
+  "id": "vanguard_tempest",
+  "name": "Tempest Tracked AA",
+  "cost": 55,
+  "icon": "assets/icons/categories/aa.svg",
+  "health": 12,
+  "speed": {
+    "road": 84.5,
+    "offRoad": 45,
+    "rotation": 15
+  },
+  "armor": {
+    "front": 35,
+    "side": 23,
+    "rear": 11,
+    "top": 11
+  },
+  "fuel": 350,
+  "autonomy": {
+    "road": 500,
+    "offRoad": 350
+  },
+  "optics": "Good",
+  "stealth": "Poor",
+  "forwardDeploy": 0,
+  "weapons": [
+    {
+      "weaponId": "sdf_skysweeper_cannon",
+      "count": 1,
+      "maxAmmo": 90,
+      "turretMounted": true
+    }
+  ],
+  "category": "AA",
+  "tags": [
+    "tracked"
+  ],
+  "isCommander": false,
+  "commanderAuraRadius": 0,
+  "transportCapacity": 0,
+  "canBeTransported": false,
+  "transportSize": 1,
+  "veterancyBonus": 0.1,
+  "modelCount": 1,
+  "airDefence": "gun"
+}

@@ -4,10 +4,10 @@
   "cost": 130,
   "icon": "assets/icons/units/sdf/sdf_falcon_gunship_at.png",
   "modelCount": 2,
-  "health": 8,
+  "health": 6,
   "speed": {
-    "road": 400,
-    "offRoad": 400,
+    "road": 350,
+    "offRoad": 350,
     "rotation": 8
   },
   "armor": {

@@ -1,6 +1,6 @@
 {
   "name": "Twin-Linked Heavy Laser Cannon",
-  "range": 2500,
+  "range": 2000,
   "penetration": 250,
   "damage": 56,
   "suppression": 200,

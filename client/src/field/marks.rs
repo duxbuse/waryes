@@ -47,8 +47,39 @@ impl Marks {
         mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals);
     }
     pub fn tri(&mut self, a: Vec3, b: Vec3, c: Vec3, tint: Vec3) {
+        self.facet(a, b, c, tint, 1.);
+    }
+    /// Wreckage uses the blended batch so its faces can fade with the soot.
+    pub fn facet(&mut self, a: Vec3, b: Vec3, c: Vec3, tint: Vec3, opacity: f32) {
         self.pos.extend([a.to_array(), b.to_array(), c.to_array()]);
-        self.color.extend([tint.extend(1.).to_array(); 3]);
+        self.color.extend([tint.extend(opacity).to_array(); 3]);
+    }
+    /// Soft-edged disc in an arbitrary plane. Only used on the separate
+    /// blended material so transparent edges never occlude tactical lines.
+    pub fn feather(&mut self, p: Vec3, x: Vec3, y: Vec3, rgb: Vec3, opacity: f32) {
+        if opacity < 0.002 {
+            return;
+        }
+        let inner = rgb.extend(opacity).to_array();
+        let outer = rgb.extend(0.).to_array();
+        let mut prev = p + x;
+        const D: f32 = std::f32::consts::FRAC_1_SQRT_2;
+        for v in [
+            (x + y) * D,
+            y,
+            (y - x) * D,
+            -x,
+            -(x + y) * D,
+            -y,
+            (x - y) * D,
+            x,
+        ] {
+            let next = p + v;
+            self.pos
+                .extend([p.to_array(), prev.to_array(), next.to_array()]);
+            self.color.extend([inner, outer, outer]);
+            prev = next;
+        }
     }
     pub fn quad(&mut self, a: Vec3, b: Vec3, c: Vec3, d: Vec3, tint: Vec3) {
         self.tri(a, b, c, tint);
@@ -392,6 +423,38 @@ fn clearing_orders_removes_all_old_markings_in_the_same_mesh() {
 }
 
 #[test]
+fn queued_boarding_and_garrison_draw_a_green_leg_to_the_current_target() {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    g.perform(Action::Starter);
+    let carrier = g.state().units.iter().find_map(|u| u.mounted).unwrap();
+    let mut squad = g
+        .state()
+        .units
+        .iter()
+        .find(|u| u.mounted == Some(carrier))
+        .unwrap()
+        .clone();
+    squad.mounted = None;
+    g.selected = vec![squad.id];
+    for (command, dest) in [
+        (Command::Mount(carrier), g.unit(carrier).unwrap().pos),
+        (Command::Garrison(0), g.state().building(0).unwrap().pos),
+    ] {
+        g.focus_point(dest);
+        let start = [dest[0] + 500., dest[1]];
+        squad.orders = vec![Command::Move(start), command];
+        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all());
+        let mut painter = Painter::begin(&g, &mut mesh);
+        painter.orders(&squad, Vec2::from(start) * g.scale());
+        assert!(
+            painter.ink.color.iter().any(|c| c[1] > c[0] && c[1] > c[2]),
+            "missing queued destination for {command:?}"
+        );
+    }
+}
+
+#[test]
 fn long_orders_at_street_level_draw_the_visible_section() {
     let mut g = Game {
         board: 3,
@@ -399,18 +462,75 @@ fn long_orders_at_street_level_draw_the_visible_section() {
     };
     g.launch(Room::Practice);
     g.zoom = g.zoom_for_width(300.);
-    g.focus_point([0., -4000.]);
+    g.focus_point(g.atlas_position(0., -4.));
     let u = Unit {
-        path: vec![[48_000., -4000.]],
+        path: vec![g.atlas_position(48., -4.)],
         ..Default::default()
     };
     let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all());
     let mut painter = Painter::begin(&g, &mut mesh);
     painter.orders(&u, vec2(-48., -4.));
-    let visible = painter.ink.pos.iter().filter(|v| v[0].abs() < 0.15).count();
+    let visible = painter
+        .ink
+        .pos
+        .iter()
+        .filter(|v| v[0].abs() < 150. * g.scale())
+        .count();
     assert!((240..420).contains(&visible), "visible vertices {visible}");
     assert!(
         painter.ink.pos.len() < 900,
         "off-screen trail was generated"
     );
+}
+
+#[test]
+fn movement_glyphs_have_symmetric_wings_in_screen_space_at_both_zooms() {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    let pos = g.atlas_position(-40., -13.);
+    let u = Unit {
+        kind: catalog()
+            .units
+            .iter()
+            .position(|u| u.id == "sdf_centurion_apc")
+            .unwrap(),
+        hp: 10.,
+        pos,
+        heading: 0.58_f32.atan(),
+        ..default()
+    };
+    g.focus_point(pos);
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all());
+    for width in [240., 12000.] {
+        g.zoom = g.zoom_for_width(width);
+        for reversing in [false, true] {
+            g.travel.clear();
+            if reversing {
+                g.travel.insert(u.id, vec2(-1., -0.58));
+            }
+            let mut painter = Painter::begin(&g, &mut mesh);
+            let p = Vec2::from(pos) * g.scale();
+            painter.unit(&u, p, 4. * painter.pixel, false);
+            let project = |i: usize| {
+                let [x, y, z] = painter.ink.pos[i];
+                vec2(x, z * 0.8 - y * 0.6)
+            };
+            let (tip, left, right) = if width < 500. {
+                (0, 1, 7)
+            } else {
+                (36, 37, 40)
+            };
+            let (a, b) = (project(tip) - project(left), project(tip) - project(right));
+            let axis = (a + b).normalize();
+            let expected = (g.project([pos[0] + 10., pos[1] + 5.8]) - g.project(pos)).normalize();
+            let direction = if reversing { -expected } else { expected };
+            let err = axis.angle_to(direction).to_degrees().abs();
+            let skew = (a.length() - b.length()).abs() / a.length();
+            eprintln!(
+                "{width} m, reversing {reversing}, wing length difference {:.2}%, heading error {err:.3} degrees",
+                skew * 100.
+            );
+            assert!(skew < 0.01 && err < 0.5);
+        }
+    }
 }

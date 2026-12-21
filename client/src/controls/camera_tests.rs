@@ -1,0 +1,179 @@
+use super::*;
+use bevy::{ecs::system::SystemState, input::mouse::MouseScrollUnit};
+
+fn scene() -> (Game, World, SystemState<Controls<'static>>) {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    g.zoom = g.zoom_for_width(3200.);
+    g.focus = Vec2::ZERO;
+    g.settings.scroll = 50;
+    g.settings.edge = 50;
+    g.cursor = Some(g.field_rect().center() + vec2(151., -85.));
+    let mut w = World::new();
+    w.init_resource::<ButtonInput<KeyCode>>();
+    w.init_resource::<ButtonInput<MouseButton>>();
+    w.init_resource::<AccumulatedMouseMotion>();
+    w.init_resource::<AccumulatedMouseScroll>();
+    w.init_resource::<UiScale>();
+    let controls = SystemState::new(&mut w);
+    (g, w, controls)
+}
+
+#[test]
+fn scroll_respects_pixel_units_keeps_its_anchor_and_settles() {
+    for hz in [30, 60, 144] {
+        for (unit, amount) in [(MouseScrollUnit::Line, 1.), (MouseScrollUnit::Pixel, 100.)] {
+            let (mut g, mut w, mut controls) = scene();
+            let old = g.zoom;
+            let target = old * 0.13_f32.exp();
+            let cursor = g.cursor.unwrap();
+            let ground = g.ground(cursor);
+            *w.resource_mut::<AccumulatedMouseScroll>() = AccumulatedMouseScroll {
+                unit,
+                delta: Vec2::Y * amount,
+            };
+            for n in 0..hz / 5 {
+                g.camera(&controls.get(&w).unwrap(), 1. / hz as f32);
+                if n == 0 {
+                    assert!(
+                        g.zoom > old && g.zoom < target,
+                        "first step {}",
+                        g.zoom / old
+                    );
+                    w.resource_mut::<AccumulatedMouseScroll>().delta = Vec2::ZERO;
+                    g.cursor = Some(cursor - vec2(92., 28.));
+                }
+                assert!(g.project(ground).distance(cursor) < 0.06);
+            }
+            assert!((g.zoom - target).abs() < 0.0001);
+        }
+    }
+}
+
+#[test]
+fn pan_speed_in_screen_pixels_is_uniform_and_stops_on_release() {
+    for width in [480., 16_000.] {
+        let (mut g, mut w, mut controls) = scene();
+        g.zoom = g.zoom_for_width(width);
+        let mut distances = vec![];
+        for key in [KeyCode::ArrowRight, KeyCode::ArrowDown] {
+            g.focus = Vec2::ZERO;
+            let start = g.project([0., 0.]);
+            w.resource_mut::<ButtonInput<KeyCode>>().press(key);
+            g.camera(&controls.get(&w).unwrap(), 1. / 60.);
+            let end = g.project([0., 0.]);
+            distances.push(start.distance(end));
+            w.resource_mut::<ButtonInput<KeyCode>>().release(key);
+            g.camera(&controls.get(&w).unwrap(), 1. / 60.);
+            assert_eq!(end, g.project([0., 0.]));
+        }
+        assert!((distances[0] - distances[1]).abs() < 0.001, "{distances:?}");
+    }
+}
+
+#[test]
+fn middle_drag_at_window_edge_tracks_pointer_without_extra_scroll() {
+    let (mut g, mut w, mut controls) = scene();
+    g.cursor = Some(vec2(2., 4.));
+    let delta = vec2(-18., 7.);
+    w.resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Middle);
+    w.resource_mut::<AccumulatedMouseMotion>().delta = delta * 1.5;
+    w.resource_mut::<UiScale>().0 = 1.5;
+    let start = g.project([0., 0.]);
+    g.camera(&controls.get(&w).unwrap(), 1. / 60.);
+    assert!(g.project([0., 0.]).distance(start + delta) < 0.001);
+}
+
+#[test]
+fn a_trackpad_swipe_turns_one_roster_page_without_zooming() {
+    let (mut g, mut w, mut controls) = scene();
+    g.cursor = Some(hud::roster_area(&g).center());
+    let old = g.zoom;
+    *w.resource_mut::<AccumulatedMouseScroll>() = AccumulatedMouseScroll {
+        unit: MouseScrollUnit::Pixel,
+        delta: -Vec2::Y * 25.,
+    };
+    for expected in [0, 0, 0, 1] {
+        g.camera(&controls.get(&w).unwrap(), 1. / 120.);
+        assert_eq!(g.page, expected);
+        assert_eq!(g.zoom, old);
+    }
+}
+
+#[test]
+fn fresh_clicks_and_explicit_camera_actions_stop_a_wheel_gesture() {
+    for action in [
+        None,
+        Some(Action::ResetView),
+        Some(Action::Inspect),
+        Some(Action::Focus([100., 100.])),
+        Some(Action::Zoom(0.9)),
+    ] {
+        let (mut g, mut w, mut controls) = scene();
+        w.resource_mut::<AccumulatedMouseScroll>().delta = Vec2::Y;
+        g.camera(&controls.get(&w).unwrap(), 1. / 120.);
+        w.resource_mut::<AccumulatedMouseScroll>().delta = Vec2::ZERO;
+        if let Some(a) = action {
+            g.perform(a);
+        } else {
+            let mut buttons = w.resource_mut::<ButtonInput<MouseButton>>();
+            buttons.press(MouseButton::Right);
+            buttons.release(MouseButton::Right);
+        }
+        let intended = (g.focus, g.zoom);
+        g.camera(&controls.get(&w).unwrap(), 1. / 60.);
+        assert_eq!(intended, (g.focus, g.zoom));
+        assert!(g.gestures.zoom.is_none());
+    }
+}
+
+#[test]
+fn repeated_inputs_accumulate_and_reverse_without_drift() {
+    let (mut g, mut w, mut controls) = scene();
+    let old = g.zoom;
+    for direction in [1., -1.] {
+        for step in 0..30 {
+            let lines = if step < 4 { direction } else { 0. };
+            w.resource_mut::<AccumulatedMouseScroll>().delta = Vec2::Y * lines;
+            g.camera(&controls.get(&w).unwrap(), 1. / 144.);
+        }
+        let expected = if direction > 0. {
+            old * (0.13_f32 * 4.).exp()
+        } else {
+            old
+        };
+        assert!((g.zoom - expected).abs() < 0.0001);
+        assert!(g.gestures.zoom.is_none());
+    }
+    assert!(g.focus.length() < 0.00001);
+}
+
+#[test]
+fn edge_pan_ramps_and_never_accelerates_at_corners() {
+    let size = vec2(1280., 720.);
+    assert_eq!(camera::edge_direction(vec2(15., 200.), size), Vec2::ZERO);
+    assert_eq!(
+        camera::edge_direction(vec2(4.5, 200.), size),
+        -0.5 * Vec2::X
+    );
+    assert_eq!(camera::edge_direction(vec2(0., 200.), size), -Vec2::X);
+    assert!((camera::edge_direction(size, size).length() - 1.).abs() < 0.001);
+}
+
+#[test]
+fn scrolling_reinforcements_never_changes_a_page_out_of_view() {
+    let (mut g, mut w, mut controls) = scene();
+    g.perform(Action::Vote);
+    g.cursor = Some(hud::roster_area(&g).center());
+    let previous_zoom = g.zoom;
+    w.resource_mut::<AccumulatedMouseScroll>().delta = -Vec2::Y;
+    g.camera(&controls.get(&w).unwrap(), 1. / 60.);
+    assert_eq!(g.zoom, previous_zoom);
+    assert_eq!(g.page, 1);
+    assert!(
+        hud::layout(&g)
+            .iter()
+            .any(|i| matches!(i.action, Some(Action::Card(_))))
+    );
+}

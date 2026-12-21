@@ -1,6 +1,7 @@
 //! Protected land uses the atlas scale. Boundaries follow ridges, headlands
 //! and clearings. Forest cover fades over the last kilometre of each reserve.
 use super::{Map, Point, offset, smooth};
+use glam::Vec2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Designation {
@@ -67,6 +68,24 @@ impl Park {
             }
         }
         inside
+    }
+
+    // A reserve can jut into a parcel between its corners. Test the
+    // entire boundary against the parcel envelope in local atlas units.
+    pub(super) fn intersects(&self, centre: Vec2, half: Vec2, scale: f32) -> bool {
+        let p = Vec2::from(self.local(centre.into(), scale));
+        let half = half / scale;
+        if (p.abs() - half).max_element() > 10. {
+            return false;
+        }
+        self.contains(centre.into(), scale)
+            || self.edges().any(|edge| {
+                let [a, b] = edge.map(Vec2::from);
+                let normal = (b - a).perp();
+                a.min(b).cmple(p + half).all()
+                    && a.max(b).cmpge(p - half).all()
+                    && normal.dot(p - a).abs() <= normal.abs().dot(half)
+            })
     }
 }
 
@@ -143,6 +162,24 @@ const PROTECTED: [[Park;3];super::COUNT] = [
 
 pub(super) fn parks(index: usize) -> &'static [Park] {
     &PROTECTED[index]
+}
+
+#[test]
+fn a_reserve_tip_can_enter_a_field_between_its_corners() {
+    let park = site("Spur", Nature, [0, 0], &[(-2, 0), (0, 2), (2, 0)]);
+    let centre = Vec2::new(0., 210.);
+    let half = Vec2::new(50., 20.);
+    for sign in [
+        Vec2::ONE,
+        Vec2::NEG_ONE,
+        Vec2::new(1., -1.),
+        Vec2::new(-1., 1.),
+    ] {
+        assert!(!park.contains((centre + sign * half).into(), 100.));
+    }
+    assert!(!park.contains(centre.into(), 100.));
+    assert!(park.intersects(centre, half, 100.));
+    assert!(!park.intersects(centre + Vec2::Y * 20., half, 100.));
 }
 
 #[test]

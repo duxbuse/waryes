@@ -5,7 +5,7 @@
   "icon": "assets/icons/units/vanguard/vanguard_iron_walker_fusion.png",
   "health": 16,
   "speed": {
-    "road": 80,
+    "road": 104,
     "offRoad": 57,
     "rotation": 8
   },

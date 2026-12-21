@@ -1,6 +1,31 @@
 //! Commander decisions use public capture status and the same contact checks
 //! as human orders. A CPU has exactly the same income, deck and arrival queues.
 use super::*;
+mod centre;
+mod command;
+mod deployment;
+mod groups;
+use groups::Task;
+mod objectives;
+mod purchases;
+mod recovery;
+mod strategy;
+mod style;
+mod tactics;
+mod transport;
+mod travel;
+use command::{Preference, command_card, commander_limit};
+use objectives::Objective;
+use strategy::Plan;
+use style::PlayStyle;
+use tactics::{Contact, Role, safe_flight};
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BotMemory {
+    plans: Vec<Plan>,
+    pickups: Vec<transport::Pickup>,
+    losses: Vec<purchases::Loss>,
+}
 
 impl State {
     pub fn bot(&mut self, seat: usize) {
@@ -21,31 +46,68 @@ impl State {
     }
 
     pub(super) fn think(&mut self, owner: usize, difficulty: usize) {
+        // Deliveries append at the end of the previous step. Choose a route
+        // before their first movement tick, even between strategy decisions.
+        if self.tick > 0 {
+            let map = self.map();
+            for u in self
+                .units
+                .iter_mut()
+                .rev()
+                .take_while(|u| u.born == self.tick)
+            {
+                if u.owner == owner {
+                    u.plan_march(map);
+                }
+            }
+        }
         let interval = [720, 420, 240][difficulty];
         if self.tick.is_multiple_of(interval) || self.tick.is_multiple_of(INCOME_TICKS) {
-            self.decide(owner);
+            if self.bot_memory.plans.len() <= owner {
+                self.bot_memory.plans.resize_with(owner + 1, Plan::default);
+            }
+            let mut plan = std::mem::take(&mut self.bot_memory.plans[owner]);
+            self.decide(owner, &mut plan);
+            self.bot_memory.plans[owner] = plan;
         }
     }
 
-    fn decide(&mut self, owner: usize) {
+    fn decide(&mut self, owner: usize, plan: &mut Plan) {
         let team = self.side(owner);
         let map = self.map();
-        let division = &catalog().divisions[self.account(owner).0.division].id;
-        let swift = division.contains("scout") || division.contains("airborne");
-        let column = if division.contains("scout") {
-            2.
-        } else if division.contains("heavy") || division.contains("assault") {
-            4.
-        } else {
-            3.
-        };
+        let style = PlayStyle::from_deck(self.account(owner).0);
+        let swift = matches!(style, PlayStyle::Recon | PlayStyle::AirPower);
         let enemies: Vec<_> = self
             .units
             .iter()
             .filter(|u| u.team != team && self.visible(u))
-            .map(|u| (u.pos, u.building))
+            .map(Contact::spotted)
             .collect();
-        let mut incoming = vec![0u32; map.zones.len()];
+        let contact_distance = if swift { 1000. } else { 850. };
+        let close_to_enemy = |pos| {
+            enemies
+                .iter()
+                .any(|e| distance(e.pos, pos) < contact_distance)
+        };
+        self.resume_transports(owner, &close_to_enemy);
+        let mut assigned = self.command_targets(team);
+        let risks = plan.risks(self.tick, &enemies);
+        let mut flags = self.objectives(owner, &assigned, &risks);
+        plan.update(self, owner, &mut flags);
+        plan.prepare_centre(self, owner, style);
+        plan.recovering.retain(|&id| self.index(id).is_some());
+        plan.paused.retain(|&id| self.index(id).is_some());
+        let local_style =
+            PlayStyle::for_objective(self.account(owner).0, plan.focus.map(|j| &flags[j]));
+        plan.report.secondary_style_decisions += u32::from(local_style != style);
+        plan.coordinate(self, owner, local_style, &flags);
+        let screen = centre::screen(self, owner, style);
+        let mut screen_roles = [
+            Some(Role::Recon),
+            Some(Role::AntiAir),
+            Some(Role::Helicopter),
+        ];
+        plan.releasing.retain(|&id| self.index(id).is_some());
         let mut free = Vec::new();
         let mut relay = self
             .relay
@@ -54,95 +116,203 @@ impl State {
             .map(|r| r.pos);
         for i in 0..self.units.len() {
             let u = &self.units[i];
-            if u.owner != owner || !u.present() || u.routing || u.returning || u.building.is_some()
-            {
+            if u.owner != owner || !u.present() || u.routing || u.returning {
                 continue;
             }
             let id = u.id;
-            let at = map.zones.iter().position(|z| inside(u.pos, z.pos, z.size));
-            let close = enemies
+            if self
+                .bot_memory
+                .pickups
                 .iter()
-                .any(|&(p, _)| distance(p, u.pos) < if swift { 1000. } else { 850. });
-            let loaded = u.data().capacity > 0 && self.passengers(id) > 0;
-            if loaded && (at.is_some() || close) {
-                self.command(owner, &[id], Action::Unload, false);
+                .any(|p| p.squad == id || p.carrier == id)
+                || plan.maintain(self, i, close_to_enemy(u.pos))
+            {
                 continue;
             }
+            let u = &self.units[i];
+            let at = map.zones.iter().position(|z| inside(u.pos, z.pos, z.size));
+            if u.building.is_some() {
+                // Free an excess garrison only if it can actually reach the
+                // objective. Keep the last guard on the flag.
+                if !plan.defending()
+                    && u.orders.is_empty()
+                    && !u.data().commander
+                    && let Some(j) = at
+                    && flags[j].guards > 1
+                    && flags[j].contacts == 0
+                    && self.zones[j].owner == Some(team)
+                    && let Some(k) = plan.focus
+                    && k != j
+                    && distance(u.pos, map.zones[k].pos)
+                        < u.data().field_mps() * ((self.duration() - self.tick) / HZ) as f32
+                    && self.command(owner, &[id], Action::Ungarrison, false)
+                {
+                    flags[j].guards -= 1;
+                    plan.releasing.push(id);
+                }
+                continue;
+            }
+            // A movement order is legal only after the exit has completed.
+            if let Some(n) = plan.releasing.iter().position(|&v| v == id) {
+                plan.releasing.swap_remove(n);
+                if let Some(j) = plan.focus
+                    && !plan.defending()
+                    && at != Some(j)
+                {
+                    free.push((i, Some(j)));
+                    continue;
+                }
+            }
+            let close = close_to_enemy(u.pos);
+            let loaded = u.data().capacity > 0 && self.passengers(id) > 0;
+            if self.direct_commander(i, at, loaded, &mut assigned, plan, &risks) {
+                continue;
+            }
+            if loaded && self.drop_passengers(i, at, close) {
+                continue;
+            }
+            if plan
+                .centre
+                .as_ref()
+                .is_some_and(|c| c.secure(self, i, at, &risks))
+            {
+                continue;
+            }
+            let u = &self.units[i];
             if !loaded && u.data().weapons.is_empty() {
                 self.command(owner, &[id], Action::Sell, false);
                 continue;
             }
+            if u.indirect()
+                && let Some(order) = self.artillery_target(u, &enemies)
+            {
+                if u.orders.first() != Some(&order) {
+                    self.command(owner, &[id], order, false);
+                }
+                continue;
+            }
+            if u.can_fly() && !loaded {
+                let goal = u.path.last().copied().unwrap_or(u.pos);
+                if !safe_flight(&risks, u.pos, goal, u.plane()) {
+                    free.push((i, None));
+                    continue;
+                }
+            }
             if let Some(p) = relay
-                && distance(p, u.pos) < u.data().road * 60.
+                && !u.can_fly()
+                && distance(p, u.pos) < u.data().road_mps() * 60.
             {
                 relay = None;
                 self.command(owner, &[id], Action::Move(p), false);
                 continue;
             }
-            if let Some(p) = u.path.last() {
-                if let Some(zone) = map.zones.iter().position(|z| inside(*p, z.pos, z.size)) {
-                    incoming[zone] += 1;
+            if let Some(j) = screen
+                && at.is_none()
+                && !close
+                && u.orders.is_empty()
+                && (!u.can_fly() || safe_flight(&risks, u.pos, map.zones[j].pos, false))
+            {
+                let role = self.field_role(u);
+                if let Some(slot) = screen_roles.iter_mut().find(|r| **r == Some(role)) {
+                    *slot = None;
+                    free.push((i, Some(j)));
+                    continue;
+                }
+            }
+            if !close && let Some(task) = plan.task(self, u) {
+                match task {
+                    Task::Wait => {
+                        if !u.orders.is_empty() {
+                            self.command(owner, &[id], Action::Stop, false);
+                        }
+                    }
+                    Task::Rally(p) => {
+                        if u.path.last() != Some(&p) {
+                            self.command(owner, &[id], Action::Fast(p), false);
+                        }
+                    }
+                    Task::Advance(j) => {
+                        let z = &map.zones[j];
+                        if !u.path.last().is_some_and(|&p| inside(p, z.pos, z.size)) {
+                            free.push((i, Some(j)));
+                        }
+                    }
                 }
                 continue;
             }
-            if !u.orders.is_empty() {
+            if !u.path.is_empty() || !u.orders.is_empty() {
                 continue;
             }
             if let Some(j) = at {
                 let z = &map.zones[j];
+                if matches!(style, PlayStyle::InfantrySupport | PlayStyle::AirPower)
+                    && self.zones[j].contested
+                    && !close
+                    && !loaded
+                    && Role::of(u.data()) == Role::Recon
+                    && let Some(p) = self.scout_patrol(u, j)
+                    && self.command(owner, &[id], Action::AttackMove(p), false)
+                {
+                    flags[j].incoming += 1;
+                    continue;
+                }
+                let u = &self.units[i];
                 if u.on_foot()
                     && let Some(b) = (0..self.buildings.len()).find(|&b| {
                         self.building(b)
                             .is_some_and(|house| inside(house.pos, z.pos, z.size))
                             && self.buildings[b] > 0.
-                            && !enemies.iter().any(|e| e.1 == Some(b))
+                            && !enemies.iter().any(|e| e.building == Some(b))
                             && !self
                                 .units
                                 .iter()
                                 .any(|f| f.team == team && f.building == Some(b))
                     })
                 {
-                    self.command(owner, &[id], Action::Garrison(b), false);
+                    let guard = objectives::can_guard(u);
+                    if self.command(owner, &[id], Action::Garrison(b), false) {
+                        flags[j].incoming += 1;
+                        flags[j].guards += usize::from(guard);
+                    }
                     continue;
                 }
                 let c = &self.zones[j];
                 if c.owner != Some(team)
                     || c.contested
+                    || flags[j].hold(u, z.points)
                     || close
-                    || (u.on_foot() && incoming[j] == 0)
+                    || (u.on_foot() && flags[j].incoming == 0)
                 {
-                    incoming[j] += 1;
+                    flags[j].incoming += 1;
                     continue;
                 }
             }
-            if u.indirect()
-                && let Some(b) = enemies.iter().find_map(|(_, b)| *b)
-            {
-                self.command(owner, &[id], Action::AttackBuilding(b), false);
-                continue;
-            }
-            free.push(i);
+            free.push((i, None));
         }
-        let threat = map
-            .zones
-            .iter()
-            .map(|z| {
-                enemies
-                    .iter()
-                    .filter(|(p, _)| distance(*p, z.pos) < 800.)
-                    .count() as f32
-            })
-            .collect::<Vec<_>>();
-        for i in free {
+        // Plan escorts after the units they protect, regardless of spawn order.
+        free.sort_by_key(|&(i, _)| self.field_role(&self.units[i]) == Role::AntiAir);
+        for (i, assignment) in free {
             let u = &self.units[i];
-            let j = self.priority(team, u.pos, &incoming, &threat, column);
+            let role = self.field_role(u);
+            let Some(j) =
+                assignment.or_else(|| self.priority(team, u.pos, &flags, style, role, &risks))
+            else {
+                let fallback = if u.plane() {
+                    Action::Evacuate
+                } else {
+                    Action::Move(self.nearest_entry(team, u.pos))
+                };
+                self.command(owner, &[u.id], fallback, false);
+                continue;
+            };
             let mut dest = map.zones[j].pos;
-            if incoming[j] > 0 {
+            if flags[j].incoming > 0 {
                 dest = self
-                    .formation(dest, 1 + incoming[j] as usize)
+                    .formation(dest, 1 + flags[j].incoming)
                     .pop()
                     .unwrap_or(dest);
             }
+            dest = self.field_position(team, role, u.data(), j, &flags[j], dest);
             if u.indirect()
                 && let Some(w) = u.data().weapons.first()
             {
@@ -154,132 +324,85 @@ impl State {
                     dest = behind;
                 }
             }
-            let action = if self.passengers(u.id) > 0
-                && !(division.ends_with("mechanized") && !u.data().weapons.is_empty())
-                || !u.ammo.iter().any(|&a| a > 0)
+            let loaded = self.passengers(u.id) > 0;
+            let action = if loaded && style == PlayStyle::Mechanized && !u.data().weapons.is_empty()
             {
+                Action::AttackMove(dest)
+            } else if loaded && style.use_roads(u.data()) {
+                Action::Fast(dest)
+            } else if loaded || !u.ammo.iter().any(|&a| a > 0) {
                 Action::Move(dest)
             } else {
                 Action::AttackMove(dest)
             };
+            let nearby = close_to_enemy(u.pos);
             if self.command(owner, &[u.id], action, false) {
-                incoming[j] += 1;
+                if !nearby {
+                    self.units[i].plan_march(map);
+                }
+                flags[j].support(role, dest);
+                flags[j].incoming += 1;
             }
         }
         let gate = map.entries[team][1];
-        for n in 0..8 {
-            let j = self.priority(team, gate, &incoming, &threat, column);
-            let dest = map.zones[j].pos;
-            let travel = distance(self.nearest_entry(team, dest), dest);
-            let needed = ["TNK", "INF", "REC", "INF", "AA", "ART"]
-                [(self.tick as usize / INCOME_TICKS as usize + n) % 6];
-            let (deck, credit, stock) = self.account(owner);
-            let card = deck
-                .cards
-                .iter()
-                .enumerate()
-                .filter(|(index, c)| {
-                    let mover = &catalog().units[c.transport.unwrap_or(c.unit)];
-                    stock[*index] > 0
-                        && c.cost() <= credit
-                        && travel / mover.road.max(1.) + 3. * ((n + 1) as f32)
-                            < ((self.duration() - self.tick) / HZ) as f32
-                })
-                .min_by_key(|(_, c)| {
-                    let u = &catalog().units[c.unit];
-                    let active = self
-                        .units
-                        .iter()
-                        .filter(|f| f.team == team && f.kind == c.unit)
-                        .count();
-                    (u.category != needed, active, u32::MAX - c.cost())
-                });
-            let Some((index, _)) = card else {
+        if !self.replace_commander(owner, gate, &assigned) {
+            return;
+        }
+        let mut free_slots = self.free_air_slots(owner).len();
+        let mut priority_support = plan.reinforcement_target(self, team, &flags);
+        let mut ordered = 0;
+        while ordered < 8 {
+            let Some(j) = priority_support
+                .take()
+                .or_else(|| self.priority(team, gate, &flags, style, Role::Other, &enemies))
+            else {
                 break;
             };
-            if !self.purchase(owner, &[(index, dest)]) {
+            let dest = map.zones[j].pos;
+            if !flags[j].flight_blocked
+                && let Some(a) = self
+                    .hangar
+                    .iter()
+                    .find(|a| a.owner == owner && a.ready <= self.tick)
+            {
+                self.relaunch(owner, a.id, dest, None, Travel::Attack);
+                flags[j].incoming += 1;
+                ordered += 1;
+                continue;
+            }
+            let Some(request) = plan.purchase(
+                self,
+                owner,
+                j,
+                &flags[j],
+                if plan.focus == Some(j) {
+                    local_style
+                } else {
+                    style
+                },
+                free_slots > 0,
+            ) else {
+                // Saving for a specialist is intentional. Otherwise try the
+                // next priority instead of abandoning every reachable flag.
+                if plan.saving.is_some() {
+                    break;
+                }
+                flags[j].no_purchase = true;
+                continue;
+            };
+            let card = self.account(owner).0.cards[request.card];
+            let unit = &catalog().units[card.unit];
+            if !self.reinforce(owner, &[request]) {
                 break;
             }
-            incoming[j] += 1;
+            ordered += 1;
+            flags[j].support(Role::of(unit), request.pos);
+            if unit.category == "AIR" {
+                free_slots -= 1;
+            }
+            flags[j].incoming += 1;
         }
     }
-
-    fn priority(
-        &self,
-        team: usize,
-        pos: Point,
-        incoming: &[u32],
-        threat: &[f32],
-        column: f32,
-    ) -> usize {
-        let map = self.map();
-        let value = |i: usize| {
-            let z = &map.zones[i];
-            let c = &self.zones[i];
-            let behind = self.scores[team] < self.scores[1 - team];
-            let weight = if c.contested || c.capturing == Some(1 - team) {
-                1.25
-            } else if c.owner == Some(team) {
-                0.1
-            } else if behind && c.owner.is_some() {
-                1.3
-            } else {
-                1.
-            };
-            let demand = 1. + incoming[i] as f32 / (column + threat[i].min(column));
-            let cost = 1. + distance(pos, z.pos) * 5. / map.size;
-            weight * (z.points as f32).sqrt() / (demand * cost).powi(2)
-        };
-        (0..map.zones.len())
-            .max_by(|&a, &b| value(a).total_cmp(&value(b)))
-            .unwrap()
-    }
-}
-
-// Roster preferences affect the order of available cards only.
-fn preference(division: &str, id: &str) -> usize {
-    let order: &[&str] = match division {
-        "sdf_7th_mechanized" => &[
-            "sdf_trooper_mech",
-            "sdf_stormtrooper_mech",
-            "sdf_trooper",
-            "sdf_bastion_mbt_hunter",
-            "sdf_bastion_mbt_rotary",
-        ],
-        "sdf_212th_heavy_armor" => &[
-            "sdf_bastion_mbt_hunter",
-            "sdf_bastion_mbt_rotary",
-            "sdf_stormtrooper_mech",
-        ],
-        "sdf_45th_siege" => &[
-            "sdf_bastion_mbt_siege",
-            "sdf_barrage_launcher",
-            "sdf_stormtrooper",
-            "sdf_skysweeper",
-        ],
-        "sdf_101st_airborne" => &["sdf_stormtrooper_airborne", "sdf_falcon_gunship_rotary"],
-        "vanguard_1st_veteran" => &["vanguard_infantry_fusion", "vanguard_iron_walker_assault"],
-        "vanguard_2nd_battle" => &[
-            "vanguard_infantry",
-            "vanguard_infantry_ion",
-            "vanguard_hunter_tank",
-            "vanguard_ion_battery",
-        ],
-        "vanguard_8th_assault" => &[
-            "vanguard_swift_skimmer_fusion",
-            "vanguard_infantry_fusion",
-            "vanguard_raven_hunter",
-        ],
-        "vanguard_10th_scout" => &[
-            "vanguard_recon_sniper",
-            "vanguard_swift_skimmer_missile",
-            "vanguard_hunter_tank_laser",
-            "vanguard_recon_bike",
-            "vanguard_infantry_recon",
-        ],
-        _ => &[],
-    };
-    order.iter().position(|&s| s == id).unwrap_or(order.len())
 }
 
 impl State {
@@ -290,31 +413,47 @@ impl State {
         let mut seed = self.rng ^ 0x6bdf41;
         let all = catalog();
         let (deck, mut funds, stock) = self.account(owner);
-        let division = all.divisions[deck.division].id.as_str();
-        let escort = matches!(division, "sdf_7th_mechanized" | "sdf_45th_siege");
-        let air = division == "sdf_101st_airborne";
-        let opening = deck
-            .groups
-            .first()
-            .filter(|_| all.starters.iter().any(|d| d.id == deck.id));
+        let style = PlayStyle::from_deck(deck);
+        let escort = matches!(style, PlayStyle::Mechanized | PlayStyle::InfantrySupport);
+        let air = style == PlayStyle::AirPower;
+        let opening = deck.groups.first();
         let cards = |role: &str| {
             let mut group = (0..deck.cards.len())
                 .filter(|&i| {
                     let data = &all.units[deck.cards[i].unit];
-                    data.category == role && !data.weapons.is_empty()
+                    !data.commander && data.category == role && !data.weapons.is_empty()
                 })
                 .collect::<Vec<_>>();
             group.sort_by_key(|&i| {
                 (
                     !opening.is_some_and(|g| g.cards.contains(&i)),
-                    preference(division, &all.units[deck.cards[i].unit].id),
+                    !style.prefers(deck.cards[i]),
                 )
             });
             group
         };
         let map = self.map();
         let width = map.size;
-        let base = sign(team) * width * 0.35;
+        let base = sign(team) * width * DEPLOYMENT_FRONT;
+        let mut available = stock.to_vec();
+        let mut flags = map.zones.iter().map(|z| z.pos).collect::<Vec<_>>();
+        flags.sort_by(|&a, &b| distance([base, 0.], a).total_cmp(&distance([base, 0.], b)));
+        let mut commanders = Vec::new();
+        let preferences = [
+            Preference::Flying,
+            Preference::Ground,
+            Preference::TransportedSquad,
+        ];
+        for (flag, preference) in flags
+            .into_iter()
+            .zip(preferences)
+            .take(commander_limit(deck))
+        {
+            if let Some(i) = command_card(deck, &available, preference, funds) {
+                commanders.push((i, flag));
+                available[i] -= 1;
+            }
+        }
         let mut stock = stock.to_vec();
         let mut batch = Vec::new();
         let mut place = |i: usize, side: f32, depth: f32, spread: Point, alternate: bool| {
@@ -355,28 +494,85 @@ impl State {
                 stock[i] -= 1;
             }
         };
+        let airlift = air
+            && commanders.iter().any(|&(i, _)| {
+                let c = deck.cards[i];
+                all.units[c.transport.unwrap_or(c.unit)].helicopter
+            });
+        for (i, flag) in commanders {
+            place(i, flag[1] / width, 0.02, [3., 5.], false);
+        }
         let infantry = cards("INF");
         let recon = cards("REC");
-        let armor = cards("TNK");
+        let mut armor = cards("TNK");
         for (n, &i) in infantry.iter().take(3).enumerate() {
-            place(i, (n as f32 - 1.) * 0.7 / 3., 0.2, [3., 5.], false);
+            if airlift && n < 2 && deck.cards[i].transport.is_some() {
+                place(i, 0., 0.02, [3., 5.], false);
+            } else {
+                place(i, (n as f32 - 1.) * 0.7 / 3., 0.2, [3., 5.], false);
+            }
         }
-        for &i in recon.iter().take(2) {
-            place(i, 0.35, 0.1, [3., 5.], true);
+        let push = style == PlayStyle::TankPush;
+        if push {
+            // Prefer a three-tank platoon that leaves at least 40% for
+            // command and support. Keep deck order within each price band
+            // and allow expensive tanks if the roster needs them.
+            armor.sort_by_key(|&i| deck.cards[i].cost() > START_CREDITS / 5);
         }
-        for &i in armor.iter().take(2) {
-            place(i, -0.15, 0.5, [5., 8.], true);
+        let column = push || style == PlayStyle::InfantrySupport;
+        for (n, &i) in recon.iter().take(2).enumerate() {
+            if column && n == 0 {
+                place(i, 0., 0.03, [3., 5.], false);
+            } else {
+                place(i, 0.35, 0.1, [3., 5.], true);
+            }
+        }
+        // Protect slow columns and fast scout flanks before heavy equipment
+        // consumes the budget. Mounted AA cannot fire from its transport.
+        let early_cover = column || style == PlayStyle::Recon;
+        let mut aa = cards("AA");
+        let mut helicopters = cards("HEL").into_iter().take(if air { 3 } else { 1 });
+        if early_cover {
+            aa.sort_by_key(|&i| {
+                let card = deck.cards[i];
+                (
+                    card.transport.is_some(),
+                    std::cmp::Reverse(all.units[card.unit].road as u32),
+                )
+            });
+            if let Some(&i) = aa.first() {
+                place(i, 0., 0.01, [8., 5.], false);
+            }
+            if let Some(i) = helicopters.next() {
+                place(i, 0., 0.05, [15., 10.], false);
+            }
+        }
+        // One ground battery cannot keep up with both scouting parties.
+        if style == PlayStyle::Recon
+            && let Some(i) = cards("AIR")
+                .into_iter()
+                .find(|&i| all.units[deck.cards[i].unit].weapons.iter().any(|w| w.air))
+        {
+            place(i, 0., 0.05, [12., 10.], false);
+        }
+        let armor_count = if push { 3 } else { 2 };
+        for &i in armor.iter().take(armor_count) {
+            place(i, if push { 0. } else { -0.15 }, 0.5, [5., 8.], !push);
         }
         for i in cards("ART").into_iter().take(2) {
             place(i, -0.25, 0.85, [5., 5.], true);
         }
-        for i in cards("AA").into_iter().take(if escort { 2 } else { 1 }) {
+        for i in aa
+            .into_iter()
+            .take(if escort { 2 } else { 1 })
+            .skip(usize::from(early_cover))
+        {
             place(i, 0., 0.75, [8., 5.], false);
         }
-        for i in cards("HEL").into_iter().take(if air { 3 } else { 1 }) {
+        for i in helicopters {
             place(i, 0., 0.9, [15., 10.], false);
         }
-        if division == "sdf_45th_siege"
+        if style == PlayStyle::InfantrySupport
             && let Some(&i) = infantry.iter().find(|&&i| {
                 deck.cards[i]
                     .transport
@@ -390,12 +586,18 @@ impl State {
         for i in infantry
             .into_iter()
             .skip(3)
-            .chain(armor.into_iter().skip(2))
+            .chain(armor.into_iter().skip(armor_count))
             .chain(recon.into_iter().skip(2))
             .chain(cards("LOG"))
         {
             place(i, 0., 0.5, [width * 0.4, width * 0.045], false);
         }
+        if air {
+            for i in cards("AIR").into_iter().take(1) {
+                place(i, 0., 0.9, [15., 10.], false);
+            }
+        }
+        deployment::stage_columns(self, owner, &mut batch);
         self.purchase(owner, &batch)
     }
 }

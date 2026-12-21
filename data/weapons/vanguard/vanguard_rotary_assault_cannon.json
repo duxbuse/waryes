@@ -12,5 +12,6 @@
   "supplyCost": 8,
   "id": "vanguard_rotary_assault_cannon",
   "isAntiAir": true,
-  "canTargetGround": true
+  "canTargetGround": true,
+  "groundMountRange": 1500
 }

@@ -1,6 +1,6 @@
 {
   "name": "Punisher Gatling Cannon",
-  "range": 600,
+  "range": 1500,
   "penetration": 15,
   "damage": 5,
   "suppression": 80,

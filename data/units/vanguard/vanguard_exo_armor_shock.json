@@ -5,7 +5,7 @@
   "icon": "assets/icons/units/vanguard/vanguard_exo_armor_shock.png",
   "health": 15,
   "speed": {
-    "road": 70,
+    "road": 91,
     "offRoad": 50,
     "rotation": 8
   },

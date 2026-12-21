@@ -1,0 +1,41 @@
+{
+  "id": "sdf_skywatch",
+  "name": "Skywatch Towed AA",
+  "cost": 30,
+  "icon": "assets/icons/categories/aa.svg",
+  "modelCount": 3,
+  "health": 6,
+  "speed": {
+    "road": 8,
+    "offRoad": 5,
+    "rotation": 15
+  },
+  "armor": {
+    "front": 0,
+    "side": 0,
+    "rear": 0,
+    "top": 0
+  },
+  "optics": "Good",
+  "stealth": "Medium",
+  "forwardDeploy": 0,
+  "isCommander": false,
+  "weapons": [
+    {
+      "weaponId": "sdf_skysweeper_cannon",
+      "count": 1,
+      "maxAmmo": 60,
+      "turretMounted": false
+    }
+  ],
+  "category": "AA",
+  "tags": [
+    "towed"
+  ],
+  "commanderAuraRadius": 0,
+  "transportCapacity": 0,
+  "canBeTransported": true,
+  "transportSize": 1,
+  "veterancyBonus": 0.1,
+  "airDefence": "gun"
+}

@@ -352,6 +352,12 @@ impl Districts<'_> {
             for row in &mut z {
                 *row = row.signum() * (0.5 + (row.abs() - 0.5) * spacing);
             }
+            // Tight curves squeeze the usable frontages of small towns.
+            // Ease the bends where the blocks are less than 180 m across.
+            let bend_scale = (orient(unit).x * self.scale / 180.).min(1.);
+            for offset in &mut bend {
+                *offset *= bend_scale;
+            }
             bend[1] = 0.;
             bend[6] = 0.;
         }

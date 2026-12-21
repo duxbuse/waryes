@@ -1,7 +1,7 @@
-//! One vertex-coloured mesh per chassis and team. Pieces of the same kind
-//! share geometry even when a reinforcement takes a different slot.
+//! Shared vertex-coloured chassis, articulated parts and stride poses.
+//! No individual unit needs to allocate or rebuild geometry while moving.
 use bevy::prelude::*;
-use isle_rules::catalog::UnitType;
+use isle_rules::catalog::{AirDefence, UnitType};
 use std::f32::consts::FRAC_PI_2;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -17,8 +17,11 @@ pub(super) enum Kind {
     Battery,
     Walker,
     Carrier,
+    Towed,
+    TrackedAA,
+    Radar,
 }
-pub(super) const KINDS: [Kind; 11] = [
+pub(super) const KINDS: [Kind; 14] = [
     Kind::Scout,
     Kind::Guard,
     Kind::Titan,
@@ -30,6 +33,9 @@ pub(super) const KINDS: [Kind; 11] = [
     Kind::Battery,
     Kind::Walker,
     Kind::Carrier,
+    Kind::Towed,
+    Kind::TrackedAA,
+    Kind::Radar,
 ];
 
 impl Kind {
@@ -39,7 +45,7 @@ impl Kind {
         match self {
             Self::Squad => 1.2,
             Self::Scout => 2.1,
-            Self::Guard | Self::Carrier => 2.4,
+            Self::Guard | Self::Carrier | Self::TrackedAA | Self::Towed | Self::Radar => 2.4,
             Self::Walker | Self::Support | Self::Array => 2.6,
             Self::Battery | Self::Titan => 3.,
             Self::Lift => 3.8,
@@ -58,10 +64,16 @@ impl Kind {
 
 pub(super) fn classify(data: &UnitType) -> Kind {
     match data.category.as_str() {
-        "HEL" => Kind::Lift,
+        _ if data.helicopter => Kind::Lift,
         "AIR" => Kind::Jet,
         "LOG" => Kind::Support,
-        "AA" => Kind::Array,
+        "AA" => match data.air_defence {
+            Some(AirDefence::Manpads) => Kind::Squad,
+            Some(AirDefence::Gun) if data.can_be_transported => Kind::Towed,
+            Some(AirDefence::Gun) => Kind::TrackedAA,
+            _ if data.plane_sight > 0. => Kind::Radar,
+            _ => Kind::Array,
+        },
         "ART" => Kind::Battery,
         _ if data.id.contains("_walker") || data.id.starts_with("vanguard_exo_armor") => {
             Kind::Walker
@@ -88,7 +100,26 @@ const BONE: u32 = 0xfff6ca;
 #[derive(Default)]
 struct Hull(Option<Mesh>);
 
+// The foot travels backwards relative to the body while planted. The other
+// foot clears the ground and comes back under the corresponding hip.
+fn step(phase: Option<f32>, side: f32) -> (f32, f32) {
+    let Some(t) = phase else {
+        return (side * 0.48, 0.);
+    };
+    let (sin, cos) = t.sin_cos();
+    (side * cos, (-side * sin).max(0.))
+}
+
 impl Hull {
+    fn limb(&mut self, a: Vec3, b: Vec3, width: f32, depth: f32, rgb: u32) {
+        self.plate(
+            (a + b) * 0.5,
+            vec3(width, a.distance(b) + 0.04, depth),
+            Quat::from_rotation_arc(Vec3::Y, (b - a).normalize()),
+            rgb,
+        );
+    }
+
     fn add(&mut self, mut mesh: Mesh, pose: Transform, rgb: u32) {
         let color = Color::srgb_u8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8).to_linear();
         let power = if matches!(rgb, AZURE | EMBER) {
@@ -146,7 +177,7 @@ impl Hull {
 
     // A line of armoured wardens. Separate knee, foot and shoulder plates
     // make their stance legible from the overhead camera.
-    fn squad(&mut self, paint: u32, light: u32) {
+    fn squad(&mut self, paint: u32, light: u32, stride: Option<f32>, crouch: f32) {
         for (i, (x, z)) in [
             (1.31, 0.),
             (0.18, -0.79),
@@ -157,27 +188,28 @@ impl Hull {
         .into_iter()
         .enumerate()
         {
-            let origin = vec3(x, 0., z);
             let advance = if i % 2 == 0 { -1. } else { 1. };
+            let phase = stride.map(|t| t + 0.31 * i as f32);
+            // Plant both feet, bend the knees and bring the head down over
+            // the forward foot. Preserve limb thickness and helmet size.
+            let bend = (crouch * 1.24 - i as f32 * 0.06).clamp(0., 1.);
+            let bob = phase.map_or(0., |t| t.sin().abs() * 0.045) - 0.36 * bend;
+            let origin = vec3(x, bob, z);
             for side in [-1., 1.] {
-                let foot = origin + vec3(0.11 * advance * side, 0., side * 0.18);
+                let (forward, lift) = step(phase, side * advance);
+                let foot = vec3(x + forward * 0.28, lift * 0.14, z + side * 0.18);
                 self.panel(
                     (foot + vec3(0.06, 0.1, 0.)).into(),
                     [0.39, 0.20, 0.22],
                     DARK,
                 );
-                self.plate(
-                    foot + vec3(0., 0.38, 0.),
-                    vec3(0.26, 0.48, 0.22),
-                    Quat::from_rotation_z(0.21 * side * advance),
-                    GUNMETAL,
-                );
-                self.panel(
-                    (foot + vec3(0.14, 0.40, 0.)).into(),
-                    [0.1, 0.17, 0.21],
-                    STEEL,
-                );
-                let arm = origin + vec3(0., 1., 0.37 * side);
+                let hip = origin + vec3(0., 0.72, side * 0.18);
+                let ankle = foot + Vec3::Y * 0.14;
+                let knee = (hip + ankle) * 0.5 + Vec3::X * (0.05 + 0.125 * lift + 0.205 * bend);
+                self.limb(hip, knee, 0.24, 0.22, GUNMETAL);
+                self.limb(knee, ankle, 0.2, 0.21, DARK);
+                self.panel((knee + Vec3::X * 0.11).into(), [0.1, 0.17, 0.21], STEEL);
+                let arm = origin + vec3(-forward * 0.115, 1., 0.37 * side);
                 self.plate(
                     arm,
                     vec3(0.44, 0.34, 0.26),
@@ -197,10 +229,10 @@ impl Hull {
                 );
             }
             self.collar(origin + Vec3::Y * 0.67, 0.27, 0.17, DARK);
-            self.panel([x, 0.94, z], [0.48, 0.51, 0.59], paint);
-            self.panel([x - 0.29, 0.95, z], [0.22, 0.55, 0.58], DARK);
-            self.panel([x - 0.3, 1.24, z], [0.18, 0.075, 0.38], STEEL);
-            let helm = origin + vec3(0.09, 1.38, 0.);
+            self.panel([x, bob + 0.94, z], [0.48, 0.51, 0.59], paint);
+            self.panel([x - 0.29, bob + 0.95, z], [0.22, 0.55, 0.58], DARK);
+            self.panel([x - 0.3, bob + 1.24, z], [0.18, 0.075, 0.38], STEEL);
+            let helm = origin + vec3(0.09 + 0.1 * bend, 1.38 - 0.08 * bend, 0.);
             self.collar(helm, 0.26, 0.40, if i == 0 { BONE } else { paint });
             self.panel(
                 (helm + vec3(0.19, -0.02, 0.)).into(),
@@ -220,32 +252,22 @@ impl Hull {
         }
     }
 
-    fn walker(&mut self, paint: u32, light: u32) {
+    fn walker(&mut self, paint: u32, light: u32, stride: Option<f32>) {
         for side in [-1., 1.] {
-            let foot = vec3(side * 0.41, 0., side * 0.84);
+            let (forward, lift) = step(stride, side);
+            let foot = vec3(forward * 0.73, lift * 0.35, side * 0.84);
             self.panel((foot + Vec3::Y * 0.17).into(), [1.25, 0.34, 0.75], DARK);
             self.panel(
                 (foot + vec3(0.13, 0.34, 0.)).into(),
                 [0.91, 0.23, 0.77],
                 STEEL,
             );
-            self.plate(
-                foot + vec3(0.04, 0.78, 0.),
-                vec3(0.48, 1.07, 0.56),
-                Quat::from_rotation_z(-0.33),
-                GUNMETAL,
-            );
-            self.panel(
-                (foot + vec3(0.3, 1.06, 0.)).into(),
-                [0.65, 0.43, 0.77],
-                paint,
-            );
-            self.plate(
-                foot + vec3(0., 1.46, 0.),
-                vec3(0.52, 0.83, 0.47),
-                Quat::from_rotation_z(side * 0.75),
-                DARK,
-            );
+            let ankle = foot + Vec3::Y * 0.34;
+            let hip = vec3(0., 1.78, side * 0.79);
+            let knee = (hip + ankle) * 0.5 + Vec3::X * (0.38 + lift * 0.25);
+            self.limb(ankle, knee, 0.49, 0.56, GUNMETAL);
+            self.limb(knee, hip, 0.52, 0.47, DARK);
+            self.panel(knee.into(), [0.65, 0.43, 0.77], paint);
             self.plate(
                 vec3(0., 2.29, side * 1.07),
                 vec3(1.54, 0.87, 0.84),
@@ -415,17 +437,92 @@ impl Hull {
     }
 }
 
-pub(super) fn model(team: usize, kind: Kind) -> Mesh {
+pub(super) struct Parts {
+    pub body: Mesh,
+    pub mount: Option<Mesh>,
+    pub barrel: Option<Mesh>,
+}
+
+pub(super) fn crouch(team: usize, amount: f32) -> Mesh {
+    let mut hull = Hull::default();
+    hull.squad(
+        [0x269fff, 0xfa481d][team],
+        [AZURE, EMBER][team],
+        None,
+        amount,
+    );
+    hull.0.unwrap()
+}
+
+pub(super) fn parts(team: usize, kind: Kind, stride: Option<f32>) -> Parts {
     let paint = [0x269fff, 0xfa481d][team];
     let light = [AZURE, EMBER][team];
     let mut hull = Hull::default();
+    let mut mount = Hull::default();
+    let mut barrel = Hull::default();
     match kind {
         Kind::Scout => hull.scout(paint, light),
         Kind::Guard => hull.guard(paint),
         Kind::Carrier => hull.carrier(paint, light),
-        Kind::Titan => hull.titan(paint, light),
-        Kind::Squad => hull.squad(paint, light),
-        Kind::Walker => hull.walker(paint, light),
+        Kind::Titan => {
+            hull.titan(paint, light);
+            // The breech and cupola traverse together, the tube runs back
+            // inside its sleeve. All three share the chassis' local origin.
+            mount.collar(vec3(0., 2., 0.), 0.83, 0.28, DARK);
+            mount.panel([-0.09, 2.15, 0.], [1.68, 0.42, 1.36], paint);
+            mount.panel([-0.28, 2.4, 0.], [0.92, 0.08, 0.21], BONE);
+            mount.collar(vec3(-0.33, 2.43, -0.35), 0.23, 0.19, GUNMETAL);
+            mount.panel([0.75, 2.18, 0.], [0.57, 0.4, 0.58], GUNMETAL);
+            barrel.panel([1.65, 2.18, 0.], [2.23, 0.19, 0.19], STEEL);
+            barrel.panel([2.58, 2.18, 0.], [0.39, 0.27, 0.27], DARK);
+            barrel.panel([2.41, 2.18, 0.], [0.08, 0.28, 0.28], BONE);
+        }
+        Kind::Squad => hull.squad(paint, light, stride, 0.),
+        Kind::Walker => hull.walker(paint, light, stride),
+        Kind::Towed | Kind::TrackedAA => {
+            let base = if kind == Kind::Towed {
+                hull.panel([0., 0.54, 0.], [1.92, 0.42, 1.3], paint);
+                hull.panel([-1.42, 0.48, 0.], [1.58, 0.15, 0.2], STEEL);
+                for side in [-1., 1.] {
+                    hull.add(
+                        Cylinder::new(0.46, 0.3).mesh().resolution(12).build(),
+                        Transform::from_xyz(0., 0.46, side * 0.81)
+                            .with_rotation(Quat::from_rotation_x(FRAC_PI_2)),
+                        DARK,
+                    );
+                    hull.panel([-0.47, 0.57, side * 0.98], [0.4, 0.18, 0.06], light);
+                }
+                0.8
+            } else {
+                hull.carrier(paint, light);
+                1.82
+            };
+            hull.collar(vec3(0., base, 0.), 0.67, 0.28, GUNMETAL);
+            mount.panel([0., base + 0.3, 0.], [1.05, 0.55, 1.01], paint);
+            for side in [-1., 1.] {
+                barrel.plate(
+                    vec3(0.67, base + 0.84, side * 0.34),
+                    vec3(1.88, 0.17, 0.19),
+                    Quat::from_rotation_z(0.6),
+                    STEEL,
+                );
+            }
+        }
+        Kind::Radar => {
+            hull.guard(paint);
+            hull.collar(vec3(-0.4, 2., 0.), 0.22, 1.12, STEEL);
+            let tilt = Quat::from_rotation_z(0.28);
+            let centre = vec3(-0.4, 2.87, 0.);
+            mount.plate(centre, vec3(0.27, 1.19, 3.22), tilt, paint);
+            for n in -3..=3 {
+                mount.plate(
+                    centre + tilt * vec3(0.15, 0., n as f32 * 0.42),
+                    vec3(0.09, 0.92, 0.33),
+                    tilt,
+                    if n == 0 { light } else { GLASS },
+                );
+            }
+        }
         Kind::Array => {
             hull.guard(paint);
             hull.collar(vec3(-0.46, 1.73, 0.), 0.81, 0.35, GUNMETAL);
@@ -456,21 +553,21 @@ pub(super) fn model(team: usize, kind: Kind) -> Mesh {
             for side in [-1., 1.] {
                 let pod = vec3(0.1, 2.1, 0.64 * side);
                 let slope = Quat::from_rotation_z(0.42);
-                hull.plate(pod, vec3(2.91, 0.89, 0.93), slope, GUNMETAL);
-                hull.plate(
+                mount.plate(pod, vec3(2.91, 0.89, 0.93), slope, GUNMETAL);
+                mount.plate(
                     pod + slope * vec3(0., 0.4, 0.),
                     vec3(2.29, 0.25, 1.04),
                     slope,
                     paint,
                 );
-                hull.plate(
+                mount.plate(
                     pod + slope * vec3(1.47, 0., 0.),
                     vec3(0.16, 0.61, 0.61),
                     slope,
                     light,
                 );
                 for x in [-0.82, -0.53, 0.74] {
-                    hull.plate(
+                    mount.plate(
                         pod + slope * vec3(x, 0.53, 0.),
                         vec3(0.14, 0.04, 0.99),
                         slope,
@@ -486,7 +583,7 @@ pub(super) fn model(team: usize, kind: Kind) -> Mesh {
             if matches!(kind, Kind::Lift) {
                 hull.panel([0., 1.64, 0.], [0.2, 0.74, 0.2], DARK);
                 for size in [[0.14, 0.06, 5.0], [4.5, 0.06, 0.14]] {
-                    hull.panel([0., 1.98, 0.], size, DARK);
+                    mount.panel([0., 1.98, 0.], size, DARK);
                 }
             } else {
                 for side in [-1., 1.] {
@@ -519,7 +616,24 @@ pub(super) fn model(team: usize, kind: Kind) -> Mesh {
             hull.panel([-0.82, 2.19, 0.], [0.31, 0.1, 1.32], light);
         }
     }
-    hull.0.expect("each class has a chassis")
+    Parts {
+        body: hull.0.expect("each class has a chassis"),
+        mount: mount.0,
+        barrel: barrel.0,
+    }
+}
+
+#[cfg(test)]
+pub(super) fn model(team: usize, kind: Kind) -> Mesh {
+    let Parts {
+        mut body,
+        mount,
+        barrel,
+    } = parts(team, kind, None);
+    for part in [mount, barrel].into_iter().flatten() {
+        body.merge(&part).expect("compatible articulated meshes");
+    }
+    body
 }
 
 /// Earthworks face +X like all other miniatures. Their garrison can change
@@ -679,5 +793,86 @@ fn chassis_and_infantry_dimensions_use_the_same_metre_as_the_map() {
             Kind::Lift | Kind::Jet => assert!((15.0..=30.).contains(&size.max_element())),
             _ => assert!((6.0..=14.).contains(&size.max_element())),
         }
+    }
+}
+
+#[test]
+fn air_defence_models_distinguish_towed_tracked_radar_and_foot_units() {
+    let class = |id: &str| {
+        classify(
+            isle_rules::catalog::catalog()
+                .units
+                .iter()
+                .find(|u| u.id == id)
+                .unwrap(),
+        )
+    };
+    assert_eq!(class("sdf_manpads"), Kind::Squad);
+    let variants = [
+        "sdf_skywatch",
+        "sdf_skysweeper",
+        "sdf_horizon",
+        "sdf_cloudguard",
+    ]
+    .map(class);
+    for (i, k) in variants.iter().enumerate() {
+        assert!(!variants[..i].contains(k));
+    }
+}
+
+#[test]
+fn tank_has_a_barrel_ahead_of_the_chassis() {
+    let mesh = model(0, Kind::Titan);
+    let points = mesh
+        .attribute(Mesh::ATTRIBUTE_POSITION)
+        .unwrap()
+        .as_float3()
+        .unwrap();
+    assert!(
+        points.iter().any(|p| p[0] > 2.5 && p[1] > 1.85),
+        "the main gun should extend past the tracks"
+    );
+}
+
+#[test]
+fn suppression_poses_lower_the_helmets_and_keep_both_feet_planted() {
+    let mut last = f32::INFINITY;
+    for i in 0..=super::CROUCH_STEPS {
+        let m = crouch(0, i as f32 / super::CROUCH_STEPS as f32);
+        let vertices = m
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap();
+        let height = vertices.iter().map(|p| p[1]).fold(0., f32::max);
+        assert!(height < last);
+        assert!(
+            vertices
+                .iter()
+                .map(|p| p[1])
+                .fold(f32::INFINITY, f32::min)
+                .abs()
+                < 0.001
+        );
+        last = height;
+    }
+    assert!(last < 1.25);
+}
+
+#[test]
+fn gait_frames_alternate_grounded_feet_and_keep_the_original_height_range() {
+    for kind in [Kind::Walker, Kind::Squad] {
+        let mut distinct = std::collections::HashSet::new();
+        for i in 0..super::STEPS {
+            let phase = std::f32::consts::TAU * i as f32 / super::STEPS as f32;
+            let mesh = parts(0, kind, Some(phase)).body;
+            let vertices = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap();
+            let points = vertices.as_float3().unwrap();
+            let min = points.iter().map(|p| p[1]).fold(f32::INFINITY, f32::min);
+            assert!(min.abs() < 0.001, "{kind:?} must stay on the ground");
+            assert!(points.iter().flatten().all(|v| v.is_finite()));
+            distinct.insert(vertices.get_bytes().to_vec());
+        }
+        assert_eq!(distinct.len(), super::STEPS);
     }
 }

@@ -46,3 +46,22 @@ impl Building {
         }
     }
 }
+
+#[test]
+fn freight_buildings_fit_in_the_reserved_row() {
+    for index in 0..crate::maps::COUNT {
+        let map = crate::maps::get(index);
+        for site in map.buildings.iter().filter(|s| s.settlement.is_city()) {
+            let [width, depth] = site.size;
+            site.station(|[x, y], [w, d], _| {
+                let [cx, cy] = site.pos;
+                assert!((x - cx).abs() + w / 2. <= width / 2., "{}", site.name);
+                assert!(
+                    y - cy - d / 2. >= depth * 2.5 / 7. && y - cy + d / 2. <= depth / 2.,
+                    "{} freight building extends beyond the yard",
+                    site.name
+                );
+            });
+        }
+    }
+}

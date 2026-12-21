@@ -5,8 +5,8 @@
   "icon": "assets/icons/units/sdf/sdf_skyfortress_bomber.png",
   "health": 12,
   "speed": {
-    "road": 500,
-    "offRoad": 500,
+    "road": 950,
+    "offRoad": 950,
     "rotation": 8
   },
   "armor": {

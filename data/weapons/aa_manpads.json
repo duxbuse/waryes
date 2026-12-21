@@ -1,0 +1,20 @@
+{
+  "id": "aa_manpads",
+  "name": "MANPADS",
+  "range": 750,
+  "penetration": 35,
+  "damage": 4,
+  "suppression": 10,
+  "rateOfFire": 30,
+  "accuracy": 0.3,
+  "aimTime": 1,
+  "planeAimTime": 3.1,
+  "reloadTime": 2.0,
+  "salvoLength": 1,
+  "supplyCost": 10,
+  "isAntiAir": true,
+  "canTargetGround": false,
+  "helicopterRange": 2100,
+  "accuracyPerRank": 0.25,
+  "damagePerRank": 1
+}

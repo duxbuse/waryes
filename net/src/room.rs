@@ -1,7 +1,7 @@
 //! One authoritative clock for every human and CPU. Per-peer IO tasks never
 //! advance the match or block the host when an individual route is congested.
 use super::{
-    INVITE_LIFE, Input, Output, Path, RESUME_WINDOW, Result, View, codec, connected,
+    INVITE_LIFE, Input, Output, Path, RESUME_WINDOW, Receipts, Result, View, codec, connected,
     invite::{Invite, random_token},
     route,
     wire::{Admission, Claim},
@@ -16,7 +16,7 @@ use tokio::{
 };
 
 pub(super) enum Event {
-    Order(usize, u32, Order),
+    Order(usize, u32, u64, Order),
     Left(usize, Result<()>),
 }
 
@@ -101,7 +101,12 @@ pub(super) fn read_waiting(bytes: &[u8]) -> anyhow::Result<(Vec<usize>, String)>
     ))
 }
 
-fn publish(seats: &[Seat], state: &State, output: &Output) -> Result<()> {
+fn publish(
+    seats: &[Seat],
+    state: &State,
+    receipts: &[Receipts; 10],
+    output: &Output,
+) -> Result<()> {
     let present = std::iter::once(0)
         .chain(seats.iter().filter(|s| s.channel.is_some()).map(|s| s.id))
         .collect::<Vec<_>>();
@@ -133,11 +138,13 @@ fn publish(seats: &[Seat], state: &State, output: &Output) -> Result<()> {
                 path = p;
             }
             rtt = rtt.max(latency);
-            let data =
-                codec::snapshot(&state.for_seat(seat.id)).map_err(|_| "Room snapshot too large")?;
+            let data = codec::view(&state.for_seat(seat.id), &receipts[seat.id])
+                .map_err(|_| "Room snapshot too large")?;
             channel.snapshots.send_replace(data);
         }
-        output.send_replace(connected(state.for_seat(0), present, path, rtt));
+        let mut view = connected(state.for_seat(0), present, path, rtt);
+        view.receipts.clone_from(&receipts[0]);
+        output.send_replace(view);
     }
     Ok(())
 }
@@ -163,7 +170,8 @@ pub(super) async fn host(
     let mut clock = interval(Duration::from_secs_f64(1. / HZ as f64));
     let mut frame = 0u64;
     let mut full = false;
-    publish(&seats, &state, output)?;
+    let mut receipts = std::array::from_fn(|_| Receipts::default());
+    publish(&seats, &state, &receipts, output)?;
     loop {
         tokio::select! {
             connection = ep.accept() => {
@@ -192,16 +200,15 @@ pub(super) async fn host(
                 if let Some(seat) = open {
                     seat.join(claim, events.clone());
                     full = seats.iter().all(|s| s.channel.is_some());
-                    publish(&seats, &state, output)?;
+                    publish(&seats, &state, &receipts, output)?;
                 } else {
                     claim.link.conn.close(0u32.into(), b"Admission denied");
                 }
             }
             event = incoming.recv() => match event.ok_or("Channel closed")? {
-                Event::Order(seat, round, order) => {
-                    if full && state.round == round {
-                        state.apply(seat, order);
-                    }
+                Event::Order(seat, round, id, order) => {
+                    let count = if full && state.round == round {state.apply_count(seat, order)} else {0};
+                    receipts[seat].record(id, count);
                 }
                 Event::Left(id, exit) => {
                     exit?;
@@ -209,14 +216,13 @@ pub(super) async fn host(
                     seat.channel = None;
                     seat.deadline = Instant::now() + RESUME_WINDOW;
                     full = false;
-                    publish(&seats, &state, output)?;
+                    publish(&seats, &state, &receipts, output)?;
                 }
             },
             order = local.recv() => {
-                let (round, order) = order.ok_or("Host left")?;
-                if full && state.round == round {
-                    state.apply(0, order);
-                }
+                let (round, id, order) = order.ok_or("Host left")?;
+                let count = if full && state.round == round {state.apply_count(0, order)} else {0};
+                receipts[0].record(id, count);
             }
             _ = clock.tick() => {
                 if full {
@@ -231,7 +237,7 @@ pub(super) async fn host(
                     });
                 }
                 if frame.is_multiple_of(if full { 4 } else { u64::from(HZ) }) {
-                    publish(&seats, &state, output)?;
+                    publish(&seats, &state, &receipts, output)?;
                 }
                 frame += 1;
             }

@@ -5,8 +5,8 @@
   "icon": "assets/icons/units/vanguard/vanguard_star_fighter.png",
   "health": 7,
   "speed": {
-    "road": 1000,
-    "offRoad": 1000,
+    "road": 1800,
+    "offRoad": 1800,
     "rotation": 8
   },
   "armor": {

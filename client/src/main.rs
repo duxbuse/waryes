@@ -1,10 +1,14 @@
 //! Native Stellar Siege. Gameplay data and simulation live in isle-rules.
 //! Only a seat's filtered state ever reaches the board, HUD and replay.
+mod advance;
+mod audio;
 mod camera;
 mod controls;
+mod feedback;
 mod field;
 mod fog;
 mod hud;
+mod order_feedback;
 mod orders;
 mod replay;
 use replay::History;
@@ -57,7 +61,13 @@ enum Action {
     Armoury(Edit),
     Settings,
     Guide(Option<usize>),
+    DismissGuidance,
+    Advance,
+    Airwing,
+    TrackPlane(u32),
+    Relaunch(u32),
     Adjust(usize, i32),
+    Track(i32),
     Exit,
     Menu,
     Resume,
@@ -82,6 +92,7 @@ enum Action {
     ResetView,
     Inspect,
     Page(i32),
+    Roster,
     Category(usize),
     Card(usize),
     Starter,
@@ -102,6 +113,9 @@ enum Action {
     Replay,
     Seek(i32),
     Scrub,
+    NextFight,
+    NextKill,
+    NextFlag,
     EndReplay,
     Focus(Point),
     Target(Point),
@@ -113,6 +127,8 @@ struct Wave {
     page: usize,
     editing: bool,
     confirmed: bool,
+    /// A sent wave stays intact until the host replies.
+    submitted: Option<u64>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -129,6 +145,14 @@ struct Seat {
     difficulty: usize,
 }
 
+#[derive(Clone, Copy)]
+struct Arrival {
+    unit: u32,
+    order: Command,
+    measured: u32,
+    due: Option<u32>,
+}
+
 #[derive(Resource)]
 struct Game {
     room: Room,
@@ -139,19 +163,28 @@ struct Game {
     extra: [[Seat; 4]; 2],
     armoury: Armoury,
     settings: Settings,
+    playlist: audio::Playlist,
     options: bool,
     diagnostics: Option<String>,
     session: Option<Session>,
     sim: Option<State>,
     view: View,
     selected: Vec<u32>,
+    /// A read-only contact in the filtered view, never an order recipient.
+    inspected: Option<u32>,
     groups: [Vec<u32>; 10],
     buying: Option<usize>,
+    airwing: bool,
+    relaunch: Option<u32>,
     pending_group: Vec<usize>,
     wave: Wave,
     gate: Option<usize>,
     guide: Option<usize>,
+    guidance_dismissed: bool,
+    advancing: bool,
+    advance_focus: Option<Point>,
     mode: Mode,
+    roster_open: bool,
     category: usize,
     page: usize,
     focus: Vec2,
@@ -168,11 +201,16 @@ struct Game {
     speed: u32,
     notice: String,
     notice_time: f32,
+    pending_orders: Vec<orders::PendingOrder>,
+    order_feedback: order_feedback::OrderFeedback,
     history: History,
+    feedback: feedback::Feedback,
     /// New purchases can appear several frames after a remote order.
     selecting: Option<u32>,
     guest_initialized: bool,
     displayed: HashMap<u32, Vec2>,
+    travel: HashMap<u32, Vec2>,
+    arrival: Option<Arrival>,
 }
 
 impl Default for Game {
@@ -192,19 +230,27 @@ impl Default for Game {
             }),
             armoury: Armoury::default(),
             settings: Settings::load(),
+            playlist: audio::Playlist::default(),
             options: false,
             diagnostics: None,
             session: None,
             sim: None,
             view: View::default(),
             selected: vec![],
+            inspected: None,
             groups: Default::default(),
             buying: None,
+            airwing: false,
+            relaunch: None,
             pending_group: vec![],
             wave: Wave::default(),
             gate: None,
             guide: None,
+            guidance_dismissed: false,
+            advancing: false,
+            advance_focus: None,
             mode: Mode::Move,
+            roster_open: false,
             category: 0,
             page: 0,
             focus: Vec2::ZERO,
@@ -221,10 +267,15 @@ impl Default for Game {
             speed: 1,
             notice: String::new(),
             notice_time: 0.,
+            pending_orders: vec![],
+            order_feedback: Default::default(),
             history: History::default(),
+            feedback: feedback::Feedback::default(),
             selecting: None,
             guest_initialized: false,
             displayed: HashMap::new(),
+            travel: HashMap::new(),
+            arrival: None,
         }
     }
 }
@@ -238,6 +289,43 @@ impl Game {
     }
     fn state(&self) -> &State {
         self.history.active.as_ref().unwrap_or(&self.view.state)
+    }
+    // A long path crosses thousands of pavement samples. Recheck it once per
+    // game second, or immediately when the selected unit or order changes.
+    fn update_arrival(&mut self) {
+        let s = self.state();
+        self.arrival = match self.selected.as_slice() {
+            [id] if s.phase == Phase::Playing && self.history.cursor.is_none() => {
+                self.unit(*id).filter(|u| !u.path.is_empty()).and_then(|u| {
+                    let order = *u.orders.first()?;
+                    if !matches!(
+                        order,
+                        Command::Move(_)
+                            | Command::Fast(_)
+                            | Command::Reverse(_)
+                            | Command::AttackMove(_)
+                    ) {
+                        return None;
+                    }
+                    if let Some(a) = self.arrival
+                        && a.unit == *id
+                        && a.order == order
+                        && s.tick.saturating_sub(a.measured) < HZ
+                    {
+                        return Some(a);
+                    }
+                    Some(Arrival {
+                        unit: *id,
+                        order,
+                        measured: s.tick,
+                        due: s
+                            .remaining_travel_ticks(u)
+                            .map(|dt| s.tick.saturating_add(dt)),
+                    })
+                })
+            }
+            _ => None,
+        };
     }
     fn deck(&self) -> &Deck {
         &self.state().decks[self.team()]
@@ -271,10 +359,15 @@ impl Game {
     fn field_open(&self) -> bool {
         self.in_match() && (self.view.connected || self.state().phase != Phase::Lobby)
     }
+    fn solo_paused(&self) -> bool {
+        self.room == Room::Practice
+            && (self.paused || self.confirm || self.guide.is_some() || self.options)
+    }
     fn can_order(&self) -> bool {
         self.in_match()
             && self.view.connected
             && !self.confirm
+            && !self.airwing
             && self.guide.is_none()
             && !self.options
             && self.history.cursor.is_none()
@@ -288,6 +381,7 @@ impl Game {
             }
     }
     fn message(&mut self, msg: &str) {
+        self.advance_focus = None;
         self.notice = msg.into();
         self.notice_time = 3.;
     }
@@ -299,20 +393,29 @@ impl Game {
         self.wave = Wave::default();
         self.gate = None;
         self.guide = None;
+        self.airwing = false;
         self.selecting = None;
         self.history = History::default();
+        self.feedback = feedback::Feedback::default();
         self.fog_texture = None;
         self.displayed.clear();
+        self.travel.clear();
+        self.arrival = None;
         self.confirm = false;
         self.paused = false;
         self.speed = 1;
+        self.advancing = false;
+        self.advance_focus = None;
         self.options = false;
         self.page = 0;
+        self.roster_open = false;
         self.category = 0;
         self.focus = Vec2::ZERO;
         self.zoom = 1.;
         self.opening_view = true;
         self.notice_time = 0.;
+        self.pending_orders.clear();
+        self.order_feedback = Default::default();
     }
     /// (authority seat index, team, slot printed in the lobby). CPU and
     /// human seats use the same sequential owner IDs after the two leaders.
@@ -383,6 +486,7 @@ impl Game {
             }
         }
         if room == Room::Practice {
+            s.enable_combat_feedback();
             s.apply(1, Order::Deck(self.cpu_deck(self.opponent).clone()));
             s.bot(1);
             self.sim = Some(s);
@@ -392,16 +496,39 @@ impl Game {
             self.session = Some(Session::host_match(room == Room::Lan, s));
         }
     }
+    /// Local orders refresh immediately, including edits at tick zero. Between
+    /// orders only a simulation tick can change the local player's view.
+    fn sync_frame(&mut self) {
+        if self.session.is_some()
+            || self
+                .sim
+                .as_ref()
+                .is_some_and(|s| s.tick != self.view.state.tick)
+        {
+            self.sync();
+        }
+    }
     fn sync(&mut self) {
         if let Some(ref s) = self.sim {
-            self.view.state = s.for_seat(0);
+            let next = s.for_seat(0);
+            self.check_advance(&next);
+            self.view.state = next;
         }
-        if let Some(ref session) = self.session {
+        if let Some(ref mut session) = self.session {
+            let Some(view) = session.next_view() else {
+                // A receipt can time out even when no packets arrive.
+                if !self.pending_orders.is_empty() {
+                    self.confirm_orders();
+                    self.sync_selection();
+                }
+                return;
+            };
             let old = self.view.state.round;
-            self.view = session.view();
+            self.view = view;
             if self.view.state.round != old {
                 self.reset_round();
             }
+            self.confirm_orders();
             if self.room == Room::Guest && self.view.connected && !self.guest_initialized {
                 self.guest_initialized = true;
                 self.order(Order::Deck(self.chosen().clone()));
@@ -410,6 +537,33 @@ impl Game {
         if self.opening_view && self.field_open() {
             self.opening_view = false;
             self.deployment_view();
+        }
+        self.sync_selection();
+    }
+
+    fn inspected_unit(&self) -> Option<&Unit> {
+        let id = self.inspected?;
+        self.unit(id).filter(|u| {
+            self.view.connected
+                && self.history.cursor.is_none()
+                && self.selected.is_empty()
+                && u.owner != self.team()
+                && u.present()
+        })
+    }
+
+    fn highlighted(&self, id: u32) -> bool {
+        self.inspected == Some(id) || self.selected.contains(&id)
+    }
+
+    fn sync_selection(&mut self) {
+        // Forget the ID as soon as sight is lost. Reacquiring the same unit
+        // later must not reopen its panel or move the inspection camera.
+        if self.inspected_unit().is_none() {
+            self.inspected = None;
+        }
+        if self.selected.is_empty() && self.selecting.is_none() {
+            return;
         }
         let known = self
             .view
@@ -420,34 +574,17 @@ impl Game {
             .map(|u| u.id)
             .collect::<HashSet<_>>();
         self.selected.retain(|id| known.contains(id));
-        if let Some(first) = self.selecting {
+        // Rapid purchases can share the same next_id. A refusal must not
+        // cancel a later purchase, including when multiple replies coalesce.
+        if !self.pending_orders.iter().any(|p| p.deployment)
+            && let Some(first) = self.selecting.take()
+        {
             let mut ids: Vec<_> = known.into_iter().filter(|&i| i >= first).collect();
             if !ids.is_empty() {
                 ids.sort_unstable();
                 self.selected = ids;
-                self.selecting = None;
             }
         }
-    }
-    fn order(&mut self, order: Order) -> bool {
-        if let Some(ref session) = self.session {
-            session.order(order);
-            return true;
-        }
-        if let Some(ref mut sim) = self.sim {
-            let rematch = order == Order::Rematch;
-            if !sim.apply(0, order) {
-                return false;
-            }
-            if rematch {
-                sim.apply(1, Order::Rematch);
-                sim.bot(1);
-                self.reset_round();
-            }
-            self.sync();
-            return true;
-        }
-        false
     }
     // World positions are in metres, the terrain art uses a 100-unit board.
 }
@@ -465,6 +602,62 @@ fn practice(mut game: ResMut<Game>) {
             s.step();
         }
     }
+    // Sample transient combat reports even when several fixed updates run in one frame.
+    if game.advancing {
+        game.sync_frame();
+    }
+}
+
+fn live_position(map: &maps::Map, u: &Unit, pos: Vec2, k: f32) -> Vec2 {
+    let p = Vec2::from(u.pos);
+    if k == 0. {
+        pos
+    } else if k == 1.
+        || pos.distance_squared(p) < 0.02 * 0.02
+        || field::position_jump(u, p - pos)
+        // Water, trees and building corners only block ground movement.
+        || (!u.airborne() && !map.segment_open(pos.into(), p.into()))
+    {
+        p
+    } else {
+        pos.lerp(p, k)
+    }
+}
+
+#[test]
+fn aircraft_smooth_live_motion_across_water_while_ground_units_snap() {
+    let map = maps::get(0);
+    let start = Vec2::new(-0.10, -0.15) * map.size;
+    let end = start + Vec2::X * 24.;
+    assert!(!map.segment_open(start.into(), end.into()));
+    for kind in [
+        catalog()
+            .units
+            .iter()
+            .position(|d| d.category == "AIR")
+            .unwrap(),
+        catalog().units.iter().position(|d| d.helicopter).unwrap(),
+        catalog()
+            .units
+            .iter()
+            .position(|d| d.category == "TNK")
+            .unwrap(),
+    ] {
+        let u = Unit {
+            kind,
+            pos: end.into(),
+            ..Default::default()
+        };
+        let expected = if u.airborne() {
+            start.lerp(end, 0.5)
+        } else {
+            end
+        };
+        assert_eq!(live_position(map, &u, start, 0.5), expected);
+        assert_eq!(live_position(map, &u, start, 0.), start);
+        assert_eq!(live_position(map, &u, start, 1.), end);
+        assert_eq!(live_position(map, &u, start + 1000. * Vec2::X, 0.5), end);
+    }
 }
 
 fn refresh(
@@ -472,9 +665,10 @@ fn refresh(
     time: Res<Time>,
     mut window: Single<&mut Window>,
     mut ui: ResMut<UiScale>,
+    mut positions: Local<HashMap<u32, Vec2>>,
 ) {
     let size = Vec2::new(window.width(), window.height()).max(Vec2::ONE);
-    let factor = (size.x / 1280.).min(size.y / 720.);
+    let factor = game.settings.interface.scale(size);
     if ui.0 != factor {
         ui.0 = factor;
     }
@@ -489,49 +683,87 @@ fn refresh(
     game.size = size / factor;
     game.cursor = window.cursor_position().map(|p| p / factor);
     game.notice_time -= time.delta_secs();
-    game.sync();
+    game.order_feedback.advance(time.delta_secs());
+    game.sync_frame();
     game.flush_wave();
     game.history(time.delta_secs());
     let g = &mut *game;
     let k = if g.history.cursor.is_some() {
         1.
+    } else if g.solo_paused() && g.state().phase == Phase::Playing {
+        0.
     } else {
         1. - (-24. * time.delta_secs()).exp()
     };
-    let mut old = std::mem::take(&mut g.displayed);
-    let active = g
-        .state()
-        .units
-        .iter()
-        .filter(|u| u.hp > 0. && u.mounted.is_none())
-        .map(|u| (u.id, Vec2::from(u.pos)))
-        .collect::<Vec<_>>();
-    for (id, p) in active {
-        let pos = old.remove(&id).unwrap_or(p);
-        // Avoid cutting through a corner between two network snapshots.
-        let shown = if pos != p && !g.map().segment_open(pos.into(), p.into()) {
-            p
+    positions.clear();
+    let mut travel = std::mem::take(&mut g.travel);
+    if k != 0. {
+        travel.clear();
+    }
+    for u in g.state().units.iter().filter(|u| u.present()) {
+        let p = Vec2::from(u.pos);
+        let pos = g.displayed.get(&u.id).copied().unwrap_or(p);
+        let shown = live_position(g.map(), u, pos, k);
+        // A turn, a passing manoeuvre or reverse travel can point away
+        // from the hull. Only live, visible motion supplies a bearing.
+        if k > 0.
+            && g.history.cursor.is_none()
+            && (shown - pos).length_squared() > 0.0001
+            && !field::position_jump(u, p - pos)
+        {
+            travel.insert(u.id, shown - pos);
+        }
+        positions.insert(u.id, shown);
+    }
+    g.travel = travel;
+    std::mem::swap(&mut *positions, &mut g.displayed);
+}
+
+fn present_combat(mut game: ResMut<Game>, time: Res<Time<Real>>) {
+    let g = &mut *game;
+    g.update_arrival();
+    if g.history.cursor.is_some() {
+        // Replay advances effects on its own clock, including pause and seek.
+        return;
+    }
+    if g.view.state.phase != Phase::Playing || !g.in_match() {
+        g.feedback = feedback::Feedback::default();
+    } else if !g.view.connected {
+        g.feedback.disconnect();
+    } else {
+        let dt = if g.solo_paused() {
+            0.
         } else {
-            pos.lerp(p, k)
+            time.delta_secs()
         };
-        g.displayed.insert(id, shown);
+        g.feedback.update(&g.view.state, g.team(), dt);
     }
 }
 
-fn main() {
-    let mut g = Game::default();
-    if std::env::args().any(|a| a == "--solo") {
-        g.launch(Room::Practice);
+fn initial_resolution() -> (u32, u32) {
+    #[cfg(feature = "playtest")]
+    if std::env::var_os("ISLE_SCENE").is_some() {
+        if std::env::var_os("ISLE_TALL").is_some() {
+            return (1265, 1545);
+        }
+        if let Ok(size) = std::env::var("ISLE_SIZE")
+            && let Some((w, h)) = size.split_once('x')
+            && let (Ok(w), Ok(h)) = (w.parse::<u32>(), h.parse::<u32>())
+            && (800..=7680).contains(&w)
+            && (480..=4320).contains(&h)
+        {
+            return (w, h);
+        }
     }
+    (1440, 810)
+}
+
+fn main() {
     let mut app = App::new();
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
         primary_window: Some(Window {
             title: concat!("Stellar Siege   |   Conquest   ", env!("CARGO_PKG_VERSION")).into(),
-            resolution: if cfg!(feature = "playtest") && std::env::var_os("ISLE_TALL").is_some() {
-                (1265, 1545).into()
-            } else {
-                (1440, 810).into()
-            },
+            resolution: initial_resolution().into(),
             resizable: !(cfg!(feature = "playtest") && std::env::var_os("ISLE_SCENE").is_some()),
             resize_constraints: WindowResizeConstraints {
                 min_width: 800.,
@@ -542,7 +774,7 @@ fn main() {
         }),
         ..default()
     }))
-    .insert_resource(g)
+    .insert_resource(Game::default())
     .insert_resource(Time::<Fixed>::from_hz(HZ as f64))
     .add_systems(Startup, (field::setup, hud::setup))
     .add_systems(FixedUpdate, practice)
@@ -551,16 +783,27 @@ fn main() {
         (
             refresh,
             controls::input,
+            present_combat,
             fog::draw,
             sight::survey,
             terrain::draw,
             field::animate,
             settings::diagnose,
             hud::paint,
-            settings::sound,
+            audio::sound,
         )
             .chain(),
     );
+    // Use the actual window and UI scale when framing a direct launch.
+    if std::env::args().any(|a| a == "--solo") {
+        app.add_systems(
+            Update,
+            (|mut game: ResMut<Game>| game.launch(Room::Practice))
+                .after(refresh)
+                .before(controls::input)
+                .run_if(run_once),
+        );
+    }
     #[cfg(feature = "playtest")]
     playtest::install(&mut app);
     app.run();

@@ -1,0 +1,16 @@
+{
+  "name": "Command Carbine",
+  "range": 450,
+  "penetration": 1,
+  "damage": 1,
+  "suppression": 6,
+  "rateOfFire": 60,
+  "accuracy": 0.4,
+  "aimTime": 1,
+  "reloadTime": 2,
+  "salvoLength": 5,
+  "supplyCost": 2,
+  "id": "command_carbine",
+  "isAntiAir": false,
+  "canTargetGround": true
+}

@@ -1,4 +1,19 @@
 use super::*;
+
+#[test]
+fn drawing_twice_does_not_rebuild_local_view_but_same_tick_orders_still_apply() {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    g.perform(Action::Starter);
+    let first = g.view.state.units.as_ptr();
+    g.sync_frame();
+    assert_eq!(g.view.state.units.as_ptr(), first);
+    g.perform(Action::Vote);
+    assert_eq!(g.view.state.phase, Phase::Playing);
+    g.sim.as_mut().unwrap().step();
+    g.sync_frame();
+    assert_eq!(g.view.state.tick, 1);
+}
 #[test]
 fn deployment_starter_is_selected_and_private() {
     let mut g = Game::default();
@@ -53,6 +68,10 @@ fn plan_is_paid_only_once_and_only_when_funded() {
     let card = g.state().remaining[0].iter().position(|&n| n > 0).unwrap();
     g.perform(Action::Plan);
     g.perform(Action::Card(card));
+    assert!(
+        g.mode == Mode::Fast,
+        "reinforcements should start on Fast Move"
+    );
     g.target(point, false, None);
     g.perform(Action::ConfirmWave);
     assert!(g.wave.confirmed);
@@ -60,6 +79,7 @@ fn plan_is_paid_only_once_and_only_when_funded() {
     g.sync();
     g.flush_wave();
     assert!(g.wave.items.is_empty());
+    assert_eq!(g.state().deliveries[0].movement, Travel::Fast);
     let credits = g.state().credits[0];
     assert!(credits < 1000);
     g.flush_wave();
@@ -304,6 +324,8 @@ fn infantry_defenses_remain_targetable_and_replays_never_show_future_buildings()
     g.perform(Action::Replay);
     assert!(g.state().defenses.is_empty());
     g.perform(Action::Seek(1));
+    assert!(g.state().defenses.is_empty(), "the second sample is at 2 s");
+    g.perform(Action::Seek(1));
     assert_eq!(g.state().defenses.len(), 1);
 }
 
@@ -452,8 +474,8 @@ fn minimap_and_orders_distinguish_the_fjord_from_a_bridge() {
             .any(|u| u.id == id && catalog().units[u.kind].category == "TNK")
     });
     assert!(!g.selected.is_empty());
-    let fjord = [0., 7000.];
-    let bridge = [0., -4000.];
+    let fjord = g.atlas_position(0., 7.);
+    let bridge = g.atlas_position(0., -4.);
     assert!(!g.map().walkable(fjord));
     assert!(g.map().walkable(bridge));
     g.target(fjord, false, None);
@@ -464,7 +486,7 @@ fn minimap_and_orders_distinguish_the_fjord_from_a_bridge() {
             .iter()
             .all(|&id| !g.unit(id).unwrap().orders.is_empty())
     );
-    g.target([51000., 0.], false, None);
+    g.target(g.atlas_position(51., 0.), false, None);
     assert!(g.notice.contains("Outside"));
 }
 
@@ -506,10 +528,8 @@ fn deployment_starts_locally_and_zoom_reaches_a_single_street() {
             g.launch(Room::Practice);
             let width = |g: &Game| g.span() / g.size.x / g.scale() * g.field_rect().width();
             assert!((width(&g) - 16000.).abs() < 2., "{} m across", width(&g));
-            assert!(
-                g.field_rect()
-                    .contains(g.project(g.map().entries[g.team()][1]))
-            );
+            let gate = g.project(g.map().entries[g.team()][1]);
+            assert!(g.map_viewport().contains(gate) && !hud::panel_at(&g, gate));
             let grid = g.grid_metres() / g.metres_per_pixel();
             assert!((47.9..=120.1).contains(&grid));
             g.perform(Action::Zoom(1000.));
@@ -567,10 +587,26 @@ fn street_clicks_leave_district_occupancy_for_the_building_itself() {
         .map()
         .buildings
         .iter()
-        .position(|b| b.pos == [-4000., -4000.])
+        .position(|b| b.pos == g.atlas_position(-4., -4.))
         .unwrap();
-    let street = [-4145., -4000.];
+    let [x, z] = g.map().buildings[id].pos;
+    let street = [x - 145., z];
     assert!(g.map().walkable(street));
     assert_eq!(g.building_target(street), None);
-    assert_eq!(g.building_target([-4000., -4000.]), Some(id));
+    assert_eq!(g.building_target(g.atlas_position(-4., -4.)), Some(id));
+}
+
+#[test]
+fn exposed_map_margins_include_ground_units_and_destination_feedback() {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    g.perform(Action::Vote);
+    g.perform(Action::Clear);
+    g.zoom = g.zoom_for_width(2000.);
+    g.focus_point([0., 0.]);
+    for p in [vec2(90., 395.), vec2(580., 701.), vec2(1210., 390.)] {
+        assert!(!hud::panel_at(&g, p));
+        let pos = Vec2::from(g.ground(p)) * g.scale();
+        assert!(g.visible_world().inflate(0.01).contains(pos), "missing {p}");
+    }
 }

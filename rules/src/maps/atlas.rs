@@ -22,12 +22,14 @@ pub(super) struct Plate {
     pub towns: &'static [Town],
 }
 
+pub const PLAYABLE_SIZE: i32 = 45_000;
+
 pub(super) const PLATES: [Plate; 5] = [ISLE, WARD, FORGE, FJORD, CROWN];
 
 const ISLE: Plate = Plate {
     name: "Black Isle",
     description: "Three bridges climb to a ruined monastery between two river channels.",
-    size: 100_000,
+    size: PLAYABLE_SIZE,
     flags: &[
         ("Coldwatch", -29, -21, 10, 8, 1),
         ("Eastgate", 29, 21, 10, 8, 1),
@@ -294,10 +296,10 @@ const ISLE: Plate = Plate {
 const WARD: Plate = Plate {
     name: "Cinder Ward",
     description: "Twin canals cut through terraced factories and the old cathedral square.",
-    size: 100_000,
+    size: PLAYABLE_SIZE,
     flags: &[
-        ("Glassworks", -31, -25, 9, 9, 1),
-        ("Depot", 31, 25, 9, 9, 1),
+        ("Glassworks", -32, -24, 9, 9, 1),
+        ("Depot", 32, 24, 9, 9, 1),
         ("West Bank", -18, 12, 11, 9, 2),
         ("East Bank", 18, -12, 11, 9, 2),
         ("Cathedral", 0, 0, 12, 10, 3),
@@ -624,7 +626,7 @@ const WARD: Plate = Plate {
 const FORGE: Plate = Plate {
     name: "Iron Basin",
     description: "Two slag lakes divide a foundry belt from the open outer ridges.",
-    size: 100_000,
+    size: PLAYABLE_SIZE,
     flags: &[
         ("Red Hill", -28, -9, 10, 8, 1),
         ("Ore Yard", 28, 9, 10, 8, 1),
@@ -836,7 +838,7 @@ const FORGE: Plate = Plate {
 const FJORD: Plate = Plate {
     name: "Bleak Sound",
     description: "Sea ice hems in a winding fjord. The upland pass offers a route around the docks.",
-    size: 100_000,
+    size: PLAYABLE_SIZE,
     flags: &[
         ("Glacier", -32, -23, 8, 8, 1),
         ("Spur", 32, -23, 8, 8, 1),
@@ -922,7 +924,7 @@ const FJORD: Plate = Plate {
             (-21, 10),
             (-15, 21),
             (-19, 29),
-            (-24, 31),
+            (-23, 32),
             (-25, 29),
             (-32, 29),
             (-27, 21),
@@ -932,7 +934,7 @@ const FJORD: Plate = Plate {
         &[(-27, 21), (-15, 21)],
         &[(-9, -8), (-9, -4)],
         &[(-14, -10), (-16, -8)],
-        &[(-24, 31), (-20, 24)],
+        &[(-23, 32), (-20, 24)],
         &[(-15, 21), (-15, 18)],
         &[(35, -28), (35, -20), (28, -21), (29, -26), (35, -28)],
         &[(35, -28), (26, -32), (14, -30), (4, -31)],
@@ -945,7 +947,7 @@ const FJORD: Plate = Plate {
             (21, 10),
             (15, 21),
             (19, 29),
-            (24, 31),
+            (23, 32),
             (25, 29),
             (32, 29),
             (27, 21),
@@ -955,7 +957,7 @@ const FJORD: Plate = Plate {
         &[(27, 21), (15, 21)],
         &[(9, -8), (9, -4)],
         &[(14, -10), (16, -8)],
-        &[(24, 31), (20, 24)],
+        &[(23, 32), (20, 24)],
         &[(15, 21), (15, 18)],
     ],
     water: &[
@@ -1083,8 +1085,8 @@ const FJORD: Plate = Plate {
         (21, 10, Foundry, Port, "Breakwater"),
         (-15, 21, Keep, Fortress, "West Redoubt"),
         (15, 21, Keep, Fortress, "Tideguard"),
-        (-24, 31, Tank, Depot, "Tar Wharf"),
-        (24, 31, Tank, Depot, "Anchor Yard"),
+        (-23, 32, Tank, Depot, "Tar Wharf"),
+        (23, 32, Tank, Depot, "Anchor Yard"),
         (-38, 8, Block, Mill, "Timberhook"),
         (38, 8, Block, Steelworks, "Stormforge"),
     ],
@@ -1093,7 +1095,7 @@ const FJORD: Plate = Plate {
 const CROWN: Plate = Plate {
     name: "The Crown",
     description: "A mountain ring surrounds a tilted citadel. Long roads link the forts on its rim.",
-    size: 125_000,
+    size: PLAYABLE_SIZE,
     flags: &[
         ("Vigil", -34, -29, 8, 9, 1),
         ("Altar", 34, 29, 8, 9, 1),
@@ -1155,7 +1157,7 @@ const CROWN: Plate = Plate {
         // circuit passes around the lakes and joins the central market.
         &[
             (-2, -41),
-            (-13, -38),
+            (-13, -39),
             (-28, -34),
             (-37, -26),
             (-28, -27),
@@ -1166,14 +1168,14 @@ const CROWN: Plate = Plate {
             (-39, -14),
             (-37, -3),
             (-36, 14),
-            (-37, 18),
-            (-44, 20),
+            (-39, 18),
+            (-40, 24),
         ],
         &[(-28, -27), (-25, -19), (-27, -12), (-25, -6), (-12, 1)],
-        &[(-36, 14), (-28, 17), (-37, 18)],
+        &[(-36, 14), (-28, 17), (-39, 18)],
         &[(-36, 14), (-29, 8), (-17, 6), (-25, -6)],
         &[(-28, 17), (-29, 8), (-25, -6)],
-        &[(-37, 18), (-28, 27), (-19, 36)],
+        &[(-39, 18), (-28, 27), (-19, 36)],
         &[
             (-9, 24),
             (-14, 18),
@@ -1201,13 +1203,13 @@ const CROWN: Plate = Plate {
         &[(2, 7), (6, 7)],
         &[(4, -20), (0, -21)],
         &[(-2, -41), (-3, -35)],
-        &[(2, 41), (13, 38), (28, 34), (37, 26), (28, 27), (28, 34)],
-        &[(37, 26), (39, 14), (37, 3), (36, -14), (37, -18), (44, -20)],
+        &[(2, 41), (13, 39), (28, 34), (37, 26), (28, 27), (28, 34)],
+        &[(37, 26), (39, 14), (37, 3), (36, -14), (39, -18), (40, -24)],
         &[(28, 27), (25, 19), (27, 12), (25, 6), (12, -1)],
-        &[(36, -14), (28, -17), (37, -18)],
+        &[(36, -14), (28, -17), (39, -18)],
         &[(36, -14), (29, -8), (17, -6), (25, 6)],
         &[(28, -17), (29, -8), (25, 6)],
-        &[(37, -18), (28, -27), (19, -36)],
+        &[(39, -18), (28, -27), (19, -36)],
         &[
             (9, -24),
             (14, -18),
@@ -1327,8 +1329,8 @@ const CROWN: Plate = Plate {
         (28, -17, Hamlet, Grain, "King's Acre"),
         (-36, 14, Hamlet, Dairy, "Crowfold"),
         (36, -14, Hamlet, Dairy, "Briar Farm"),
-        (-37, 18, Foundry, Port, "Crownport"),
-        (37, -18, Foundry, Steelworks, "Hammerfall"),
+        (-39, 18, Foundry, Port, "Crownport"),
+        (39, -18, Foundry, Steelworks, "Hammerfall"),
         (-25, -6, Keep, Fortress, "The March"),
         (25, 6, Keep, Fortress, "Pike Gate"),
         (-17, 6, Block, Market, "Silk Market"),

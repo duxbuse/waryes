@@ -4,6 +4,7 @@ mod estate;
 pub(crate) use estate::farm_counts;
 mod geometry;
 mod grain;
+mod meadows;
 mod railways;
 mod roads;
 pub(crate) use railways::{Route, railway};
@@ -15,7 +16,10 @@ mod detail;
 mod ruin;
 
 use super::Game;
-use bevy::prelude::*;
+use bevy::{
+    prelude::*,
+    tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
+};
 use geometry::Batch;
 use isle_rules::maps::{self, Map, Settlement, Style};
 
@@ -51,7 +55,14 @@ mod tests {
     fn every_board_has_solid_ground_water_bridges_and_lit_windows() {
         for index in 0..maps::COUNT {
             let board = Board::new(index);
+            let start = std::time::Instant::now();
             let scene = board.landscape();
+            println!(
+                "{}: {} land triangles in {:.1} ms",
+                board.map.name,
+                scene.land.points.len() / 3,
+                start.elapsed().as_secs_f32() * 1000.
+            );
             assert!(scene.land.points.len() > 40_000);
             assert!(!scene.water.points.is_empty());
             assert!(
@@ -92,6 +103,7 @@ pub(crate) struct Scene {
     detail: detail::Tiles,
     chart: Vec<Entity>,
     chart_key: Option<u8>,
+    pending_chart: Option<Task<Geometry>>,
 }
 
 pub fn draw(
@@ -143,14 +155,27 @@ pub fn draw(
     let chart = pixel.and_then(|px| roads::chart_key(px * board.scale));
     if changed || chart != scene.chart_key {
         scene.chart_key = chart;
+        // A changed map or zoom drops the obsolete task. While switching
+        // between strategic scales keep the previous chart until its replacement.
+        scene.pending_chart = chart.map(|key| {
+            AsyncComputeTaskPool::get().spawn(async move {
+                let mut geo = Geometry::default();
+                Board::new(index).chart(&mut geo, key);
+                geo
+            })
+        });
+        if changed || chart.is_none() {
+            for id in scene.chart.drain(..) {
+                commands.entity(id).despawn();
+            }
+        }
+    }
+    if let Some(geo) = scene.pending_chart.as_mut().and_then(check_ready) {
+        scene.pending_chart = None;
         for id in scene.chart.drain(..) {
             commands.entity(id).despawn();
         }
-        if let Some(key) = chart {
-            let mut geometry = Geometry::default();
-            board.chart(&mut geometry, key);
-            scene.chart = geometry.spawn(&mut commands, &mut meshes, &mut materials);
-        }
+        scene.chart = geo.spawn(&mut commands, &mut meshes, &mut materials);
     }
     let scene = &mut *scene;
     scene.detail.update(&game, &board, rebuild, |ids, geo| {
@@ -327,6 +352,7 @@ impl Board {
     fn landscape(&self) -> Geometry {
         let mut geo = Geometry::default();
         self.ground(&mut geo);
+        self.meadows(&mut geo.land);
         self.terraces(&mut geo);
         self.roads(&mut geo);
         self.freight(&mut geo);
@@ -375,6 +401,14 @@ impl Board {
         1. + (rise * 0.62 + aspect * strength).clamp(-0.32, 0.38)
     }
 
+    // Use a shared normal across the terrain and its low woodland layer.
+    fn gradient(&self, p: Vec2) -> Vec2 {
+        Vec2::new(
+            self.surface(p + Vec2::X * 0.5) - self.surface(p - Vec2::X * 0.5),
+            self.surface(p + Vec2::Y * 0.5) - self.surface(p - Vec2::Y * 0.5),
+        )
+    }
+
     fn ground_shading(&self, v: Vec3) -> (u32, Vec3) {
         let p = v.xz();
         let shore = self.shore(p);
@@ -394,10 +428,7 @@ impl Board {
             self.map.cover(self.pos(p)) * 0.92,
         );
         // Evaluate the same normal on both sides of every inland edge.
-        let gradient = Vec2::new(
-            self.surface(p + Vec2::X * 0.5) - self.surface(p - Vec2::X * 0.5),
-            self.surface(p + Vec2::Y * 0.5) - self.surface(p - Vec2::Y * 0.5),
-        );
+        let gradient = self.gradient(p);
         let normal = vec3(-gradient.x, 1., -gradient.y).normalize();
         let slope = gradient.length();
         if self.id == 3 {
@@ -410,9 +441,15 @@ impl Board {
         }
         let stone = blend((slope - 0.28 - 0.3 * edge) * 1.9).max(1. - blend((shore - 0.1) * 2.1));
         base = mix(base, self.paint.cliff, stone);
+        // Moisture collects in shallow folds and along the banks. The same
+        // broad runs of reeds, stone and heath survive the overview zoom.
+        let run = (p.x * 1.17 - p.y * 0.91 + v.y * 2.6 + warp * 2.2).sin()
+            + 0.53 * (p.y * 2.33 - p.x * 1.8 + patch * 2.1).cos();
+        let damp = blend(1. - run.abs() * 1.9).max(blend(1. - shore * 1.4));
+        base = mix(base, mid, 0.48 * damp);
         let grain =
-            0.09 * (p.x * 2.25 + p.y * 1.38 + warp * 2.3).cos() * (p.x * 1.75 - p.y * 2.41).sin();
-        let light = self.exposure(p, v.y) * (1. + grain) * (1. - 0.52 * edge);
+            0.16 * (p.x * 2.25 + p.y * 1.38 + warp * 2.3).cos() * (p.x * 1.75 - p.y * 2.41).sin();
+        let light = self.exposure(p, v.y) * (1.08 + grain - 0.21 * damp) * (1. - 0.52 * edge);
         (tint(base, light), normal)
     }
     fn ground(&self, geo: &mut Geometry) {

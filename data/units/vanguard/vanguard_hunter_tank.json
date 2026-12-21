@@ -5,7 +5,7 @@
   "icon": "assets/icons/units/vanguard/vanguard_hunter_tank.png",
   "health": 14,
   "speed": {
-    "road": 100,
+    "road": 130,
     "offRoad": 75,
     "rotation": 6
   },

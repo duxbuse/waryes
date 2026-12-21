@@ -5,7 +5,7 @@
   "icon": "assets/icons/units/sdf/sdf_vortex_missile.png",
   "health": 6,
   "speed": {
-    "road": 60,
+    "road": 78,
     "offRoad": 40,
     "rotation": 6
   },

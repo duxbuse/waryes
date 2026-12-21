@@ -5,7 +5,7 @@
   "icon": "assets/icons/units/sdf/sdf_barrage_launcher.png",
   "health": 7,
   "speed": {
-    "road": 70,
+    "road": 91,
     "offRoad": 50,
     "rotation": 8
   },

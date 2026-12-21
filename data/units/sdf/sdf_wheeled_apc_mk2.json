@@ -6,7 +6,7 @@
   "modelCount": 2,
   "health": 12,
   "speed": {
-    "road": 75,
+    "road": 97.5,
     "offRoad": 45,
     "rotation": 8
   },

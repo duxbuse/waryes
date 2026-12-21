@@ -5,7 +5,7 @@
   "icon": "assets/icons/units/sdf/sdf_field_gun_heavy_lascannon.png",
   "health": 15,
   "speed": {
-    "road": 5,
+    "road": 6.5,
     "offRoad": 3,
     "rotation": 8
   },
@@ -18,7 +18,7 @@
   "fuel": null,
   "autonomy": null,
   "optics": "Good",
-  "stealth": "Good",
+  "stealth": "Medium",
   "forwardDeploy": 0,
   "weapons": [
     {

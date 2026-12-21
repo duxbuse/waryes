@@ -4,6 +4,7 @@
 use std::sync::OnceLock;
 
 mod atlas;
+pub use atlas::PLAYABLE_SIZE;
 pub mod districts;
 mod navigation;
 mod parks;
@@ -27,9 +28,10 @@ const STEP: usize = 2;
 const SIDE: usize = 100 * STEP + 1;
 const MID: f32 = (SIDE / 2) as f32;
 pub const ROAD_RADIUS: f32 = 0.95;
-// The routing lattice has one tile per percent. Allow a half tile to reach
-// the nearest node on a diagonal, plus clearance for bends within a town.
-const SECONDARY_RADIUS: f32 = 0.65;
+pub const HIGHWAY_WIDTH: f32 = 22.;
+pub const LOCAL_WIDTH: f32 = 11.;
+pub const STREET_WIDTH: f32 = 13.;
+pub const WOODLAND_THRESHOLD: f32 = 0.1;
 
 pub fn get(index: usize) -> &'static Map {
     static MAPS: [OnceLock<Map>; COUNT] = [const { OnceLock::new() }; COUNT];
@@ -176,10 +178,6 @@ fn smooth(x: f32) -> f32 {
     let x = x.clamp(0., 1.);
     x * x * (3. - 2. * x)
 }
-fn blob([x, z]: Point, [cx, cz]: Point, [rx, rz]: Point) -> f32 {
-    ((x - cx) / rx).powi(2) + ((z - cz) / rz).powi(2)
-}
-
 impl Map {
     fn read(plate: &atlas::Plate, map_index: Option<usize>) -> Self {
         let scale = plate.size as f32 / 100.;
@@ -227,11 +225,23 @@ impl Map {
                         Style::Shrine => [1.9, 2.8],
                         Style::Tank => [2.15, 2.15],
                     };
+                    // The southern city block must fit the full freight apron
+                    // and western sheds. Farms need room for the co-op and
+                    // working fields inside the woodland clearing.
+                    let size = match map_index {
+                        Some(_) if settlement.is_city() => {
+                            [(w * scale).max(1600.), (d * scale).max(1500.)]
+                        }
+                        Some(_) if settlement.is_farm() => {
+                            [(w * scale).max(1260.), (d * scale).max(1000.)]
+                        }
+                        _ => [w * scale, d * scale],
+                    };
                     Building {
                         name,
                         settlement,
                         pos: metres((x, z)),
-                        size: [w * scale, d * scale],
+                        size,
                         style,
                     }
                 })
@@ -283,7 +293,7 @@ impl Map {
                 let cover = map
                     .groves
                     .iter()
-                    .map(|g| smooth((1. - blob(p, g.pos, g.radii)) * 2.))
+                    .map(|g| g.cover(p))
                     .fold(0., f32::max)
                     .max(parks::cover(map.parks, p, scale))
                     * smooth((road / scale - 0.75) * 1.5)
@@ -300,9 +310,7 @@ impl Map {
                 });
             }
         }
-        if let Some(index) = map_index
-            && map.size >= 100_000.
-        {
+        if let Some(index) = map_index {
             map.railway = Railway::read(&map, index);
             map.plant_lanes = map.plan_water_lanes();
             map.obstacles = obstacles::Obstacles::read(&map, index);
@@ -347,18 +355,13 @@ impl Map {
     pub fn road_distance(&self, p: Point) -> f32 {
         self.value(p, |s| s.road)
     }
+    /// Broad terrain corridor supporting the causeway and its shoulders.
     pub fn road(&self, p: Point) -> bool {
         self.road_distance(p) <= self.size / 100. * ROAD_RADIUS
     }
     /// Interpolated metres to a secondary road or through-street.
     pub fn secondary_distance(&self, p: Point) -> f32 {
         self.value(p, |s| s.secondary)
-    }
-    /// Fast orders prefer paved ground. Only the original arterials bridge water.
-    pub fn paved(&self, p: Point) -> bool {
-        self.road(p)
-            || (self.secondary_distance(p) <= self.size / 100. * SECONDARY_RADIUS
-                && self.shore(p) >= 0.)
     }
     pub fn cover(&self, p: Point) -> f32 {
         self.value(p, |s| s.cover)

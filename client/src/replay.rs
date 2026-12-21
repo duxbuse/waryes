@@ -1,7 +1,7 @@
-//! Each second retain just the public board and visible models. The original
-//! host simulation and unpublished orders never enter a tactical replay.
+//! Sample the public board and visible models each second and on captures or
+//! losses. Preserve the seat's filtered combat reports at their original ticks.
 use super::*;
-use isle_rules::{Control, Relay};
+use isle_rules::{CombatEvent, Control, Outcome, Relay};
 
 pub(super) struct Frame {
     tick: u32,
@@ -15,6 +15,8 @@ pub(super) struct Frame {
     relay: Option<Relay>,
     overtime: bool,
     models: Vec<Model>,
+    command_carriers: Vec<u32>,
+    interrupted: bool,
 }
 
 struct Model {
@@ -25,13 +27,29 @@ struct Model {
     pos: Point,
     heading: f32,
     hp: f32,
+    suppression: f32,
     building: Option<u16>,
     routing: bool,
     dug_in: bool,
+    landing: u32,
+    visible_until: u32,
+    stride: f32,
+}
+
+// Share the live badge rule with replay. Keep only the visible carrier IDs,
+// never a second model or a passenger manifest.
+fn command_carriers(s: &State) -> Vec<u32> {
+    s.units
+        .iter()
+        .filter_map(|u| {
+            let carrier = u.mounted?;
+            (u.alive() && catalog().units[u.kind].commander).then_some(carrier)
+        })
+        .collect()
 }
 
 impl Frame {
-    fn record(s: &State) -> Self {
+    fn record(s: &State, owner: usize) -> Self {
         let models = s
             .units
             .iter()
@@ -44,9 +62,13 @@ impl Frame {
                 pos: u.pos,
                 heading: u.heading,
                 hp: u.hp,
+                suppression: if u.owner == owner { u.suppression } else { 0. },
                 building: u.building.map(|i| i as u16),
                 routing: u.routing,
                 dug_in: u.dug_in,
+                landing: u.landing_ticks,
+                visible_until: u32::MAX,
+                stride: 0.,
             })
             .collect();
         Self {
@@ -61,10 +83,29 @@ impl Frame {
             relay: s.relay.clone(),
             overtime: s.overtime,
             models,
+            command_carriers: command_carriers(s),
+            interrupted: false,
         }
     }
-    fn project(&self, s: &mut State) {
-        s.tick = self.tick;
+    // Contact can disappear and return inside a one-second sample interval.
+    // Remember the first loss, never a position after it disappeared.
+    fn observe(&mut self, s: &State) {
+        let mut units = s.units.iter().peekable();
+        for model in &mut self.models {
+            if model.visible_until != u32::MAX {
+                continue;
+            }
+            while units.next_if(|u| u.id < model.id).is_some() {}
+            if !units
+                .peek()
+                .is_some_and(|u| u.id == model.id && u.present())
+            {
+                model.visible_until = s.tick;
+            }
+        }
+    }
+
+    fn project_board(&self, s: &mut State) {
         s.phase = self.phase;
         s.scores = self.scores;
         s.kills = self.kills;
@@ -74,21 +115,103 @@ impl Frame {
         s.defenses.clone_from(&self.defenses);
         s.relay.clone_from(&self.relay);
         s.overtime = self.overtime;
-        s.units.clear();
-        s.units.extend(self.models.iter().map(|m| Unit {
-            id: m.id,
-            team: m.team as usize,
-            owner: m.owner as usize,
-            kind: m.kind as usize,
-            pos: m.pos,
-            heading: m.heading,
-            hp: m.hp,
-            building: m.building.map(usize::from),
-            routing: m.routing,
-            dug_in: m.dug_in,
-            ..Default::default()
-        }));
     }
+
+    // Network samples allow a little jitter, never a long gap.
+    fn motion(&self, next: Option<&Frame>, state: &State, out: &mut Vec<Motion>) {
+        out.clear();
+        let Some(next) = next else { return };
+        let span = next.tick.saturating_sub(self.tick);
+        if self.interrupted || !(1..=HZ + HZ / 4).contains(&span) {
+            return;
+        }
+        let map = state.map();
+        let mut right = next.models.iter().peekable();
+        for a in &self.models {
+            while right.next_if(|m| m.id < a.id).is_some() {}
+            let Some(b) = right.peek().filter(|m| {
+                m.id == a.id
+                    && m.kind == a.kind
+                    && m.owner == a.owner
+                    && m.team == a.team
+                    && m.building == a.building
+                    && a.visible_until == u32::MAX
+            }) else {
+                out.push(Motion::default());
+                continue;
+            };
+            let kind = &catalog().units[a.kind as usize];
+            let delta = Vec2::from(b.pos) - Vec2::from(a.pos);
+            let limit = kind.field_mps().max(kind.road_mps()) * span as f32 / HZ as f32 * 1.5 + 2.;
+            if delta.length_squared() > limit * limit
+                || (a.pos != b.pos && !kind.can_fly() && !map.segment_open(a.pos, b.pos))
+            {
+                out.push(Motion::default());
+                continue;
+            }
+            use std::f32::consts::{PI, TAU};
+            out.push(Motion {
+                delta,
+                turn: (b.heading - a.heading + PI).rem_euclid(TAU) - PI,
+                landing: b.landing as f32 - a.landing as f32,
+                stride_rate: field::replay_stride(
+                    a.kind as usize,
+                    a.heading,
+                    delta * (HZ as f32 / span as f32),
+                ),
+            });
+        }
+    }
+
+    fn project_models(&self, s: &mut State, motion: &[Motion], fraction: f32) {
+        s.units.clear();
+        for (i, m) in self.models.iter().enumerate() {
+            if m.visible_until <= s.tick {
+                continue;
+            }
+            let step = motion.get(i).copied().unwrap_or_default();
+            s.units.push(Unit {
+                id: m.id,
+                team: m.team as usize,
+                owner: m.owner as usize,
+                kind: m.kind as usize,
+                pos: (Vec2::from(m.pos) + step.delta * fraction).into(),
+                heading: m.heading + step.turn * fraction,
+                landing_ticks: (m.landing as f32 + step.landing * fraction).round() as u32,
+                hp: m.hp,
+                suppression: m.suppression,
+                building: m.building.map(usize::from),
+                routing: m.routing,
+                dug_in: m.dug_in,
+                ..Default::default()
+            });
+        }
+    }
+}
+
+#[derive(Default, Clone, Copy)]
+struct Motion {
+    delta: Vec2,
+    turn: f32,
+    landing: f32,
+    stride_rate: f32,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Moment {
+    pub tick: u32,
+    pos: Point,
+}
+
+fn observed_position(event: &CombatEvent) -> Option<Point> {
+    event
+        .impact
+        .map(|hit| hit.pos)
+        .or_else(|| event.source.map(|shot| shot.unit.pos))
+}
+
+pub(super) fn track(size: Vec2) -> Rect {
+    Rect::from_center_size(vec2(size.x * 0.5, size.y - 90.), vec2(666., 24.))
 }
 
 #[derive(Default)]
@@ -100,37 +223,339 @@ pub(super) struct History {
     pub first_contest: Option<u32>,
     pub first_order: Option<u32>,
     leader: Option<usize>,
-    elapsed: f32,
+    playhead: f64,
+    observed_tick: Option<u32>,
+    motion: Vec<Motion>,
+    reports: Vec<CombatEvent>,
+    last_report: u32,
+    pub flags: Vec<Moment>,
+    pub fights: Vec<Moment>,
+    pub kills: Vec<Moment>,
+    last_jump: Option<(Action, usize)>,
+    pub seek_id: u32,
     recorded: bool,
 }
 
-impl Game {
-    pub(super) fn seek(&mut self, i: usize) {
-        let h = &mut self.history;
-        let i = i.min(h.frames.len() - 1);
-        let active = h.active.get_or_insert_with(|| {
-            let mut board = self.view.state.clone();
-            board.deliveries.clear();
-            board
+impl History {
+    fn observe_reports(&mut self, s: &State, resumed: bool) {
+        // Snapshots overlap. Rejoining starts at the live edge and cannot
+        // reconstruct the missing portion of a disconnected guest's tape.
+        let start = self.frames.first().map_or(s.tick, |f| f.tick);
+        for &report in &s.combat {
+            if report.id <= self.last_report || report.tick > s.tick {
+                continue;
+            }
+            self.last_report = report.id;
+            if resumed || report.tick < start {
+                continue;
+            }
+            let Some(pos) = observed_position(&report) else {
+                continue;
+            };
+            let moment = Moment {
+                tick: report.tick,
+                pos,
+            };
+            // A new exchange starts after a lull or on a different front.
+            if !self
+                .reports
+                .iter()
+                .rev()
+                .take_while(|e| report.tick.saturating_sub(e.tick) < 8 * HZ)
+                .filter_map(observed_position)
+                .any(|p| Vec2::from(p).distance_squared(pos.into()) < 2500. * 2500.)
+            {
+                self.fights.push(moment);
+            }
+            if report
+                .impact
+                .is_some_and(|hit| hit.unit.is_some() && hit.outcome == Outcome::Destroyed)
+            {
+                self.kills.push(moment);
+            }
+            self.reports.push(report);
+        }
+    }
+
+    fn push(&mut self, state: &State, owner: usize) {
+        if let Some(last) = self.frames.last() {
+            for (zone, (old, new)) in last.zones.iter().zip(&state.zones).enumerate() {
+                if old.owner != new.owner {
+                    self.flags.push(Moment {
+                        tick: state.tick,
+                        pos: state.map().zones[zone].pos,
+                    });
+                }
+            }
+        }
+        let mut frame = Frame::record(state, owner);
+        if let Some(last) = self.frames.last() {
+            // Keep the phase at each sample so speed changes continue a step.
+            // Reuse the interval buffer while recording. An interrupted
+            // sighting never contributes travel to a later one.
+            last.motion(Some(&frame), state, &mut self.motion);
+            let span = frame.tick.saturating_sub(last.tick) as f32 / HZ as f32;
+            for (model, step) in last.models.iter().zip(&self.motion) {
+                if step.stride_rate != 0.
+                    && let Ok(i) = frame.models.binary_search_by_key(&model.id, |m| m.id)
+                {
+                    frame.models[i].stride =
+                        (model.stride + step.stride_rate * span).rem_euclid(std::f32::consts::TAU);
+                }
+            }
+        }
+        self.frames.push(frame);
+    }
+
+    fn start_tick(&self) -> u32 {
+        self.frames.first().map_or(0, |f| f.tick)
+    }
+    fn last_tick(&self) -> u32 {
+        self.frames.last().map_or(0, |f| f.tick)
+    }
+    pub(super) fn duration_ticks(&self) -> u32 {
+        self.last_tick().saturating_sub(self.start_tick())
+    }
+    pub(super) fn elapsed_ticks(&self) -> u32 {
+        (self.playhead as u32).saturating_sub(self.start_tick())
+    }
+    pub(super) fn seconds(&self) -> f32 {
+        ((self.playhead - self.start_tick() as f64) / HZ as f64) as f32
+    }
+    pub(super) fn travel(&self, id: u32) -> Option<Vec2> {
+        let frame = &self.frames[self.cursor?];
+        let index = frame.models.binary_search_by_key(&id, |m| m.id).ok()?;
+        Some(self.motion.get(index)?.delta)
+    }
+    /// The same visible, traversable segment used for the displayed model.
+    /// A sighting with no eligible successor has no walking animation.
+    pub(super) fn walk(&self, id: u32) -> Option<(f32, f32)> {
+        let i = self.cursor?;
+        let frame = &self.frames[i];
+        let j = frame.models.binary_search_by_key(&id, |m| m.id).ok()?;
+        let step = self.motion.get(j)?;
+        let model = &frame.models[j];
+        let elapsed = (self.playhead - frame.tick as f64) as f32 / HZ as f32;
+        let stride = (model.stride + step.stride_rate * elapsed).rem_euclid(std::f32::consts::TAU);
+        let ticks = self.frames[i + 1].tick - frame.tick;
+        let speed = step.delta.length() * HZ as f32 / ticks as f32;
+        Some((
+            stride,
+            speed / catalog().units[model.kind as usize].field_mps().max(1.),
+        ))
+    }
+    pub(super) fn fraction(&self, tick: u32) -> f32 {
+        tick.saturating_sub(self.start_tick()) as f32 / self.duration_ticks().max(1) as f32
+    }
+    pub(super) fn scrub_offset(&self, bar: Rect, x: f32) -> u32 {
+        let fraction = ((x - bar.min.x) / bar.width()).clamp(0., 1.) as f64;
+        (fraction * self.duration_ticks() as f64).round() as u32
+    }
+    pub(super) fn next_event(&self, action: Action) -> Option<(usize, Moment)> {
+        let moments = match action {
+            Action::NextFight => &self.fights,
+            Action::NextKill => &self.kills,
+            Action::NextFlag => &self.flags,
+            _ => return None,
+        };
+        let index = if let Some((last, i)) = self.last_jump
+            && last == action
+            && self.playhead == moments[i].tick as f64
+        {
+            // While paused, allow stepping through simultaneous changes.
+            i + 1
+        } else {
+            moments.partition_point(|e| e.tick as f64 <= self.playhead)
+        };
+        moments
+            .get(index)
+            .copied()
+            .filter(|e| e.tick <= self.last_tick())
+            .map(|e| (index, e))
+    }
+    pub(super) fn at_end(&self) -> bool {
+        self.cursor.is_some_and(|i| i + 1 == self.frames.len())
+    }
+
+    fn show(&mut self, state: &State, target: f64, restart: bool) {
+        if self.frames.is_empty() {
+            return;
+        }
+        self.playhead = target.clamp(self.start_tick() as f64, self.last_tick() as f64);
+        // f32 frame deltas can leave an exact sample a few nanoseconds
+        // short at 50 Hz, delaying every discrete change by a full frame.
+        if (self.playhead - self.playhead.round()).abs() < 0.00001 {
+            self.playhead = self.playhead.round();
+        }
+        // The final result can share a tick with the last live sample.
+        // Keep the opening board available even for an immediate forfeit.
+        let i = if restart {
+            0
+        } else {
+            self.frames
+                .partition_point(|f| f.tick as f64 <= self.playhead)
+                .saturating_sub(1)
+        };
+        let active = self.active.get_or_insert_with(|| State {
+            map_id: state.map_id,
+            round: state.round,
+            view_team: state.view_team,
+            credits: [0; 2],
+            remaining: Default::default(),
+            ..Default::default()
         });
-        h.frames[i].project(active);
-        h.cursor = Some(i);
-        h.elapsed = 0.;
+        let frame = &self.frames[i];
+        let next = self.frames.get(i + 1);
+        if self.cursor != Some(i) {
+            frame.project_board(active);
+            frame.motion(next, state, &mut self.motion);
+            self.cursor = Some(i);
+        }
+        active.tick = self.playhead as u32;
+        active.combat.clear();
+        let fraction = next.map_or(0., |f| {
+            ((self.playhead - frame.tick as f64) / f.tick.saturating_sub(frame.tick).max(1) as f64)
+                as f32
+        });
+        frame.project_models(active, &self.motion, fraction);
+    }
+}
+
+impl Game {
+    pub(super) fn command_carriers(&self) -> std::borrow::Cow<'_, [u32]> {
+        if let Some(frame) = self.history.cursor.and_then(|i| self.history.frames.get(i)) {
+            std::borrow::Cow::Borrowed(&frame.command_carriers)
+        } else {
+            std::borrow::Cow::Owned(command_carriers(self.state()))
+        }
+    }
+
+    fn jump_replay(&mut self, tick: f64, restart: bool) {
+        self.history.show(&self.view.state, tick, restart);
+        self.history.last_jump = None;
+        self.history.seek_id = self.history.seek_id.wrapping_add(1);
+        self.displayed.clear();
+        self.travel.clear();
+        self.feedback = Default::default();
+        self.sight = None;
+        if self.history.at_end() {
+            self.paused = true;
+        }
+    }
+
+    pub(super) fn restart_replay(&mut self) {
+        self.paused = false;
+        self.jump_replay(self.history.start_tick() as f64, true);
+    }
+
+    pub(super) fn skip_replay(&mut self, seconds: i32) {
+        if self.history.cursor.is_some() {
+            self.jump_replay(self.history.playhead + seconds as f64 * HZ as f64, false);
+        }
+    }
+
+    pub(super) fn scrub_replay(&mut self, x: f32) {
+        let offset = self.history.scrub_offset(track(self.size), x);
+        let tick = (self.history.start_tick() + offset) as f64;
+        let paused = self.paused;
+        if self.history.cursor.is_some() && self.history.playhead != tick {
+            self.jump_replay(tick, false);
+        }
+        // While dragging, reaching the last frame is a preview. Only
+        // commit the end pause on release, even without further motion.
+        self.paused = paused || (!self.scrubbing() && self.history.at_end());
+    }
+
+    fn scrubbing(&self) -> bool {
+        self.gestures
+            .ui_press
+            .is_some_and(|t| t.action == Action::Scrub)
+    }
+
+    pub(super) fn next_replay_event(&mut self, action: Action) {
+        if self.history.cursor.is_some()
+            && let Some((i, event)) = self.history.next_event(action)
+        {
+            // Show the selected moment silently, never the shots leading
+            // up to it. Ordinary playback resumes after this tick.
+            self.jump_replay(event.tick as f64, false);
+            self.history.last_jump = Some((action, i));
+            let reports = &self.history.reports;
+            let start = reports.partition_point(|e| e.tick < event.tick);
+            let end = reports.partition_point(|e| e.tick <= event.tick);
+            self.feedback.playback(&reports[start..end], 0., false);
+            self.perform(Action::Focus(event.pos));
+        }
     }
 
     pub(super) fn history(&mut self, dt: f32) {
         if !self.field_open() {
             return;
         }
+        if self.history.cursor.is_some() {
+            if self.view.connected && self.view.state.phase == Phase::Playing {
+                // A disconnected guest rejoined a live game.
+                self.perform(Action::EndReplay);
+                if let Some(frame) = self.history.frames.last_mut() {
+                    frame.interrupted = true;
+                }
+            } else {
+                self.feedback.new.clear();
+                if !self.paused
+                    && !self.confirm
+                    && !self.options
+                    && self.guide.is_none()
+                    && !self.scrubbing()
+                {
+                    let previous = self.history.playhead;
+                    let target = previous + dt as f64 * self.speed as f64 * HZ as f64;
+                    self.history.show(&self.view.state, target, false);
+                    let h = &mut self.history;
+                    if let Some(active) = &mut h.active {
+                        let start = h.reports.partition_point(|e| e.tick as f64 <= previous);
+                        let end = h.reports.partition_point(|e| e.tick <= active.tick);
+                        active.combat.extend_from_slice(&h.reports[start..end]);
+                        let elapsed = (h.playhead - previous) as f32 / HZ as f32;
+                        self.feedback.playback(&active.combat, elapsed, true);
+                    }
+                    self.paused = self.history.at_end();
+                }
+                return;
+            }
+        }
         let team = self.team();
         let s = &self.view.state;
         let h = &mut self.history;
+        let resumed = self.view.connected && h.frames.last().is_some_and(|frame| frame.interrupted);
+        if (resumed || h.observed_tick != Some(s.tick)) && !h.recorded {
+            if s.phase != Phase::Lobby && self.view.connected {
+                h.observe_reports(s, resumed);
+            }
+            if let Some(frame) = h.frames.last_mut() {
+                frame.observe(s);
+            }
+            h.observed_tick = Some(s.tick);
+        }
+        if !self.view.connected
+            && let Some(frame) = h.frames.last_mut()
+        {
+            frame.interrupted = true;
+        }
         if s.phase == Phase::Playing {
             if h.first_contest.is_none() && s.zones.iter().any(|z| z.contested) {
                 h.first_contest = Some(s.tick / HZ);
             }
-            if h.frames.last().is_none_or(|f| s.tick >= f.tick + HZ) {
-                h.frames.push(Frame::record(s));
+            if resumed
+                || h.frames.last().is_none_or(|f| {
+                    s.tick.saturating_sub(f.tick) >= HZ
+                        || f.kills != s.kills
+                        || f.zones
+                            .iter()
+                            .zip(&s.zones)
+                            .any(|(a, b)| a.owner != b.owner)
+                })
+            {
+                h.push(s, team);
             }
         }
         if s.phase != Phase::Lobby && !h.recorded && s.scores[0] != s.scores[1] {
@@ -144,6 +569,8 @@ impl Game {
             self.confirm = false;
             self.paused = false;
             self.guide = None;
+            self.airwing = false;
+            self.relaunch = None;
             self.wave = Wave::default();
             self.buying = None;
             self.pending_group.clear();
@@ -154,21 +581,453 @@ impl Game {
                 self.armoury
                     .record(&s.decks[team], s.winner.map(|winner| winner == team));
             }
-            h.frames.push(Frame::record(s));
+            h.push(s, team);
         }
-        if let Some(i) = h.cursor
-            && !self.paused
-            && !self.confirm
-            && self.guide.is_none()
-        {
-            h.elapsed += dt * self.speed as f32;
-            if h.elapsed >= 1. {
-                let steps = h.elapsed.floor() as usize;
-                let remainder = h.elapsed.fract();
-                self.paused = i + steps >= h.frames.len() - 1;
-                self.seek(i + steps);
-                self.history.elapsed = remainder;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::f32::consts::PI;
+
+    fn tape(ticks: &[u32]) -> Game {
+        let mut g = Game::default();
+        g.launch(Room::Practice);
+        g.view.state.phase = Phase::Playing;
+        for &tick in ticks {
+            g.view.state.tick = tick;
+            g.history(0.);
+        }
+        g.view.connected = false;
+        g.perform(Action::Replay);
+        g
+    }
+
+    #[test]
+    fn replay_tracks_every_simultaneous_flag_and_transient_recapture() {
+        let mut g = crossing();
+        let capture = g.view.state.tick + 5;
+        g.view.state.tick = capture;
+        g.view.state.zones[0].owner = Some(0);
+        g.view.state.zones[1].owner = Some(1);
+        g.history(0.);
+        g.view.state.tick += 10;
+        g.view.state.zones[0].owner = Some(1);
+        g.history(0.);
+        last_sample(&mut g, 2 * HZ, -8040.);
+        assert_eq!(g.history.flags.len(), 3);
+        g.paused = true;
+        for (zone, tick) in [(0, capture), (1, capture), (0, capture + 10)] {
+            g.perform(Action::NextFlag);
+            assert_eq!(g.state().tick, tick);
+            assert!(
+                g.project(g.map().zones[zone].pos)
+                    .distance(g.field_rect().center())
+                    < 2.
+            );
+        }
+        assert!(g.history.next_event(Action::NextFlag).is_none());
+    }
+
+    #[test]
+    fn replay_presents_filtered_hits_once_and_seeks_silently() {
+        use isle_rules::{CombatEvent, CombatUnit, Impact, Outcome};
+        let mut g = crossing();
+        let seen = CombatEvent {
+            id: 7,
+            tick: g.view.state.tick + HZ / 4,
+            source: None,
+            impact: Some(Impact {
+                pos: g.view.state.units[0].pos,
+                unit: Some(CombatUnit::from(&g.view.state.units[0])),
+                outcome: Outcome::Destroyed,
+            }),
+        };
+        g.view.state.tick = seen.tick;
+        g.view.state.combat.push(seen);
+        g.history(0.);
+        g.view.state.tick += 1;
+        g.history(0.);
+        g.view.state.combat.clear();
+        last_sample(&mut g, 2 * HZ, -8040.);
+        g.history(0.2);
+        assert!(g.feedback.active.is_empty());
+        g.history(0.05);
+        assert_eq!(g.feedback.new, [seen]);
+        assert_eq!(g.feedback.active.len(), 1);
+        assert!(g.feedback.active[0].event.source.is_none());
+        g.history(0.05);
+        assert!(g.feedback.new.is_empty());
+        assert_eq!(g.feedback.active.len(), 1);
+        g.perform(Action::Seek(-10));
+        assert!(g.feedback.new.is_empty() && g.feedback.active.is_empty());
+        g.perform(Action::Seek(10));
+        assert!(g.feedback.new.is_empty() && g.feedback.active.is_empty());
+        g.perform(Action::Pause);
+        g.speed = 8;
+        g.history(1. / 15.);
+        assert_eq!(
+            g.feedback.new,
+            [seen],
+            "fast playback can cross a live packet's expiry window"
+        );
+        g.perform(Action::Seek(-10));
+        for action in [Action::NextFight, Action::NextKill] {
+            g.perform(action);
+            assert_eq!(g.state().tick, seen.tick);
+            assert!(g.history.next_event(action).is_none());
+            assert!(g.feedback.new.is_empty() && g.feedback.active.len() == 1);
+            assert!(
+                g.project(seen.impact.unwrap().pos)
+                    .distance(g.field_rect().center())
+                    < 2.
+            );
+            g.history(1. / 60.);
+            assert!(g.feedback.new.is_empty() && g.feedback.active.len() == 1);
+            g.perform(Action::Seek(-10));
+        }
+    }
+
+    #[test]
+    fn replay_seeks_and_scrubs_by_elapsed_ticks_not_sample_count() {
+        let mut g = tape(&[0, HZ, 25 * HZ, 60 * HZ]);
+        g.perform(Action::Seek(10));
+        assert_eq!(g.state().tick, 10 * HZ);
+        g.cursor = Some(g.size * 0.5);
+        g.perform(Action::Scrub);
+        assert_eq!(g.state().tick, 30 * HZ);
+        g.perform(Action::Seek(-10));
+        assert_eq!(g.state().tick, 20 * HZ);
+        g.history(0.25);
+        assert_eq!(g.state().tick, 21 * HZ);
+    }
+
+    fn crossing() -> Game {
+        let mut g = Game::default();
+        g.launch(Room::Practice);
+        let s = &mut g.view.state;
+        s.phase = Phase::Playing;
+        s.tick = 2 * HZ;
+        s.units = vec![Unit {
+            id: 9,
+            kind: catalog()
+                .units
+                .iter()
+                .position(|k| k.id == "sdf_bastion_mbt")
+                .unwrap(),
+            owner: 1,
+            team: 1,
+            hp: 10.,
+            pos: [-8040., 0.],
+            heading: PI - 0.1,
+            orders: vec![Command::Move([-8200., 0.])],
+            ..default()
+        }];
+        g.history(0.);
+        g
+    }
+
+    fn last_sample(g: &mut Game, span: u32, x: f32) {
+        let s = &mut g.view.state;
+        s.tick = 2 * HZ + span;
+        s.units[0].pos[0] = x;
+        s.units[0].hp = 5.;
+        s.units[0].heading = -PI + 0.1;
+        s.zones[0].owner = Some(1);
+        s.kills = [1, 2];
+        g.history(0.);
+        g.view.connected = false;
+        g.perform(Action::Replay);
+        g.speed = 1;
+    }
+
+    #[test]
+    fn replay_badges_keep_only_the_recording_seats_known_status() {
+        let mut g = Game::default();
+        g.launch(Room::Practice);
+        let unit = |id, team, name: &str, mounted| Unit {
+            id,
+            team,
+            owner: team,
+            kind: catalog().units.iter().position(|k| k.id == name).unwrap(),
+            hp: 8.,
+            pos: [-8040. + 4. * id as f32, 0.],
+            suppression: 90.,
+            orders: vec![Command::Move([-9000., 0.])],
+            mounted,
+            ..default()
+        };
+        let s = &mut g.view.state;
+        s.phase = Phase::Playing;
+        s.units = vec![
+            unit(1, 0, "sdf_centurion_apc", None),
+            unit(2, 0, "sdf_command_squad", Some(1)),
+            unit(3, 1, "sdf_centurion_apc", None),
+            unit(4, 1, "sdf_command_squad", Some(3)),
+        ];
+        for seat in 0..2 {
+            let owned = 1 + 2 * seat as u32;
+            let mut view = s.for_seat(seat);
+            assert_eq!(view.units.len(), 3, "two vehicles and one known passenger");
+            let frame = Frame::record(&view, seat);
+            assert_eq!(frame.command_carriers, [owned]);
+            frame.project_models(&mut view, &[], 0.);
+            assert_eq!(view.units.len(), 2);
+            for u in &view.units {
+                assert!(u.mounted.is_none() && u.orders.is_empty());
+                assert_eq!(u.suppressed(), u.id == owned);
             }
         }
+    }
+
+    #[test]
+    fn replay_uses_metres_per_second_for_motion_and_corrections() {
+        let mut g = crossing();
+        let unit = &g.view.state.units[0];
+        let speed = catalog().units[unit.kind].speed / 3.6;
+        last_sample(&mut g, HZ, -8040. - speed * 0.5);
+        let (_, fraction) = g.history.walk(9).unwrap();
+        assert!((fraction - 0.5).abs() < 0.001, "{fraction}");
+
+        let mut g = crossing();
+        last_sample(&mut g, HZ, -8110.);
+        g.history(0.5);
+        assert_eq!(g.state().units[0].pos, [-8040., 0.]);
+    }
+
+    #[test]
+    fn replay_sample_boundaries_agree_across_frame_rates() {
+        for fps in [30, 50, 120, 144] {
+            let mut g = crossing();
+            last_sample(&mut g, HZ, -8060.);
+            for _ in 0..fps / 2 {
+                g.history(1. / fps as f32);
+            }
+            assert_eq!(g.history.elapsed_ticks(), HZ / 2, "{fps} Hz");
+            assert_eq!(g.state().units[0].pos, [-8050., 0.]);
+            assert_eq!(g.state().units[0].hp, 10.);
+            for _ in 0..fps / 2 {
+                g.history(1. / fps as f32);
+            }
+            assert!(g.history.at_end() && g.paused, "{fps} Hz");
+            assert_eq!(g.state().units[0].hp, 5.);
+        }
+    }
+
+    #[test]
+    fn replay_blends_motion_across_the_angle_seam_without_early_damage_or_flag_changes() {
+        let mut g = crossing();
+        last_sample(&mut g, HZ, -8060.);
+        assert_eq!(g.history.duration_ticks(), HZ);
+        g.history(0.5);
+        let unit = &g.state().units[0];
+        assert!((unit.pos[0] + 8050.).abs() < 0.01);
+        assert!((unit.heading - PI).abs() < 0.001);
+        assert_eq!(unit.hp, 10.);
+        assert!(unit.orders.is_empty() && unit.path.is_empty());
+        assert!(g.state().zones[0].owner.is_none());
+        assert_eq!(g.state().kills, [0; 2]);
+        assert_eq!(g.history.elapsed_ticks(), HZ / 2);
+        g.history(0.5);
+        assert_eq!(g.state().zones[0].owner, Some(1));
+        assert_eq!(g.state().units[0].hp, 5.);
+        assert!(g.paused && g.history.at_end());
+        g.perform(Action::Pause);
+        assert_eq!(g.state().tick, 2 * HZ);
+        assert!(!g.paused);
+    }
+
+    #[test]
+    fn replay_cannot_bridge_a_lost_contact_even_inside_one_sample_interval() {
+        let mut g = crossing();
+        let mut other = g.view.state.units.pop().unwrap();
+        g.view.state.tick += HZ / 2;
+        g.history(0.);
+        other.pos = [-8058., 0.];
+        g.view.state.units.push(other);
+        last_sample(&mut g, HZ, -8060.);
+        g.history(0.25);
+        assert_eq!(g.state().units[0].pos, [-8040., 0.]);
+        g.history(0.25);
+        assert!(g.state().units.is_empty());
+        g.history(0.5);
+        assert_eq!(g.state().units[0].pos, [-8060., 0.]);
+        g.displayed.insert(9, vec2(-8060., 0.));
+        g.cursor = Some(g.size * 0.5);
+        g.perform(Action::Scrub);
+        assert!(g.state().units.is_empty() && g.displayed.is_empty());
+        g.perform(Action::Seek(-10));
+        assert_eq!(g.state().units[0].pos, [-8040., 0.]);
+        assert_eq!(g.state().units[0].hp, 10.);
+    }
+
+    #[test]
+    fn replay_refuses_teleports_replacements_and_missing_snapshots() {
+        for (span, x, replacement) in [
+            (HZ, -9400., false),
+            (3 * HZ, -8060., false),
+            (HZ, -8060., true),
+        ] {
+            let mut g = crossing();
+            if replacement {
+                g.view.state.units[0].id += 1;
+            }
+            last_sample(&mut g, span, x);
+            g.history(0.5);
+            let unit = &g.state().units[0];
+            assert_eq!((unit.id, unit.pos), (9, [-8040., 0.]));
+            assert_eq!(unit.heading, PI - 0.1);
+        }
+    }
+
+    #[test]
+    fn replay_handles_a_partial_terminal_interval_and_reconnects_cleanly() {
+        let mut g = crossing();
+        g.view.state.phase = Phase::Finished;
+        g.view.state.tick += HZ / 4;
+        g.history(0.);
+        g.perform(Action::Replay);
+        g.history(0.0625);
+        assert!(g.paused && g.history.at_end());
+        assert_eq!(g.state().phase, Phase::Finished);
+        let mut g = tape(&[0, HZ, 2 * HZ]);
+        g.displayed.insert(9, Vec2::ONE);
+        g.view.connected = true;
+        g.history(0.01);
+        assert!(g.history.cursor.is_none() && g.history.active.is_none());
+        assert!(g.displayed.is_empty());
+        assert_eq!(g.speed, 1);
+    }
+
+    #[test]
+    fn replay_objective_markers_focus_without_issuing_orders() {
+        let mut g = crossing();
+        let flag = g.map().zones[0].pos;
+        let relay = g.map().zones[1].pos;
+        g.view.state.relay = Some(Relay {
+            pos: relay,
+            ..default()
+        });
+        last_sample(&mut g, HZ, -8060.);
+        g.perform(Action::Seek(10));
+        for pos in [flag, relay] {
+            g.perform(Action::ResetView);
+            let items = hud::layout(&g);
+            let marker = items
+                .iter()
+                .find(|i| i.action == Some(Action::Focus(pos)))
+                .unwrap();
+            let action = hud::hit(&g, marker.rect.center()).unwrap();
+            assert!(action == Action::Focus(pos));
+            g.perform(action);
+            assert!(!g.can_order() && g.order_feedback.new.is_none());
+            assert!(g.project(pos).distance(g.field_rect().center()) < 2.);
+        }
+    }
+
+    #[test]
+    fn replay_after_disconnect_dismisses_the_airwing() {
+        let mut g = crossing();
+        g.perform(Action::Airwing);
+        assert!(g.airwing);
+        g.view.connected = false;
+        g.perform(Action::Replay);
+        assert!(!g.airwing);
+        assert!(
+            hud::layout(&g)
+                .iter()
+                .any(|i| i.action == Some(Action::EndReplay))
+        );
+    }
+
+    #[test]
+    fn replay_reconnect_suppresses_the_snapshot_and_presents_the_next_hit_once() {
+        use isle_rules::{CombatEvent, CombatUnit, Impact, Outcome};
+        let mut g = tape(&[0, HZ]);
+        g.room = Room::Guest;
+        let team = g.team();
+        let commander = CombatUnit {
+            id: 3,
+            owner: team,
+            kind: catalog().units.iter().position(|k| k.commander).unwrap(),
+            pos: [-8040., 0.],
+            airborne: false,
+        };
+        let strike = |id, tick| CombatEvent {
+            id,
+            tick,
+            source: None,
+            impact: Some(Impact {
+                pos: commander.pos,
+                outcome: Outcome::Penetration,
+                unit: Some(commander),
+            }),
+        };
+        g.view.connected = true;
+        g.view.state.combat = vec![strike(9, HZ - 1)];
+        g.history(1. / 60.);
+        assert!(g.history.cursor.is_none());
+        g.feedback.update(&g.view.state, team, 0.);
+        assert!(g.feedback.new.is_empty() && g.feedback.alerts.is_empty());
+        g.view.state.tick += 1;
+        g.view.state.combat.push(strike(10, HZ + 1));
+        g.history(1. / 60.);
+        assert_eq!(g.history.reports, [strike(10, HZ + 1)]);
+        g.feedback.update(&g.view.state, team, 0.);
+        assert_eq!(g.feedback.new.len(), 1);
+        assert_eq!(g.feedback.new[0].id, 10);
+        assert_eq!(g.feedback.alerts.len(), 1);
+        g.feedback.update(&g.view.state, team, 0.);
+        assert!(g.feedback.new.is_empty() && g.feedback.alerts.is_empty());
+    }
+
+    #[test]
+    fn replay_flag_jump_and_bar_fit_both_window_shapes() {
+        let mut g = crossing();
+        last_sample(&mut g, 2 * HZ, -8060.);
+        let mark = Moment {
+            tick: 3 * HZ,
+            pos: [-8050., 0.],
+        };
+        g.history.fights.push(mark);
+        g.history.kills.push(mark);
+        g.paused = true;
+        for size in [vec2(1280., 720.), vec2(1265., 1545.)] {
+            g.size = size;
+            let items = hud::layout(&g);
+            let buttons = [
+                Action::Speed,
+                Action::Seek(-10),
+                Action::Pause,
+                Action::Seek(10),
+                Action::NextFight,
+                Action::NextKill,
+                Action::NextFlag,
+                Action::EndReplay,
+            ];
+            let rects = buttons.map(|action| {
+                items
+                    .iter()
+                    .find(|i| i.action == Some(action))
+                    .unwrap()
+                    .rect
+            });
+            assert!(rects.windows(2).all(|pair| pair[0].max.x < pair[1].min.x));
+            assert!(rects.last().unwrap().max.x < hud::mini(&g).min.x);
+            assert!(
+                rects
+                    .iter()
+                    .all(|rect| rect.min.y > track(size).max.y && rect.max.y < size.y)
+            );
+        }
+        g.perform(Action::NextFlag);
+        assert!(g.history.at_end() && g.history.next_event(Action::NextFlag).is_none());
+        assert_eq!(g.state().zones[0].owner, Some(1));
+        assert!(
+            g.project(g.map().zones[0].pos)
+                .distance(g.field_rect().center())
+                < 2.
+        );
     }
 }

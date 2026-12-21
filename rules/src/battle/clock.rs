@@ -29,10 +29,15 @@ impl Control {
     }
 }
 
-fn presence(units: &[Unit], pos: Point, size: Point) -> [bool; 2] {
+fn presence(
+    units: &[Unit],
+    pos: Point,
+    size: Point,
+    eligible: impl Fn(&Unit) -> bool,
+) -> [bool; 2] {
     let mut teams = [false; 2];
     for u in units {
-        if u.present() && inside(u.pos, pos, size) {
+        if u.present() && inside(u.pos, pos, size) && eligible(u) {
             teams[u.team] = true;
         }
     }
@@ -51,7 +56,9 @@ impl State {
         }
         let map = self.map();
         for (zone, c) in map.zones.iter().zip(&mut self.zones) {
-            c.capture(presence(&self.units, zone.pos, zone.size));
+            c.capture(presence(&self.units, zone.pos, zone.size, |u| {
+                u.data().commander && !u.routing && !u.airborne()
+            }));
         }
         let warning = self.regulation() * 3 / 10;
         self.update_relay(warning);
@@ -117,7 +124,7 @@ impl State {
             return;
         };
         if self.tick >= site.opens && site.recovered.is_none() {
-            let sides = presence(&self.units, site.pos, [44.; 2]);
+            let sides = presence(&self.units, site.pos, [44.; 2], |_| true);
             site.contested = sides == [true; 2];
             if !site.contested {
                 let team = sides.iter().position(|&p| p);
@@ -158,8 +165,12 @@ impl State {
                     && u.data().road > 0.
             })
             .min_by(|a, b| a.pos[0].abs().total_cmp(&b.pos[0].abs()));
-        let primary = runner.map(|u| (u.pos, u.data().road.min(60.)));
-        for (start, speed) in primary.into_iter().chain([(map.entries[team][0], 60.)]) {
+        let max_pace = catalog::metres_per_second(60.);
+        let primary = runner.map(|u| (u.pos, u.data().road_mps().min(max_pace)));
+        for (start, speed) in primary
+            .into_iter()
+            .chain([(map.entries[team][0], max_pace)])
+        {
             let range = 70. * speed;
             for factor in [0.75, 0.55, 0.35] {
                 let reach = range * factor;

@@ -5,7 +5,7 @@
   "icon": "assets/icons/units/vanguard/vanguard_fortress_tank.png",
   "health": 30,
   "speed": {
-    "road": 75,
+    "road": 97.5,
     "offRoad": 54,
     "rotation": 8
   },

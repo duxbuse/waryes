@@ -1,0 +1,45 @@
+{
+  "id": "vanguard_talon_aa",
+  "name": "Talon AA Fighter",
+  "cost": 180,
+  "icon": "assets/icons/units/vanguard/vanguard_talon_interceptor.png",
+  "health": 8,
+  "speed": {
+    "road": 1800,
+    "offRoad": 1800,
+    "rotation": 8
+  },
+  "armor": {
+    "front": 30,
+    "side": 30,
+    "rear": 30,
+    "top": 30
+  },
+  "fuel": 1500,
+  "autonomy": {
+    "road": 1500,
+    "offRoad": 1500
+  },
+  "optics": "Good",
+  "stealth": "Good",
+  "forwardDeploy": 0,
+  "weapons": [
+    {
+      "weaponId": "aa_airborne",
+      "count": 1,
+      "maxAmmo": 6,
+      "turretMounted": false
+    }
+  ],
+  "category": "AIR",
+  "tags": [],
+  "isCommander": false,
+  "commanderAuraRadius": 0,
+  "transportCapacity": 0,
+  "canBeTransported": false,
+  "transportSize": 1,
+  "veterancyBonus": 0.1,
+  "modelCount": 1,
+  "airDefence": "heat",
+  "airSight": 7500
+}

@@ -4,10 +4,10 @@
   "cost": 45,
   "icon": "assets/icons/categories/helicopter.png",
   "modelCount": 2,
-  "health": 10,
+  "health": 4,
   "speed": {
-    "road": 100,
-    "offRoad": 100,
+    "road": 150,
+    "offRoad": 150,
     "rotation": 8
   },
   "armor": {

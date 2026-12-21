@@ -1,6 +1,6 @@
 {
   "name": "Demolisher Cannon",
-  "range": 800,
+  "range": 1500,
   "penetration": 180,
   "damage": 100,
   "suppression": 500,

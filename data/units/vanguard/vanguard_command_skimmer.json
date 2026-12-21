@@ -5,7 +5,7 @@
   "icon": "assets/icons/categories/truck.svg",
   "health": 7,
   "speed": {
-    "road": 80,
+    "road": 104,
     "offRoad": 60,
     "rotation": 8
   },
@@ -25,7 +25,7 @@
   "forwardDeploy": 0,
   "weapons": [
     {
-      "weaponId": "vanguard_kinetic_rifle",
+      "weaponId": "command_carbine",
       "count": 1,
       "maxAmmo": 15,
       "turretMounted": true

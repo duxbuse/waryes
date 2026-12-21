@@ -1,6 +1,11 @@
 //! Stellar Siege. The renderer, local driver and authoritative peer all use the
 //! same game types. Positions are [x,z] in metres relative to the map centre.
 mod battle;
+pub use battle::bot::BotMemory;
+pub use battle::feedback::{
+    COMBAT_WINDOW, CombatEvent, CombatHistory, CombatUnit, Impact, Launch, MAX_COMBAT_EVENTS,
+    Outcome,
+};
 pub mod catalog;
 pub mod maps;
 #[cfg(test)]
@@ -9,7 +14,11 @@ mod tests;
 use catalog::Deck;
 use serde::{Deserialize, Serialize};
 
+pub const AIRWING_LIMIT: usize = 9;
 pub const HZ: u32 = 60;
+pub const LANDING_TICKS: u32 = 2 * HZ;
+/// Time a dismounted squad needs to complete a field defence.
+pub const DIG_IN_TICKS: u32 = 30 * HZ;
 /// All authored boards share one clock, independent of their physical width.
 pub const REGULATION_MINUTES: u32 = 51;
 /// Distance from the centre to the normal deployment line, in map widths.
@@ -36,6 +45,9 @@ pub enum Action {
     DigIn,
     ReturnFire(bool),
     Sell,
+    Evacuate,
+    /// Carrier side of a boarding order. Created only by the simulation.
+    Pickup(u32),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -57,6 +69,12 @@ pub enum Order {
     },
     Wave(Vec<(usize, Point)>),
     Reinforce(Vec<Reinforcement>),
+    Relaunch {
+        id: u32,
+        pos: Point,
+        gate: Option<usize>,
+        movement: Travel,
+    },
     Command {
         ids: Vec<u32>,
         action: Action,
@@ -68,6 +86,10 @@ pub enum Order {
         movement: Travel,
         slots: Vec<(u32, Point)>,
     },
+    /// One receipt for a mixed selection of garrisons and transports.
+    Disembark(Vec<u32>),
+    /// Invert each selected unit's policy at the time the order arrives.
+    ToggleFire(Vec<u32>),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -79,6 +101,7 @@ pub enum Phase {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Unit {
+    pub air_slot: Option<usize>,
     pub id: u32,
     pub team: usize,
     pub owner: usize,
@@ -100,6 +123,9 @@ pub struct Unit {
     pub dug_in: bool,
     pub returning: bool,
     pub shot: Option<(u32, Point)>,
+    /// Last anti-air launch against a plane (tick, aircraft ID). Host only.
+    #[serde(skip)]
+    pub plane_launch: Option<(u32, u32)>,
     pub born: u32,
     pub ammo: Vec<u32>,
     pub veterancy: u32,
@@ -107,6 +133,8 @@ pub struct Unit {
     pub routing: bool,
     pub supply: u32,
     pub elapsed: u32,
+    /// Command helicopter descent progress. Counts back down on takeoff.
+    pub landing_ticks: u32,
     pub target: Option<u32>,
     pub timers: Vec<f32>,
     pub retaliate: Option<u32>,
@@ -141,6 +169,7 @@ pub struct Reinforcement {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Delivery {
+    pub crew: Option<Aircrew>,
     pub gate: usize,
     pub movement: Travel,
     pub team: usize,
@@ -148,6 +177,31 @@ pub struct Delivery {
     pub card: usize,
     pub pos: Point,
     pub tick: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Aircrew {
+    pub slot: usize,
+    pub kills: u32,
+    pub veterancy: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Service {
+    Refuel,
+    Repair,
+    Rearm,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Aircraft {
+    /// Last sortie ID also prevents replaying a stale launch order.
+    pub id: u32,
+    pub owner: usize,
+    pub card: usize,
+    pub crew: Aircrew,
+    pub service: Service,
+    pub ready: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -209,16 +263,25 @@ pub struct State {
     pub decks: [Deck; 2],
     pub remaining: [Vec<u32>; 2],
     pub units: Vec<Unit>,
+    /// Recent launches and strikes authorised for this filtered player view.
+    pub combat: Vec<CombatEvent>,
+    /// Per-team event streams belong to the simulation, never a player view.
+    #[serde(skip)]
+    pub combat_history: Option<std::sync::Arc<[CombatHistory; 2]>>,
     pub zones: Vec<Control>,
     pub buildings: Vec<f32>,
     pub defenses: Vec<Defense>,
     pub overtime: bool,
     pub winner: Option<usize>,
     pub deliveries: Vec<Delivery>,
+    pub hangar: Vec<Aircraft>,
     pub cpu: Vec<Cpu>,
     pub relay: Option<Relay>,
     pub next_id: u32,
     pub rng: u32,
+    /// Host-only decisions. Never include abandoned routes or losses in guest views.
+    #[serde(skip)]
+    pub bot_memory: BotMemory,
 }
 impl State {
     pub fn team(&self, seat: usize) -> usize {

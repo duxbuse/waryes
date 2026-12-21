@@ -1,41 +1,55 @@
 use super::*;
 use crate::SeatKind;
 
+const COLUMN: f32 = 344.;
+const ROW: f32 = 40.;
+
 impl Layout {
     pub(super) fn lobby(&mut self, g: &Game) {
-        let x = g.size.x - 781.;
-        let y = g.size.y * 0.5 - 223.;
-        self.block([x, y, 743., 446.], INK);
+        let x = (g.size.x + 440.) * 0.5 - 378.;
+        let y = g.size.y * 0.5 - 171.;
+        self.block([x, y, 756., 342.], INK);
         self.label(
-            [x + 23., y + 16., 694., 45.],
+            [x + 24., y + 12., 704., 38.],
             format!("{}    /    Deployment roster", g.map().name),
-            22.,
+            21.,
             IVORY,
         );
         let invites = g.invited_seats();
         for team in 0..2 {
-            let left = x + 23. + team as f32 * 358.;
-            self.label([left, y + 72., 339., 27.], SIDE[team], 15., TEAM[team]);
+            let left = x + 24. + team as f32 * 364.;
+            self.label([left, y + 55., COLUMN, 22.], SIDE[team], 13., TEAM[team]);
+            self.block([left, y + 81., COLUMN, 1.], RULE);
             for slot in 1..=5 {
-                let top = y + 110. + (slot - 1) as f32 * 63.;
+                let top = y + 89. + (slot - 1) as f32 * 47.;
+                if slot > 1 {
+                    self.block([left, top - 4., COLUMN, 1.], RULE);
+                }
                 if let Some(&(id, _, _)) = invites.iter().find(|(_, t, i)| *t == team && *i == slot)
                 {
-                    self.text(
-                        [left, top, 139., 50.],
+                    self.label(
+                        [left, top, 144., ROW],
                         format!("Friend  {slot}"),
-                        15.,
+                        14.,
                         IVORY,
-                        NAVY,
                     );
                     if g.view.present.contains(&id) {
-                        self.text([left + 144., top, 194., 50.], "Connected", 14., GREEN, NAVY);
-                    } else if g.view.invites.iter().any(|(n, _)| *n == id) {
-                        self.small(
-                            [left + 144., top, 194., 50.],
-                            "Copy invite",
-                            Action::Copy(id),
-                            true,
+                        self.text(
+                            [left + 148., top, 196., ROW],
+                            "Connected",
+                            14.,
+                            GREEN,
+                            CLEAR,
                         );
+                    } else if g.view.invites.iter().any(|(n, _)| *n == id) {
+                        self.text(
+                            [left + 148., top, 196., ROW],
+                            "Copy invite",
+                            14.,
+                            GOLD,
+                            RAISED,
+                        )
+                        .action = Some(Action::Copy(id));
                     }
                 } else {
                     let title = if slot == 1 {
@@ -45,13 +59,13 @@ impl Layout {
                     } else {
                         "Closed"
                     };
-                    self.text([left, top, 338., 50.], title, 14., MUTED, NAVY);
+                    self.label([left, top, COLUMN, ROW], title, 14., MUTED);
                 }
             }
         }
     }
-    pub(super) fn team_setup(&mut self, g: &Game) {
-        let x = g.size.x - 791.;
+    pub(super) fn team_setup(&mut self, g: &Game, preview: Rect) {
+        let x = preview.min.x;
         let count = |team: usize| {
             1 + g.extra[team]
                 .iter()
@@ -59,7 +73,7 @@ impl Layout {
                 .count()
         };
         self.small(
-            [x, 22., 210., 39.],
+            [x, preview.min.y - 43., 188., 34.],
             format!(
                 "{} vs {}     /     {}",
                 count(0),
@@ -67,39 +81,40 @@ impl Layout {
                 if g.teams { "Show map" } else { "Edit teams" }
             ),
             Action::Teams,
-            g.teams,
+            false,
         );
         if !g.teams {
             return;
         }
-        let top = (g.size.y - 546.) * 0.5;
-        self.block([x, top, 756., 475.], INK);
-        self.label([x + 24., top + 15., 705., 31.], "Team roster", 22., IVORY);
+        let top = preview.center().y - 184.;
+        self.block([x, top, preview.width(), 368.], INK);
+        self.label([x + 24., top + 15., 708., 28.], "Team roster", 21., IVORY);
         self.label(
-            [x + 24., top + 46., 715., 31.],
+            [x + 24., top + 45., 708., 24.],
             "Hosting opens the first Ember seat to a friend. Add more on either side.",
             14.,
             MUTED,
         );
         for (team, &color) in TEAM.iter().enumerate() {
-            let left = x + 22. + team as f32 * 365.;
+            let left = x + 24. + team as f32 * 364.;
             self.label(
-                [left, top + 91., 343., 30.],
+                [left, top + 80., COLUMN, 21.],
                 if team == 0 {
                     "AZURE    /    YOUR TEAM"
                 } else {
                     "EMBER    /    OPPOSITION"
                 },
-                14.,
+                13.,
                 color,
             );
+            self.block([left, top + 105., COLUMN, 1.], RULE);
             let (role, deck) = if team == 0 {
                 ("You", g.chosen())
             } else {
                 ("CPU", g.cpu_deck(g.opponent))
             };
             self.text(
-                [left, top + 129., 343., 44.],
+                [left, top + 113., COLUMN, ROW],
                 if team == 1 && g.with_friends() {
                     "Invite friend    /    Seat 1".into()
                 } else {
@@ -110,17 +125,17 @@ impl Layout {
                 NAVY,
             );
             for (i, seat) in g.extra[team].iter().enumerate() {
-                let y = top + 187. + i as f32 * 63.;
+                let y = top + 161. + i as f32 * 48.;
                 match seat.kind {
                     SeatKind::Closed => {
                         self.small(
-                            [left, y, 165., 51.],
+                            [left, y, 170., ROW],
                             "+  CPU",
                             Action::ToggleCpu(team, i),
                             false,
                         );
                         self.small(
-                            [left + 171., y, 172., 51.],
+                            [left + 174., y, 170., ROW],
                             "+  Friend",
                             Action::ToggleFriend(team, i),
                             false,
@@ -129,14 +144,14 @@ impl Layout {
                     }
                     SeatKind::Friend => {
                         self.text(
-                            [left, y, 311., 51.],
+                            [left, y, 310., ROW],
                             format!("Invite friend    /    Seat {}", i + 2),
                             14.,
                             color,
                             NAVY,
                         );
                         self.small(
-                            [left + 315., y, 28., 51.],
+                            [left + 314., y, 30., ROW],
                             "×",
                             Action::ToggleFriend(team, i),
                             false,
@@ -147,32 +162,32 @@ impl Layout {
                 }
                 let name = &g.cpu_deck(seat.deck).name;
                 self.small(
-                    [left, y, 26., 51.],
+                    [left, y, 30., ROW],
                     "‹",
                     Action::CpuDeck(team, i, -1),
                     false,
                 );
                 self.text(
-                    [left + 28., y, 176., 51.],
-                    short(name, 36),
-                    12.,
+                    [left + 32., y, 172., ROW],
+                    short(name, 32),
+                    13.,
                     IVORY,
                     NAVY,
                 );
                 self.small(
-                    [left + 206., y, 26., 51.],
+                    [left + 206., y, 30., ROW],
                     "›",
                     Action::CpuDeck(team, i, 1),
                     false,
                 );
                 self.small(
-                    [left + 237., y, 73., 51.],
+                    [left + 240., y, 70., ROW],
                     ["Easy", "Medium", "Hard"][seat.difficulty],
                     Action::CpuLevel(team, i),
                     false,
                 );
                 self.small(
-                    [left + 315., y, 28., 51.],
+                    [left + 314., y, 30., ROW],
                     "×",
                     Action::ToggleCpu(team, i),
                     false,

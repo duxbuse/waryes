@@ -5,7 +5,7 @@
   "icon": "assets/icons/units/sdf/sdf_field_gun_bombast.png",
   "health": 5,
   "speed": {
-    "road": 6,
+    "road": 7.8,
     "offRoad": 4,
     "rotation": 4
   },
@@ -18,7 +18,7 @@
   "fuel": null,
   "autonomy": null,
   "optics": "Normal",
-  "stealth": "Poor",
+  "stealth": "Medium",
   "forwardDeploy": 0,
   "weapons": [
     {

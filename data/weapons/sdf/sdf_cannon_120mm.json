@@ -1,6 +1,6 @@
 {
   "name": "Battle Cannon",
-  "range": 2000,
+  "range": 1750,
   "penetration": 150,
   "damage": 68,
   "suppression": 300,

@@ -1,0 +1,38 @@
+{
+  "id": "vanguard_command_squad",
+  "name": "Vanguard Command Squad",
+  "cost": 120,
+  "icon": "assets/icons/units/vanguard/vanguard_infantry.png",
+  "modelCount": 8,
+  "health": 16,
+  "speed": {
+    "road": 30,
+    "offRoad": 25,
+    "rotation": 180
+  },
+  "armor": {
+    "front": 0,
+    "side": 0,
+    "rear": 0,
+    "top": 0
+  },
+  "optics": "Good",
+  "stealth": "Good",
+  "forwardDeploy": 0,
+  "isCommander": true,
+  "weapons": [
+    {
+      "weaponId": "vanguard_kinetic_rifle",
+      "count": 4,
+      "maxAmmo": 20,
+      "turretMounted": false
+    }
+  ],
+  "category": "INF",
+  "tags": [],
+  "commanderAuraRadius": 0,
+  "transportCapacity": 0,
+  "canBeTransported": true,
+  "transportSize": 1,
+  "veterancyBonus": 0.1
+}

@@ -5,7 +5,7 @@
   "icon": "assets/icons/units/vanguard/vanguard_hunter_tank_laser.png",
   "health": 16,
   "speed": {
-    "road": 95,
+    "road": 123.5,
     "offRoad": 68,
     "rotation": 8
   },

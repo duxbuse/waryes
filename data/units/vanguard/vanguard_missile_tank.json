@@ -5,7 +5,7 @@
   "icon": "assets/icons/units/vanguard/vanguard_missile_tank.png",
   "health": 13,
   "speed": {
-    "road": 95,
+    "road": 123.5,
     "offRoad": 70,
     "rotation": 6
   },

@@ -1,0 +1,45 @@
+{
+  "id": "sdf_command_lift",
+  "name": "Petrel Command Helicopter",
+  "cost": 145,
+  "icon": "assets/icons/categories/helicopter.png",
+  "modelCount": 1,
+  "health": 4,
+  "speed": {
+    "road": 160,
+    "offRoad": 160,
+    "rotation": 8
+  },
+  "armor": {
+    "front": 3,
+    "side": 3,
+    "rear": 2,
+    "top": 2
+  },
+  "fuel": 400,
+  "autonomy": {
+    "road": 500,
+    "offRoad": 500
+  },
+  "optics": "Good",
+  "stealth": "Poor",
+  "forwardDeploy": 0,
+  "weapons": [
+    {
+      "weaponId": "command_carbine",
+      "count": 1,
+      "maxAmmo": 15,
+      "turretMounted": true
+    }
+  ],
+  "category": "LOG",
+  "tags": [
+    "helicopter"
+  ],
+  "isCommander": true,
+  "commanderAuraRadius": 150,
+  "transportCapacity": 0,
+  "canBeTransported": false,
+  "transportSize": 1,
+  "veterancyBonus": 0.1
+}

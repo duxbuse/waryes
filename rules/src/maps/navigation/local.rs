@@ -1,5 +1,5 @@
 //! Refine each bridge-to-bridge leg at street scale. Avoid allocating a grid
-//! for the whole 125 km map. A clear run costs just one ray. When obstructed
+//! for the whole map. A clear run costs just one ray. When obstructed
 //! we expand the nearest corners first, and step locally to clear clusters.
 use super::*;
 use glam::{Vec2, vec2};
@@ -194,10 +194,12 @@ impl Map {
 #[test]
 fn routes_around_long_sheds_and_between_tightly_spaced_lots() {
     for (id, start, end) in [
-        (3, [-22407.258, 10421.875], [-22000., 11000.]),
-        (4, [-46762.43, 23599.258], [-45000., 17509.375]),
+        (3, [-22.407259, 10.421875], [-22., 11.]),
+        (4, [-37.409943, 18.879406], [-36., 14.0075]),
     ] {
         let map = get(id);
+        let [start, end] =
+            [start, end].map(|p| map.nearby_ground(p.map(|v| v * map.size / 100.)).unwrap());
         let path = map.route(start, end, false);
         assert_eq!(path.last(), Some(&end));
         let mut last = start;

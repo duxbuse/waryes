@@ -1,7 +1,22 @@
 //! Desktop smoke test. Compiled out of normal Linux binaries.
+mod animation;
+mod awareness;
+mod clarity;
+mod eligibility;
+mod guidance;
+mod interaction;
+mod manoeuvre;
+mod pacing;
+mod passing;
+mod replay_motion;
+mod spectacle;
+mod visibility;
 use super::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use std::{fs, io::Write, path::PathBuf, time::Instant};
+
+// Keep staged scenes on Black Isle’s straight highway. Offsets are metres.
+const ROAD_X: f32 = -0.11 * maps::PLAYABLE_SIZE as f32;
 
 #[derive(Resource)]
 struct Script {
@@ -11,6 +26,7 @@ struct Script {
     capture: Option<Instant>,
     stage: usize,
     saved: Instant,
+    settled_frames: usize,
 }
 
 pub fn install(app: &mut App) {
@@ -18,12 +34,162 @@ pub fn install(app: &mut App) {
         return;
     };
     let folder = PathBuf::from(std::env::var_os("ISLE_SHOTS").expect("ISLE_SHOTS"));
-    let mut g = app.world_mut().resource_mut::<Game>();
-    if std::env::var_os("ISLE_TALL").is_some() {
-        g.size = vec2(1280., 1280. * 1545. / 1265.);
+    if scene == "passing" {
+        passing::install(app, folder);
+        return;
     }
-    match scene.as_str() {
+    if scene == "visibility" {
+        visibility::install(app, folder);
+        return;
+    }
+    if scene == "replay-motion" {
+        replay_motion::install(app, folder);
+        return;
+    }
+    if scene == "clarity" {
+        clarity::install(app, folder);
+        return;
+    }
+    if scene == "spectacle" {
+        spectacle::install(app, folder);
+        return;
+    }
+    if scene == "guidance" {
+        guidance::install(app, folder);
+        return;
+    }
+    if scene == "awareness" {
+        awareness::install(app, folder);
+        return;
+    }
+    if scene == "eligibility" {
+        eligibility::install(app, folder);
+        return;
+    }
+    if scene == "manoeuvre" {
+        manoeuvre::install(app, folder);
+        return;
+    }
+    if scene == "interaction" {
+        interaction::install(app, folder);
+        return;
+    }
+    if matches!(scene.as_str(), "animation" | "aftermath") {
+        animation::install(app, folder, scene == "aftermath");
+        return;
+    }
+    if scene == "framepacing" {
+        pacing::install(app, folder);
+        return;
+    }
+    let mut g = app.world_mut().resource_mut::<Game>();
+    let (width, height) = initial_resolution();
+    let window = vec2(width as f32, height as f32);
+    g.size = window / g.settings.interface.scale(window);
+    prepare_scene(&mut g, &scene);
+    app.insert_resource(Script {
+        scene,
+        folder,
+        start: Instant::now(),
+        capture: None,
+        stage: 0,
+        saved: Instant::now(),
+        settled_frames: 0,
+    })
+    .add_systems(Update, drive.after(refresh).before(controls::input));
+}
+
+#[test]
+fn terrain_scenes_find_their_landmarks_on_the_playable_board() {
+    for scene in [
+        "ruins",
+        "cityruins",
+        "farmruins",
+        "streetroute",
+        "groveroute",
+        "crossing",
+        "grainstop",
+        "city",
+    ] {
+        let mut game = Game::default();
+        prepare_scene(&mut game, scene);
+        let target = game.ground(game.field_rect().center());
+        assert!(target.iter().all(|v| v.abs() < game.map().size * 0.5));
+        if scene.ends_with("ruins") {
+            assert!(game.state().buildings.contains(&0.));
+        }
+        if scene == "crossing" {
+            assert!(game.map().walkable(target));
+        }
+        if scene == "grainstop" {
+            assert!(
+                game.map()
+                    .railway()
+                    .stops
+                    .iter()
+                    .any(|s| s.contains(target.into()))
+            );
+        }
+        if scene == "city" {
+            assert_eq!(game.board, 4);
+            assert!(Vec2::from(target).distance(game.atlas_position(-3., 3.).into()) < 1.);
+        }
+    }
+}
+
+// Surveyed parcels and station aprons use fixed metre offsets from their
+// village. Read their actual centres from the generated board.
+fn farm_site(g: &Game, index: usize) -> [f32; 2] {
+    g.map().districts(g.map_id()).farmland(1).yards[index]
+        .centre
+        .into()
+}
+
+fn grain_stop(g: &Game) -> [f32; 2] {
+    g.map()
+        .railway()
+        .stops
+        .iter()
+        .find(|s| s.id == 1)
+        .unwrap()
+        .at
+        .into()
+}
+
+fn prepare_scene(g: &mut Game, scene: &str) {
+    match scene {
         "tour" | "menu" | "guest" => {}
+        "impacts" => {
+            g.launch(Room::Practice);
+            g.sim = None; // Drive a frozen, already-filtered presentation fixture.
+            g.paused = true;
+            g.view.state.phase = Phase::Playing;
+            g.view.state.tick = HZ;
+            g.settings.reduced_flashes = false;
+            g.settings.fog = false;
+            encounter(g, 0);
+        }
+        "grove-edge" | "grove-road" => {
+            // Compare the same woodland in daylight with the normal field
+            // camera. Freeze the board after deployment and hide the fog.
+            let (board, [x, z], width) = if scene == "grove-edge" {
+                (1, [-26., 5.], 18.)
+            } else {
+                (0, [0., -14.], 22.)
+            };
+            g.board = board;
+            g.settings = Settings::default();
+            g.settings.edge = 0;
+            g.settings.fog = false;
+            g.launch(Room::Practice);
+            g.sim = None;
+            g.view.state.phase = Phase::Playing;
+            g.view.state.tick = HZ;
+            g.guidance_dismissed = true;
+            g.opening_view = false;
+            g.zoom = g.zoom_for_width(width * g.map().size / 100.);
+            g.focus_point(g.atlas_position(x, z));
+        }
         "capital" | "farmstead" | "fields" | "endline" | "grainmills" | "crosscountry"
         | "regional" | "ranger" | "park" | "reservoir" | "spillway" | "tundra" | "grainstop"
         | "viaduct" | "throat" | "foothills" | "ironrail" | "circuit" | "canal" | "reserve"
@@ -31,7 +197,7 @@ pub fn install(app: &mut App) {
         | "street" | "woods" | "crossing" | "silos" | "grain" | "orchard" | "dairy" | "hub"
         | "mills" | "suburb" | "yard" | "rail" | "port" | "city" | "tower" | "town"
         | "exchange" | "works" | "links" | "market" | "station" | "civic" | "crown" => {
-            g.board = match scene.as_str() {
+            g.board = match scene {
                 "district" | "street" | "woods" | "silos" | "grain" | "orchard" | "dairy"
                 | "hub" | "crosscountry" | "ranger" | "park" | "reservoir" | "spillway"
                 | "regional" | "grainstop" | "viaduct" | "throat" | "westline" | "reserve"
@@ -51,54 +217,67 @@ pub fn install(app: &mut App) {
             if scene == "convoy" {
                 g.perform(Action::Inspect);
             }
-            if let Some((point, width)) = match scene.as_str() {
-                "capital" => Some(([29000., -4000.], 11500.)),
-                "farmstead" => Some(([-25206.596, -21948.527], 480.)),
-                "grainmills" => Some(([-23735.037, -23247.629], 520.)),
-                "fields" => Some(([-25000., -20000.], 8000.)),
-                "endline" => Some(([-16600., -49925.], 1050.)),
-                "district" => Some(([-4000., -4000.], 4600.)),
-                "street" => Some(([-4000., -4000.], 580.)),
-                "town" => Some(([-3000., -3000.], 2300.)),
-                "links" => Some(([-30000., -23500.], 21000.)),
-                "crosscountry" => Some(([-25600., -19100.], 10500.)),
-                "regional" => Some(([-28200., 2300.], 15500.)),
-                "reservoir" => Some(([-26000., 1000.], 4200.)),
-                "spillway" => Some(([-26000., 1780.], 1080.)),
-                "ranger" => Some(([-24000., -38000.], 360.)),
-                "park" => Some(([-24000., -38000.], 18500.)),
-                "reserve" => Some(([42000., 8000.], 11200.)),
-                "nature" => Some(([-22000., 40000.], 560.)),
-                "tundra" => Some(([-40000., -40000.], 425.)),
-                "grainstop" => Some(([-25120., -19025.], 1030.)),
-                "throat" => Some(([-27480., 4872.], 680.)),
-                "viaduct" => Some(([-10000., -1700.], 580.)),
-                "westline" => Some(([-9750., -1700.], 15500.)),
-                "circuit" => Some(([0., 3000.], 90000.)),
-                "canal" => Some(([-12000., -21200.], 26000.)),
-                "ironrail" => Some(([500., 0.], 27000.)),
-                "foothills" => Some(([0., -29200.], 32500.)),
-                "crownrail" => Some(([0., 0.], 28000.)),
-                "silos" => Some(([-25240., -20000.], 520.)),
-                "grain" => Some(([-25000., -20000.], 3200.)),
-                "orchard" => Some(([-29000., -17000.], 3200.)),
-                "dairy" => Some(([25000., 20000.], 3200.)),
-                "hub" => Some(([3000., -23000.], 3200.)),
-                "city" => Some(([-3750., 3750.], 9600.)),
-                "suburb" => Some(([-21250., 7500.], 3200.)),
-                "tower" => Some(([-3290., -20460.], 960.)),
-                "rail" => Some(([-3403., -19258.], 690.)),
-                "yard" => Some(([-7630., -2105.], 920.)),
-                "mills" => Some(([-8900., -2550.], 1200.)),
-                "port" => Some(([-20570., 10898.], 1350.)),
-                "exchange" => Some(([-3000., -20000.], 3200.)),
-                "civic" => Some(([-3290., -20224.], 800.)),
-                "station" => Some(([-2463., -20224.], 740.)),
-                "works" => Some(([-8000., -3000.], 3900.)),
-                "market" => Some(([4000., 15000.], 1980.)),
-                "crown" => Some(([-6500., 6000.], 32000.)),
-                "woods" => Some(([-40000., -36000.], 540.)),
-                "crossing" => Some(([0., -4000.], 4000.)),
+            // Atlas coordinates for features, metres for close-up framing.
+            let at = |x, z| g.atlas_position(x, z);
+            let step = g.map().size / 100.;
+            if let Some((point, width)) = match scene {
+                "capital" => Some((at(29., -4.), 11.5 * step)),
+                "farmstead" => Some((farm_site(g, 0), 480.)),
+                "grainmills" => Some((farm_site(g, 1), 520.)),
+                "fields" => Some((at(-25., -20.), 8. * step)),
+                "endline" => Some((at(-16.6, -49.925), 1050.)),
+                "district" => Some((at(-4., -4.), 4600.)),
+                "street" => Some((at(-4., -4.), 580.)),
+                "town" => Some((at(-3., -3.), 2300.)),
+                "links" => Some((at(-30., -23.5), 21. * step)),
+                "crosscountry" => Some((at(-25.6, -19.1), 10.5 * step)),
+                "regional" => Some((at(-28.2, 2.3), 15.5 * step)),
+                "reservoir" => Some((at(-26., 1.), 4200.)),
+                "spillway" => Some((g.map().reservoirs[0].dam(g.map().size / 100.), 1080.)),
+                "ranger" => Some((at(-24., -38.), 360.)),
+                "park" => Some((at(-24., -38.), 18.5 * step)),
+                "reserve" => Some((at(42., 8.), 11.2 * step)),
+                "nature" => Some((at(-22., 40.), 560.)),
+                "tundra" => Some((at(-40., -40.), 425.)),
+                "grainstop" => Some((grain_stop(g), 1030.)),
+                "throat" => Some((
+                    g.map()
+                        .railway()
+                        .stops
+                        .iter()
+                        .find(|s| s.id == 22)
+                        .unwrap()
+                        .span()[1]
+                        .into(),
+                    680.,
+                )),
+                "viaduct" => Some((at(-10., -1.7), 580.)),
+                "westline" => Some((at(-9.75, -1.7), 15.5 * step)),
+                "circuit" => Some((at(0., 3.), 90. * step)),
+                "canal" => Some((at(-12., -21.2), 26. * step)),
+                "ironrail" => Some((at(0.5, 0.), 27. * step)),
+                "foothills" => Some((at(0., -29.2), 32.5 * step)),
+                "crownrail" => Some((at(0., 0.), 22.4 * step)),
+                "silos" => Some((at(-25.24, -20.), 520.)),
+                "grain" => Some((at(-25., -20.), 3200.)),
+                "orchard" => Some((at(-29., -17.), 3200.)),
+                "dairy" => Some((at(25., 20.), 3200.)),
+                "hub" => Some((at(3., -23.), 3200.)),
+                "city" => Some((at(-3., 3.), 7.68 * step)),
+                "suburb" => Some((at(-17., 6.), 3200.)),
+                "tower" => Some((at(-3.29, -20.46), 960.)),
+                "rail" => Some((at(-3.403, -19.258), 690.)),
+                "yard" => Some((at(-7.63, -2.105), 920.)),
+                "mills" => Some((at(-8.9, -2.55), 1200.)),
+                "port" => Some((at(-20.57, 10.898), 1350.)),
+                "exchange" => Some((at(-3., -20.), 3200.)),
+                "civic" => Some((at(-3.29, -20.224), 800.)),
+                "station" => Some((at(-2.463, -20.224), 740.)),
+                "works" => Some((at(-8., -3.), 3900.)),
+                "market" => Some((at(4., 15.), 1980.)),
+                "crown" => Some((at(-5.2, 4.8), 25.6 * step)),
+                "woods" => Some((at(-40., -36.), 540.)),
+                "crossing" => Some((at(0., -4.), 4000.)),
                 _ => None,
             } {
                 g.zoom = g.zoom_for_width(width);
@@ -112,15 +291,15 @@ pub fn install(app: &mut App) {
                 g.perform(Action::Clear);
             }
             g.zoom = g.zoom_for_width(6100.);
-            g.focus_point([-4830., -4100.]);
+            g.focus_point(g.atlas_position(-4.83, -4.1));
         }
         "streetroute" | "groveroute" => {
             g.launch(Room::Practice);
             g.perform(Action::Starter);
             let centre = if scene == "streetroute" {
-                vec2(-4000., -3996.)
+                Vec2::from(g.atlas_position(-4., -4.)) + Vec2::Y * 4.
             } else {
-                vec2(-24000., -38300.)
+                Vec2::from(g.atlas_position(-24., -38.)) - Vec2::Y * 300.
             };
             let map = g.map();
             let start = map.nearby_ground((centre - Vec2::X * 145.).into()).unwrap();
@@ -155,28 +334,22 @@ pub fn install(app: &mut App) {
         }
         "isleridge" | "cinderhill" | "basinridge" | "icefalls" | "crownpeak" | "intact"
         | "ruins" | "skyline" | "cityruins" | "farmruins" => {
-            let (id, point, width) = match scene.as_str() {
-                "isleridge" => (0, [-33500., -37200.], 55000.),
-                "cinderhill" => (1, [-36300., -36900.], 52000.),
-                "basinridge" => (2, [-29800., -17800.], 62000.),
-                "icefalls" => (3, [-23400., -34400.], 72000.),
-                "crownpeak" => (4, [34000., 16900.], 60000.),
-                "skyline" | "cityruins" => (0, [29000., -4000.], 1650.),
-                "farmruins" => (0, [-25206.596, -21948.527], 480.),
-                _ => (0, [-4000., -4000.], 1100.),
+            let (id, [x, z], width) = match scene {
+                "isleridge" => (0, [-33.5, -37.2], 55.),
+                "cinderhill" => (1, [-36.3, -36.9], 52.),
+                "basinridge" => (2, [-29.8, -17.8], 62.),
+                "icefalls" => (3, [-23.4, -34.4], 72.),
+                "crownpeak" => (4, [27.2, 13.52], 48.),
+                "skyline" | "cityruins" => (0, [29., -4.], 1.65),
+                "farmruins" => (0, [-25., -20.], 0.48),
+                _ => (0, [-4., -4.], 1.1),
             };
             g.board = id;
             g.launch(Room::Practice);
             g.perform(Action::Starter);
             g.perform(Action::Clear);
+            let town = g.atlas_position(x, z);
             if scene.ends_with("ruins") {
-                // The farmstead is part of Barley Cross, two kilometres
-                // from the camera. Only its parent district owns HP.
-                let town = if scene == "farmruins" {
-                    [-25000., -20000.]
-                } else {
-                    point
-                };
                 let site = g
                     .map()
                     .buildings
@@ -186,6 +359,12 @@ pub fn install(app: &mut App) {
                 g.sim.as_mut().unwrap().buildings[site] = 0.;
                 g.sync();
             }
+            let point = if scene == "farmruins" {
+                farm_site(g, 0)
+            } else {
+                town
+            };
+            let width = width * g.map().size / 100.;
             g.zoom = g.zoom_for_width(width);
             g.focus_point(point);
         }
@@ -197,13 +376,13 @@ pub fn install(app: &mut App) {
             g.perform(Action::Vote);
             g.perform(Action::Clear);
             g.zoom = g.zoom_for_width(17500.);
-            g.focus_point([-35000., 0.]);
+            g.focus_point(g.atlas_position(-35., 0.));
         }
         "formation" => {
             g.launch(Room::Practice);
             g.perform(Action::Starter);
             g.zoom = g.zoom_for_width(1900.);
-            g.focus_point([-25120., -19025.]);
+            g.focus_point(grain_stop(g));
         }
         "host" => g.launch(Room::Lan),
         "diagnostics" => {
@@ -217,7 +396,7 @@ pub fn install(app: &mut App) {
             g.perform(Action::ToggleFriend(1, 1));
             g.launch(Room::Lan);
         }
-        "mapkey" => g.perform(Action::Guide(Some(6))),
+        "mapkey" => g.perform(Action::Guide(Some(8))),
         "guide" => g.perform(Action::Guide(Some(2))),
         "editor" => g.perform(Action::Editor),
         "teams" | "teamplay" => {
@@ -238,20 +417,17 @@ pub fn install(app: &mut App) {
             }
         }
         "setup" => g.perform(Action::Setup),
-        "close" | "deploy" | "practice" | "battle" | "result" | "replay" | "wave" => {
+        "cards" | "deployment-start" => {
+            g.launch(Room::Practice);
+            if scene == "cards" {
+                g.perform(Action::Roster);
+            }
+        }
+        "close" | "deploy" | "practice" | "battle" | "result" | "victory" | "replay" | "wave" => {
             g.launch(Room::Practice)
         }
         _ => panic!("Unknown ISLE_SCENE"),
     }
-    app.insert_resource(Script {
-        scene,
-        folder,
-        start: Instant::now(),
-        capture: None,
-        stage: 0,
-        saved: Instant::now(),
-    })
-    .add_systems(Update, drive.after(refresh).before(controls::input));
 }
 
 fn drive(
@@ -293,6 +469,29 @@ fn drive(
     }
     assert!(g.view.error.is_none(), "{:?}", g.view.error);
     let done = match name.as_str() {
+        "impacts" => {
+            // Loading the renderer can take longer than the first timer on
+            // a cold launch. Wait for frames as well as wall time.
+            t.settled_frames += 1;
+            let (frames, delay) = if t.stage == 0 { (50, 3.5) } else { (5, 0.65) };
+            if t.settled_frames >= frames && t.saved.elapsed().as_secs_f32() > delay {
+                t.settled_frames = 0;
+                if t.stage.is_multiple_of(2) {
+                    let shot = TAKES[t.stage / 2];
+                    commands
+                        .spawn(Screenshot::primary_window())
+                        .observe(save_to_disk(t.folder.join(format!("{shot}.png"))));
+                } else {
+                    encounter(&mut g, t.stage / 2 + 1);
+                }
+                t.stage += 1;
+                t.saved = Instant::now();
+                if t.stage == TAKES.len() * 2 - 1 {
+                    t.capture = Some(Instant::now());
+                }
+            }
+            false
+        }
         "fog" | "unshaded" => {
             // Follow the same CPU opening in both scenes. Stop at the same tick.
             let raw = g.sim.as_mut().unwrap();
@@ -390,7 +589,7 @@ fn drive(
         | "street" | "woods" | "crossing" | "silos" | "grain" | "orchard" | "dairy" | "hub"
         | "mills" | "suburb" | "yard" | "rail" | "port" | "city" | "tower" | "town"
         | "exchange" | "works" | "links" | "market" | "station" | "civic" | "crown" => secs > 2.6,
-        "settings" => secs > 2.6,
+        "settings" | "grove-edge" | "grove-road" | "cards" | "deployment-start" => secs > 2.6,
         "teamplay" => {
             assert_eq!(g.state().cpu.len(), 8);
             g.state().tick > HZ * 4
@@ -445,7 +644,9 @@ fn drive(
                         g.selected.clear();
                         if name == "close" {
                             let unit = g
-                                .state()
+                                .sim
+                                .as_ref()
+                                .unwrap()
                                 .units
                                 .iter()
                                 .filter(|u| u.mounted.is_none() && u.owner == 0)
@@ -466,6 +667,14 @@ fn drive(
                 }
                 if t.stage == 2 && g.state().phase == Phase::Finished {
                     assert!(g.history.frames.len() > 10);
+                    // Review the other outcome from the same finished game.
+                    // Change only the staged view, never the simulation.
+                    if name == "victory" && g.view.state.winner != Some(g.team()) {
+                        g.sim = None;
+                        g.view.state.winner = Some(g.team());
+                        g.view.state.scores.swap(0, 1);
+                        g.view.state.kills.swap(0, 1);
+                    }
                     if name == "replay" {
                         g.perform(Action::Replay);
                         g.perform(Action::Seek(65));
@@ -493,4 +702,92 @@ fn drive(
             .observe(save_to_disk(t.folder.join(format!("{name}.png"))));
         t.capture = Some(Instant::now());
     }
+}
+
+// Freeze the same discharge across zoom levels and outcomes. Live combat
+// and sight checks are covered separately by the rules and network tests.
+const TAKES: [&str; 10] = [
+    "miss",
+    "glance",
+    "penetration",
+    "destroyed",
+    "hidden",
+    "airborne",
+    "sector-hit",
+    "overview-hit",
+    "commander",
+    "reduced",
+];
+
+fn encounter(g: &mut Game, index: usize) {
+    use isle_rules::{CombatEvent, CombatUnit, Impact, Launch, Outcome};
+    let take = TAKES[index];
+    let kind = |id: &str| catalog().units.iter().position(|u| u.id == id).unwrap();
+    let target_kind = match take {
+        "airborne" => "vanguard_raven_aa",
+        "commander" => "sdf_bastion_commander",
+        _ => "vanguard_hunter_tank",
+    };
+    let centre = [ROAD_X, 0.];
+    let hidden = matches!(take, "hidden" | "commander");
+    let mut target = Unit {
+        id: 2,
+        kind: kind(target_kind),
+        owner: usize::from(!hidden),
+        team: usize::from(!hidden),
+        pos: [centre[0] + 86., centre[1]],
+        heading: std::f32::consts::PI,
+        morale: 100.,
+        ..default()
+    };
+    target.hp = catalog().units[target.kind].hp * 0.75;
+    let mut gun = Unit {
+        id: 1,
+        kind: kind(if take == "airborne" {
+            "sdf_skysweeper"
+        } else {
+            "sdf_bastion_mbt"
+        }),
+        pos: [centre[0] - 86., centre[1]],
+        morale: 100.,
+        ..default()
+    };
+    gun.hp = catalog().units[gun.kind].hp;
+    let outcome = match take {
+        "miss" => Outcome::Miss,
+        "glance" => Outcome::Glance,
+        "destroyed" | "overview-hit" => Outcome::Destroyed,
+        _ => Outcome::Penetration,
+    };
+    let state = &mut g.view.state;
+    state.units.clear();
+    state.combat = vec![CombatEvent {
+        id: 1,
+        tick: state.tick,
+        source: (!hidden).then(|| Launch {
+            unit: CombatUnit::from(&gun),
+            slot: 0,
+        }),
+        impact: Some(Impact {
+            pos: target.pos,
+            unit: Some(CombatUnit::from(&target)),
+            outcome,
+        }),
+    }];
+    if !hidden {
+        state.units.push(gun);
+    }
+    if outcome != Outcome::Destroyed {
+        state.units.push(target);
+    }
+    g.feedback = default();
+    g.feedback.update(state, 0, 0.);
+    g.feedback.active[0].age = 0.032;
+    g.settings.reduced_flashes = take == "reduced";
+    g.zoom = match take {
+        "sector-hit" => g.zoom_for_width(2700.),
+        "overview-hit" => 1.,
+        _ => g.zoom_for_width(300.),
+    };
+    g.focus_point(centre);
 }

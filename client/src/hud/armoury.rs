@@ -89,7 +89,7 @@ impl Armoury {
     fn with_library(library: Library) -> Self {
         let draft = library.decks[0].clone();
         let choice = draft.cards[0];
-        let status = library.error.clone().unwrap_or_default();
+        let status = library.load_status();
         let mut editor = Self {
             selected: 0,
             library,

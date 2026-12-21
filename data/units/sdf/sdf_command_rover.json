@@ -1,0 +1,42 @@
+{
+  "id": "sdf_command_rover",
+  "name": "Command Rover",
+  "cost": 100,
+  "icon": "assets/icons/categories/truck.svg",
+  "health": 7,
+  "speed": {
+    "road": 110.5,
+    "offRoad": 55,
+    "rotation": 15
+  },
+  "armor": {
+    "front": 6,
+    "side": 4,
+    "rear": 2,
+    "top": 2
+  },
+  "fuel": 450,
+  "autonomy": {
+    "road": 600,
+    "offRoad": 450
+  },
+  "optics": "Good",
+  "stealth": "Poor",
+  "forwardDeploy": 0,
+  "weapons": [
+    {
+      "weaponId": "command_carbine",
+      "count": 1,
+      "maxAmmo": 15,
+      "turretMounted": true
+    }
+  ],
+  "category": "LOG",
+  "tags": [],
+  "isCommander": true,
+  "commanderAuraRadius": 150,
+  "transportCapacity": 0,
+  "canBeTransported": false,
+  "transportSize": 1,
+  "veterancyBonus": 0.1
+}

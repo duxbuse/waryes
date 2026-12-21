@@ -16,9 +16,9 @@ pub struct GroundSurvey {
 
 impl Map {
     /// Flood the navigation graph once, then check each terrain cell's centre.
-    /// Fast and normal movement use the same edges with different costs.
+    /// Survey the ground graph used when no road route is available.
     pub fn ground_survey(&self) -> GroundSurvey {
-        let mut reached = vec![false; self.graph.0.len()];
+        let mut reached = vec![false; self.graph.tiles.len()];
         let mut queue = VecDeque::new();
         if let Some(&gate) = self.entries[0].first()
             && self.walkable(gate)
@@ -29,7 +29,7 @@ impl Map {
         }
         while let Some(at) = queue.pop_front() {
             for (d, offset) in DIR.into_iter().enumerate() {
-                if self.graph.0[at].links & (1 << d) == 0 {
+                if self.graph.tiles[at].links & (1 << d) == 0 {
                     continue;
                 }
                 let next = at.wrapping_add_signed(offset);

@@ -5,7 +5,17 @@ use bevy::{
     input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll},
 };
 
+mod eligibility;
 mod pointer;
+
+// An unused press becomes a single order on release. Once an order
+// has used the press, releasing the key ends the repeat instead.
+#[derive(Clone, Copy)]
+enum TravelKey {
+    Pressed(KeyCode),
+    Tapped,
+    Repeating(KeyCode),
+}
 
 #[derive(Default)]
 pub(super) struct Gestures {
@@ -13,8 +23,14 @@ pub(super) struct Gestures {
     group: Option<(usize, f64)>,
     click: Option<(u32, f64)>,
     cycle: Vec<Vec<u32>>,
-    held: Option<Mode>,
+    travel_key: Option<TravelKey>,
     stroke: Option<pointer::Stroke>,
+    before_drag: Vec<u32>,
+    dragging_box: bool,
+    additive_drag: bool,
+    pub(super) ui_press: Option<hud::Target>,
+    pub(super) zoom: Option<camera::WheelZoom>,
+    roster_lines: f32,
 }
 
 impl Game {
@@ -36,12 +52,12 @@ impl Game {
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|x| x.0)
     }
-    pub(super) fn wasd_orders(&self) -> bool {
+    pub(super) fn selected_orders(&self) -> bool {
         !self.selected.is_empty() && self.can_order()
     }
 
     pub(super) fn placing(&self) -> bool {
-        self.buying.is_some() || !self.pending_group.is_empty()
+        self.relaunch.is_some() || self.buying.is_some() || !self.pending_group.is_empty()
     }
 
     fn cycle_type(&mut self) -> bool {
@@ -74,6 +90,7 @@ impl Game {
         }
         cycle.rotate_left(1);
         self.clear_task();
+        self.manual_selection();
         self.selected.clone_from(&cycle[0]);
         self.gestures.cycle = cycle;
         true
@@ -92,6 +109,7 @@ impl Game {
             return;
         }
         self.clear_task();
+        self.manual_selection();
         self.selected = ids;
         self.gestures.cycle.clear();
         if self
@@ -136,12 +154,98 @@ impl Game {
         Some(Action::Card(card))
     }
 
+    pub(super) fn reset_travel(&mut self) {
+        self.gestures.travel_key = None;
+        // A one-shot modifier can expire while Shift keeps the card armed.
+        self.mode = if self.state().phase == Phase::Playing
+            && (self.buying.is_some() || !self.pending_group.is_empty())
+        {
+            Mode::Fast
+        } else {
+            Mode::Move
+        };
+    }
+
+    pub(super) fn finish_target(&mut self, queued: bool) {
+        if !queued {
+            self.clear_placement();
+        }
+        match self.gestures.travel_key {
+            Some(TravelKey::Pressed(key) | TravelKey::Repeating(key))
+                if self.placing() || !self.selected.is_empty() =>
+            {
+                self.gestures.travel_key = Some(TravelKey::Repeating(key));
+            }
+            None if queued => {}
+            _ => self.reset_travel(),
+        }
+    }
+
+    fn update_travel_key(&mut self, keys: &ButtonInput<KeyCode>) {
+        let Some(key) = self.gestures.travel_key else {
+            return;
+        };
+        if !self.can_order() || self.selected.is_empty() && !self.placing() {
+            self.reset_travel();
+            return;
+        }
+        match key {
+            TravelKey::Pressed(k) | TravelKey::Repeating(k) if !keys.pressed(k) => {
+                // The current right-click or formation still needs its mode
+                // until mouse-up, even when it is one of several orders.
+                if matches!(key, TravelKey::Repeating(_)) && !self.order_in_progress() {
+                    self.reset_travel();
+                } else {
+                    self.gestures.travel_key = Some(TravelKey::Tapped);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn keyboard_action(&mut self, keys: &ButtonInput<KeyCode>) -> Option<Action> {
+        let action = self.keyboard(keys)?;
+        // Apply movement before picking the destination in this same frame.
+        // A travel key can also modify an existing formation or placement.
+        if let Action::Mode(mode) = action {
+            if matches!(mode, Mode::Fast | Mode::Reverse | Mode::Attack) {
+                self.mode = mode;
+            } else {
+                self.perform(action);
+            }
+            return None;
+        }
+        Some(action)
+    }
+
     fn keyboard(&mut self, keys: &ButtonInput<KeyCode>) -> Option<Action> {
         use KeyCode::*;
+        self.update_travel_key(keys);
         let key = |k| keys.just_pressed(k);
         let ctrl = keys.pressed(ControlLeft) || keys.pressed(ControlRight);
         let shift = keys.any_pressed([ShiftLeft, ShiftRight]);
         let help = shift && key(Slash);
+        if key(Escape) && self.gestures.ui_press.take().is_some() {
+            return None;
+        }
+        if key(Escape) && self.drag.is_some() {
+            let mut previous = std::mem::take(&mut self.gestures.before_drag);
+            previous.retain(|&id| {
+                self.unit(id)
+                    .is_some_and(|u| u.present() && u.owner == self.team())
+            });
+            self.inspected = None;
+            self.selected = previous;
+            self.gestures.click = None;
+            self.cancel_pointer();
+            return None;
+        }
+        if self.airwing {
+            return (key(Escape) || key(KeyB)).then_some(Action::Airwing);
+        }
+        if key(KeyB) && self.can_order() {
+            return Some(Action::Airwing);
+        }
         if self.can_order()
             && let Some(slot) = [F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12]
                 .iter()
@@ -178,12 +282,13 @@ impl Game {
                 Action::Resume
             } else if self.history.cursor.is_some() {
                 Action::EndReplay
-            } else if self.buying.is_some()
-                || self.mode != Mode::Move
-                || !self.pending_group.is_empty()
-            {
+            } else if self.placing() || self.mode != Mode::Move || self.order_in_progress() {
                 self.clear_task();
                 return None;
+            } else if self.inspected.is_some() {
+                Action::Clear
+            } else if self.can_order() && self.roster_open && !self.docked() {
+                Action::Roster
             } else if self.in_match() {
                 if self.field_open() {
                     Action::Menu
@@ -249,9 +354,6 @@ impl Game {
             return Some(Action::Pause);
         }
         if !self.can_order() {
-            if self.gestures.held.take() == Some(self.mode) {
-                self.mode = Mode::Move;
-            }
             return None;
         }
         for (n, k) in [
@@ -262,18 +364,16 @@ impl Game {
         {
             if key(k) {
                 if ctrl {
-                    self.groups[n] = self.selected.clone();
+                    if self.inspected.is_none() {
+                        self.groups[n] = self.selected.clone();
+                    }
                 } else {
                     self.recall(n);
                 }
                 return None;
             }
         }
-        let hold = self
-            .selected
-            .iter()
-            .filter_map(|&id| self.unit(id))
-            .all(|u| u.return_fire);
+        let hold = (key(KeyH) || key(KeyZ)) && self.holding_fire();
         if key(KeyA) && ctrl {
             return Some(Action::All);
         }
@@ -283,48 +383,45 @@ impl Game {
         if (self.state().phase == Phase::Lobby && (key(KeyL) || key(Delete)))
             || (self.state().phase == Phase::Playing && key(KeyX))
         {
-            return Some(Action::Command(Command::Sell));
+            return self.shortcut(Action::Command(Command::Sell));
+        }
+        if key(KeyV) && !ctrl && self.state().phase == Phase::Playing {
+            return self.shortcut(Action::Command(Command::Evacuate));
         }
         if key(KeyZ) && !self.selected.is_empty() {
-            self.issue_split(
-                |u| u.return_fire,
-                Command::ReturnFire(false),
-                Command::ReturnFire(true),
-            );
+            self.shortcut(Action::Command(Command::ReturnFire(!hold)))?;
+            self.issue_selection(Order::ToggleFire(self.selected.clone()));
             return None;
         }
-        // Keep a held modifier until key-up even after an order consumes the mode.
-        let travel = self.wasd_orders() || self.state().phase == Phase::Playing && self.placing();
-        // Only continue a modifier that began as an order. Releasing Ctrl
-        // first after Select All, or finishing a pan, must not start attack.
-        let modifier = |k, mode| key(k) || self.gestures.held == Some(mode) && keys.pressed(k);
-        let held = if self.wasd_orders() && !ctrl && modifier(KeyA, Mode::Attack) {
-            Some(Mode::Attack)
-        } else if travel && modifier(KeyR, Mode::Reverse) {
-            Some(Mode::Reverse)
-        } else if travel && modifier(KeyF, Mode::Fast) {
-            Some(Mode::Fast)
+        let travel =
+            self.selected_orders() || self.state().phase == Phase::Playing && self.placing();
+        let movement = if travel && !ctrl && key(KeyT) {
+            Some((KeyT, Mode::Attack))
+        } else if travel && key(KeyR) {
+            Some((KeyR, Mode::Reverse))
+        } else if travel && key(KeyF) {
+            Some((KeyF, Mode::Fast))
         } else {
             None
         };
-        if self.gestures.held.take() == Some(self.mode) && held.is_none() {
-            self.mode = Mode::Move;
+        if let Some((code, mode)) = movement {
+            let action = self.shortcut(Action::Mode(mode))?;
+            self.gestures.travel_key = Some(if keys.pressed(code) {
+                TravelKey::Pressed(code)
+            } else {
+                TravelKey::Tapped
+            });
+            return Some(action);
         }
-        self.gestures.held = held;
-        if let Some(mode) = held
-            && self.mode != mode
-        {
-            return Some(Action::Mode(mode));
+        if key(KeyN) && self.state().phase == Phase::Playing {
+            return Some(Action::Plan);
         }
-        if self.wasd_orders() {
-            if key(KeyW) && self.state().phase == Phase::Playing {
-                return Some(Action::Plan);
+        if self.selected_orders() {
+            if key(KeyQ) {
+                return self.shortcut(Action::Command(Command::Stop));
             }
-            if key(KeyS) {
-                return Some(Action::Command(Command::Stop));
-            }
-            if key(KeyD) {
-                return Some(Action::Command(Command::DigIn));
+            if key(KeyY) {
+                return self.shortcut(Action::Command(Command::DigIn));
             }
         }
         [
@@ -336,36 +433,70 @@ impl Game {
         ]
         .into_iter()
         .find(|(k, _)| key(*k))
-        .map(|(_, a)| a)
+        .and_then(|(_, action)| self.shortcut(action))
     }
     fn camera(&mut self, c: &Controls, dt: f32) {
-        if !self.field_open() || self.confirm || self.options || self.guide.is_some() {
+        if !self.field_open()
+            || self.confirm
+            || self.options
+            || self.airwing
+            || self.guide.is_some()
+        {
+            self.gestures.zoom = None;
+            self.gestures.roster_lines = 0.;
             return;
         }
-        let cursor = self.cursor.unwrap_or(self.size * 0.5);
-        let wheel = c.scroll.delta.y.clamp(-4., 4.);
-        if hud::roster_area(self).contains(cursor) && self.can_order() {
-            if wheel != 0. {
+        let cursor = self.cursor.unwrap_or_else(|| self.field_rect().center());
+        let wheel = c
+            .scroll
+            .to_lines(&Default::default())
+            .delta
+            .y
+            .clamp(-4., 4.);
+        let grabbing = c.buttons.pressed(MouseButton::Middle);
+        let pointer_buttons = [MouseButton::Left, MouseButton::Right];
+        let pointing = self.drag.is_some()
+            || self.gestures.stroke.is_some()
+            || c.buttons.any_pressed(pointer_buttons)
+            || c.buttons.any_just_pressed(pointer_buttons);
+        let roster = hud::over_roster(self, cursor) && self.can_order();
+        // Stop any residual zoom as soon as the player commits to a click.
+        if pointing || grabbing {
+            self.gestures.zoom = None;
+            self.gestures.roster_lines = 0.;
+        } else if roster && wheel != 0. {
+            self.gestures.zoom = None;
+            // Pixel wheels can emit many small updates per turn of a page.
+            let lines = &mut self.gestures.roster_lines;
+            if *lines * wheel < 0. {
+                *lines = 0.;
+            }
+            *lines += wheel;
+            if lines.abs() >= 1. {
+                *lines = lines.fract();
                 self.perform(Action::Page(if wheel < 0. { 1 } else { -1 }));
             }
-        } else if wheel != 0. {
-            let offset = (cursor - self.field_rect().center()) * vec2(1., 1.25) / self.size.x;
-            let anchor = self.focus + offset * self.span();
-            self.perform(Action::Zoom(
-                (wheel * self.settings.scroll as f32 * 0.0026).exp(),
-            ));
-            self.focus = anchor - offset * self.span();
+        } else {
+            if !roster {
+                self.gestures.roster_lines = 0.;
+            }
+            self.wheel_zoom(cursor, wheel, dt);
+        }
+        if grabbing {
+            self.pan_pixels(-c.motion.delta / c.scale.0);
+            self.clamp_focus();
+            return;
         }
         use KeyCode::*;
         // Replay owns the horizontal arrows for seeking. Ctrl+A selects
         // the army, so leave the camera still during that chord.
         let keys = &c.keys;
-        let letters = !self.wasd_orders() && !keys.any_pressed([ControlLeft, ControlRight]);
+        let ctrl = keys.any_pressed([ControlLeft, ControlRight]);
         let pan = |arrow, letter| {
             f32::from(
                 (keys.pressed(arrow)
                     && (self.history.cursor.is_none() || !matches!(arrow, ArrowRight | ArrowLeft)))
-                    || (letters && keys.pressed(letter)),
+                    || (keys.pressed(letter) && !(ctrl && letter == KeyA)),
             )
         };
         let mut dir = vec2(
@@ -373,28 +504,13 @@ impl Game {
             pan(ArrowDown, KeyS) - pan(ArrowUp, KeyW),
         )
         .normalize_or_zero();
-        if dir == Vec2::ZERO
-            && self.cursor.is_some()
-            && self.drag.is_none()
-            && self.gestures.stroke.is_none()
-        {
-            let edge = |x: f32, w: f32| {
-                if x < 5. {
-                    -1.
-                } else if x > w - 5. {
-                    1.
-                } else {
-                    0.
-                }
-            };
-            dir += vec2(edge(cursor.x, self.size.x), edge(cursor.y, self.size.y))
-                * self.settings.edge as f32
-                / 50.;
+        if dir == Vec2::ZERO && self.cursor.is_some() && !pointing && self.gestures.zoom.is_none() {
+            dir = camera::edge_direction(cursor, self.size) * self.settings.edge as f32 / 50.;
         }
-        self.focus += dir * dt * 56. / self.zoom;
-        if c.buttons.pressed(MouseButton::Middle) {
-            self.focus -= c.motion.delta * vec2(1., 1.25) * self.span() / self.size.x / c.scale.0;
-        }
+        // Keyboard and edge scrolling have the same speed in screen space
+        // at every zoom. Limit jumps after a long frame or a window switch.
+        let speed = self.field_rect().size().min_element() * 0.68;
+        self.pan_pixels(dir * speed * dt.min(0.05));
         self.clamp_focus();
     }
 }
@@ -417,18 +533,22 @@ pub(super) fn input(
     let shift = c.keys.pressed(KeyCode::ShiftLeft) || c.keys.pressed(KeyCode::ShiftRight);
     g.gestures.now = time.elapsed_secs_f64();
     g.camera(&c, time.delta_secs());
-    let mut action = g.keyboard(&c.keys);
-    // A modifier and the mouse can arrive in the same frame.
-    if let Some(Action::Mode(mode)) = action {
-        if g.gestures.held == Some(mode) {
-            // Changing a travel modifier mid-stroke keeps the drawn path.
-            g.mode = mode;
-        } else {
-            g.perform(Action::Mode(mode));
+    let action = g.keyboard_action(&c.keys);
+    // A button edge lasts one update. Finish picking against the current
+    // camera before independent time/view shortcuts can change it. Screen
+    // transitions, cancellation and competing orders retain priority.
+    let action = match action {
+        Some(key @ (Action::Pause | Action::Inspect | Action::ResetView | Action::Seek(_))) => {
+            let pointer = g.pointer(&c.buttons, shift);
+            if pointer != Some(key) {
+                g.perform(key);
+            }
+            pointer
         }
-        action = None;
-    }
-    let Some(a) = action.or_else(|| g.pointer(&c.buttons, shift)) else {
+        Some(exclusive) => Some(exclusive),
+        None => g.pointer(&c.buttons, shift),
+    };
+    let Some(a) = action else {
         return;
     };
     match a {
@@ -480,7 +600,57 @@ mod tests {
     }
 
     #[test]
-    fn guest_and_local_camera_keys_yield_only_to_available_orders() {
+    fn manual_group_recall_cancels_purchase_selection() {
+        let mut g = Game::default();
+        g.launch(Room::Practice);
+        g.perform(Action::Starter);
+        let first = g.selected[0];
+        g.groups[3] = vec![first];
+        g.selecting = Some(g.state().next_id);
+        frame(&mut g, &[Digit3]);
+        assert_eq!(g.selected, [first]);
+        assert_eq!(g.selecting, None);
+    }
+
+    #[test]
+    fn wasd_pans_even_with_a_unit_selected() {
+        let mut g = Game::default();
+        g.launch(Room::Practice);
+        g.perform(Action::Starter);
+        g.perform(Action::Vote);
+        // Include dismounted infantry so the Dig In shortcut is legal.
+        g.perform(Action::Command(Command::Unload));
+        g.perform(Action::All);
+        assert!(!g.selected.is_empty());
+        for (letter, direction) in [
+            (KeyS, Vec2::Y),
+            (KeyW, -Vec2::Y),
+            (KeyA, -Vec2::X),
+            (KeyD, Vec2::X),
+        ] {
+            g.focus = Vec2::ZERO;
+            assert!(
+                frame(&mut g, &[letter]).is_none(),
+                "accidental order on {letter:?}"
+            );
+            assert!(g.focus.normalize_or_zero().dot(direction) > 0.999);
+        }
+        for (key, action) in [
+            (KeyN, Action::Plan),
+            (KeyT, Action::Mode(Mode::Attack)),
+            (KeyQ, Action::Command(Command::Stop)),
+            (KeyY, Action::Command(Command::DigIn)),
+            (KeyF, Action::Mode(Mode::Fast)),
+            (KeyR, Action::Mode(Mode::Reverse)),
+        ] {
+            let focus = g.focus;
+            assert!(frame(&mut g, &[key]) == Some(action), "{key:?}");
+            assert_eq!(g.focus, focus);
+        }
+    }
+
+    #[test]
+    fn guest_and_local_camera_keys_keep_panning_during_selection_and_after_ready() {
         for seat in 0..2 {
             let mut s = State::default();
             assert!(s.apply(seat, Order::Starter));
@@ -499,8 +669,11 @@ mod tests {
             assert!(g.focus.x < 0.);
             g.perform(Action::All);
             assert!(!g.selected.is_empty());
+            let before = g.focus;
+            assert!(frame(&mut g, &[KeyA]).is_none());
             let panned = g.focus;
-            assert!(frame(&mut g, &[KeyA]) == Some(Action::Mode(Mode::Attack)));
+            assert!(panned.x < before.x);
+            assert!(frame(&mut g, &[KeyT]) == Some(Action::Mode(Mode::Attack)));
             assert_eq!(g.focus, panned);
             assert!(s.apply(seat, Order::Ready));
             g.view.state = s.for_seat(seat);
@@ -557,29 +730,21 @@ mod tests {
     }
 
     #[test]
-    fn wasd_keeps_the_original_orders_only_while_selected() {
+    fn camera_pan_keeps_the_pending_attack_move_armed() {
         let mut g = Game::default();
         g.launch(Room::Practice);
         g.perform(Action::Starter);
         assert!(!g.selected.is_empty());
         g.focus = Vec2::ZERO;
-        assert!(frame(&mut g, &[KeyW]).is_none());
-        assert_eq!(g.focus, Vec2::ZERO);
-        g.perform(Action::Vote);
-        for (key, action) in [
-            (KeyW, Action::Plan),
-            (KeyA, Action::Mode(Mode::Attack)),
-            (KeyS, Action::Command(Command::Stop)),
-            (KeyD, Action::Command(Command::DigIn)),
-        ] {
-            assert!(frame(&mut g, &[key]) == Some(action));
-            assert_eq!(g.focus, Vec2::ZERO);
-        }
-        assert!(frame(&mut g, &[ArrowLeft]).is_none());
-        assert!(g.focus.x < 0.);
-        g.perform(Action::Clear);
-        assert!(frame(&mut g, &[KeyD]).is_none());
-        assert!(g.focus.x.abs() < 1e-4);
+        let mut keys = ButtonInput::default();
+        keys.press(KeyT);
+        assert!(g.keyboard_action(&keys).is_none());
+        assert!(frame(&mut g, &[KeyW, KeyD]).is_none());
+        assert!(g.focus.x > 0. && g.focus.y < 0.);
+        assert!(g.mode == Mode::Attack);
+        assert!(frame(&mut g, &[ShiftLeft, KeyS]).is_none());
+        assert!(g.focus.y > 0.);
+        assert!(g.mode == Mode::Attack);
     }
 
     #[test]
@@ -605,14 +770,20 @@ mod tests {
         assert!(frame(&mut g, &[ArrowLeft]) == Some(Action::Seek(-10)));
         assert_eq!(g.focus, Vec2::ZERO);
         assert!(frame(&mut g, &[KeyD]).is_none());
-        let distance = g.focus.length();
+        let distance = (g.focus * vec2(1., 0.8)).length();
         assert!(g.focus.x > 0.);
         g.focus = Vec2::ZERO;
         assert!(frame(&mut g, &[KeyD, KeyW, ArrowUp]).is_none());
         assert!(g.focus.x > 0. && g.focus.y < 0.);
-        assert!((g.focus.length() - distance).abs() < 0.0001);
+        assert!(((g.focus * vec2(1., 0.8)).length() - distance).abs() < 0.0001);
     }
 }
 
 #[cfg(test)]
 mod parity;
+
+#[cfg(test)]
+mod camera_tests;
+
+#[cfg(test)]
+mod ui_tests;

@@ -9,6 +9,7 @@ pub(super) struct Strength {
     pub squads: u32,
     pub personnel: u32,
     pub armed: u32,
+    commanders: u32,
     fast: u32,
     support: u32,
     forward: BTreeMap<u32, u32>,
@@ -21,6 +22,9 @@ impl Strength {
         for card in cards {
             let unit = &units[card.unit];
             let quantity = card.quantity;
+            if unit.commander {
+                force.commanders += quantity;
+            }
             if let Some(carrier) = card.transport {
                 force.squads += quantity;
                 force.personnel += quantity * unit.model_count;
@@ -98,10 +102,31 @@ pub(super) fn draw(l: &mut Layout, a: &Armoury) {
             false,
         );
     }
+    let speed_label = if pinned.is_some_and(|other| other.can_fly() != unit.can_fly()) {
+        "Speed km/h"
+    } else if unit.can_fly() {
+        "Cruise km/h"
+    } else {
+        "Road/field km/h"
+    };
     let values = |u: &UnitType| {
         let [front, side, back, top] = u.armor;
         [
-            ("Category", u.category.clone()),
+            (
+                "Category",
+                if u.helicopter && u.commander {
+                    "LOG · Light HEL".into()
+                } else if u.helicopter {
+                    match u.hp {
+                        4. => "Light HEL".into(),
+                        6. => "Med HEL".into(),
+                        8. => "Heavy HEL".into(),
+                        _ => u.category.clone(),
+                    }
+                } else {
+                    u.category.clone()
+                },
+            ),
             ("Base cost", format!("{} cr", u.cost)),
             ("Health", u.hp.to_string()),
             ("Models", u.model_count.to_string()),
@@ -114,9 +139,22 @@ pub(super) fn draw(l: &mut Layout, a: &Armoury) {
                 if u.commander { "Yes" } else { "No" }.to_string(),
             ),
             ("Optics", u.optics.clone()),
-            ("Sight", format!("{} m", u.sight)),
-            ("Stealth", u.stealth_rating.clone()),
-            ("Road / field", format!("{}/{}", u.road, u.speed)),
+            (
+                "Sight",
+                match u.ground_sight() {
+                    None => format!("Air {} m", u.air_sight.max(u.sight)),
+                    Some(range) => format!("{range} m"),
+                },
+            ),
+            ("Base stealth", u.stealth_rating.clone()),
+            (
+                speed_label,
+                if u.can_fly() {
+                    u.road.to_string()
+                } else {
+                    format!("{} / {}", u.road, u.speed)
+                },
+            ),
             ("Front / side", format!("{front}/{side}")),
             ("Rear / top", format!("{back}/{top}")),
         ]
@@ -127,7 +165,8 @@ pub(super) fn draw(l: &mut Layout, a: &Armoury) {
         if i % 2 == 0 {
             l.block([14., y, 266., 21.], NAVY);
         }
-        l.label([20., y, 96., 21.], label, 13., IVORY);
+        let size = if label.len() > 12 { 11. } else { 13. };
+        l.label([20., y, 96., 21.], label, size, IVORY);
         if let Some(ref stats) = baseline {
             l.text([117., y, 81., 21.], stats[i].1.clone(), 12., MUTED, CLEAR);
         }
@@ -138,6 +177,77 @@ pub(super) fn draw(l: &mut Layout, a: &Armoury) {
         l.label(
             [16., 505. + 20. * i as f32, 264., 20.],
             format!("{} × {}", item.count, short(&item.name, 30)),
+            13.,
+            IVORY,
+        );
+    }
+    if let Some(w) = unit.weapons.first().filter(|_| unit.air_defence.is_some()) {
+        let stock = if unit.limited_ammo() {
+            format!("{} missiles", w.ammo)
+        } else {
+            "Auto reload".into()
+        };
+        if let Some(radius) = w.helicopter_range {
+            let rank = a.choice.veterancy;
+            l.label(
+                [16., 527., 264., 20.],
+                format!("HEL {radius} m  •  AIR {} m", w.range),
+                13.,
+                GOLD,
+            );
+            l.label(
+                [16., 548., 264., 20.],
+                format!(
+                    "{}  •  {:.0}% hit  •  {} damage",
+                    RANKS[rank as usize],
+                    100. * w.accuracy_at(rank),
+                    w.damage_at(rank)
+                ),
+                13.,
+                IVORY,
+            );
+            l.label(
+                [16., 569., 264., 20.],
+                format!("{}  •  {stock}", aa_aim(w)),
+                13.,
+                MUTED,
+            );
+            l.label(
+                [16., 590., 264., 20.],
+                "Firing reveals team to helis for 3s",
+                13.,
+                GOLD,
+            );
+            return;
+        }
+        let targets = if w.ground {
+            "Air and ground"
+        } else {
+            "Air only"
+        };
+        let mut range = format!("{} m  •  {}", w.range, aa_aim(w));
+        let mut damage = format!("{targets}  •  {} damage", w.damage);
+        if w.plane_aim.is_some() {
+            damage.push_str(&format!("  •  {stock}"));
+        } else {
+            range.push_str(&format!("  •  {stock}"));
+        }
+        l.label([16., 527., 264., 20.], range, 13., GOLD);
+        l.label([16., 548., 264., 20.], damage, 13., IVORY);
+        if let Some((label, radius)) = crate::sight::air_ring(unit) {
+            l.label(
+                [16., 569., 264., 20.],
+                format!("{label}  •  Detection {radius} m"),
+                13.,
+                GOLD,
+            );
+        }
+    }
+    if unit.category == "AIR" {
+        let seconds = unit.fuel_ticks() / isle_rules::HZ;
+        l.label(
+            [16., 590., 264., 20.],
+            format!("Full fuel  •  {}m {:02}s", seconds / 60, seconds % 60),
             13.,
             IVORY,
         );
@@ -183,6 +293,7 @@ fn analysis(l: &mut Layout, deck: &Deck) {
     l.block([15., 445., 264., 1.], RAISED);
     l.label([16., 459., 264., 25.], "COVERAGE", 14., IVORY);
     for (i, (label, count)) in [
+        ("Flag commanders", strength.commanders),
         ("Infantry", strength.squads),
         ("Forward deployment", forward),
         ("Air or artillery support", strength.support),
@@ -190,7 +301,7 @@ fn analysis(l: &mut Layout, deck: &Deck) {
     .into_iter()
     .enumerate()
     {
-        let y = 490. + 34. * i as f32;
+        let y = 488. + 30. * i as f32;
         l.label([16., y, 200., 27.], label, 13., MUTED);
         let missing = count == 0;
         l.text(

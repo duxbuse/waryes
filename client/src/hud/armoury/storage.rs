@@ -1,6 +1,6 @@
 //! Shared SS1 clipboard codes and local, versioned deck records.
 use base64::{Engine, engine::general_purpose::STANDARD};
-use isle_rules::catalog::{Deck, catalog};
+use isle_rules::catalog::{CARD_OUTSIDE_DIVISION, Deck, catalog};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -55,6 +55,8 @@ struct Save {
 pub(super) struct Library {
     path: Option<PathBuf>,
     pub decks: Vec<Deck>,
+    // Keep the original JSON so a later roster can restore these decks.
+    unavailable: Vec<Value>,
     pub results: BTreeMap<String, Record>,
     pub error: Option<String>,
 }
@@ -74,6 +76,7 @@ impl Library {
         let mut library = Self {
             path,
             decks: catalog().starters.clone(),
+            unavailable: Vec::new(),
             results: BTreeMap::new(),
             error: None,
         };
@@ -97,16 +100,35 @@ impl Library {
         if saved.version != 1 {
             return Err("Unknown version".into());
         }
+        let mut ids: std::collections::HashSet<_> =
+            self.decks.iter().map(|d| d.id.clone()).collect();
         for value in saved.decks {
-            let deck = Deck::from_saved(value)?;
-            if self.decks.iter().any(|other| other.id == deck.id) {
+            let id = value["id"].as_str().ok_or("Missing deck ID")?;
+            if !ids.insert(id.to_owned()) {
                 return Err("Duplicate deck ID".into());
             }
-            self.decks.push(deck);
+            match Deck::from_saved(value.clone()) {
+                Ok(deck) => self.decks.push(deck),
+                Err(reason) if reason == CARD_OUTSIDE_DIVISION => self.unavailable.push(value),
+                Err(reason) => return Err(reason),
+            }
         }
         self.results = saved.results;
         Ok(())
     }
+    pub fn load_status(&self) -> String {
+        if let Some(error) = &self.error {
+            error.clone()
+        } else if self.unavailable.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "{} saved deck(s) kept offline because their divisions no longer offer those cards.",
+                self.unavailable.len()
+            )
+        }
+    }
+
     pub fn flush(&self) -> Result<(), String> {
         if let Some(error) = &self.error {
             return Err(error.clone());
@@ -120,6 +142,7 @@ impl Library {
                 .iter()
                 .skip(catalog().starters.len())
                 .map(Deck::to_saved)
+                .chain(self.unavailable.iter().cloned())
                 .collect(),
             results: self.results.clone(),
         };

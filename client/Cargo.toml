@@ -16,6 +16,7 @@ bevy = { version = "=0.20.1", default-features = false, features = [
     "bevy_pbr", "bevy_light", "bevy_core_pipeline", "bevy_render", "bevy_ui_render",
     "png", "bevy_post_process", "tonemapping_luts", "zstd_rust", "keyboard", "mouse",
 ] }
+lewton = "0.10.2"
 
 [features]
 playtest = []

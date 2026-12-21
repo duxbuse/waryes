@@ -1,7 +1,7 @@
 {
   "id": "vanguard_hunter_kinetic_cannon",
   "name": "Hunter Kinetic Cannon",
-  "range": 2200,
+  "range": 1750,
   "penetration": 200,
   "damage": 52,
   "suppression": 100,

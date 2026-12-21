@@ -14,5 +14,6 @@
   "projectileSpeed": 400,
   "id": "vanguard_heavy_bolter_pintle",
   "isAntiAir": true,
-  "canTargetGround": true
+  "canTargetGround": true,
+  "groundMountRange": 1000
 }

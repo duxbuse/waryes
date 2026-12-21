@@ -1,0 +1,685 @@
+use crate::audio::{self, Sound};
+use isle_rules::{CombatEvent, HZ, Outcome, Point, State, catalog::catalog};
+
+use std::collections::{HashMap, VecDeque};
+
+const MAX_EFFECTS: usize = 96;
+const MAX_BURNS: usize = 48;
+const MAX_WARNINGS: usize = 8;
+pub(super) const BURN_LIFETIME: f32 = 45.;
+
+pub(super) struct Burn {
+    pub id: u32,
+    pub pos: Point,
+    pub age: f32,
+}
+
+/// The audio mixer consumes one batch. Visuals persist briefly after the
+/// shot, even when the target has already left the filtered model list.
+#[derive(Default)]
+pub struct Feedback {
+    pub new: Vec<CombatEvent>,
+    pub active: Vec<Effect>,
+    // Count rounds separately for each observed gun, never by the global event ID.
+    tracer_phase: HashMap<(u32, usize), (u32, u32)>,
+    last_tracer_cleanup: u32,
+    pub burns: VecDeque<Burn>,
+    /// Only the newly armed primary warning is sent to the mixer.
+    pub alerts: Vec<Alert>,
+    pub banner: Option<Alert>,
+    pub warnings: Vec<Alert>,
+    pub flag: Option<FlagChange>,
+    owners: Vec<Option<usize>>,
+    // Only our own launcher IDs and the last time a lock was visible.
+    // Keep no target positions or IDs when a contact disappears.
+    recent_locks: HashMap<u32, u32>,
+    last_damage: HashMap<u32, u32>,
+    last_id: u32,
+    disconnected: bool,
+}
+
+#[derive(Clone, Copy, Default)]
+pub enum Flight {
+    #[default]
+    Instant,
+    Burst(u32),
+    Missile(f32),
+}
+
+#[derive(Clone, Copy)]
+pub struct Effect {
+    pub event: CombatEvent,
+    pub age: f32,
+    pub flight: Flight,
+}
+
+impl Effect {
+    fn destruction(&self) -> bool {
+        self.event
+            .impact
+            .is_some_and(|hit| hit.outcome == Outcome::Destroyed)
+    }
+    pub fn impact_age(&self) -> f32 {
+        match self.flight {
+            Flight::Missile(seconds) => self.age - seconds,
+            _ => self.age,
+        }
+    }
+
+    pub fn impact_duration(&self) -> f32 {
+        if self.destruction() { 0.88 } else { 0.26 }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Alert {
+    pub pos: Point,
+    pub lost: bool,
+    unit: u32,
+    remaining: f32,
+    armed: u32,
+}
+
+#[derive(Clone, Copy)]
+pub struct FlagChange {
+    pub zone: usize,
+    pub lost: bool,
+    remaining: f32,
+}
+
+impl Feedback {
+    pub fn lost_lock(&self, id: u32) -> bool {
+        self.recent_locks.contains_key(&id)
+    }
+
+    pub fn disconnect(&mut self) {
+        if !self.disconnected {
+            *self = Self {
+                disconnected: true,
+                ..Default::default()
+            };
+        }
+    }
+
+    fn age_effects(&mut self, dt: f32) {
+        self.active.retain_mut(|fx| {
+            let flying = fx.impact_age() < 0.;
+            fx.age += dt;
+            if flying && fx.impact_age() >= 0. {
+                self.new.push(CombatEvent {
+                    source: None,
+                    ..fx.event
+                });
+            }
+            fx.impact_age() < fx.impact_duration()
+        });
+        self.burns.retain_mut(|burn| {
+            burn.age += dt;
+            burn.age < BURN_LIFETIME
+        });
+    }
+
+    fn flight(&mut self, event: CombatEvent) -> Flight {
+        let (Some(shot), Some(hit)) = (event.source, event.impact) else {
+            return Flight::Instant;
+        };
+        let weapon = &catalog().units[shot.unit.kind].weapons[shot.slot];
+        let kind = audio::family(&weapon.id);
+        if matches!(kind, Some(Sound::Missile | Sound::Launcher)) {
+            let [x, z] = shot.unit.pos;
+            let metres = (hit.pos[0] - x).hypot(hit.pos[1] - z);
+            // Presentation time only. Bound long-range flights so a distant
+            // battery never leaves its result pending for several seconds.
+            return Flight::Missile((0.39 + metres * 0.00035).min(0.9));
+        }
+        if kind == Some(Sound::Cannon) {
+            return Flight::Burst(1);
+        }
+        if matches!(kind, Some(Sound::Hull | Sound::Rifle))
+            || kind == Some(Sound::Energy) && weapon.rate >= 120.
+        {
+            if event.tick.saturating_sub(self.last_tracer_cleanup) >= 2 * HZ {
+                self.last_tracer_cleanup = event.tick;
+                self.tracer_phase
+                    .retain(|_, (last, _)| event.tick.saturating_sub(*last) <= 2 * HZ);
+            }
+            let (last, phase) = self
+                .tracer_phase
+                .entry((shot.unit.id, shot.slot))
+                .or_insert((event.tick, 2));
+            if event.tick.saturating_sub(*last) > 2 * HZ {
+                *phase = 2;
+            }
+            *last = event.tick;
+            // Lead each new burst with a tracer, then one per three rounds.
+            // A squad can fire several weapons in one observed volley.
+            let rounds = *phase + weapon.count;
+            *phase = rounds % 3;
+            return Flight::Burst(rounds / 3);
+        }
+        Flight::Instant
+    }
+
+    fn add_effect(&mut self, event: CombatEvent, audible: bool) {
+        // A silent replay jump shows the selected contact immediately.
+        let flight = if audible {
+            self.flight(event)
+        } else {
+            Flight::Instant
+        };
+        let fx = Effect {
+            event,
+            age: 0.,
+            flight,
+        };
+        if audible {
+            self.new.push(if fx.impact_age() < 0. {
+                CombatEvent {
+                    impact: None,
+                    ..event
+                }
+            } else {
+                event
+            });
+        }
+        // Only a confirmed, visible ground vehicle loss can leave soot.
+        // Retain the observed strike position, never a live unit handle.
+        if let Some(hit) = event.impact
+            && hit.outcome == Outcome::Destroyed
+            && let Some(unit) = hit.unit
+            && !unit.airborne
+            && !catalog().units[unit.kind].can_be_transported
+        {
+            if self.burns.len() == MAX_BURNS {
+                self.burns.pop_front();
+            }
+            self.burns.push_back(Burn {
+                id: event.id,
+                pos: hit.pos,
+                age: fx.impact_age(),
+            });
+        }
+        if self.active.len() == MAX_EFFECTS {
+            // Routine bursts cannot evict a confirmed loss.
+            if let Some(i) = self
+                .active
+                .iter()
+                .position(|old| !old.destruction() && old.impact_age() >= 0.)
+                .or_else(|| self.active.iter().position(|old| !old.destruction()))
+            {
+                self.active.swap_remove(i);
+            } else if fx.destruction() {
+                self.active.swap_remove(0);
+            } else {
+                return;
+            }
+        }
+        self.active.push(fx);
+    }
+
+    /// Replay supplies exactly the recorded events crossed this frame.
+    /// Fast playback may cross several live packet windows at once.
+    pub(super) fn playback(&mut self, events: &[CombatEvent], dt: f32, audible: bool) {
+        self.new.clear();
+        self.age_effects(dt);
+        for &event in events {
+            self.add_effect(event, audible);
+        }
+    }
+
+    /// Only consume the seat's public reports. Snapshot delivery can skip
+    /// frames, or repeat the same frame for several rendered updates.
+    pub fn update(&mut self, s: &State, team: usize, dt: f32) {
+        if self.disconnected {
+            // A recovering connection starts at the live edge.
+            self.last_id = s.combat.last().map_or(0, |e| e.id);
+            self.disconnected = false;
+        }
+        self.new.clear();
+        self.alerts.clear();
+        self.age_effects(dt);
+        self.track_flags(s, team, dt);
+        self.recent_locks
+            .retain(|_, tick| s.tick.saturating_sub(*tick) < 2 * HZ);
+        for u in &s.units {
+            if u.owner != team || catalog().units[u.kind].air_defence.is_none() {
+                continue;
+            }
+            // Losing a partial lock is distinct from firing a missile or
+            // destroying the target in the same snapshot.
+            let tracking = u
+                .target
+                .and_then(|id| s.units.binary_search_by_key(&id, |v| v.id).ok())
+                .and_then(|i| {
+                    catalog().units[u.kind]
+                        .weapons
+                        .first()?
+                        .lock_ticks(u, &s.units[i])
+                });
+            if u.timers.first().is_some_and(|t| *t > 0.)
+                || u.orders.first().is_some_and(|o| {
+                    !matches!(
+                        o,
+                        isle_rules::Action::Attack(_) | isle_rules::Action::AttackMove(_)
+                    )
+                })
+            {
+                self.recent_locks.remove(&u.id);
+            } else if tracking.is_some_and(|required| u.aim > 0 && u.aim < required) {
+                self.recent_locks.insert(u.id, s.tick);
+            } else if u.target.is_some() {
+                self.recent_locks.remove(&u.id);
+            }
+        }
+        self.warnings.retain_mut(|warning| {
+            warning.remaining -= dt;
+            warning.remaining > 0.
+        });
+        let previous_id = self.last_id;
+        self.last_damage
+            .retain(|_, tick| s.tick.saturating_sub(*tick) < 10 * HZ);
+        for &event in &s.combat {
+            if event.id <= self.last_id {
+                continue;
+            }
+            self.last_id = event.id;
+            if s.tick.saturating_sub(event.tick) >= isle_rules::COMBAT_WINDOW {
+                continue;
+            }
+            self.warn(event, team);
+            self.add_effect(event, true);
+        }
+        // Resolve once per packet. The banner, map and mixer agree even if a
+        // later hit on another commander follows a loss in the same batch.
+        self.warnings
+            .sort_unstable_by_key(|a| (a.lost, a.armed, a.unit));
+        if self.warnings.len() > MAX_WARNINGS {
+            self.warnings.drain(..self.warnings.len() - MAX_WARNINGS);
+        }
+        self.banner = self.warnings.last().copied();
+        if let Some(alert) = self.banner
+            && alert.armed > previous_id
+        {
+            self.alerts.push(alert);
+        }
+    }
+
+    fn track_flags(&mut self, s: &State, team: usize, dt: f32) {
+        // Start with a baseline. A reconnect must not announce every flag
+        // that was already held before the first visible snapshot.
+        if self.owners.len() != s.zones.len() {
+            self.owners.clear();
+            self.owners.extend(s.zones.iter().map(|zone| zone.owner));
+            self.flag = None;
+            return;
+        }
+        if let Some(change) = &mut self.flag {
+            change.remaining -= dt;
+            if change.remaining <= 0. {
+                self.flag = None;
+            }
+        }
+        for (zone, (old, control)) in self.owners.iter_mut().zip(&s.zones).enumerate() {
+            let owned = *old == Some(team);
+            *old = control.owner;
+            if owned == (control.owner == Some(team)) {
+                continue;
+            }
+            // A loss outranks a gain. Prefer the higher-value point on a tie,
+            // but never leave a recaptured flag marked as lost.
+            if self.flag.is_none_or(|prior| {
+                prior.zone == zone
+                    || (owned, s.map().zones[zone].points)
+                        > (prior.lost, s.map().zones[prior.zone].points)
+            }) {
+                self.flag = Some(FlagChange {
+                    zone,
+                    lost: owned,
+                    remaining: 3.5,
+                });
+            }
+        }
+    }
+
+    fn warn(&mut self, event: CombatEvent, team: usize) {
+        let Some(hit) = event.impact else { return };
+        let Some(unit) = hit.unit else { return };
+        if unit.owner != team
+            || !catalog().units[unit.kind].commander
+            || !matches!(
+                hit.outcome,
+                Outcome::Glance | Outcome::Penetration | Outcome::Destroyed
+            )
+        {
+            return;
+        }
+        let lost = hit.outcome == Outcome::Destroyed;
+        let armed = if lost {
+            self.last_damage.remove(&unit.id);
+            true
+        } else {
+            self.last_damage.insert(unit.id, event.tick).is_none()
+        };
+        let alert = Alert {
+            pos: hit.pos,
+            lost,
+            unit: unit.id,
+            remaining: if lost { 6. } else { 4. },
+            armed: if armed { event.id } else { 0 },
+        };
+        if let Some(active) = self.warnings.iter_mut().find(|w| w.unit == unit.id) {
+            if !active.lost {
+                // Track the latest reported impact while holding the original
+                // priority during sustained fire, so the focus button is stable.
+                *active = Alert {
+                    armed: alert.armed.max(active.armed),
+                    ..alert
+                };
+            }
+        } else {
+            self.warnings.push(alert);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use isle_rules::{CombatUnit, Impact};
+
+    fn strike(id: u32, tick: u32, outcome: Outcome) -> CombatEvent {
+        let unit = CombatUnit {
+            id: 6,
+            kind: catalog().units.iter().position(|u| u.commander).unwrap(),
+            pos: [50., 80.],
+            owner: 0,
+            airborne: false,
+        };
+        CombatEvent {
+            id,
+            tick,
+            source: None,
+            impact: Some(Impact {
+                unit: Some(unit),
+                pos: unit.pos,
+                outcome,
+            }),
+        }
+    }
+
+    fn armed(profile: &str, slot: usize, id: u32) -> CombatEvent {
+        let mut event = strike(id, id, Outcome::Penetration);
+        event.source = Some(isle_rules::Launch {
+            unit: CombatUnit {
+                id: 27,
+                owner: 1,
+                pos: [-510., 80.],
+                airborne: false,
+                kind: catalog()
+                    .units
+                    .iter()
+                    .position(|u| u.id == profile)
+                    .unwrap(),
+            },
+            slot,
+        });
+        event
+    }
+
+    #[test]
+    fn tracers_count_rounds_per_gun_across_interleaved_reports() {
+        let mut f = Feedback::default();
+        for id in 1..=7 {
+            let gun = armed("sdf_centurion_mk3", 1, id);
+            let other = armed("sdf_centurion_mk3", 0, id);
+            let mut neighbour = gun;
+            neighbour.source.as_mut().unwrap().unit.id += 1;
+            f.flight(other);
+            f.flight(neighbour);
+            let Flight::Burst(n) = f.flight(gun) else {
+                panic!()
+            };
+            assert_eq!(n, u32::from([1, 4, 7].contains(&id)));
+        }
+        assert!(matches!(
+            f.flight(armed("sdf_centurion_mk3", 1, 3 * HZ)),
+            Flight::Burst(1)
+        ));
+        // Three reports from a four-rifle squad represent twelve rounds.
+        for (id, expected) in [(1, 2), (2, 1), (3, 1)] {
+            let mut event = armed("vanguard_command_squad", 0, id);
+            event.source.as_mut().unwrap().unit.id = 36;
+            assert!(matches!(f.flight(event), Flight::Burst(n) if n == expected));
+        }
+    }
+
+    #[test]
+    fn missile_audio_splits_once_and_commander_warnings_stay_immediate() {
+        for (profile, slot) in [("sdf_centurion_mk3", 2), ("sdf_cloudguard", 0)] {
+            let mut f = Feedback::default();
+            let shot = armed(profile, slot, 1);
+            let s = State {
+                tick: 1,
+                combat: vec![shot],
+                ..State::default()
+            };
+            f.update(&s, 0, 0.);
+            assert!(f.banner.is_some());
+            assert_eq!(
+                f.new,
+                [CombatEvent {
+                    impact: None,
+                    ..shot
+                }]
+            );
+            f.update(&s, 0, 0.2);
+            assert!(f.new.is_empty());
+            f.update(&s, 0, 0.4);
+            assert_eq!(
+                f.new,
+                [CombatEvent {
+                    source: None,
+                    ..shot
+                }]
+            );
+            f.update(&s, 0, 0.1);
+            assert!(f.new.is_empty());
+        }
+    }
+
+    #[test]
+    fn missile_seeks_and_partial_contacts_never_queue_an_unobserved_impact() {
+        let mut f = Feedback::default();
+        let shot = armed("sdf_centurion_mk3", 2, 1);
+        f.playback(&[shot], 0., false);
+        assert_eq!(f.active[0].impact_age(), 0.);
+        assert!(f.new.is_empty());
+        let muzzle = CombatEvent {
+            impact: None,
+            ..shot
+        };
+        let hit = CombatEvent {
+            source: None,
+            ..shot
+        };
+        f.playback(&[muzzle, hit], 0., true);
+        assert_eq!(f.new, [muzzle, hit]);
+        assert!(
+            f.active
+                .iter()
+                .all(|fx| matches!(fx.flight, Flight::Instant))
+        );
+        f.playback(&[], 1., true);
+        assert!(f.new.is_empty() && f.active.is_empty());
+    }
+
+    #[test]
+    fn only_a_confirmed_ground_vehicle_loss_leaves_one_fading_mark() {
+        let mut f = Feedback::default();
+        let mut s = State {
+            tick: 60,
+            ..State::default()
+        };
+        let vehicle = catalog()
+            .units
+            .iter()
+            .position(|u| u.id == "sdf_bastion_mbt")
+            .unwrap();
+        let infantry = catalog()
+            .units
+            .iter()
+            .position(|u| u.id == "sdf_trooper")
+            .unwrap();
+        for (id, outcome, kind, airborne) in [
+            (1, Outcome::Miss, vehicle, false),
+            (2, Outcome::Penetration, vehicle, false),
+            (3, Outcome::Destroyed, infantry, false),
+            (4, Outcome::Destroyed, vehicle, true),
+            (5, Outcome::Destroyed, vehicle, false),
+        ] {
+            let mut report = strike(id, 60, outcome);
+            let unit = report.impact.as_mut().unwrap().unit.as_mut().unwrap();
+            unit.kind = kind;
+            unit.airborne = airborne;
+            s.combat.push(report);
+        }
+        f.update(&s, 0, 0.01);
+        f.update(&s, 0, 0.);
+        assert_eq!(f.burns.len(), 1);
+        assert_eq!(f.burns[0].id, 5);
+        assert_eq!(f.burns[0].age, 0.);
+        s.combat.clear();
+        f.update(&s, 0, 2.);
+        assert!(f.active.is_empty());
+        assert_eq!(f.burns[0].age, 2.);
+        f.update(&s, 0, 60.);
+        assert!(f.burns.is_empty());
+    }
+
+    #[test]
+    fn scorch_marks_are_bounded_and_clear_on_disconnect() {
+        let mut f = Feedback::default();
+        let mut s = State::default();
+        let vehicle = catalog()
+            .units
+            .iter()
+            .position(|u| u.id == "sdf_bastion_mbt")
+            .unwrap();
+        for id in 1..=100 {
+            let mut event = strike(id, 0, Outcome::Destroyed);
+            event.impact.as_mut().unwrap().unit.as_mut().unwrap().kind = vehicle;
+            s.combat.push(event);
+        }
+        f.update(&s, 0, 0.1);
+        assert_eq!(f.burns.len(), MAX_BURNS);
+        assert_eq!(f.burns.back().unwrap().id, 100);
+        assert_eq!(f.burns.back().unwrap().pos, [50., 80.]);
+        f.disconnect();
+        f.update(&s, 0, 0.1);
+        assert!(f.burns.is_empty());
+    }
+
+    #[test]
+    fn both_hits_render_once_with_one_warning_and_loss_replaces_it() {
+        let mut f = Feedback::default();
+        let mut s = State {
+            tick: 60,
+            combat: vec![
+                strike(3, 58, Outcome::Glance),
+                strike(4, 58, Outcome::Penetration),
+            ],
+            ..Default::default()
+        };
+        f.update(&s, 0, 0.01);
+        assert_eq!(f.new.len(), 2);
+        assert_eq!(f.alerts.len(), 1);
+        assert!(!f.banner.unwrap().lost);
+        f.update(&s, 0, 0.01);
+        assert!(f.new.is_empty() && f.alerts.is_empty());
+        s.combat.push(strike(7, 60, Outcome::Destroyed));
+        f.update(&s, 0, 0.01);
+        assert_eq!(f.new.len(), 1);
+        assert!(f.banner.unwrap().lost);
+        assert_eq!(f.active.len(), 3);
+        f.update(&s, 0, 1.);
+        assert!(f.active.is_empty());
+    }
+
+    #[test]
+    fn commander_alarm_rearms_after_quiet_time_and_ignores_other_owners() {
+        let mut f = Feedback::default();
+        let mut s = State::default();
+        for (i, second) in [1, 9, 12, 22].into_iter().enumerate() {
+            s.tick = second * HZ;
+            s.combat = vec![strike(i as u32 + 1, s.tick, Outcome::Penetration)];
+            f.update(&s, 0, 1.);
+            assert_eq!(f.alerts.len(), usize::from(i == 0 || i == 3));
+        }
+        s.combat = vec![strike(5, s.tick, Outcome::Destroyed)];
+        f.update(&s, 1, 1.);
+        assert!(f.alerts.is_empty());
+        f.disconnect();
+        f.update(&s, 0, 0.);
+        assert!(f.new.is_empty() && f.active.is_empty() && f.banner.is_none());
+    }
+
+    #[test]
+    fn sustained_fire_refreshes_position_and_lifetime_without_repeating_audio() {
+        let mut f = Feedback::default();
+        let mut s = State::default();
+        for second in [1, 4, 7, 10, 13] {
+            s.tick = second * HZ;
+            let mut report = strike(second, s.tick, Outcome::Glance);
+            let pos = [second as f32, 100.];
+            report.impact.as_mut().unwrap().pos = pos;
+            s.combat = vec![report];
+            f.update(&s, 0, 3.);
+            assert_eq!(f.alerts.len(), usize::from(second == 1));
+            assert_eq!(f.banner.unwrap().pos, pos);
+        }
+        f.update(&s, 0, 4.);
+        assert!(f.banner.is_none());
+    }
+
+    #[test]
+    fn simultaneous_hits_and_loss_choose_one_identical_hud_and_audio_priority() {
+        let mut f = Feedback::default();
+        let mut s = State::default();
+        for (id, outcome) in [
+            (1, Outcome::Penetration),
+            (2, Outcome::Destroyed),
+            (3, Outcome::Glance),
+        ] {
+            let mut event = strike(id, 0, outcome);
+            event.impact.as_mut().unwrap().unit.as_mut().unwrap().id = id;
+            s.combat.push(event);
+        }
+        f.update(&s, 0, 0.);
+        assert_eq!(f.banner.unwrap().unit, 2);
+        assert_eq!(f.alerts.len(), 1);
+        assert_eq!(f.alerts[0].unit, 2);
+        f.update(&s, 0, 0.);
+        assert!(f.alerts.is_empty());
+    }
+
+    #[test]
+    fn lost_commander_survives_burst_limit_and_supersedes_damage() {
+        let mut f = Feedback::default();
+        let mut s = State {
+            tick: 60,
+            ..Default::default()
+        };
+        s.combat.push(strike(1, 1, Outcome::Destroyed));
+        s.combat.push(strike(2, 59, Outcome::Glance));
+        s.combat.push(strike(3, 60, Outcome::Destroyed));
+        for id in 4..128 {
+            s.combat.push(strike(id, 60, Outcome::Miss));
+        }
+        f.update(&s, 0, 0.);
+        assert_eq!(f.alerts.len(), 1);
+        assert!(f.alerts[0].lost);
+        assert_eq!(f.active.len(), MAX_EFFECTS);
+        assert_eq!(f.active.iter().filter(|e| e.destruction()).count(), 1);
+        assert!(f.active.iter().all(|e| e.event.id != 1));
+    }
+}

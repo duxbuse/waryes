@@ -18,8 +18,8 @@
   },
   "fuel": null,
   "autonomy": null,
-  "optics": "Good",
-  "stealth": "Medium",
+  "optics": "Very Good",
+  "stealth": "Good",
   "forwardDeploy": 2000,
   "weapons": [
     {

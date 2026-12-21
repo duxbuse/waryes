@@ -1,6 +1,6 @@
 {
   "name": "Fusiongun",
-  "range": 200,
+  "range": 750,
   "penetration": 250,
   "damage": 80,
   "suppression": 20,

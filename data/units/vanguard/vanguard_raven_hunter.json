@@ -3,10 +3,10 @@
   "name": "Raven Hunter",
   "cost": 240,
   "icon": "assets/icons/units/vanguard/vanguard_raven_hunter.png",
-  "health": 10,
+  "health": 8,
   "speed": {
-    "road": 400,
-    "offRoad": 400,
+    "road": 350,
+    "offRoad": 350,
     "rotation": 8
   },
   "armor": {

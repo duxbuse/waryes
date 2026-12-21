@@ -1,8 +1,7 @@
 //! Dimensions are metres. Only the distant route overlay uses a wider stroke.
 use super::*;
 
-pub(crate) const PAVEMENT: f32 = 22.;
-pub(crate) const LOCAL_PAVEMENT: f32 = 11.;
+pub(crate) use maps::{HIGHWAY_WIDTH as PAVEMENT, LOCAL_WIDTH as LOCAL_PAVEMENT};
 
 // Quantise the map key to half-octaves so a scroll gesture needn't rebuild
 // the markings at every frame. Street and neighbourhood views use real widths.

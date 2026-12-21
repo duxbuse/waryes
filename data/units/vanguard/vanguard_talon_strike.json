@@ -5,8 +5,8 @@
   "icon": "assets/icons/units/vanguard/vanguard_talon_strike.png",
   "health": 8,
   "speed": {
-    "road": 925,
-    "offRoad": 925,
+    "road": 1650,
+    "offRoad": 1650,
     "rotation": 8
   },
   "armor": {

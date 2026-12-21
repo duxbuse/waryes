@@ -2,10 +2,64 @@
 //! and rendering use the same area of the window left free by the HUD.
 use super::*;
 use std::sync::OnceLock;
+
+pub(super) struct WheelZoom {
+    target: f32,
+    remaining: f32,
+    anchor: Vec2,
+}
+
+/// Inverse of the orthographic projection's vertical foreshortening.
+const SCREEN_TO_BOARD: Vec2 = Vec2::new(1., 1.25);
+
+/// Scale edge movement by how far the pointer is inside the edge zone.
+/// Corners should move no faster than the middle of an edge.
+pub(super) fn edge_direction(cursor: Vec2, size: Vec2) -> Vec2 {
+    let margin = 9.;
+    let depth = |p: Vec2| ((Vec2::splat(margin) - p) / margin).clamp(Vec2::ZERO, Vec2::ONE);
+    (depth(size - cursor) - depth(cursor)).clamp_length_max(1.)
+}
+
+impl Game {
+    pub(super) fn pan_pixels(&mut self, delta: Vec2) {
+        self.focus += delta * SCREEN_TO_BOARD * self.span() / self.size.x;
+    }
+
+    /// Ease in log space. A burst of wheel events keeps its full range.
+    /// Keep the anchor from the last event, even as the cursor moves away.
+    pub(super) fn wheel_zoom(&mut self, cursor: Vec2, lines: f32, dt: f32) {
+        if lines != 0. {
+            let from = self.gestures.zoom.as_ref().map_or(self.zoom, |z| z.target);
+            let factor = (lines * self.settings.scroll as f32 * 0.0026).exp();
+            self.gestures.zoom = Some(WheelZoom {
+                target: (from * factor).clamp(1., self.max_zoom()),
+                remaining: 0.10,
+                anchor: cursor,
+            });
+        }
+        let Some(mut gesture) = self.gestures.zoom.take() else {
+            return;
+        };
+        let offset = (gesture.anchor - self.field_rect().center()) * SCREEN_TO_BOARD / self.size.x;
+        let before = self.span();
+        if dt >= gesture.remaining || gesture.target == self.zoom {
+            self.zoom = gesture.target;
+        } else {
+            let progress = 1. - (1. - dt / gesture.remaining).powi(3);
+            self.zoom *= (gesture.target / self.zoom).powf(progress);
+            gesture.remaining -= dt;
+            self.gestures.zoom = Some(gesture);
+        }
+        self.focus += offset * (before - self.span());
+    }
+}
+
 impl Game {
     pub(super) fn docked(&self) -> bool {
-        self.size.y >= 1090.
+        self.size.y >= 1090. && self.size.y >= self.size.x * 0.84
     }
+    /// Keep the camera centre independent of transient panels. The central
+    /// rectangle is always clear at home and when focussing a unit.
     pub(super) fn field_rect(&self) -> Rect {
         if self.room == Room::Setup {
             Rect::new(475., 65., self.size.x - 35., self.size.y - 120.)
@@ -15,9 +69,14 @@ impl Game {
             } else {
                 412.
             };
-            Rect::new(8., 72., self.size.x - 8., self.size.y - bottom)
+            Rect::new(8., 48., self.size.x - 8., self.size.y - bottom)
         } else {
-            Rect::new(247., 72., self.size.x - 235., self.size.y - 107.)
+            let bottom = if self.history.cursor.is_some() {
+                108.
+            } else {
+                76.
+            };
+            Rect::new(232., 48., self.size.x - 232., self.size.y - bottom)
         }
     }
 
@@ -40,10 +99,20 @@ impl Game {
             1.
         }
     }
+    /// Bounds for rendering and picking. Corner panels may fold away, so
+    /// include the terrain beyond the camera's central safe rectangle.
+    pub(super) fn map_viewport(&self) -> Rect {
+        if self.docked() || !self.field_open() {
+            self.field_rect()
+        } else {
+            Rect::new(0., self.field_rect().min.y, self.size.x, self.size.y)
+        }
+    }
+
     /// Normalized terrain under the active play area. Include samples across
     /// the top and bottom for the rise and fall of the mountain skyline.
     pub(super) fn visible_world(&self) -> Rect {
-        let field = self.field_rect();
+        let field = self.map_viewport();
         let mut lo = Vec2::splat(f32::INFINITY);
         let mut hi = Vec2::splat(f32::NEG_INFINITY);
         for row in [field.min.y, field.max.y] {
@@ -63,9 +132,24 @@ impl Game {
         (span * field.x / self.scale() / width).max(1.)
     }
     pub(super) fn deployment_view(&mut self) {
+        self.gestures.zoom = None;
         let gate = self.map().entries[self.team()][1];
-        self.zoom = self.zoom_for_width(16_000.);
-        let center = [gate[0].signum() * (self.map().size * 0.5 - 8_000.), gate[1]];
+        // Fit the middle gate and its flanking approaches between the score
+        // and command bars, including on ultrawide displays.
+        let field = self.field_rect().size();
+        let width = 16_000_f32.max(14_400. * field.x / (field.y * SCREEN_TO_BOARD.y));
+        self.zoom = self.zoom_for_width(width);
+        // The left edge has no permanent panel. Frame the actual boundary
+        // there, keeping the right-hand gate clear of the inspector.
+        let extra = if gate[0] < 0. && !self.docked() {
+            (self.field_rect().min.x - 8.) * self.metres_per_pixel()
+        } else {
+            0.
+        };
+        let center = [
+            gate[0].signum() * (self.map().size * 0.5 - width * 0.5 - extra),
+            gate[1],
+        ];
         // Include the nearest settlement beside the entry if it is close.
         let mut focus = self.flat(center);
         let nearest = self
@@ -84,21 +168,30 @@ impl Game {
             let allowance = self.scale() * 3600.;
             focus.y += (offset * 0.5).clamp(-allowance, allowance);
         }
+        if extra > 0. {
+            // Leave one marker row above the northern approach, and keep
+            // the gate below the open cards even on a 720p display.
+            let row = 22. * SCREEN_TO_BOARD.y * self.span() / self.size.x;
+            focus.y = focus.y.min(self.flat(gate).y - row);
+        }
         self.focus = focus - self.projected_bounds().center();
         self.clamp_focus();
     }
     pub(super) fn inspect(&mut self) {
         let center = self.field_rect().center();
         let target = self
-            .state()
-            .units
-            .iter()
-            .filter(|u| u.owner == self.team() && u.mounted.is_none() && u.alive())
-            .min_by_key(|u| {
-                (
-                    !self.selected.contains(&u.id),
-                    self.project(u.pos).distance_squared(center) as u64,
-                )
+            .inspected_unit()
+            .or_else(|| {
+                self.state()
+                    .units
+                    .iter()
+                    .filter(|u| u.owner == self.team() && u.present())
+                    .min_by_key(|u| {
+                        (
+                            !self.selected.contains(&u.id),
+                            self.project(u.pos).distance_squared(center) as u64,
+                        )
+                    })
             })
             .map(|u| u.pos)
             .unwrap_or_else(|| self.ground(center));
@@ -126,6 +219,7 @@ impl Game {
     }
 
     pub(super) fn focus_point(&mut self, p: Point) {
+        self.gestures.zoom = None;
         self.focus = self.flat(p) - self.projected_bounds().center();
         self.clamp_focus();
     }
@@ -150,6 +244,12 @@ impl Game {
     }
     pub(super) fn scale(&self) -> f32 {
         100. / self.map().size
+    }
+    /// Convert atlas coordinates to metres for staged scenes and their checks.
+    #[cfg(any(test, feature = "playtest"))]
+    pub(super) fn atlas_position(&self, x: f32, z: f32) -> [f32; 2] {
+        let step = self.map().size / 100.;
+        [x * step, z * step]
     }
     pub(super) fn landmark(&self) -> Vec2 {
         let site = self

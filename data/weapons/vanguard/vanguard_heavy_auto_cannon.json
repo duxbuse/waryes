@@ -1,6 +1,6 @@
 {
   "name": "Heavy Kinetic Rifle (Ground)",
-  "range": 1000,
+  "range": 1250,
   "penetration": 10,
   "damage": 5,
   "suppression": 40,

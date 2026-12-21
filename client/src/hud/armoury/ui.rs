@@ -1,4 +1,5 @@
 use super::*;
+use isle_rules::catalog::MAX_POINTS;
 
 pub(super) fn short(name: &str, limit: usize) -> String {
     if name.chars().count() <= limit {
@@ -15,8 +16,31 @@ pub(super) fn button(
     edit: Edit,
     active: bool,
 ) {
-    let (ink, fill) = if active { (INK, GOLD) } else { (IVORY, RAISED) };
-    l.text(rect, label, 14., ink, fill).action = Some(Action::Armoury(edit));
+    let tab = matches!(
+        edit,
+        Edit::Tab(_) | Edit::Analysis(_) | Edit::Category(_) | Edit::Rank(_)
+    );
+    let (ink, fill) = match (tab, active) {
+        (true, true) => (GOLD, SELECTED),
+        (true, false) => (MUTED, CLEAR),
+        (false, true) => (INK, GOLD),
+        (false, false) => (IVORY, NAVY),
+    };
+    l.text(rect, label, 13., ink, fill).action = Some(Action::Armoury(edit));
+    if tab && active {
+        let [x, y, w, h] = rect;
+        l.block([x, y + h - 2., w, 2.], GOLD);
+    }
+}
+
+// The whole row takes input, including the numbers and the space between columns.
+fn row(l: &mut Layout, rect: [f32; 4], edit: Edit, selected: bool) {
+    let [x, y, _, h] = rect;
+    let fill = if selected { SELECTED } else { CLEAR };
+    l.text(rect, "", 1., IVORY, fill).action = Some(Action::Armoury(edit));
+    if selected {
+        l.block([x, y + 3., 2., h - 6.], GOLD);
+    }
 }
 
 fn page(l: &mut Layout, x: f32, y: f32, current: usize, count: usize, action: fn(usize) -> Edit) {
@@ -53,51 +77,50 @@ fn tint(deck: &Deck) -> u32 {
 pub(super) fn draw(l: &mut Layout, g: &Game) {
     let a = &g.armoury;
     let start = l.0.len();
-    l.block([0., 0., 1248., 62.], INK);
-    l.block([17., 16., 5., 30.], GOLD);
-    l.label([36., 0., 140., 62.], "ARMOURY", 24., IVORY);
+    // Keep the comparison pane's coordinates and centre the entire window.
+    let window = Rect::new(0., 20., 1200., 660.);
+    l.block([0., 20., 1200., 640.], INK);
+    l.block([0., 20., 1200., 54.], NAVY);
+    l.block([16., 37., 3., 20.], GOLD);
+    l.label([30., 20., 135., 54.], "ARMOURY", 19., IVORY);
     button(
         l,
-        [178., 12., 120., 38.],
+        [169., 30., 109., 34.],
         if a.inspecting { "Decks" } else { "Inspect" },
         Edit::Inspect,
-        a.inspecting,
+        false,
     );
-    for (i, (name, edit)) in [
-        ("New deck", Edit::New),
-        ("Clone", Edit::Clone),
-        ("Rename", Edit::Rename),
-        ("Copy code", Edit::Share),
-        ("Import", Edit::Import),
-        ("Save deck", Edit::Save),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        button(
-            l,
-            [306. + i as f32 * 134., 12., 126., 38.],
-            name,
-            edit,
-            edit == Edit::Save,
-        );
+    for x in [294., 605.] {
+        l.block([x, 36., 1., 22.], RULE);
     }
-    l.button([1110., 12., 124., 38.], "Back", Action::Back, false);
-    l.block([0., 74., 294., 546.], INK);
-    l.block([306., 74., 480., 546.], INK);
-    l.block([798., 74., 450., 546.], INK);
+    for (x, name, edit) in [
+        (304., "New deck", Edit::New),
+        (402., "Clone", Edit::Clone),
+        (500., "Rename", Edit::Rename),
+        (615., "Copy code", Edit::Share),
+        (713., "Import", Edit::Import),
+    ] {
+        l.text([x, 30., 96., 34.], name, 13., IVORY, CLEAR).action = Some(Action::Armoury(edit));
+    }
+    button(l, [951., 30., 124., 34.], "Save deck", Edit::Save, true);
+    l.small([1083., 30., 101., 34.], "Back", Action::Back, false);
+    l.block([0., 73., 1200., 1.], RULE);
+    for x in [294., 756.] {
+        l.block([x, 74., 1., 546.], RULE);
+    }
     if a.inspecting {
         inspect::draw(l, a);
     } else {
         library(l, a);
     }
-    army(l, a);
+    let points = a.draft.points().unwrap_or_default();
+    army(l, a, points);
     if a.groups {
         groups(l, a);
     } else {
-        roster(l, a);
+        roster(l, a, MAX_POINTS.saturating_sub(points));
     }
-    l.block([0., 632., 1248., 54.], INK);
+    l.block([0., 620., 1200., 1.], RULE);
     let (message, colour) = if !a.status.is_empty() {
         (a.status.as_str(), GOLD)
     } else if a.modified() {
@@ -111,47 +134,48 @@ pub(super) fn draw(l: &mut Layout, g: &Game) {
             MUTED,
         )
     };
-    l.label([18., 632., 850., 54.], short(message, 91), 15., colour);
+    l.label([16., 621., 820., 39.], short(message, 91), 13., colour);
     l.text(
-        [884., 632., 345., 54.],
+        [850., 621., 334., 39.],
         short(&a.division().name, 38),
-        14.,
+        13.,
         tint(&a.draft),
         CLEAR,
     );
     if let Some((target, buffer)) = &a.typing {
         for item in &mut l.0[start..] {
             item.action = None;
+            item.disabled = false;
         }
-        l.block([326., 230., 596., 218.], INK);
-        l.block([346., 245., 556., 3.], GOLD);
+        l.block([302., 231., 596., 218.], INK);
+        l.block([302., 231., 596., 2.], GOLD);
         l.label(
-            [349., 255., 500., 42.],
+            [322., 247., 500., 42.],
             if *target == Edit::Rename {
                 "Deck name"
             } else {
                 "Group name"
             },
-            21.,
+            18.,
             IVORY,
         );
         l.text(
-            [346., 301., 556., 46.],
+            [322., 297., 556., 44.],
             format!("{buffer}▏"),
-            18.,
+            15.,
             GOLD,
             RAISED,
         );
         l.label(
-            [349., 349., 480., 32.],
+            [322., 349., 480., 32.],
             "Ctrl+A clears the name. Enter applies it.",
-            14.,
+            13.,
             MUTED,
         );
-        button(l, [346., 389., 160., 40.], "Cancel", Edit::Cancel, false);
-        button(l, [516., 389., 386., 40.], "Apply", Edit::Accept, true);
+        button(l, [620., 393., 118., 36.], "Cancel", Edit::Cancel, false);
+        button(l, [746., 393., 132., 36.], "Apply", Edit::Accept, true);
     }
-    let offset = (g.size - vec2(1248., 688.)) * 0.5;
+    let offset = (g.size * 0.5 - window.center()).round();
     for item in &mut l.0[start..] {
         item.rect.min += offset;
         item.rect.max += offset;
@@ -159,7 +183,7 @@ pub(super) fn draw(l: &mut Layout, g: &Game) {
 }
 
 fn library(l: &mut Layout, a: &Armoury) {
-    l.label([16., 85., 132., 28.], "DECKS", 16., IVORY);
+    l.label([16., 85., 132., 28.], "DECKS", 14., IVORY);
     page(
         l,
         164.,
@@ -168,7 +192,8 @@ fn library(l: &mut Layout, a: &Armoury) {
         a.decks().len().div_ceil(DECKS),
         Edit::DeckPage,
     );
-    for (row, (id, deck)) in a
+    l.block([14., 118., 266., 1.], RULE);
+    for (n, (id, deck)) in a
         .decks()
         .iter()
         .enumerate()
@@ -176,22 +201,14 @@ fn library(l: &mut Layout, a: &Armoury) {
         .take(DECKS)
         .enumerate()
     {
-        let y = 124. + row as f32 * 36.;
+        let y = 124. + n as f32 * 36.;
         let active = id == a.selected;
-        let colour = tint(deck);
-        l.text(
-            [12., y, 270., 32.],
-            "",
-            1.,
-            IVORY,
-            if active { RAISED } else { NAVY },
-        )
-        .action = Some(Action::Armoury(Edit::Select(id)));
-        l.block([12., y, 4., 32.], colour);
+        row(l, [12., y, 270., 34.], Edit::Select(id), active);
+        l.block([22., y + 14., 6., 6.], tint(deck));
         l.label(
-            [25., y, 250., 32.],
+            [38., y, 239., 34.],
             short(&deck.name, 29),
-            14.,
+            13.,
             if active { GOLD } else { IVORY },
         );
     }
@@ -202,22 +219,26 @@ fn library(l: &mut Layout, a: &Armoury) {
         .cloned()
         .unwrap_or_default();
     let local = a.selected >= catalog().starters.len();
+    l.block([14., 414., 266., 1.], RULE);
     l.label(
-        [16., 414., 192., 31.],
+        [16., 419., 192., 31.],
         format!(
             "{} W     {} L     {} D",
             history.wins, history.losses, history.draws
         ),
-        14.,
+        13.,
         MUTED,
     );
     if local {
-        button(l, [208., 416., 72., 27.], "Delete", Edit::Delete, false);
+        button(l, [208., 420., 72., 28.], "Delete", Edit::Delete, false);
     }
-    l.block([15., 455., 264., 1.], RAISED);
+    l.block([14., 455., 266., 1.], RULE);
     l.label(
         [16., 463., 265., 25.],
-        "MIRRORED TRIAL     /     100 KM",
+        format!(
+            "MIRRORED TRIAL     /     {} KM",
+            maps::get(0).size as u32 / 1000
+        ),
         13.,
         GOLD,
     );
@@ -244,56 +265,65 @@ fn library(l: &mut Layout, a: &Armoury) {
         false,
     );
     let score = a.trial.status();
+    let empty = score.is_empty();
     l.text(
         [10., 570., 274., 42.],
-        if score.is_empty() {
+        if empty {
             "Your score appears first.".into()
         } else {
             score
         },
         13.,
-        GREEN,
+        if empty { MUTED } else { GREEN },
         CLEAR,
     );
 }
 
-fn army(l: &mut Layout, a: &Armoury) {
+fn army(l: &mut Layout, a: &Armoury, points: u32) {
     let deck = &a.draft;
-    l.label([321., 84., 318., 30.], short(&deck.name, 28), 19., IVORY);
-    let points = deck.points().unwrap_or_default();
+    l.label([309., 84., 325., 30.], short(&deck.name, 28), 17., IVORY);
     l.text(
-        [663., 85., 107., 28.],
-        format!("{points} / 50 AP"),
-        14.,
+        [637., 85., 105., 28.],
+        format!("{points} / {MAX_POINTS} AP"),
+        13.,
         GOLD,
-        NAVY,
+        CLEAR,
     );
-    l.block([322., 120., 448., 4.], RAISED);
+    l.block([309., 118., 433., 2.], RULE);
     if points > 0 {
-        l.block([322., 120., 448. * points as f32 / 50., 4.], tint(deck));
+        l.block(
+            [309., 118., 433. * points as f32 / MAX_POINTS as f32, 2.],
+            tint(deck),
+        );
     }
     button(
         l,
-        [322., 133., 121., 30.],
+        [308., 126., 104., 30.],
         format!("Cards   {}", deck.cards.len()),
         Edit::Tab(false),
         !a.groups,
     );
     button(
         l,
-        [452., 133., 155., 30.],
+        [416., 126., 128., 30.],
         format!("Groups   {} / 4", deck.groups.len()),
         Edit::Tab(true),
         a.groups,
     );
     page(
         l,
-        656.,
-        134.,
+        628.,
+        127.,
         a.page,
         deck.cards.len().div_ceil(CARDS),
         Edit::Page,
     );
+    l.label([344., 160., 210., 24.], "UNIT  /  TRANSPORT", 11., MUTED);
+    let columns = [(560., 70.), (631., 49.), (681., 60.)];
+    for ((x, w), title) in columns.into_iter().zip(["RANK", "QTY", "COST"]) {
+        l.text([x, 160., w, 24.], title, 11., MUTED, CLEAR);
+    }
+    l.block([308., 184., 434., 1.], RULE);
     let in_group = |i| {
         deck.groups
             .get(a.group)
@@ -309,62 +339,42 @@ fn army(l: &mut Layout, a: &Armoury) {
         .enumerate()
     {
         let active = if a.groups { in_group(id) } else { id == a.card };
-        let y = 174. + n as f32 * 39.;
+        let y = 187. + n as f32 * 38.;
         let unit = &units[card.unit];
+        row(l, [306., y, 438., 37.], Edit::Card(id), active);
         l.text(
-            [319., y, 454., 36.],
-            "",
-            1.,
-            IVORY,
-            if active { RAISED } else { NAVY },
-        )
-        .action = Some(Action::Armoury(Edit::Card(id)));
-        l.text(
-            [319., y, 40., 36.],
+            [306., y, 38., 37.],
             if a.groups && active {
                 "✓".into()
             } else {
                 format!("{:02}", id + 1)
             },
-            14.,
+            12.,
             if active { GOLD } else { MUTED },
             CLEAR,
         );
         l.label(
-            [359., y, 224., 19.],
+            [344., y, 216., 19.],
             short(&unit.name, 26),
-            14.,
+            13.,
             if active { GOLD } else { IVORY },
         );
         let transport = card
             .transport
             .map_or(unit.category.as_str(), |t| units[t].name.as_str());
-        l.label([359., y + 17., 224., 16.], short(transport, 30), 12., MUTED);
-        l.text(
-            [580., y, 79., 36.],
-            RANKS[card.veterancy as usize],
-            13.,
-            MUTED,
-            CLEAR,
-        );
-        l.text(
-            [657., y, 48., 36.],
-            format!("×{}", card.quantity),
-            14.,
-            IVORY,
-            CLEAR,
-        );
-        l.text(
-            [706., y, 58., 36.],
-            card.cost().to_string(),
-            15.,
-            GOLD,
-            CLEAR,
-        );
+        l.label([344., y + 17., 216., 17.], short(transport, 30), 12., MUTED);
+        let values = [
+            (RANKS[card.veterancy as usize].to_string(), MUTED),
+            (format!("×{}", card.quantity), IVORY),
+            (card.cost().to_string(), GOLD),
+        ];
+        for ((x, w), (value, ink)) in columns.into_iter().zip(values) {
+            l.text([x, y, w, 37.], value, 13., ink, CLEAR);
+        }
     }
     if deck.cards.is_empty() {
         l.text(
-            [325., 340., 440., 65.],
+            [306., 340., 438., 65.],
             "Choose your first unit from the roster.",
             17.,
             MUTED,
@@ -373,22 +383,23 @@ fn army(l: &mut Layout, a: &Armoury) {
     }
 }
 
-fn roster(l: &mut Layout, a: &Armoury) {
+fn roster(l: &mut Layout, a: &Armoury, remaining: u32) {
     let entries = a.entries();
     let data = &catalog().units;
-    l.label([814., 85., 286., 29.], "DIVISION ROSTER", 16., IVORY);
+    l.label([770., 85., 286., 28.], "DIVISION ROSTER", 14., IVORY);
     page(
         l,
-        1117.,
+        1072.,
         85.,
         a.roster_page,
         entries.len().div_ceil(ROSTER),
         Edit::Roster,
     );
+    l.block([770., 118., 416., 1.], RULE);
     for (i, cat) in CATEGORIES.iter().enumerate() {
         button(
             l,
-            [813. + 53. * i as f32, 121., 48., 30.],
+            [770. + 52. * i as f32, 126., 50., 30.],
             *cat,
             Edit::Category(i),
             a.category == i,
@@ -396,7 +407,7 @@ fn roster(l: &mut Layout, a: &Armoury) {
     }
     if entries.is_empty() {
         l.text(
-            [815., 174., 412., 62.],
+            [770., 174., 416., 62.],
             "This division has no cards in this category.",
             15.,
             MUTED,
@@ -417,7 +428,7 @@ fn roster(l: &mut Layout, a: &Armoury) {
             .position(|r| r.unit == entry.unit)
             .unwrap();
         let unit = &data[entry.unit];
-        let y = 160. + i as f32 * 33.;
+        let y = 161. + i as f32 * 33.;
         let active = a.choice.unit == entry.unit;
         let copies = a
             .draft
@@ -425,22 +436,15 @@ fn roster(l: &mut Layout, a: &Armoury) {
             .iter()
             .filter(|card| card.unit == entry.unit)
             .count();
-        l.text(
-            [813., y, 419., 30.],
-            "",
-            1.,
-            IVORY,
-            if active { RAISED } else { NAVY },
-        )
-        .action = Some(Action::Armoury(Edit::Choice(id)));
+        row(l, [770., y, 416., 32.], Edit::Choice(id), active);
         l.label(
-            [824., y, 292., 30.],
+            [782., y, 290., 32.],
             short(&unit.name, 30),
-            14.,
+            13.,
             if active { GOLD } else { IVORY },
         );
         l.text(
-            [1117., y, 110., 30.],
+            [1076., y, 110., 32.],
             format!("{} / {} cards", copies, entry.max_cards),
             13.,
             MUTED,
@@ -449,32 +453,33 @@ fn roster(l: &mut Layout, a: &Armoury) {
     }
     let selected = a.choice;
     let unit = &data[selected.unit];
-    l.block([814., 366., 418., 1.], RAISED);
+    l.block([770., 366., 416., 1.], RULE);
     l.label(
-        [815., 373., 300., 28.],
+        [770., 373., 300., 28.],
         short(&unit.name, 28),
         16.,
         tint(&a.draft),
     );
     l.text(
-        [1128., 373., 105., 28.],
+        [1081., 373., 105., 28.],
         format!("{} cr", selected.cost()),
-        17.,
+        16.,
         GOLD,
         CLEAR,
     );
-    l.label(
-        [815., 400., 416., 23.],
-        format!(
-            "{} HP   •   Speed {}   •   Sight {} m   •   +{} km",
-            unit.hp,
-            unit.speed,
-            unit.sight,
-            unit.forward / 1000.
-        ),
-        14.,
-        MUTED,
+    let sight = match unit.ground_sight() {
+        Some(range) => format!("Sight {range} m"),
+        None => format!("Air {} m", unit.air_sight.max(unit.sight)),
+    };
+    let mut stats = format!(
+        "{} HP    •    {}    •    {sight}",
+        unit.hp,
+        travel_speed(selected)
     );
+    if unit.forward > 0. {
+        stats.push_str(&format!("    •    +{} km", unit.forward / 1000.));
+    }
+    l.label([770., 400., 416., 23.], stats, 13., MUTED);
     let opts = &a.entry().transports;
     let note = selected.transport.map_or_else(
         || "Independent unit".into(),
@@ -488,13 +493,13 @@ fn roster(l: &mut Layout, a: &Armoury) {
         },
     );
     if opts.len() > 1 {
-        button(l, [814., 433., 417., 34.], note, Edit::Transport, false);
+        button(l, [770., 433., 416., 34.], note, Edit::Transport, false);
     } else {
-        l.text([814., 433., 417., 34.], note, 14., MUTED, NAVY);
+        l.text([770., 433., 416., 34.], note, 13., MUTED, CLEAR);
     }
     for (i, rank) in RANKS.iter().enumerate() {
         let qty = a.entry().availability[i];
-        let bounds = [814. + 141. * i as f32, 475., 134., 33.];
+        let bounds = [770. + 140. * i as f32, 475., 136., 33.];
         if qty > 0 {
             button(
                 l,
@@ -504,51 +509,66 @@ fn roster(l: &mut Layout, a: &Armoury) {
                 selected.veterancy == i as u32,
             );
         } else {
-            l.text(bounds, *rank, 14., MUTED, NAVY);
+            l.disabled(bounds, format!("{rank}  —"));
         }
     }
     let counts = a
         .division()
         .slots
-        .get(&unit.category)
+        .get(unit.slot_category())
         .map(Vec::as_slice)
         .unwrap_or_default();
     let existing = a
         .draft
         .cards
         .iter()
-        .filter(|c| data[c.unit].category == unit.category)
+        .filter(|c| data[c.unit].slot_category() == unit.slot_category())
         .count();
-    let next = counts
-        .get(existing)
-        .map_or("Full".into(), |cost| format!("Next card   +{cost} AP"));
+    // Preserve the Add action so a click can still return full validation details.
+    let copies = a
+        .draft
+        .cards
+        .iter()
+        .filter(|c| c.unit == selected.unit)
+        .count();
+    let (next, available) = match counts.get(existing) {
+        None => ("Slots full".into(), false),
+        Some(_) if copies >= a.entry().max_cards => ("Card limit reached".into(), false),
+        Some(&cost) if cost > remaining => (
+            format!("+{cost} AP    •    {} AP short", cost - remaining),
+            false,
+        ),
+        Some(cost) => (format!("Next card   +{cost} AP"), true),
+    };
     l.label(
-        [814., 516., 414., 32.],
+        [770., 516., 416., 32.],
         format!(
             "{}     {} / {} slots      •      {next}",
-            unit.category,
+            unit.slot_category(),
             existing,
             counts.len()
         ),
-        14.,
-        MUTED,
+        13.,
+        if available { MUTED } else { GOLD },
     );
-    button(l, [814., 560., 130., 42.], "Add card", Edit::Add, true);
+    l.block([770., 552., 416., 1.], RULE);
+    button(l, [770., 566., 132., 36.], "Add card", Edit::Add, available);
     if !a.draft.cards.is_empty() {
         button(
             l,
-            [952., 560., 143., 42.],
+            [910., 566., 136., 36.],
             format!("Replace {:02}", a.card + 1),
             Edit::Replace,
             false,
         );
-        button(l, [1103., 560., 128., 42.], "Remove", Edit::Remove, false);
+        button(l, [1054., 566., 132., 36.], "Remove", Edit::Remove, false);
     }
 }
 
 fn groups(l: &mut Layout, a: &Armoury) {
-    l.label([813., 85., 260., 30.], "DEPLOYMENT GROUPS", 16., IVORY);
-    button(l, [1110., 85., 121., 30.], "+ Group", Edit::NewGroup, false);
+    l.label([770., 85., 260., 28.], "DEPLOYMENT GROUPS", 14., IVORY);
+    button(l, [1065., 84., 121., 30.], "+ Group", Edit::NewGroup, false);
+    l.block([770., 118., 416., 1.], RULE);
     for (i, group) in a.draft.groups.iter().enumerate() {
         let price = group
             .cards
@@ -556,69 +576,64 @@ fn groups(l: &mut Layout, a: &Armoury) {
             .map(|&id| a.draft.cards[id].cost())
             .sum::<u32>();
         let y = 128. + 40. * i as f32;
-        l.text(
-            [813., y, 419., 36.],
-            "",
-            1.,
-            IVORY,
-            if i == a.group { RAISED } else { NAVY },
-        )
-        .action = Some(Action::Armoury(Edit::Group(i)));
+        row(l, [770., y, 416., 36.], Edit::Group(i), i == a.group);
         l.label(
-            [826., y, 260., 36.],
+            [782., y, 250., 36.],
             short(&group.name, 27),
-            15.,
+            14.,
             if i == a.group { GOLD } else { IVORY },
         );
         l.text(
-            [1075., y, 150., 36.],
+            [1036., y, 150., 36.],
             format!("{} / 8    •    {price} cr", group.cards.len()),
-            14.,
+            13.,
             if price <= 200 { GREEN } else { MUTED },
             CLEAR,
         );
     }
     if let Some(group) = a.draft.groups.get(a.group) {
+        l.block([770., 290., 416., 1.], RULE);
         l.label(
-            [813., 297., 422., 26.],
+            [770., 297., 416., 26.],
             "Click a card to add or remove it from this group.",
-            14.,
+            13.,
             MUTED,
         );
         for (i, &id) in group.cards.iter().enumerate() {
             let card = a.draft.cards[id];
             let y = 329. + i as f32 * 27.;
             l.label(
-                [818., y, 299., 26.],
+                [782., y, 312., 26.],
                 format!("{:02}    {}", id + 1, catalog().units[card.unit].name),
                 14.,
                 IVORY,
             );
             l.text(
-                [1141., y, 80., 26.],
+                [1106., y, 80., 26.],
                 format!("{} cr", card.cost()),
                 14.,
                 GOLD,
                 CLEAR,
             );
         }
+        l.block([770., 552., 416., 1.], RULE);
         button(
             l,
-            [813., 560., 204., 42.],
+            [770., 566., 204., 36.],
             "Rename group",
             Edit::NameGroup,
             false,
         );
         button(
             l,
-            [1026., 560., 205., 42.],
+            [982., 566., 204., 36.],
             "Remove group",
             Edit::RemoveGroup,
             false,
         );
     } else {
         l.text(
-            [813., 273., 420., 120.],
+            [770., 273., 416., 120.],
             "Select + Group to start with the highlighted card.",
             16.,
             MUTED,

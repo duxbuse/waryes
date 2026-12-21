@@ -1,6 +1,6 @@
 {
   "name": "Storm Kinetic Rifle (Pintle)",
-  "range": 600,
+  "range": 1000,
   "penetration": 10,
   "damage": 2,
   "suppression": 15,

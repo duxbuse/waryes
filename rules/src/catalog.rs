@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::OnceLock};
 
 pub const MAX_POINTS: u32 = 50;
+pub const CARD_OUTSIDE_DIVISION: &str = "Card outside division";
 pub const MAX_GROUPS: usize = 4;
 pub const MAX_GROUP_CARDS: usize = 8;
 
@@ -23,14 +24,28 @@ pub struct UnitType {
     pub cost: u32,
     pub forward: f32,
     pub hp: f32,
+    #[serde(default)]
+    pub fuel: u32,
+    /// Catalogue road or flight speed in km/h.
     pub road: f32,
+    /// Catalogue off-road speed in km/h.
     pub speed: f32,
     pub rotation: f32,
     pub armor: [f32; 4],
     pub optics: String,
     pub stealth_rating: String,
     pub sight: f32,
+    /// Optical range against aircraft, still reduced by the target's stealth.
+    pub air_optics: Option<f32>,
+    #[serde(default)]
+    pub plane_sight: f32,
+    #[serde(default)]
+    pub air_sight: f32,
+    pub air_defence: Option<AirDefence>,
     pub stealth: f32,
+    pub covered_stealth: f32,
+    #[serde(default)]
+    pub helicopter: bool,
     pub commander: bool,
     pub aura: f32,
     pub capacity: u32,
@@ -38,7 +53,70 @@ pub struct UnitType {
     pub transport_size: u32,
     pub model_count: u32,
     pub veterancy_bonus: f32,
+    pub max_veterancy: Option<u32>,
     pub weapons: Vec<Weapon>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AirDefence {
+    Gun,
+    Guided,
+    Heat,
+    Manpads,
+}
+
+/// Unit profiles use km/h. Map positions are metres and battle time is seconds.
+pub(crate) fn metres_per_second(kmh: f32) -> f32 {
+    kmh / 3.6
+}
+
+impl UnitType {
+    /// Paved road speed, or cruise speed for aircraft, in metres per second.
+    pub fn road_mps(&self) -> f32 {
+        metres_per_second(self.road)
+    }
+
+    pub fn field_mps(&self) -> f32 {
+        metres_per_second(self.speed)
+    }
+
+    /// Fixed-wing aircraft use their optics for air contacts only.
+    pub fn ground_sight(&self) -> Option<f32> {
+        (self.category != "AIR").then_some(self.sight)
+    }
+
+    pub fn can_fly(&self) -> bool {
+        self.helicopter || self.category == "AIR"
+    }
+
+    /// Full airborne endurance at a constant burn, including loiter and evacuation.
+    pub fn fuel_ticks(&self) -> u32 {
+        const FUEL_PER_SECOND: u32 = 5;
+        self.fuel * crate::HZ / FUEL_PER_SECOND
+    }
+
+    /// Foot AA can independently see helicopters out to its engagement radius.
+    pub fn helicopter_sight(&self) -> Option<f32> {
+        self.weapons.first().and_then(|w| w.helicopter_range)
+    }
+
+    pub fn limited_ammo(&self) -> bool {
+        self.category == "AIR"
+            || matches!(
+                self.air_defence,
+                Some(AirDefence::Guided | AirDefence::Heat | AirDefence::Manpads)
+            )
+    }
+
+    /// Commanders appear under their chassis but share a dedicated slot pool.
+    pub fn slot_category(&self) -> &str {
+        if self.commander {
+            "CMD"
+        } else {
+            &self.category
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -48,6 +126,11 @@ pub struct Weapon {
     #[serde(default)]
     pub tags: Vec<String>,
     pub range: f32,
+    pub helicopter_range: Option<f32>,
+    #[serde(default)]
+    pub accuracy_per_rank: f32,
+    #[serde(default)]
+    pub damage_per_rank: f32,
     pub accuracy: f32,
     pub damage: f32,
     pub penetration: f32,
@@ -55,12 +138,24 @@ pub struct Weapon {
     pub rate: f32,
     pub reload: f32,
     pub aim: f32,
+    /// Aim time in seconds against fixed-wing targets, when different.
+    pub plane_aim: Option<f32>,
     pub ammo: u32,
     pub count: u32,
     pub turret: bool,
     pub air: bool,
     pub ground: bool,
     pub smoke: Option<Smoke>,
+}
+
+impl Weapon {
+    pub fn accuracy_at(&self, rank: u32) -> f32 {
+        self.accuracy + self.accuracy_per_rank * rank.min(2) as f32
+    }
+
+    pub fn damage_at(&self, rank: u32) -> f32 {
+        self.damage + self.damage_per_rank * rank.min(2) as f32
+    }
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -166,7 +261,7 @@ impl Deck {
                 .roster
                 .iter()
                 .find(|e| e.unit == card.unit)
-                .ok_or("Card outside division")?;
+                .ok_or(CARD_OUTSIDE_DIVISION)?;
             let unit = &c.units[row.unit];
             let count = copies.entry(card.unit).or_default();
             *count += 1;
@@ -178,7 +273,7 @@ impl Deck {
                 .get(card.veterancy as usize)
                 .copied()
                 .unwrap_or(0);
-            if !(1..=stock).contains(&card.quantity) {
+            if !(1..=stock).contains(&card.quantity) || (unit.commander && card.quantity != stock) {
                 return Err(format!("Invalid stock or rank for {}", unit.name));
             }
             if unit.capacity > 0
@@ -189,12 +284,12 @@ impl Deck {
             {
                 return Err(format!("Invalid transport for {}", unit.name));
             }
-            let index = slots.entry(&unit.category).or_default();
+            let index = slots.entry(unit.slot_category()).or_default();
             points += division
                 .slots
-                .get(&unit.category)
+                .get(unit.slot_category())
                 .and_then(|s| s.get(*index))
-                .ok_or_else(|| format!("{} slots full", unit.category))?;
+                .ok_or_else(|| format!("{} slots full", unit.slot_category()))?;
             *index += 1;
         }
         if points > MAX_POINTS {

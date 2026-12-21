@@ -5,7 +5,7 @@
   "icon": "assets/icons/categories/truck.svg",
   "health": 8,
   "speed": {
-    "road": 115,
+    "road": 149.5,
     "offRoad": 88,
     "rotation": 8
   },

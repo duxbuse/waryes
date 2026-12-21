@@ -162,7 +162,6 @@ impl Districts<'_> {
             let point = v.to_array();
             v.abs().max_element() < self.map.size * 0.499
                 && self.map.shore(point) > 100.
-                && self.map.park_at(point).is_none()
                 && ((v - centre).abs().cmple(clearing).all() || self.map.cover(point) < 0.15)
                 && self.map.buildings.iter().enumerate().all(|(n, other)| {
                     if n == id {
@@ -181,7 +180,13 @@ impl Districts<'_> {
             if hi.cmpgt(core_min).all() && lo.cmplt(core_max).all() {
                 return false;
             }
-            if self.road_crosses(lo, hi, &avenue, cross) {
+            if self.road_crosses(lo, hi, &avenue, cross)
+                || self
+                    .map
+                    .parks
+                    .iter()
+                    .any(|park| park.intersects(lo.midpoint(hi), (hi - lo) * 0.5, self.scale))
+            {
                 return false;
             }
             clear(middle) && bounds.into_iter().all(clear)
@@ -212,7 +217,31 @@ impl Districts<'_> {
                 ];
                 let middle = p.into_iter().sum::<Vec2>() * 0.25;
                 let bounds = p.map(|v| v.lerp(middle, 0.032));
-                if let Some(bounds) = fit_parcel(bounds, suitable) {
+                let fitted = fit_parcel(bounds, suitable).or_else(|| {
+                    // Beside the village a street and the built core can cut
+                    // a parcel in both directions. Keep a usable corner.
+                    if !bounds
+                        .iter()
+                        .any(|p| p.cmpgt(core_min).all() && p.cmplt(core_max).all())
+                    {
+                        return None;
+                    }
+                    let mut corner = bounds;
+                    for _ in 0..4 {
+                        corner.rotate_left(1);
+                        let [a, b, c, d] = corner;
+                        let p = a.midpoint(b);
+                        let q = c.midpoint(d);
+                        if p.distance(a) >= 85.
+                            && q.distance(d) >= 85.
+                            && let Some(field) = fit_parcel([a, p, q, d], suitable)
+                        {
+                            return Some(field);
+                        }
+                    }
+                    None
+                });
+                if let Some(bounds) = fitted {
                     parcels.push((index, bounds));
                 }
             }
@@ -334,7 +363,8 @@ fn headland(
     }
     let [a, b, c, d] = bounds;
     let depth = a.distance(d).min(b.distance(c));
-    for scale in [1., 0.84, 0.70] {
+    // Narrow woodland clearings can still fit a compact yard and its crop strip.
+    for scale in [1., 0.84, 0.70, 0.62] {
         let split = 155. * scale / depth;
         if split > 0.73 {
             continue;
@@ -380,6 +410,16 @@ fn reserve_yards(
             Some((slot, yard, field))
         })
         .collect();
+    // Reserve compact headlands only if standard ones cannot support
+    // three households. Extra yards would leave too little crop land.
+    let full = choices
+        .iter()
+        .filter(|(_, yard, _)| yard.scale >= 0.70)
+        .count();
+    if full >= 3 {
+        choices.retain(|(_, yard, _)| yard.scale >= 0.70);
+    }
+    let count = count.min(full.max(3));
     let mut yards: Vec<Farmyard> = Vec::new();
     let distance = |a: Vec2, b: Vec2| a.distance_squared(b);
     while !choices.is_empty() && yards.len() < count {
@@ -403,6 +443,58 @@ fn reserve_yards(
         yards.push(yard);
     }
     yards
+}
+
+#[test]
+fn each_farming_village_has_at_least_three_working_farmyards() {
+    for index in 0..crate::maps::COUNT {
+        let map = crate::maps::get(index);
+        for (id, site) in map.buildings.iter().enumerate() {
+            if site.settlement.is_farm() {
+                let farm = map.districts(index).farmland(id);
+                for field in &farm.plots {
+                    let [a, b, c, d] = field.bounds;
+                    let area = (a - c).perp_dot(b - d).abs() * (map.size / 100.).powi(2) * 0.5;
+                    assert!(area > 1500., "{} has a field of {area} m²", site.name);
+                }
+                assert!(
+                    farm.yards.len() >= 3,
+                    "{} only has {} farmyards",
+                    site.name,
+                    farm.yards.len()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn barley_cross_retains_its_western_crop_strip() {
+    let map = crate::maps::get(0);
+    let d = map.districts(0);
+    let id = map
+        .buildings
+        .iter()
+        .position(|s| s.name == "Barley Cross")
+        .unwrap();
+    let layout = d.layout(id);
+    let mut low = Vec2::from(map.buildings[id].pos);
+    let mut high = low;
+    for p in layout.blocks.iter().flat_map(|b| b.edge) {
+        low = low.min(p * d.scale - 9.);
+        high = high.max(p * d.scale + 9.);
+    }
+    let edge = vec2(low.x, low.midpoint(high).y);
+    let nearest = d
+        .farmland(id)
+        .plots
+        .iter()
+        .flat_map(|p| p.bounds)
+        .map(|p| p * d.scale)
+        .filter(|p| p.x <= edge.x)
+        .map(|p| p.distance(edge))
+        .fold(f32::INFINITY, f32::min);
+    assert!(nearest < 195., "nearest field {nearest}");
 }
 // Connect a gate on the street-facing edge to the nearest village lane.
 // Short tracks stay within the open verge of their own field.

@@ -1,0 +1,16 @@
+{
+  "id": "aa_heat",
+  "name": "Heat Seeker",
+  "range": 2700,
+  "penetration": 55,
+  "damage": 8,
+  "suppression": 30,
+  "rateOfFire": 12,
+  "accuracy": 0.88,
+  "aimTime": 1.5,
+  "reloadTime": 5.0,
+  "salvoLength": 1,
+  "supplyCost": 10,
+  "isAntiAir": true,
+  "canTargetGround": false
+}

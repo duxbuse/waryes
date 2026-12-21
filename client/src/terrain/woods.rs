@@ -5,12 +5,12 @@ use super::*;
 
 // A fixed spatial hash keeps panning, cache eviction and LOD changes from
 // moving the trees. Only decoration varies within the original groves.
-fn pattern(cell: IVec2) -> u32 {
+pub(super) fn pattern(cell: IVec2) -> u32 {
     let key = (cell.x as u32).wrapping_mul(0x9e37_79b9) ^ (cell.y as u32).wrapping_mul(0x85eb_ca77);
     let n = (key ^ (key >> 16)).wrapping_mul(0x7feb_352d);
     n ^ (n >> 15)
 }
-fn byte(seed: u32, index: u32) -> f32 {
+pub(super) fn byte(seed: u32, index: u32) -> f32 {
     ((seed >> (index * 8)) & 255) as f32 / 255.
 }
 
@@ -19,6 +19,7 @@ fn byte(seed: u32, index: u32) -> f32 {
 #[derive(Clone, Copy)]
 struct Canopy {
     point: Vec3,
+    normal: Vec3,
     shade: u32,
     cover: f32,
 }
@@ -28,6 +29,7 @@ impl Canopy {
         let t = self.cover / (self.cover - other.cover);
         Self {
             point: self.point.lerp(other.point, t),
+            normal: self.normal.lerp(other.normal, t).normalize(),
             shade: mix(self.shade, other.shade, t),
             cover: 0.,
         }
@@ -35,7 +37,11 @@ impl Canopy {
 
     fn draw(mesh: &mut Batch, triangle: [Self; 3]) {
         let mut draw = |[a, b, c]: [Self; 3]| {
-            mesh.colored_tri(a.point, b.point, c.point, [a.shade, b.shade, c.shade])
+            mesh.shaded_tri(
+                [a.point, b.point, c.point],
+                [a.shade, b.shade, c.shade],
+                [a.normal, b.normal, c.normal],
+            )
         };
         let inside = triangle.map(|p| p.cover > 0.);
         match inside.iter().filter(|&&v| v).count() {
@@ -63,7 +69,7 @@ impl Canopy {
 }
 
 impl Board {
-    fn district_near(&self, position: Vec2, margin: f32) -> bool {
+    pub(super) fn district_near(&self, position: Vec2, margin: f32) -> bool {
         self.map.buildings.iter().any(|site| {
             let delta = (Vec2::from(site.pos) - position).abs();
             delta
@@ -219,15 +225,24 @@ impl Board {
         };
         let p = (key.as_vec2() + vec2(dx, dz)) / 6.;
         let wave = (p.x * 2.9 + p.y * 2.2).sin() * (p.y * 4.7 - p.x).cos();
-        let cover = self.woodland(p) - (0.19 + 0.12 * wave + 0.25 * byte(seed, 2));
+        let density = self.woodland(p);
+        let cover = density - (maps::WOODLAND_THRESHOLD + 0.13 * byte(seed, 2));
         let [dark, light] = self.paint.pine;
-        let shade = mix(dark, light, 0.31 + 0.21 * wave + 0.43 * byte(seed, 3));
+        // Mature stands, lighter regrowth and scattered glades. Keep the
+        // floor on the same cover map as the individual tree trunks.
+        let stand = (p.x * 1.43 - p.y * 1.81 + wave * 2.7).sin();
+        let crowns = byte(seed, 3);
+        let shade = mix(dark, light, blend(0.06 + 0.41 * wave + 0.9 * crowns));
+        let shade = mix(shade, self.paint.floor[0], 0.46 * (1. - density));
+        let sun = 0.9 + 0.14 * stand + 0.16 * (crowns - 0.5);
         let height = self.surface(p);
+        let gradient = self.gradient(p);
         Canopy {
             // The wash of forest colour beneath the trees must also sit
             // beneath the paved roads where a lane crosses a clearing.
             point: point(p, height + 0.15 / self.scale),
-            shade: self.park_shade(p, tint(shade, 0.89 * self.exposure(p, height))),
+            normal: vec3(-gradient.x, 1., -gradient.y).normalize(),
+            shade: tint(self.park_shade(p, shade), sun * self.exposure(p, height)),
             cover,
         }
     }
@@ -255,6 +270,51 @@ impl Board {
                 }
             }
         }
+    }
+
+    // Low ferns and fallen needles collect in the shelter of actual pines.
+    // Reuse the sparse trunk list, so a bare stretch never spawns a thicket.
+    pub(super) fn undergrowth(&self, mesh: &mut Batch, tile: IVec2) {
+        let span = self.scale * 2.;
+        let lo = tile.as_vec2() * span;
+        self.map.visit_trees(lo, lo + span, false, |pos, key, _| {
+            let seed = pattern(ivec2(key as i32, 7));
+            if byte(seed, 0) > 0.44 || self.map.cover(pos.into()) < 0.3 {
+                return;
+            }
+            let radius = 4. + byte(seed, 1) * 9.;
+            if near_lane(self.map, pos, true, radius * 1.7)
+                || self.map.shore(pos.into()) < 2. * radius
+            {
+                return;
+            }
+            let dir = Vec2::from_angle(std::f32::consts::TAU * byte(seed, 2));
+            let at = |x: f32, z: f32, h: f32| {
+                let p = (pos + dir.rotate(vec2(x, z)) * radius) / self.scale;
+                point(p, self.surface(p) + h / self.scale)
+            };
+            let moss = mix(self.paint.pine[1], self.paint.floor[2], byte(seed, 3));
+            let leaf = tint(moss, 1.19);
+            let edge = tint(self.paint.pine[0], 0.85);
+            let centre = at(0.36, 0.12, 0.85);
+            let rim = [
+                at(-0.86, 0., 0.21),
+                at(-0.28, 0.45, 0.3),
+                at(0.92, 0.74, 0.24),
+                at(1.6, -0.21, 0.21),
+                at(0.12, -0.79, 0.27),
+            ];
+            for i in 0..rim.len() {
+                mesh.colored_tri(centre, rim[i], rim[(i + 1) % rim.len()], [leaf, edge, edge]);
+            }
+            let tip = at(0.95, 0.17, 1.8);
+            let a = at(0.52, 0.19, 0.3);
+            let b = at(1.13, 0.51, 0.22);
+            let c = at(1.3, -0.02, 0.26);
+            mesh.tri(a, b, tip, moss);
+            mesh.tri(b, c, tip, leaf);
+            mesh.tri(c, a, tip, tint(moss, 0.76));
+        });
     }
 
     pub(super) fn trees(&self, mesh: &mut Batch, tile: IVec2, detail: bool) {
@@ -483,5 +543,89 @@ fn rendered_trunks_are_solid_and_block_sight_on_the_ground() {
         let [x, z] = b.pos(vec2(x, z));
         assert!(!b.map.walkable([x, z]), "tree at {x} {z}");
         assert!(!b.map.clear_sight([x - 10., z], [x + 10., z]));
+    }
+}
+
+#[test]
+fn neighbouring_stands_and_open_grass_have_distinct_local_tones() {
+    let mut passed = 0;
+    for id in 0..maps::COUNT {
+        let board = Board::new(id);
+        let mut forest = Vec::new();
+        let mut open = Vec::new();
+        let difference = |a: u32, b: u32| {
+            [0, 8, 16]
+                .map(|k| ((a >> k) as u8).abs_diff((b >> k) as u8) as f32)
+                .into_iter()
+                .sum::<f32>()
+                / 3.
+        };
+        for z in -98..98 {
+            for x in -98..98 {
+                let key = ivec2(x, z) * 3;
+                let p = key.as_vec2() / 6.;
+                let cover = board.map.cover(board.pos(p));
+                if cover > 0.7 {
+                    let [a, b] = [key, key + ivec2(1, 2)].map(|i| board.canopy(i));
+                    if a.cover > 0. && b.cover > 0. {
+                        forest.push(difference(a.shade, b.shade));
+                    }
+                } else if cover < 0.01 && board.shore(p) > 1. {
+                    let [a, b] =
+                        [p, p + vec2(0.5, 0.)].map(|p| board.ground_shading(board.landform(p)).0);
+                    open.push(difference(a, b));
+                }
+            }
+        }
+        let mean = |v: &[f32]| v.iter().sum::<f32>() / v.len() as f32;
+        println!(
+            "{}: canopy difference {:.1}, soil difference {:.1}",
+            board.map.name,
+            mean(&forest),
+            mean(&open)
+        );
+        passed += usize::from(mean(&forest) > 8. && mean(&open) > 7.);
+    }
+    assert_eq!(passed, maps::COUNT);
+}
+
+#[test]
+fn forest_floor_shading_is_continuous_across_triangle_edges() {
+    let board = Board::new(0);
+    let mut batch = Batch::default();
+    board.woods(&mut batch);
+    let mesh = batch.mesh();
+    let points = mesh
+        .attribute(Mesh::ATTRIBUTE_POSITION)
+        .unwrap()
+        .as_float3()
+        .unwrap();
+    let normals = mesh
+        .attribute(Mesh::ATTRIBUTE_NORMAL)
+        .unwrap()
+        .as_float3()
+        .unwrap();
+    let mut seen = std::collections::HashMap::new();
+    for (&p, &n) in points.iter().zip(normals) {
+        if let Some(other) = seen.insert(p.map(f32::to_bits), Vec3::from(n)) {
+            assert!(other.distance(n.into()) < 0.002, "lighting break at {p:?}");
+        }
+    }
+}
+
+#[test]
+fn close_forest_has_low_ground_cover_under_the_trees() {
+    let board = Board::new(0);
+    let tile = ivec2(-20, -18);
+    let mut mesh = Batch::default();
+    board.undergrowth(&mut mesh, tile);
+    assert!((900..6500).contains(&(mesh.points.len() / 3)));
+    for [x, h, z] in mesh.points {
+        let p = vec2(x, z);
+        let cover = board.map.cover(board.pos(p));
+        assert!(cover > maps::WOODLAND_THRESHOLD);
+        assert!(!board.map.road(board.pos(p)));
+        let height = (h - board.surface(p)) * board.scale;
+        assert!((0.1..3.).contains(&height), "{height}");
     }
 }

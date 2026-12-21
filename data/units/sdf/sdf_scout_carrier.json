@@ -6,7 +6,7 @@
   "modelCount": 2,
   "health": 8,
   "speed": {
-    "road": 90,
+    "road": 117,
     "offRoad": 60,
     "rotation": 8
   },
@@ -21,7 +21,7 @@
     "road": 700,
     "offRoad": 450
   },
-  "optics": "Normal",
+  "optics": "Good",
   "stealth": "Poor",
   "forwardDeploy": 0,
   "weapons": [],

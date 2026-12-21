@@ -478,7 +478,9 @@ fn envelope(bounds: [Vec2; 4]) -> Rect {
 // works one sector. Divide surplus land after each home has its five
 // fields. A large farmstead gets a larger share, up to fifty fields.
 fn apportion(plots: &mut [Field], first: usize, centre: Vec2, homes: &[Vec2]) -> Vec<Range<usize>> {
-    const SHARES: [usize; 13] = [1, 0, 2, 1, 1, 5, 1, 0, 2, 1, 1, 2, 1];
+    // Give the commercial holding a larger share of the surplus so
+    // compact districts still support both small and large farms.
+    const SHARES: [usize; 13] = [1, 0, 2, 1, 1, 8, 1, 0, 2, 1, 1, 2, 1];
     let direction = |p: Vec2| (p - centre).to_angle();
     plots.sort_by(|a, b| direction(a.at(0.5, 0.5)).total_cmp(&direction(b.at(0.5, 0.5))));
     let mut order: Vec<_> = (0..homes.len()).collect();

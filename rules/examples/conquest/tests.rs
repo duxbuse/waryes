@@ -116,8 +116,10 @@ fn reinforcement_acknowledges_gate_and_movement_before_spending() {
         .unwrap()
         .begin(45, "two-agent")
         .unwrap();
+    // The starter can spend different amounts as its roster changes.
+    let card = game.state.decks[0].cards[0];
+    game.state.credits[0] = 2 * card.cost();
     let initial = game.state.clone();
-    let card = initial.decks[0].cards[0];
     let unit = &catalog().units[card.unit].id;
     let gate = initial.map().entries[0].len() - 1;
     let [x, z] = initial.map().entries[0][0];
@@ -148,6 +150,7 @@ fn reinforcement_acknowledges_gate_and_movement_before_spending() {
         game.state.deliveries[1].movement,
         isle_rules::Travel::Normal
     );
+    assert_eq!(game.state.credits[0], 0);
     assert_eq!(game.state.deliveries[1].pos, initial.map().entries[0][gate]);
     assert_eq!(
         game.state.deliveries[1].tick,

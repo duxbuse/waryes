@@ -62,7 +62,8 @@ strings or integers. Use command.type with unitIds, targetX and targetZ,
 targetUnitId, buildingId, cardIndex, value and queue where applicable.
 1 Move, 2 FastMove, 3 Reverse, 4 Attack, 5 AttackMove, 6 Stop, 7 Garrison,
 8 Ungarrison, 10 Mount, 11 Unload, 12 DigIn, 13 SetReturnFireOnly,
-14 QueueReinforcement, 15 SellTransport. Alternatively supply a native order
+14 QueueReinforcement, 15 SellTransport, 16 Evacuate, 17 Relaunch (aircraftId from
+hangar, targetX, targetZ and optional gate). Alternatively supply a native order
 in the order field, for example {"action":"command","order":"Forfeit"}.
 
 Type 14 takes cardIndex or unitType (first matching card in stock). Set gate
@@ -140,8 +141,11 @@ fn map_info(i: usize) -> Value {
 fn validate_map(id: usize) -> Value {
     let map = maps::get(id);
     let mut issues = Vec::new();
-    if map.size < 100_000. {
-        issues.push("Playable maps must be at least 100 km wide".to_owned());
+    if map.size != maps::PLAYABLE_SIZE as f32 {
+        issues.push(format!(
+            "Playable maps must be {} km wide",
+            maps::PLAYABLE_SIZE / 1000
+        ));
     }
     if !(6..=12).contains(&map.zones.len()) {
         issues.push("Expected six to twelve objectives".to_owned());
