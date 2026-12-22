@@ -290,6 +290,34 @@ python3 package.py target/x86_64-pc-windows-gnu/release/stellar-siege.exe --targ
 
 The package script reads Cargo metadata offline, bundles the quick start and third-party notices, then prints the SHA-256 checksum.
 
+### Local Windows test signing
+
+With OpenSSL and `osslsigncode` on PATH, pass the directory containing the PEM certificate `signer.crt` and its private key `signer.key`. Keep this directory outside the checkout. The script signs a copy of the EXE, checks its signature against the certificate fingerprint and produces a separate `-self-signed.zip`. The archive includes the public certificate and its SHA-256 fingerprint.
+
+```sh
+identity="${XDG_DATA_HOME:-$HOME/.local/share}/stellar-siege/signing"
+python3 package.py target/windows-cross/x86_64-pc-windows-gnu/release/stellar-siege.exe \
+  --target x86_64-pc-windows-gnu --self-sign "$identity"
+```
+
+Use the path to the EXE from your build directory. The example uses `cargo build --target-dir target/windows-cross`. For a new test identity only, run the following once before packaging. The directory creation fails if an identity already exists. The key is unencrypted and relies on owner-only filesystem permissions.
+
+```sh
+(
+  set -e
+  umask 077
+  identity="${XDG_DATA_HOME:-$HOME/.local/share}/stellar-siege/signing"
+  mkdir -p "$(dirname "$identity")"
+  mkdir "$identity"
+  openssl req -new -x509 -newkey rsa:3072 -noenc -sha256 -days 365 \
+    -subj '/CN=Stellar Siege Local Test' -addext 'basicConstraints=critical,CA:FALSE' \
+    -addext 'keyUsage=critical,digitalSignature' -addext 'extendedKeyUsage=codeSigning' \
+    -keyout "$identity/signer.key" -out "$identity/signer.crt"
+)
+```
+
+Keep the private key on the signing machine. The packager also writes a detached SHA-256 signature (`.zip.sig`) and checksum (`.zip.sha256`) beside the ZIP. Send the checksum separately to testers. Windows may still warn about the publisher. Testers can compare the checksum with PowerShell's `Get-FileHash` before extraction and leave their trust settings unchanged. These local test builds have no trusted timestamp.
+
 ## Moving from the browser game
 
 The Rust workspace is the maintained game. The [legacy TypeScript branch](https://github.com/duxbuse/waryes/tree/codex/legacy-typescript) preserves the browser client, shared simulation, server and setup instructions for reference.
