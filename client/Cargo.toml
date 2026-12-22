@@ -1,6 +1,6 @@
 [package]
 name = "stellar-siege"
-version = "0.5.0"
+version = "0.5.1"
 edition = "2024"
 publish = false
 
@@ -17,6 +17,15 @@ bevy = { version = "=0.20.1", default-features = false, features = [
     "png", "bevy_post_process", "tonemapping_luts", "zstd_rust", "keyboard", "mouse",
 ] }
 lewton = "0.10.2"
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls-no-provider"] }
+iroh-relay = { version = "=1.7.0", default-features = false, features = ["tls-ring-ml-kem"] }
+semver = "1"
+sha2 = "0.11"
+flate2 = "1"
+tar = { version = "0.4.47", default-features = false }
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2"] }
+tempfile = "3"
+self-replace = "1.5.1"
 
 [features]
 playtest = []

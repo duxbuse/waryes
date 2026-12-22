@@ -48,16 +48,56 @@ impl Layout {
         );
         summary.action = Some(Action::Setup);
 
-        self.text([x, y + 244., 310., 36.], "Armoury", 17., IVORY, CLEAR)
-            .action = Some(Action::Editor);
-        self.block([x, y + 304., width, 1.], RULE);
+        self.button([x, y + 244., width, 36.], "Armoury", Action::Editor, false);
+        self.update_row([x, y + 286., width, 36.], g.updater.status());
+        self.block([x, y + 340., width, 1.], RULE);
         for (offset, w, title, action) in [
             (0., 92., "Settings", Action::Settings),
             (96., 134., "F2   Guide", Action::Guide(Some(0))),
             (234., 76., "Quit", Action::Exit),
         ] {
-            self.text([x + offset, y + 318., w, 34.], title, 14., MUTED, CLEAR)
+            self.text([x + offset, y + 352., w, 34.], title, 14., MUTED, CLEAR)
                 .action = Some(action);
+        }
+    }
+
+    fn update_row(&mut self, rect: [f32; 4], status: &crate::update::Status) {
+        use crate::update::Status;
+        let [x, y, width, height] = rect;
+        let main = [x, y, width - 106., height];
+        let side = [x + width - 100., y, 100., height];
+        match status {
+            Status::Idle => self.button(rect, "Update", Action::Update, false),
+            Status::Checking | Status::Downloading(_) => {
+                if let Status::Downloading(percent) = status {
+                    self.text(main, format!("Downloading   {percent}%"), 14., IVORY, NAVY);
+                    let bottom = y + height - 3.;
+                    self.block([x, bottom, main[2], 3.], RULE);
+                    if *percent > 0 {
+                        self.block([x, bottom, main[2] * f32::from(*percent) / 100., 3.], GREEN);
+                    }
+                } else {
+                    self.text(main, "Checking for updates…", 14., MUTED, NAVY);
+                }
+                self.small(side, "Cancel", Action::CancelUpdate, false);
+            }
+            Status::Available(version) | Status::Ready(version) => {
+                let (caption, dismiss) = if matches!(status, Status::Ready(_)) {
+                    (format!("Restart & update   ·   v{version}"), "Discard")
+                } else {
+                    (format!("Install v{version}"), "Later")
+                };
+                self.text(main, caption, 14., GREEN, RAISED).action = Some(Action::Update);
+                self.small(side, dismiss, Action::CancelUpdate, false);
+            }
+            Status::Current => {
+                self.text(main, "Up to date", 14., GREEN, NAVY);
+                self.small(side, "Check again", Action::Update, false);
+            }
+            Status::Failed(reason) => {
+                self.text(main, *reason, 14., GOLD, NAVY);
+                self.small(side, "Retry", Action::Update, false);
+            }
         }
     }
 

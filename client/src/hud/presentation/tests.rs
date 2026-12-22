@@ -57,6 +57,61 @@ fn menu_choices_keep_a_single_primary_action_and_clear_press_targets() {
 }
 
 #[test]
+fn update_menu_only_offers_actions_for_the_current_stage() {
+    use crate::update::Status;
+    let mut g = Game {
+        size: vec2(1280., 720.),
+        ..default()
+    };
+    for (state, label, next, dismiss) in [
+        (Status::Idle, "Update", Some("Update"), None),
+        (Status::Checking, "Checking", None, Some("Cancel")),
+        (Status::Current, "Up to date", Some("Check again"), None),
+        (
+            Status::Available("0.5.2".into()),
+            "v0.5.2",
+            Some("Install"),
+            Some("Later"),
+        ),
+        (Status::Downloading(47), "47%", None, Some("Cancel")),
+        (
+            Status::Ready("0.5.2".into()),
+            "v0.5.2",
+            Some("Restart & update"),
+            Some("Discard"),
+        ),
+        (
+            Status::Failed("GitHub unavailable"),
+            "GitHub unavailable",
+            Some("Retry"),
+            None,
+        ),
+    ] {
+        g.updater.show_for_test(state);
+        let items = layout(&g);
+        assert!(
+            items.iter().any(|item| item.content.contains(label)),
+            "{label}"
+        );
+        check_controls(&g, &items);
+        for (action, expected) in [(Action::Update, next), (Action::CancelUpdate, dismiss)] {
+            let button = items.iter().find(|item| item.action == Some(action));
+            assert_eq!(button.is_some(), expected.is_some(), "{label}");
+            if let Some(button) = button {
+                assert!(button.content.contains(expected.unwrap()));
+                assert!(button.rect.width() >= 30. && button.rect.height() >= 30.);
+            }
+        }
+    }
+    g.perform(Action::Setup);
+    assert!(
+        !layout(&g)
+            .iter()
+            .any(|item| matches!(item.action, Some(Action::Update | Action::CancelUpdate)))
+    );
+}
+
+#[test]
 fn multiplayer_setup_and_lobby_keep_each_seat_on_a_single_row() {
     let mut g = Game::default();
     g.perform(Action::Setup);

@@ -594,6 +594,12 @@ pub(super) fn input(
             let edit = g.armoury.click(edit, now);
             g.armoury.edit(edit, &mut clipboard);
         }
+        Action::Update if g.room == Room::Home => {
+            if g.updater.click() {
+                exit.write(AppExit::Success);
+            }
+        }
+        Action::CancelUpdate => g.updater.cancel(),
         Action::Exit => {
             exit.write(AppExit::Success);
         }

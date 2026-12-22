@@ -4,7 +4,9 @@ Stellar Siege is a real-time strategy game written in Rust with Bevy and Iroh. P
 
 ## Download and play
 
-Get the [latest desktop release](https://github.com/duxbuse/waryes/releases/latest). Use the same version on both machines. On Windows x64, choose **Extract All** on the ZIP and open `stellar-siege.exe`. The game plays sound through the default Windows device. Decks and settings live in `%APPDATA%\stellar-siege`.
+Get the [latest desktop release](https://github.com/duxbuse/waryes/releases/latest). Extract the Windows or Linux x64 package into a folder you can write to. On Windows, choose **Extract All** on the ZIP and open `stellar-siege.exe`. The game plays sound through the default Windows device. Decks and settings live in `%APPDATA%\stellar-siege`.
+
+Choose **Update** on the main menu to check GitHub for a newer release. If one is available, select **Install** beside the version number, then **Restart & update** when the download is ready. The updater verifies the archive size and SHA-256 checksum against GitHub’s release details. You keep your decks and settings. Checks run only when requested, so you can play solo offline. Everyone in a multiplayer match needs the same build.
 
 Choose **Play** to open the game lobby. Pick a map and deck, then choose **Deploy** for a CPU match. To play with a friend, select **+ Friend** in your roster for co-op or beside the opposing CPU for a duel. Choose **Create invites** and send each guest their own **Copy invite** code privately. It expires after five minutes. Guests can use **Paste invite & join** in the lobby or **Ctrl+V** from the main menu. When everyone has joined, the host chooses **Open deployment**.
 

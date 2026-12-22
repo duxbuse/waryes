@@ -1,5 +1,7 @@
-STELLAR SIEGE    /    CONQUEST    /    0.5.0
+STELLAR SIEGE    /    CONQUEST    /    0.5.1
 Windows and Linux x86-64   •   Ashfall
+
+Extract the x64 package into a folder you can write to.
 
 Windows
 Choose Extract All on the ZIP, open the extracted folder and run
@@ -11,7 +13,14 @@ Extract the tar.gz archive and run ./stellar-siege from the folder.
 Install pacat for audio. Run STELLAR_SILENT=1 ./stellar-siege for silence.
 
 Use an up-to-date graphics driver. Maps, units, music and fonts are
-included. Both players need the same game version for multiplayer.
+included. Everyone in a multiplayer match needs the same build.
+
+UPDATE THE GAME
+Choose Update on the main menu. If a newer version appears, select
+Install beside the version number, then Restart & update when ready.
+The updater checks the archive size and SHA-256 checksum against GitHub’s
+release details. You keep your decks and settings. Update checks run
+only when you ask, so you can play solo offline.
 
 PLAY WITH A FRIEND
 1. Choose Play. Click + Friend on your team for co-op or beside the

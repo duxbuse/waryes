@@ -20,6 +20,7 @@ mod sight;
 mod terrain;
 #[cfg(test)]
 mod tests;
+mod update;
 
 use bevy::{prelude::*, window::WindowResizeConstraints};
 use hud::armoury::{Armoury, Edit};
@@ -60,6 +61,8 @@ enum Mode {
 #[derive(Clone, Copy, PartialEq)]
 enum Action {
     Back,
+    Update,
+    CancelUpdate,
     Setup,
     Editor,
     Armoury(Edit),
@@ -150,6 +153,7 @@ struct Arrival {
 #[derive(Resource)]
 struct Game {
     room: Room,
+    updater: update::Updater,
     board: usize,
     opponent: usize,
     difficulty: usize,
@@ -212,6 +216,7 @@ impl Default for Game {
     fn default() -> Self {
         Self {
             room: Room::Home,
+            updater: update::Updater::default(),
             board: 0,
             opponent: 4,
             difficulty: 1,
@@ -746,6 +751,7 @@ fn refresh(
     game.cursor = window.cursor_position().map(|p| p / factor);
     game.notice_time -= time.delta_secs();
     game.order_feedback.advance(time.delta_secs());
+    game.updater.poll();
     game.sync_frame();
 
     game.history(time.delta_secs());
