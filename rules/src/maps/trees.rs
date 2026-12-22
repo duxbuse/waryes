@@ -1,7 +1,8 @@
 //! Each tree is planted once in world space, independent of camera tiles or
 //! render quality. Streaming and ground navigation use the same trunk positions.
+use super::noise::{byte, noise, pattern};
 use super::*;
-use glam::{IVec2, Vec2, ivec2, vec2};
+use glam::{Vec2, ivec2, vec2};
 
 // Footpaths loop back to a shared trailhead. Small spurs lead to the
 // observation tower west of the path and the visitor lodge to the east.
@@ -90,17 +91,6 @@ const STAND: [(f32, f32); 12] = [
     (56., -21.),
 ];
 
-// A fixed spatial hash keeps panning, cache eviction and LOD changes from
-// moving the trees. Only decoration varies within the original groves.
-fn pattern(cell: IVec2) -> u32 {
-    let key = (cell.x as u32).wrapping_mul(0x9e37_79b9) ^ (cell.y as u32).wrapping_mul(0x85eb_ca77);
-    let n = (key ^ (key >> 16)).wrapping_mul(0x7feb_352d);
-    n ^ (n >> 15)
-}
-fn byte(seed: u32, index: u32) -> f32 {
-    ((seed >> (index * 8)) & 255) as f32 / 255.
-}
-
 // Vary the tree line once when baking the map. Mirrored atlas stands share
 // the same pattern relative to their approach, including on scaled maps.
 impl Grove {
@@ -117,17 +107,6 @@ impl Grove {
         }
         let local = delta * centre.signum();
         let origin = centre.abs() / axes;
-        let noise = |at: Vec2| {
-            let grid = at.floor();
-            let cell = grid.as_ivec2();
-            let [x, z] = (at - grid).to_array().map(smooth);
-            let row = |j| {
-                let left = byte(pattern(cell + ivec2(0, j)), 1);
-                let right = byte(pattern(cell + ivec2(1, j)), 1);
-                left + x * (right - left)
-            };
-            (row(0) * (1. - z) + row(1) * z) * 2. - 1.
-        };
         // Long fingers of trees with smaller inlets and open meadows
         // between them. Keep the dense centre and soften the outer fringe.
         let ridge = 2. * local.x * local.y / radius;

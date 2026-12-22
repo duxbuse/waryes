@@ -68,6 +68,40 @@ fn cuts(origin: f64, delta: f64) -> (f64, f64) {
     ((line - origin) / delta, delta.abs().recip())
 }
 
+// Visit each cell crossed by the segment, with the part of the line
+// inside that cell expressed in local coordinates.
+fn across_cells(
+    [x, z]: [f64; 2],
+    [dx, dz]: [f64; 2],
+    count: usize,
+    mut open: impl FnMut(usize, usize, [f64; 2], [f64; 2], f64, f64) -> bool,
+) -> bool {
+    let (mut tx, sx) = cuts(x, dx);
+    let (mut tz, sz) = cuts(z, dz);
+    let mut t = 0.;
+    loop {
+        let end = tx.min(tz).min(1.);
+        let mid = (t + end) * 0.5;
+        let i = ((x + mid * dx) as usize).min(count - 1);
+        let j = ((z + mid * dz) as usize).min(count - 1);
+        let start = [x + t * dx - i as f64, z + t * dz - j as f64];
+        let delta = [(end - t) * dx, (end - t) * dz];
+        if !open(i, j, start, delta, t, end - t) {
+            return false;
+        }
+        if end >= 1. {
+            return true;
+        }
+        if tx <= end {
+            tx += sx;
+        }
+        if tz <= end {
+            tz += sz;
+        }
+        t = end;
+    }
+}
+
 impl Map {
     pub(crate) fn ground_segment(&self, from: Point, to: Point) -> bool {
         if !self.ground(from) || !self.ground(to) {
@@ -81,41 +115,23 @@ impl Map {
         };
         let [x, z] = grid(from);
         let [u, v] = grid(to);
-        let (dx, dz) = (u - x, v - z);
-        let (mut tx, sx) = cuts(x, dx);
-        let (mut tz, sz) = cuts(z, dz);
-        let mut t = 0.;
         let radius = f64::from(self.size / 100. * ROAD_RADIUS);
-        loop {
-            let end = tx.min(tz).min(1.);
-            let mid = (t + end) * 0.5;
-            let i = ((x + mid * dx) as usize).min(SIDE - 2);
-            let j = ((z + mid * dz) as usize).min(SIDE - 2);
-            let k = j * SIDE + i;
-            let cell = [k, k + 1, k + SIDE, k + SIDE + 1].map(|id| &self.samples[id]);
-            // A bilinear interpolation stays between the corner values.
-            if !cell.iter().all(|s| s.shore >= 0.)
-                && !cell.iter().all(|s| f64::from(s.road) <= radius)
-            {
-                let start = [x + t * dx - i as f64, z + t * dz - j as f64];
-                let delta = [(end - t) * dx, (end - t) * dz];
-                let land = Clearance::along(cell.map(|s| f64::from(s.shore)), start, delta);
-                let road = Clearance::along(cell.map(|s| radius - f64::from(s.road)), start, delta);
-                if !land.covered(road) {
-                    return false;
+        across_cells(
+            [x, z],
+            [u - x, v - z],
+            SIDE - 1,
+            |i, j, start, delta, _, _| {
+                let k = j * SIDE + i;
+                let cell = [k, k + 1, k + SIDE, k + SIDE + 1].map(|id| &self.samples[id]);
+                if cell.iter().all(|s| f64::from(s.road) <= radius) {
+                    return true;
                 }
-            }
-            if end >= 1. {
-                return true;
-            }
-            if tx <= end {
-                tx += sx;
-            }
-            if tz <= end {
-                tz += sz;
-            }
-            t = end;
-        }
+                let road = Clearance::along(cell.map(|s| radius - f64::from(s.road)), start, delta);
+                cell.iter().all(|s| s.shore >= 0.)
+                    || Clearance::along(cell.map(|s| f64::from(s.shore)), start, delta)
+                        .covered(road)
+            },
+        )
     }
 }
 

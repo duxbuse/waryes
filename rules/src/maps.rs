@@ -7,6 +7,7 @@ mod atlas;
 pub use atlas::PLAYABLE_SIZE;
 pub mod districts;
 mod navigation;
+mod noise;
 mod parks;
 mod railways;
 mod relief;
