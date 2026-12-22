@@ -61,10 +61,8 @@ fn stage(g: &mut Game, n: usize) {
                     .find(|u| u.id == id)
                     .unwrap()
                     .orders = vec![Command::Move(pos)];
-                g.perform(Action::Advance);
                 return;
             }
-            g.stop_advance();
             let s = &mut g.view.state;
             s.tick = 6 * 60 * HZ;
             if n == 4 {

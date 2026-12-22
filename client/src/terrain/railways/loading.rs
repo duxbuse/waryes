@@ -149,7 +149,7 @@ impl Yard<'_> {
         );
         for i in 0..3 {
             let p = self.pos(side * (69. + i as f32 * 92.), 39.);
-            if !self.clear(p, 42.) {
+            if !self.clear(p, 42.) || self.board.draw_ruin(&mut g.land, p / self.board.scale) {
                 continue;
             }
             let base = self.platform(p, vec2(37., 12.), &mut g.land);
@@ -176,7 +176,7 @@ impl Yard<'_> {
                 continue;
             }
             let p = self.pos(side * (75. + i as f32 * 95.), -86.);
-            if !self.clear(p, 47.) {
+            if !self.clear(p, 47.) || self.board.draw_ruin(&mut g.land, p / self.board.scale) {
                 continue;
             }
             let base = self.platform(p, vec2(39., 24.), &mut g.land);

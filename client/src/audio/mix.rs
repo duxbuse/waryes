@@ -104,14 +104,20 @@ impl Mix {
             return;
         }
         let alert = cue.sound.alert();
-        if alert {
+        // The opening call can overlap urgent battlefield reports.
+        if cue.sound == Sound::Horn {
+            if self.voices.iter().any(|v| v.cue.sound == Sound::Horn) {
+                return;
+            }
+        } else if alert {
             if let Some((previous, _)) = self.alert_hold
                 && (previous == Sound::Loss || cue.sound != Sound::Loss)
             {
                 return;
             }
             self.alert_hold = Some((cue.sound, RATE));
-            self.voices.retain(|v| !v.cue.sound.alert());
+            self.voices
+                .retain(|v| !matches!(v.cue.sound, Sound::Warning | Sound::Loss));
         } else if cue.sound.order() {
             // A denied order can interrupt a click. Never hide a refusal
             // under further confirmations from the same quick burst.
@@ -242,6 +248,19 @@ impl Mix {
                         let target = voice.target[channel];
                         let level = target + previous * (voice.level[channel] - target);
                         *value += level * sample;
+                    }
+                    if c.sound == Sound::Horn {
+                        // Two early returns with opposite polarity widen the brass.
+                        // Their 35 ms spacing keeps the 55 Hz bass near the centre.
+                        let tap = |ms: usize| {
+                            voice
+                                .cursor
+                                .checked_sub(RATE * ms / 1000)
+                                .map_or(0., |i| pcm[i])
+                        };
+                        let side = (tap(43) - tap(78)) * 0.16 * fx * c.gain;
+                        stereo[0] += side;
+                        stereo[1] -= side;
                     }
                     voice.cursor += 1;
                 }
@@ -429,6 +448,43 @@ mod tests {
         mix.render(&mut out, [100, 0, 0]);
         mix.render(&mut out, [100, 0, 100]);
         assert!(out.iter().all(|f| *f == [0; 2]));
+    }
+
+    #[test]
+    fn war_horn_has_stereo_reflections_and_a_strong_mono_signal() {
+        let mut mix = Mix::default();
+        mix.start(cue(Sound::Horn, 0.));
+        let mut pcm = vec![[0; 2]; RATE];
+        mix.render(&mut pcm, [75, 0, 85]);
+        let mut mid = 0.;
+        let mut sides = 0.;
+        for [l, r] in pcm {
+            mid += (l as f32 + r as f32).powi(2);
+            sides += (l as f32 - r as f32).powi(2);
+        }
+        assert!(mid > 0.);
+        assert!(
+            (0.005..0.25).contains(&(sides / mid)),
+            "stereo energy {}",
+            sides / mid
+        );
+    }
+
+    #[test]
+    fn war_horn_keeps_playing_without_blocking_combat_alerts() {
+        let mut mix = Mix::default();
+        mix.start(cue(Sound::Horn, 0.));
+        mix.start(cue(Sound::Warning, 0.));
+        assert!(mix.voices.iter().any(|v| v.cue.sound == Sound::Warning));
+        mix.start(cue(Sound::Loss, 0.));
+        assert!(mix.voices.iter().any(|v| v.cue.sound == Sound::Loss));
+        let mut pcm = vec![[0; 2]; RATE];
+        mix.render(&mut pcm, [100, 0, 100]);
+        assert_eq!(mix.voices.len(), 1);
+        assert_eq!(mix.voices[0].cue.sound, Sound::Horn);
+        assert!(pcm.iter().flatten().all(|x| x.unsigned_abs() < 31800));
+        mix.render(&mut pcm, [100, 0, 0]);
+        assert!(pcm.iter().flatten().all(|&x| x == 0));
     }
 
     #[test]

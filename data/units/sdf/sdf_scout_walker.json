@@ -23,7 +23,7 @@
   },
   "optics": "Very Good",
   "stealth": "Medium",
-  "forwardDeploy": 1000,
+  "forwardDeploy": 2500,
   "weapons": [
     {
       "weaponId": "sdf_rapid_laser_cannon",

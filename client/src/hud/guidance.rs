@@ -47,8 +47,6 @@ fn first_step(g: &Game) -> Option<Tip> {
         || s.tick >= 12 * 60 * HZ
         || g.deploying()
         || g.placing()
-        || g.wave.editing
-        || g.wave.confirmed
         || g.mode == Mode::Garrison
     {
         return None;
@@ -68,7 +66,7 @@ fn first_step(g: &Game) -> Option<Tip> {
         return Some(if affordable {
             Tip::new("Reinforce · Pick a card", None)
         } else {
-            Tip::new("Plan next wave", Some(Action::Plan))
+            Tip::new("Waiting for income", None)
         });
     }
     let Some((unit, aboard)) = command_unit(g) else {
@@ -105,7 +103,7 @@ fn first_step(g: &Game) -> Option<Tip> {
                 Tip::new("Choose CMD card", Some(Action::Card(i)))
             }
             _ if lobby => Tip::new("Refund to afford CMD", None),
-            _ => Tip::new("Plan a CMD wave", Some(Action::Plan)),
+            _ => Tip::new("Save for a commander", None),
         });
     };
     let tag = if aboard { "CMD+" } else { "CMD" };
@@ -271,7 +269,9 @@ mod tests {
             layout(g)
                 .into_iter()
                 .filter(|i| {
-                    i.content.to_lowercase().contains("unload") && i.content != "Unload   E"
+                    i.content.to_lowercase().contains("unload")
+                        && i.content != "Unload   E"
+                        && !i.content.starts_with("Unload at")
                 })
                 .collect::<Vec<_>>()
         };
@@ -337,7 +337,7 @@ mod tests {
         g.view.state.zones[0].contested = false;
         g.view.state.zones[0].owner = Some(0);
         g.view.state.credits[0] = 0;
-        assert!(first_step(&g).unwrap().action == Some(Action::Plan));
+        assert!(first_step(&g).unwrap().action.is_none());
         g.view.state.credits[0] = 1500;
         assert!(first_step(&g).unwrap().text.contains("Reinforce"));
         g.view.state.deliveries.push(default());

@@ -1,6 +1,6 @@
 //! One ordered stream with independent writer and reader tasks. The watch
 //! slot replaces stale views while a congested peer is still receiving one.
-use super::{ALPN, Input, Output, codec, connected, invite::Token, room::Event, route};
+use super::{ALPN, Input, Local, Output, codec, connected, invite::Token, room::Event, route};
 use anyhow::{Context, Result, ensure};
 use iroh::{
     Endpoint, EndpointAddr, EndpointId,
@@ -149,7 +149,16 @@ impl Link {
             loop {
                 let bytes =
                     timeout(IDLE, codec::receive(&mut self.rx, codec::MAX_ORDER_BYTES)).await??;
-                if !bytes.is_empty() {
+                if let &[target @ 0..=1] = bytes.as_slice() {
+                    // The authenticated link supplies the caller's identity.
+                    events
+                        .send(Event::SwitchTeam(seat, target as usize))
+                        .await?;
+                } else if let [low, high] = bytes.as_slice() {
+                    let loss = u16::from_le_bytes([*low, *high]);
+                    ensure!(loss <= 1000, "Invalid upload loss");
+                    events.send(Event::UploadLoss(seat, loss)).await?;
+                } else if !bytes.is_empty() {
                     let (round, id, order) = codec::read_order(&bytes)?;
                     events.send(Event::Order(seat, round, id, order)).await?;
                 }
@@ -172,7 +181,9 @@ impl Link {
                     codec::receive(&mut self.rx, codec::MAX_SNAPSHOT_BYTES),
                 )
                 .await??;
-                if bytes.len() <= 10 {
+                if bytes.len() <= 13 && bytes.first() == Some(&0) {
+                    output.send_replace(super::Lobby::read(&bytes)?);
+                } else if bytes.len() <= 11 {
                     let (present, status) = super::room::read_waiting(&bytes)?;
                     output.send_modify(|v| {
                         v.connected = false;
@@ -182,7 +193,11 @@ impl Link {
                 } else {
                     let (state, receipts) = codec::read_view(&bytes)?;
                     let (path, rtt) = route(&self.conn);
-                    let present = state.human_seats();
+                    let present = if receipts.present.is_empty() {
+                        state.human_seats()
+                    } else {
+                        receipts.present.clone()
+                    };
                     let mut view = connected(state, present, path, rtt);
                     view.receipts = receipts;
                     output.send_replace(view);
@@ -196,10 +211,16 @@ impl Link {
             let bytes = tokio::select! {
                 result=&mut reader=>return result,
                 _=self.conn.closed()=>anyhow::bail!("Closed"),
-                _=heartbeat.tick()=>vec![0;4],
-                order=orders.recv()=>{
-                    let (round,id,order)=order.context("Guest left")?;
-                    codec::order(round,id,order)?
+                // A two-byte heartbeat carries upload loss. Orders always
+                // need at least three bytes for round, ticket and variant.
+                _=heartbeat.tick()=>match super::path_stats(&self.conn) {
+                    Some((_, loss)) => [2u32.to_le_bytes().as_slice(), &loss.to_le_bytes()].concat(),
+                    None => vec![0;4],
+                },
+                order=orders.recv()=>match order.context("Guest left")? {
+                    Local::Order(round,id,order)=> codec::order(round,id,order)?,
+                    Local::SwitchTeam(target) => vec![1, 0, 0, 0, target as u8],
+                    Local::OpenDeployment => continue,
                 }
             };
             timeout(IDLE, self.tx.write_all(&bytes)).await??;
@@ -236,14 +257,55 @@ mod tests {
                 .await
                 .unwrap();
             let resume = random_token();
-            let mut link = Link::connect(&ep, &ticket.addr, ticket.token, resume)
+            let lobby = Link::connect(&ep, &ticket.addr, ticket.token, resume)
                 .await
                 .unwrap();
-            let body = codec::order(1, 1, Order::Ready).unwrap();
-            link.tx.write_all(&body).await.unwrap();
+            while !host.view().can_deploy {
+                sleep(Duration::from_millis(10)).await;
+            }
+            lobby.conn.close(1u32.into(), b"interrupt");
+            while host.view().can_deploy {
+                sleep(Duration::from_millis(10)).await;
+            }
+            assert!(host.switch_team());
+            host.try_order(Order::Setup {
+                map: 1,
+                difficulty: 1,
+            })
+            .unwrap();
+            while !host
+                .view()
+                .lobby
+                .is_some_and(|l| l.map == 1 && l.seats[0].team == 1)
+            {
+                sleep(Duration::from_millis(10)).await;
+            }
+            assert!(!host.open_deployment());
+            assert!(host.view().invites.is_empty());
+            let mut link = Link::connect(&ep, &ticket.addr, resume, resume)
+                .await
+                .unwrap();
+            let bytes = codec::receive(&mut link.rx, codec::MAX_SNAPSHOT_BYTES)
+                .await
+                .unwrap();
+            let roster = crate::Lobby::read(&bytes).unwrap().lobby.unwrap();
+            assert_eq!(roster.map, 1);
+            assert_eq!(roster.me, 1);
+            assert_eq!(roster.seats[roster.me].team, 1);
+            assert!(!host.open_deployment());
+            host.order(Order::AddCpu {
+                team: 0,
+                deck: isle_rules::catalog::catalog().starters[4].clone(),
+                difficulty: 1,
+            });
+            while !host.open_deployment() {
+                sleep(Duration::from_millis(10)).await;
+            }
             while !host.view().connected {
                 sleep(Duration::from_millis(10)).await;
             }
+            let body = codec::order(1, 1, Order::Ready).unwrap();
+            link.tx.write_all(&body).await.unwrap();
             host.order(Order::Ready);
             while host.view().state.tick < 12 {
                 sleep(Duration::from_millis(10)).await;
@@ -253,6 +315,14 @@ mod tests {
                 sleep(Duration::from_millis(10)).await;
             }
             let frozen = host.view().state.tick;
+            assert!(!host.switch_team());
+            assert!(
+                host.try_order(Order::Setup {
+                    map: 0,
+                    difficulty: 1
+                })
+                .is_none()
+            );
             assert!(host.view().error.is_none());
             assert!(
                 Link::connect(&ep, &ticket.addr, ticket.token, resume)
@@ -270,6 +340,15 @@ mod tests {
             let snapshot = codec::read_snapshot(&bytes).unwrap();
             assert!(snapshot.tick >= frozen);
             assert_eq!(snapshot.phase(), Phase::Playing);
+            assert_eq!(snapshot.team(1), 1);
+            restored
+                .tx
+                .write_all(&codec::order(1, 2, Order::Forfeit).unwrap())
+                .await
+                .unwrap();
+            while host.view().state.winner != Some(0) {
+                sleep(Duration::from_millis(10)).await;
+            }
             ep.close().await;
         })
         .await
@@ -301,6 +380,9 @@ mod tests {
             let mut extra = Link::connect(&ep, &ticket.addr, ticket.token, resume)
                 .await
                 .unwrap();
+            while !host.open_deployment() {
+                sleep(Duration::from_millis(10)).await;
+            }
             while !other.view().connected {
                 assert!(other.view().error.is_none());
                 sleep(Duration::from_millis(10)).await;

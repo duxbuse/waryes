@@ -291,6 +291,25 @@ pub struct Railway {
     pub stops: Vec<Stop>,
 }
 
+impl Railway {
+    pub(super) fn resize(&mut self, factor: f32) {
+        for stop in &mut self.stops {
+            stop.at *= factor;
+            stop.half *= factor;
+            stop.access = stop.access.map(|v| v * factor);
+        }
+        for path in self
+            .routes
+            .iter_mut()
+            .map(|r| &mut r.path)
+            .chain(self.extensions.iter_mut().map(|e| &mut e.path))
+        {
+            for p in path {
+                *p *= factor;
+            }
+        }
+    }
+}
 impl Map {
     pub fn railway(&self) -> &Railway {
         &self.railway

@@ -3,36 +3,6 @@
     "id": "starter_sdf_7th_mechanized",
     "name": "7th Mechanized Starter",
     "description": "Bring Centurions in pairs. Dismount into cover, keep the vehicles behind the squads and rotate fresh infantry into contested zones.",
-    "groups": [
-      {
-        "name": "Iron column",
-        "cards": [
-          0,
-          1,
-          2,
-          3,
-          4,
-          5,
-          6
-        ]
-      },
-      {
-        "name": "Fresh platoon",
-        "cards": [
-          0,
-          1,
-          2
-        ]
-      },
-      {
-        "name": "Rapid relief",
-        "cards": [
-          7,
-          11,
-          12
-        ]
-      }
-    ],
     "division": "sdf_7th_mechanized",
     "cards": [
       {
@@ -228,40 +198,21 @@
         "veterancy": 0
       }
     ],
-    "emblem": ""
+    "emblem": "",
+    "opening": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+    ]
   },
   {
     "id": "starter_sdf_212th_heavy_armor",
     "name": "212th Heavy Armor Starter",
     "description": "Send the Behemoth down one lane with a scout and an escort. Leave cheaper squads on captured ground while the armour moves on.",
-    "groups": [
-      {
-        "name": "Behemoth column",
-        "cards": [
-          0,
-          1,
-          2,
-          3,
-          4,
-          5
-        ]
-      },
-      {
-        "name": "Hold the flank",
-        "cards": [
-          1,
-          6
-        ]
-      },
-      {
-        "name": "Escort change",
-        "cards": [
-          3,
-          4,
-          7
-        ]
-      }
-    ],
     "division": "sdf_212th_heavy_armor",
     "cards": [
       {
@@ -451,40 +402,20 @@
         "veterancy": 0
       }
     ],
-    "emblem": ""
+    "emblem": "",
+    "opening": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5
+    ]
   },
   {
     "id": "starter_sdf_45th_siege",
     "name": "45th Siege Starter",
     "description": "Put observers in cover and anchor a crossing with truck infantry. Bring up the batteries, then move a commander into the cleared area.",
-    "groups": [
-      {
-        "name": "Siege train",
-        "cards": [
-          0,
-          1,
-          2,
-          3,
-          4,
-          5,
-          6
-        ]
-      },
-      {
-        "name": "Observer and battery",
-        "cards": [
-          1,
-          2
-        ]
-      },
-      {
-        "name": "Street patrol",
-        "cards": [
-          6,
-          7
-        ]
-      }
-    ],
     "division": "sdf_45th_siege",
     "cards": [
       {
@@ -674,40 +605,21 @@
         "veterancy": 0
       }
     ],
-    "emblem": ""
+    "emblem": "",
+    "opening": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+    ]
   },
   {
     "id": "starter_sdf_101st_airborne",
     "name": "101st Airborne Starter",
     "description": "Move a commander to a distant flag. Nova AA fighters and Falcon AA helicopters provide air cover while the landers arrive.",
-    "groups": [
-      {
-        "name": "First landing",
-        "cards": [
-          0,
-          1,
-          2,
-          3,
-          4,
-          5
-        ]
-      },
-      {
-        "name": "Second lift",
-        "cards": [
-          0,
-          1,
-          3
-        ]
-      },
-      {
-        "name": "Ground rescue",
-        "cards": [
-          2,
-          6
-        ]
-      }
-    ],
     "division": "sdf_101st_airborne",
     "cards": [
       {
@@ -921,40 +833,20 @@
         "veterancy": 0
       }
     ],
-    "emblem": ""
+    "emblem": "",
+    "opening": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5
+    ]
   },
   {
     "id": "starter_vanguard_1st_veteran",
     "name": "1st Veteran Starter",
     "description": "Establish a strongpoint around the Hunter. Put elite squads in nearby cover and keep a walker free to rescue a threatened flank.",
-    "groups": [
-      {
-        "name": "Veteran guard",
-        "cards": [
-          0,
-          1,
-          2,
-          3,
-          4,
-          5
-        ]
-      },
-      {
-        "name": "Veteran relief",
-        "cards": [
-          0,
-          6
-        ]
-      },
-      {
-        "name": "Watch rotation",
-        "cards": [
-          1,
-          3,
-          7
-        ]
-      }
-    ],
     "division": "vanguard_1st_veteran",
     "cards": [
       {
@@ -1114,43 +1006,20 @@
         "veterancy": 0
       }
     ],
-    "emblem": ""
+    "emblem": "",
+    "opening": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5
+    ]
   },
   {
     "id": "starter_vanguard_2nd_battle",
     "name": "2nd Battle Motorised Starter",
     "description": "Split the wheeled column across two roads. Use bikes to find an opening, then shift the reserve to whichever zone needs it.",
-    "groups": [
-      {
-        "name": "Flying column",
-        "cards": [
-          0,
-          1,
-          2,
-          3,
-          4,
-          5,
-          6
-        ]
-      },
-      {
-        "name": "Road patrol",
-        "cards": [
-          0,
-          1,
-          2,
-          3
-        ]
-      },
-      {
-        "name": "Fast escort",
-        "cards": [
-          4,
-          5,
-          7
-        ]
-      }
-    ],
     "division": "vanguard_2nd_battle",
     "cards": [
       {
@@ -1340,41 +1209,21 @@
         "veterancy": 0
       }
     ],
-    "emblem": ""
+    "emblem": "",
+    "opening": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+    ]
   },
   {
     "id": "starter_vanguard_8th_assault",
     "name": "8th Assault Starter",
     "description": "Support jump squads with Raven AA helicopters. Talon AA fighters can spot planes and helicopters well beyond ground sight.",
-    "groups": [
-      {
-        "name": "Jump assault",
-        "cards": [
-          0,
-          1,
-          2,
-          3,
-          4,
-          5
-        ]
-      },
-      {
-        "name": "Fresh jump team",
-        "cards": [
-          0,
-          1,
-          3
-        ]
-      },
-      {
-        "name": "Overwatch",
-        "cards": [
-          2,
-          4,
-          6
-        ]
-      }
-    ],
     "division": "vanguard_8th_assault",
     "cards": [
       {
@@ -1564,43 +1413,20 @@
         "veterancy": 0
       }
     ],
-    "emblem": ""
+    "emblem": "",
+    "opening": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5
+    ]
   },
   {
     "id": "starter_vanguard_10th_scout",
     "name": "10th Scout Starter",
     "description": "Claim isolated zones with concealed scouts and skimmers. Break contact when heavier forces arrive and take an unguarded flag instead.",
-    "groups": [
-      {
-        "name": "Forward patrol",
-        "cards": [
-          0,
-          1,
-          2,
-          3,
-          4,
-          5,
-          6
-        ]
-      },
-      {
-        "name": "Hidden observers",
-        "cards": [
-          0,
-          1,
-          2,
-          3
-        ]
-      },
-      {
-        "name": "Mobile screen",
-        "cards": [
-          5,
-          6,
-          7
-        ]
-      }
-    ],
     "division": "vanguard_10th_scout",
     "cards": [
       {
@@ -1796,6 +1622,15 @@
         "veterancy": 0
       }
     ],
-    "emblem": ""
+    "emblem": "",
+    "opening": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+    ]
   }
 ]

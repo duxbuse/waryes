@@ -3,18 +3,8 @@ use super::*;
 
 const LOSS: u32 = 0xff967b;
 
-fn advance_site(g: &Game) -> Option<[f32; 2]> {
-    g.advance_focus.filter(|_| {
-        g.notice_time > 0.
-            && g.room == Room::Practice
-            && g.speed == 1
-            && g.can_order()
-            && g.state().phase == Phase::Playing
-    })
-}
-
 pub(super) fn area(g: &Game) -> Option<Rect> {
-    if g.feedback.banner.is_none() && g.feedback.flag.is_none() && advance_site(g).is_none() {
+    if g.feedback.banner.is_none() && g.feedback.flag.is_none() {
         return None;
     }
     let center = g.field_rect().center().x;
@@ -24,6 +14,15 @@ pub(super) fn area(g: &Game) -> Option<Rect> {
 
 impl Layout {
     pub(super) fn combat_alert(&mut self, g: &Game) {
+        if g.feedback.start_banner > 0. {
+            self.text(
+                [g.field_rect().center().x - 150., 134., 300., 46.],
+                "BATTLE STARTED",
+                21.,
+                INK,
+                GOLD,
+            );
+        }
         let Some(rect) = area(g) else {
             return;
         };
@@ -33,9 +32,11 @@ impl Layout {
             } else {
                 ("Commander hit", GOLD)
             };
-            let warnings = &g.feedback.warnings;
+            let warnings: Vec<_> = g.feedback.warnings.iter().filter(|w| w.commander).collect();
             let lost = warnings.iter().filter(|a| a.lost).count();
             let text = match (lost, warnings.len() - lost) {
+                (0, 0) if alert.lost => "Unit destroyed     •     Show location".into(),
+                (0, 0) => "Under fire     •     Show location".into(),
                 (1, 0) | (0, 1) => format!("{name}     •     Show location"),
                 (0, hit) => format!("{hit} commanders hit     •     Show latest"),
                 (lost, 0) => format!("{lost} commanders lost     •     Show latest"),
@@ -55,8 +56,6 @@ impl Layout {
                 INK,
                 zone.pos,
             )
-        } else if let Some(pos) = advance_site(g) {
-            (format!("{}     •     Show", g.notice), INK, GOLD, pos)
         } else {
             return;
         };
@@ -78,17 +77,6 @@ impl Layout {
             let p = map.center() + Vec2::from(pos) * map.width() / g.map().size;
             p.clamp(map.min + Vec2::splat(9.), map.max - Vec2::splat(9.))
         };
-        if let Some(pos) = advance_site(g)
-            && g.feedback.banner.is_none()
-            && g.feedback.flag.is_none()
-        {
-            let p = mark(pos);
-            // A hollow frame leaves the map symbol and its click target intact.
-            for offset in [-8., 6.] {
-                self.block([p.x + offset, p.y - 8., 2., 16.], GOLD);
-                self.block([p.x - 8., p.y + offset, 16., 2.], GOLD);
-            }
-        }
         if let Some(change) = g.feedback.flag {
             let p = mark(g.map().zones[change.zone].pos);
             let (icon, color) = if change.lost {
@@ -111,97 +99,6 @@ impl Layout {
             self.text([p.x - 7., p.y - 7., 14., 14.], icon, 13., INK, color);
         }
     }
-}
-
-#[test]
-fn an_advance_stop_at_a_hidden_shot_only_offers_the_observed_impact() {
-    use isle_rules::{CombatEvent, CombatUnit, Impact, Outcome};
-    let mut g = Game::default();
-    g.launch(Room::Practice);
-    g.perform(Action::Vote);
-    g.perform(Action::Advance);
-    let selected = g.selected.clone();
-    let id = selected[0];
-    g.view
-        .state
-        .units
-        .iter_mut()
-        .find(|u| u.id == id)
-        .unwrap()
-        .orders = vec![Command::Move([0., 0.])];
-    g.mode = Mode::Attack;
-    let mode = g.mode;
-    let previous = g.focus;
-    let pos = [3200., 6320.];
-    let mut next = g.view.state.clone();
-    next.tick += 8;
-    next.combat.push(CombatEvent {
-        id: 1,
-        tick: next.tick,
-        source: None,
-        impact: Some(Impact {
-            pos,
-            outcome: Outcome::Penetration,
-            unit: Some(CombatUnit {
-                pos,
-                ..CombatUnit::from(&next.units[0])
-            }),
-        }),
-    });
-    g.check_advance(&next);
-    g.view.state = next;
-    assert_eq!(g.speed, 1);
-    assert_eq!(g.focus, previous);
-    let items = layout(&g);
-    let bar = items
-        .iter()
-        .find(|i| i.content.contains("Weapons fire") && i.content.contains("Show"))
-        .unwrap();
-    assert!(hit(&g, bar.rect.center()) == Some(Action::Focus(pos)));
-    let map = mini(&g);
-    let point = map.center() + Vec2::from(pos) * map.width() / g.map().size;
-    assert!(
-        items
-            .iter()
-            .any(|i| i.fill == GOLD && i.rect.contains(point + Vec2::X * 7.))
-    );
-    assert!(hit(&g, point).is_none());
-    assert_eq!(
-        items
-            .iter()
-            .filter(|i| i.content.contains("Weapons fire"))
-            .count(),
-        1
-    );
-    g.perform(bar.action.unwrap());
-    assert!(g.project(pos).distance(g.field_rect().center()) < 2.);
-    assert_eq!(g.selected, selected);
-    assert!(g.mode == mode);
-    assert_eq!(g.unit(id).unwrap().orders, [Command::Move([0., 0.])]);
-    g.notice_time = 0.;
-    assert!(area(&g).is_none());
-}
-
-#[test]
-fn a_new_notification_and_replay_cannot_reuse_an_old_contact() {
-    let mut g = Game::default();
-    g.launch(Room::Practice);
-    g.perform(Action::Vote);
-    g.perform(Action::Advance);
-    let mut next = g.view.state.clone();
-    next.zones[0].contested = true;
-    g.check_advance(&next);
-    assert!(advance_site(&g).is_some());
-    g.history.cursor = Some(0);
-    assert!(advance_site(&g).is_none());
-    g.history.cursor = None;
-    g.message("Order accepted");
-    assert!(area(&g).is_none());
-    assert!(
-        layout(&g)
-            .iter()
-            .any(|i| i.content == "Order accepted" && i.action.is_none())
-    );
 }
 
 #[test]
@@ -249,8 +146,6 @@ fn both_warning_locations_stay_on_the_minimap_without_stealing_orders() {
     g.launch(Room::Practice);
     g.perform(Action::Vote);
     let sites = [g.map().zones[1].pos, g.map().zones[4].pos];
-    g.message("1×   ·   New contact");
-    g.advance_focus = Some(g.map().zones[3].pos);
     for (i, pos) in sites.into_iter().enumerate() {
         let id = i as u32 + 1;
         g.view.state.combat.push(CombatEvent {
@@ -283,7 +178,6 @@ fn both_warning_locations_stay_on_the_minimap_without_stealing_orders() {
             .find(|i| i.action == Some(Action::Focus(sites[0])))
             .unwrap();
         assert!(banner.content.contains("1 lost") && banner.content.contains("1 hit"));
-        assert!(!items.iter().any(|i| i.content.contains("New contact")));
         for (pos, icon) in sites.into_iter().zip(["×", "!"]) {
             let point = mini(&g).center() + Vec2::from(pos) * mini(&g).width() / g.map().size;
             assert!(

@@ -31,11 +31,58 @@ pub const ROAD_RADIUS: f32 = 0.95;
 pub const HIGHWAY_WIDTH: f32 = 22.;
 pub const LOCAL_WIDTH: f32 = 11.;
 pub const STREET_WIDTH: f32 = 13.;
+// Metre offsets and widths of the sheds behind each reinforcement gate.
+pub const GATE_SHEDS: [(f32, f32); 5] = [
+    (99., 56.),
+    (229., 64.),
+    (365., 42.),
+    (512., 52.),
+    (675., 60.),
+];
 pub const WOODLAND_THRESHOLD: f32 = 0.1;
+/// Maximum horizontal spotting distance under a canopy or intact roof.
+pub const OVERHEAD_COVER_RANGE: f32 = 100.;
+pub const TREE_SIGHT_FACTOR: f32 = 0.65;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AirSight {
+    Clear,
+    Partial,
+    Blocked,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lookout {
+    Ground,
+    Skimmer,
+    Airborne,
+}
 
 pub fn get(index: usize) -> &'static Map {
     static MAPS: [OnceLock<Map>; COUNT] = [const { OnceLock::new() }; COUNT];
-    MAPS[index].get_or_init(|| Map::read(&atlas::PLATES[index], Some(index)))
+    MAPS[index].get_or_init(|| {
+        let mut map = read_scenery(index);
+        map.resize(PLAYABLE_SIZE as f32);
+        map
+    })
+}
+
+// Bake the atlas at its design scale so fixed-size freight yards, farms,
+// reservoir courts and their road approaches still fit together. Terrain
+// meshes use normalized coordinates. Gameplay uses their scaled metres.
+fn read_scenery(index: usize) -> Map {
+    Map::read(
+        &atlas::Plate {
+            size: 45_000,
+            ..atlas::PLATES[index]
+        },
+        Some(index),
+    )
+}
+
+pub fn scenery(index: usize) -> &'static Map {
+    static ART: [OnceLock<Map>; COUNT] = [const { OnceLock::new() }; COUNT];
+    ART[index].get_or_init(|| read_scenery(index))
 }
 
 #[derive(Debug)]
@@ -290,7 +337,7 @@ impl Map {
                 let shore = water::shore(map.reservoirs, p, scale).min(shore);
                 let peak = heights[j * SIDE + i] * scale;
                 let y = peak * smooth(shore / (7. * scale));
-                let cover = map
+                let mut cover = map
                     .groves
                     .iter()
                     .map(|g| g.cover(p))
@@ -298,6 +345,15 @@ impl Map {
                     .max(parks::cover(map.parks, p, scale))
                     * smooth((road / scale - 0.75) * 1.5)
                     * smooth(shore / scale);
+                // Keep gatehouse yards clear of tree trunks and canopy.
+                if map
+                    .entries
+                    .iter()
+                    .flatten()
+                    .any(|&[x, z]| p[0] * x.signum() >= x.abs() && (z - p[1]).abs() <= 1.5 * scale)
+                {
+                    cover = 0.;
+                }
                 map.samples.push(Sample {
                     y,
                     shore,
@@ -320,6 +376,52 @@ impl Map {
         }
         map.graph = navigation::Graph::read(&map);
         map
+    }
+
+    fn resize(&mut self, width: f32) {
+        let factor = width / self.size;
+        let scale = |p: &mut Point| *p = p.map(|v| v * factor);
+        self.size = width;
+        for s in &mut self.samples {
+            s.y *= factor;
+            s.shore *= factor;
+            s.road *= factor;
+            s.secondary *= factor;
+        }
+        for z in &mut self.zones {
+            scale(&mut z.pos);
+            scale(&mut z.size);
+        }
+        let mut portals = Vec::new();
+        for b in &mut self.buildings {
+            let mut original = b.portals();
+            original.iter_mut().for_each(scale);
+            scale(&mut b.pos);
+            scale(&mut b.size);
+            portals.extend(original.into_iter().zip(b.portals()));
+        }
+        for g in &mut self.groves {
+            scale(&mut g.pos);
+            scale(&mut g.radii);
+        }
+        self.entries.iter_mut().flatten().for_each(scale);
+        self.roads
+            .iter_mut()
+            .chain(&mut self.secondary_roads)
+            .flatten()
+            .for_each(scale);
+        // Keep road nodes bit-identical to exits computed in playable metres.
+        for endpoint in self.secondary_roads.iter_mut().flatten() {
+            if let Some((_, portal)) = portals.iter().find(|(old, _)| old == endpoint) {
+                *endpoint = *portal;
+            }
+        }
+        for p in self.plant_lanes.iter_mut().flatten() {
+            *p *= factor;
+        }
+        self.railway.resize(factor);
+        self.obstacles.resize(factor);
+        self.graph = navigation::Graph::read(self);
     }
 
     fn cell(&self, p: Point) -> (usize, Point) {

@@ -81,19 +81,19 @@ impl State {
     pub fn building(&self, id: usize) -> Option<Site> {
         let hp = *self.buildings.get(id)?;
         let map = self.map();
-        if let Some(b) = map.buildings.get(id) {
+        if let Some((pos, size, _)) = map.roof(id) {
             return Some(Site {
-                pos: b.pos,
-                size: b.size,
+                pos,
+                size,
                 heading: PI / 2.,
                 capacity: 2,
                 defensive: false,
                 heavy: false,
                 hp,
-                max_hp: authored_integrity(b.size, map.size),
+                max_hp: authored_integrity(size, map.size),
             });
         }
-        let d = *self.defenses.get(id - map.buildings.len())?;
+        let d = *self.defenses.get(id - map.site_count())?;
         Some(Site {
             pos: d.pos,
             size: d.size(),
@@ -107,10 +107,10 @@ impl State {
     }
 
     pub fn building_at(&self, p: Point) -> Option<usize> {
-        let fixed = self.map().buildings.len();
+        let fixed = self.map().site_count();
         (fixed..self.buildings.len())
             .rev()
-            .chain(0..fixed)
+            .chain(self.map().structure_at(p))
             .find(|&id| {
                 self.building(id)
                     .is_some_and(|site| site.hp > 0. && site.contains(p))

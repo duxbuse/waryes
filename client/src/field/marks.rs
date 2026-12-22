@@ -9,6 +9,7 @@ pub(super) const BONE: Vec3 = vec3(0.93, 0.81, 0.56);
 pub(super) const INK: Vec3 = vec3(0.014, 0.019, 0.028);
 
 pub(super) struct Marks {
+    pub eye: Vec3,
     pos: Vec<[f32; 3]>,
     color: Vec<[f32; 4]>,
     normals: Vec<[f32; 3]>,
@@ -35,6 +36,7 @@ impl Marks {
         pos.clear();
         color.clear();
         Self {
+            eye: OVERLAY,
             pos,
             color,
             normals,
@@ -87,7 +89,7 @@ impl Marks {
     }
     /// Camera-facing stroke. Projected right vector of this orthographic view.
     pub fn line(&mut self, a: Vec3, b: Vec3, width: f32, tint: Vec3) {
-        let d = (b - a).cross(vec3(0., 0.8, 0.6)).normalize_or_zero() * (width * 0.5);
+        let d = (b - a).cross(self.eye).normalize_or_zero() * (width * 0.5);
         self.quad(a + d, b + d, b - d, a - d, tint);
     }
     pub fn diamond(&mut self, p: Vec3, width: f32, ink: Vec3) {
@@ -164,7 +166,7 @@ impl Base {
             // A screen-sized unit glyph and a dark keyline, distinct from
             // a physical body. Keep a team's own colour inside selection.
             let outer = Self {
-                p: self.p - OVERLAY * 0.01,
+                p: self.p - m.eye * 0.01,
                 ..self
             };
             outer.arc(m, 1.68, 1.68, 0.0..1., INK);
@@ -203,9 +205,9 @@ impl Painter<'_> {
         let (a, b) = (a.lerp(b, lo), a.lerp(b, hi));
         let spacing = (self.pixel * 22.).min(0.25);
         let n = (a.distance(b) / spacing).ceil().max(1.) as usize;
-        let mut last = self.ground(a) + OVERLAY * 0.45;
+        let mut last = self.ground(a) + self.eye * 0.45;
         for i in 1..=n {
-            let next = self.ground(a.lerp(b, i as f32 / n as f32)) + OVERLAY * 0.45;
+            let next = self.ground(a.lerp(b, i as f32 / n as f32)) + self.eye * 0.45;
             self.ink.line(last, next, width, ink);
             last = next;
         }
@@ -228,15 +230,15 @@ impl Painter<'_> {
     /// A swallowtail banner with a bright hem. Animate from snapshot time so
     /// the same replay frame and the pause screen show the same silhouette.
     fn standard(&mut self, pos: Vec2, ink: Vec3, phase: f32, h: f32) {
-        let p = self.ground(pos) + OVERLAY * 0.55;
+        let p = self.ground(pos) + self.eye * 0.55;
         let at = |x: f32, y: f32| {
             let ripple = (phase - x * 4.).sin() * x * 0.115;
-            p + vec3(x, y + ripple, ripple * 0.69) * h
+            p + self.rotation * vec3(x, y + ripple, ripple * 0.69) * h
         };
         self.ink.line(p, at(0., 3.58), 0.18 * h, INK);
         self.ink.line(
-            p + OVERLAY * 0.01,
-            at(0., 3.58) + OVERLAY * 0.01,
+            p + self.eye * 0.01,
+            at(0., 3.58) + self.eye * 0.01,
             0.075 * h,
             BONE,
         );
@@ -277,6 +279,18 @@ impl Painter<'_> {
         let s = g.state();
         let width = 1.4 * self.pixel;
         let marker = 7.5 * self.pixel;
+        if let Some(dir) = g.wall_direction() {
+            for u in g
+                .controlled_selection()
+                .filter(|u| u.orders.first() == Some(&Command::DigIn))
+            {
+                let p = Vec2::from(u.pos) * scale;
+                let front = p + dir * 12. * self.pixel;
+                let side = dir.perp() * 14. * self.pixel;
+                self.stripe(front - side, front + side, 3. * self.pixel, GOLD);
+                self.stripe(p, p + dir * 26. * self.pixel, 2. * self.pixel, GOLD);
+            }
+        }
         if g.settings.grid {
             self.grid();
         }
@@ -310,7 +324,7 @@ impl Painter<'_> {
             let mast = (18. * scale / 3.74).max(marker);
             let mut dial = self.symbol(p, marker);
             dial.arc(&mut self.ink, 1.47, 0.33, 0.0..1., INK);
-            dial.p += OVERLAY * 0.01;
+            dial.p += self.eye * 0.01;
             for j in 0..4 {
                 let a = j as f32 * 0.25;
                 dial.arc(&mut self.ink, 1.41, 0.17, a + 0.012..a + 0.238, color);
@@ -340,11 +354,32 @@ impl Painter<'_> {
             }
         }
         if s.phase == Phase::Lobby {
-            let x = g
-                .buying
-                .map_or(if g.team() == 0 { -35. } else { 35. }, |c| {
-                    s.deployment_edge(g.team(), c) * scale
-                });
+            let x = if g.team() == 0 { -35. } else { 35. };
+            let mut edges = Vec::new();
+            let reposition = g.mode == Mode::Reposition && g.can_order();
+            for c in g.buying.into_iter().chain(
+                g.controlled_selection()
+                    .filter(|_| reposition)
+                    .map(|u| u.card),
+            ) {
+                let edge = s.deployment_edge(g.team(), c) * scale;
+                if edges.contains(&edge) {
+                    continue;
+                }
+                edges.push(edge);
+                if (edge - x).abs() > 0.01 {
+                    let step = (self.pixel * 10.).clamp(0.04, 1.);
+                    for i in 0..(100. / step).ceil() as usize {
+                        let z = -50. + i as f32 * step;
+                        self.stripe(
+                            vec2(edge, z),
+                            vec2(edge, (z + step * 0.36).min(50.)),
+                            width,
+                            GOLD,
+                        );
+                    }
+                }
+            }
             self.stripe(vec2(x, -50.), vec2(x, 50.), width, TEAM[g.team()]);
         }
         // The original deployment overlay connects the chosen entry to
@@ -375,11 +410,6 @@ impl Painter<'_> {
                 self.symbol(dest * scale, marker)
                     .arc(&mut self.ink, 0.91, 0.21, 0.0..1., ink);
             }
-        }
-        for planned in &g.wave.items {
-            let p = planned.pos;
-            let base = self.symbol(Vec2::from(p) * scale, marker);
-            base.arc(&mut self.ink, 0.91, 0.21, 0.0..1., GOLD);
         }
         if let Some(r) = &s.relay
             && s.tick < r.until
@@ -533,4 +563,39 @@ fn movement_glyphs_have_symmetric_wings_in_screen_space_at_both_zooms() {
             assert!(skew < 0.01 && err < 0.5);
         }
     }
+}
+
+#[test]
+fn reposition_draws_the_same_extra_boundary_as_buying_a_scout() {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    g.perform(Action::Starter);
+    let u = g
+        .state()
+        .units
+        .iter()
+        .find(|u| u.present() && catalog().units[g.deck().cards[u.card].unit].forward > 0.)
+        .unwrap();
+    let (card, id) = (u.card, u.id);
+    g.selected = vec![id];
+    g.focus_point([g.state().deployment_edge(g.team(), card), 0.]);
+    let gold = |g: &Game| {
+        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all());
+        let mut painter = Painter::begin(g, &mut mesh);
+        painter.objectives();
+        painter
+            .ink
+            .color
+            .into_iter()
+            .filter(|c| c[0] == GOLD.x)
+            .count()
+    };
+    let baseline = gold(&g);
+    g.mode = Mode::Reposition;
+    let reposition = gold(&g);
+    g.buying = Some(card);
+    g.mode = Mode::Move;
+    let purchase = gold(&g);
+    assert!(purchase > baseline);
+    assert_eq!(reposition, purchase);
 }

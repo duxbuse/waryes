@@ -14,8 +14,8 @@ const PAGES: &[Page] = &[
         title: "Set up your opening",
         rows: [
             (
-                "Skirmish",
-                "Choose a deck and a map. Each map spans {km} km. The brass line marks the map edge.",
+                "Play",
+                "Choose a deck, team and map in the lobby. Each map spans {km} km. Brass marks the map edge.",
             ),
             (
                 "P   /   Starter",
@@ -26,8 +26,8 @@ const PAGES: &[Page] = &[
                 "Each command card supplies three INF squads, two LOG vehicles or one TNK commander.",
             ),
             (
-                "Groups",
-                "Click a saved group to deploy its cards together. You can edit groups in the Armoury.",
+                "J   /   L",
+                "Reposition a deployment with J. Refund it and its cargo with L or Delete.",
             ),
             (
                 "Plan a route",
@@ -58,7 +58,7 @@ const PAGES: &[Page] = &[
             ),
             (
                 "Recovery relay",
-                "A side behind by 10 points at 30% of the match may see a relay. It opens 30 seconds later.",
+                "If one side trails by 10 at 30% time, a relay can open after 30s. It lasts five minutes.",
             ),
             (
                 "Hold   /   15 sec",
@@ -97,10 +97,10 @@ const PAGES: &[Page] = &[
             ),
             (
                 "WASD   /   Arrows",
-                "WASD always pans, even with units selected. Arrows, screen edges and middle drag also pan.",
+                "WASD always pans. Middle-drag rotates the camera. Shift + middle-drag pans. Home resets.",
             ),
         ],
-        example: "Hold C to check sight. Clear terrain is in view. Shaded terrain is outside current sight.",
+        example: "Hold C on a roof for garrison sight. Select a unit for stealth rings. Blue is visible. Red is blocked.",
     },
     Page {
         tab: "Orders",
@@ -155,11 +155,11 @@ const PAGES: &[Page] = &[
             ),
             (
                 "MANPADS",
-                "Trained, Veteran and Elite teams hit for 4, 5 and 6 HP at 30%, 55% and 80%. Firing reveals them for 3s.",
+                "Trained, Veteran and Elite teams hit for 4, 5 and 6 HP at 30%, 55% and 80%. Fire in the open reveals them for 3s.",
             ),
             (
                 "Resupply",
-                "Planes rearm off the map. Stop ground AA and helicopters at a friendly gate for four seconds.",
+                "Stop 4s at a gate, near a stationary LOG truck or heli (200 m), or near a supply base (500 m).",
             ),
         ],
         example: "Hold C on MANPADS for the 2,100 m heli ring. At 1,800 km/h, planes leave the 750 m radius before a 3.1s lock.",
@@ -186,14 +186,14 @@ const PAGES: &[Page] = &[
             ),
             (
                 "B   /   Airwing",
-                "Choose Call in free and click a destination. Planes keep their rank and kills.",
+                "Opening planes wait here. Call in free and pick a destination. Ground vision reaches 1,000 m.",
             ),
             (
                 "Losses",
                 "Each plane takes one of nine slots until destroyed. Buy new planes under AIR.",
             ),
         ],
-        example: "If repairs take 60 seconds and rearming takes 90, the plane is ready 90 seconds after leaving the map.",
+        example: "Planes, helis and skimmers see into woods and buildings up to 100 m away. Infantry can see up freely.",
     },
     Page {
         tab: "Economy",
@@ -212,19 +212,19 @@ const PAGES: &[Page] = &[
                 "Reinforcements default to Fast Move. To change it, pick an arrival order before the destination.",
             ),
             (
-                "N   /   Plan wave",
-                "In battle, press N or click Plan wave. Pick cards or groups and destinations.",
+                "I   /   Fire ground",
+                "Select a target point. Artillery fires indirectly. Q stops fire. Stay clear of friendly troops.",
             ),
             (
-                "Confirm wave",
-                "Your orders dispatch together when funds allow. Edit the wave to change or cancel the plan.",
+                "O   /   Unload at",
+                "Pick a destination for a fast move and drop. Shift queues it behind a boarding order.",
             ),
             (
                 "L   /   Delete   /   X",
                 "L or Delete refunds a deployment. In play, X sends empty unarmed carriers back to sell.",
             ),
         ],
-        example: "With 80 credits, a wave costing 250 needs one more payout and leaves 30 credits.",
+        example: "J repositions deployed units. Drag with the right button while digging to face the wall.",
     },
     Page {
         tab: "Play & replay",
@@ -232,11 +232,11 @@ const PAGES: &[Page] = &[
         rows: [
             (
                 "Host",
-                "Use the same build. Add friends in Edit teams. Host and send each SS3 invite privately.",
+                "Choose Play, add friends, then create invites. Share each privately. The host opens deployment.",
             ),
             (
                 "Ctrl + V   /   Join",
-                "Copy the invite and paste it at the main menu. The path may switch from relay to direct.",
+                "Paste an invite in the lobby or use Ctrl+V at the main menu. The game picks the connection.",
             ),
             (
                 "F1   /   F2",
@@ -279,14 +279,45 @@ const PAGES: &[Page] = &[
             ),
             (
                 "Protected land",
-                "Green areas mark national parks, forest reserves and nature reserves. Trees provide cover.",
+                "Quiet infantry gain one stealth tier in woodland. Firing suspends the bonus for three seconds.",
             ),
             (
                 "Farms",
                 "Inspect a village to see its homes and fields. Some co-ops have their own freight platforms.",
             ),
         ],
-        example: "Foot units gain one stealth tier in cover, up to Exceptional. Firing suspends the bonus for 3s.",
+        example: "Hold C at the treeline. From woodland you see past two trees. From open ground you see past one.",
+    },
+    Page {
+        tab: "Weapons",
+        title: "Read the rings above your units",
+        rows: [
+            (
+                "One ring per gun",
+                "The outer ring has the highest penetration. Select the unit to see a larger dial.",
+            ),
+            (
+                "Blue   /   Aim",
+                "The ring fills clockwise as the gun takes aim. Switching targets starts a new aim.",
+            ),
+            (
+                "Gold   /   Burst",
+                "Each gold segment is a shot left in the burst. The selection panel shows the count.",
+            ),
+            (
+                "Green   /   Reload",
+                "After the last shot, the ring fills clockwise until the weapon can fire again.",
+            ),
+            (
+                "Dashed   /   Held",
+                "The gun cannot pierce the facing armour at this distance. It looks for another target.",
+            ),
+            (
+                "Return fire",
+                "Press Z to restrict fire to the attacker. Press Z again to let guns pick other targets.",
+            ),
+        ],
+        example: "A Bastion can aim its cannon at a tank while its hull gun fires a burst at exposed infantry.",
     },
 ];
 
@@ -398,6 +429,22 @@ mod tests {
         for board in 0..maps::COUNT {
             let width = format!("{} km", maps::get(board).size / 1000.);
             assert!(guide.iter().any(|item| item.content.contains(&width)));
+        }
+    }
+
+    #[test]
+    fn guide_explains_live_weapon_rings() {
+        let page = PAGES.iter().position(|page| page.tab == "Weapons").unwrap();
+        let game = Game {
+            guide: Some(page),
+            ..Default::default()
+        };
+        let items = layout(&game);
+        for word in ["Blue", "Gold", "Green", "Dashed", "penetration"] {
+            assert!(
+                items.iter().any(|item| item.content.contains(word)),
+                "{word}"
+            );
         }
     }
 

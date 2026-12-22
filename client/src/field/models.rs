@@ -20,8 +20,9 @@ pub(super) enum Kind {
     Towed,
     TrackedAA,
     Radar,
+    Base,
 }
-pub(super) const KINDS: [Kind; 14] = [
+pub(super) const KINDS: [Kind; 15] = [
     Kind::Scout,
     Kind::Guard,
     Kind::Titan,
@@ -36,6 +37,7 @@ pub(super) const KINDS: [Kind; 14] = [
     Kind::Towed,
     Kind::TrackedAA,
     Kind::Radar,
+    Kind::Base,
 ];
 
 impl Kind {
@@ -47,6 +49,7 @@ impl Kind {
             Self::Scout => 2.1,
             Self::Guard | Self::Carrier | Self::TrackedAA | Self::Towed | Self::Radar => 2.4,
             Self::Walker | Self::Support | Self::Array => 2.6,
+            Self::Base => 2.4,
             Self::Battery | Self::Titan => 3.,
             Self::Lift => 3.8,
             Self::Jet => 4.2,
@@ -66,6 +69,7 @@ pub(super) fn classify(data: &UnitType) -> Kind {
     match data.category.as_str() {
         _ if data.helicopter => Kind::Lift,
         "AIR" => Kind::Jet,
+        "LOG" if data.id == "support_fob" => Kind::Base,
         "LOG" => Kind::Support,
         "AA" => match data.air_defence {
             Some(AirDefence::Manpads) => Kind::Squad,
@@ -82,10 +86,28 @@ pub(super) fn classify(data: &UnitType) -> Kind {
             Kind::Carrier
         }
         _ if data.capacity > 0 => Kind::Guard,
+        "REC" if data.can_be_transported => Kind::Squad,
         "REC" => Kind::Scout,
         "TNK" => Kind::Titan,
         "INF" if data.can_be_transported => Kind::Squad,
         _ => Kind::Scout,
+    }
+}
+
+// The catalogue's model_count sets damage thresholds, not a count of
+// independently controlled hulls. Only squads deploy multiple figures.
+pub(crate) fn deployed(unit: &UnitType) -> String {
+    match classify(unit) {
+        Kind::Squad => {
+            let n = unit.model_count.max(1);
+            format!("{n} troop{}", if n == 1 { "" } else { "s" })
+        }
+        Kind::Jet | Kind::Lift => "1 aircraft".into(),
+        Kind::Walker => "1 walker".into(),
+        Kind::Towed => "1 gun".into(),
+        Kind::Battery if unit.can_be_transported => "1 mortar".into(),
+        Kind::Base => "1 base".into(),
+        _ => "1 vehicle".into(),
     }
 }
 
@@ -178,16 +200,30 @@ impl Hull {
     // A line of armoured wardens. Separate knee, foot and shoulder plates
     // make their stance legible from the overhead camera.
     fn squad(&mut self, paint: u32, light: u32, stride: Option<f32>, crouch: f32) {
-        for (i, (x, z)) in [
-            (1.31, 0.),
-            (0.18, -0.79),
-            (0.09, 0.81),
-            (-1.21, -1.17),
-            (-1.15, 1.15),
-        ]
-        .into_iter()
-        .enumerate()
-        {
+        self.soldiers(
+            paint,
+            light,
+            stride,
+            crouch,
+            [
+                (1.31, 0.),
+                (0.18, -0.79),
+                (0.09, 0.81),
+                (-1.21, -1.17),
+                (-1.15, 1.15),
+            ],
+        );
+    }
+
+    fn soldiers(
+        &mut self,
+        paint: u32,
+        light: u32,
+        stride: Option<f32>,
+        crouch: f32,
+        positions: impl IntoIterator<Item = (f32, f32)>,
+    ) {
+        for (i, (x, z)) in positions.into_iter().enumerate() {
             let advance = if i % 2 == 0 { -1. } else { 1. };
             let phase = stride.map(|t| t + 0.31 * i as f32);
             // Plant both feet, bend the knees and bring the head down over
@@ -455,8 +491,36 @@ pub(super) fn crouch(team: usize, amount: f32) -> Mesh {
 }
 
 pub(super) fn parts(team: usize, kind: Kind, stride: Option<f32>) -> Parts {
-    let paint = [0x269fff, 0xfa481d][team];
-    let light = [AZURE, EMBER][team];
+    painted_parts(
+        kind,
+        stride,
+        [0x269fff, 0xfa481d][team],
+        [AZURE, EMBER][team],
+    )
+}
+
+/// Preview colours identify a faction before the player picks a team.
+pub(super) fn preview(faction: usize, kind: Kind, troops: u32) -> Mesh {
+    let (paint, light) = [(0x26bc97, 0x9effdc), (0xe29b33, 0xffda90)][faction];
+    if kind == Kind::Squad {
+        let mut hull = Hull::default();
+        let across = troops.min(3);
+        // Keep the rows staggered so the rear rank is visible during the turn.
+        let positions = (0..troops).map(|i| {
+            let row = i / across;
+            let width = (troops - row * across).min(across);
+            let x = -1.38 * row as f32;
+            let z = (i % across) as f32 - (width - 1) as f32 / 2.;
+            (x, z * 1.32 + (row % 2) as f32 * 0.34)
+        });
+        hull.soldiers(paint, light, None, 0., positions);
+        hull.0.unwrap()
+    } else {
+        painted_parts(kind, None, paint, light).assembled()
+    }
+}
+
+fn painted_parts(kind: Kind, stride: Option<f32>, paint: u32, light: u32) -> Parts {
     let mut hull = Hull::default();
     let mut mount = Hull::default();
     let mut barrel = Hull::default();
@@ -609,6 +673,19 @@ pub(super) fn parts(team: usize, kind: Kind, stride: Option<f32>) -> Parts {
                 }
             }
         }
+        Kind::Base => {
+            hull.panel([0., 0.12, 0.], [5.6, 0.24, 4.6], DARK);
+            hull.panel([-0.8, 0.96, 0.], [3.2, 1.5, 3.6], STEEL);
+            hull.panel([-0.8, 1.76, 0.], [3.4, 0.16, 3.8], paint);
+            hull.panel([-0.8, 1.86, 0.], [1.88, 0.08, 0.42], BONE);
+            hull.panel([-0.8, 1.86, 0.], [0.42, 0.08, 1.88], BONE);
+            for z in [-1.45, 1.45] {
+                hull.panel([1.85, 0.8, z], [1.4, 1.2, 1.2], GUNMETAL);
+                hull.panel([1.85, 1.42, z], [1.45, 0.14, 1.26], paint);
+            }
+            hull.panel([-2.25, 2., -1.65], [0.11, 4., 0.11], DARK);
+            hull.panel([-2.25, 4., -1.65], [0.25; 3], light);
+        }
         Kind::Support => {
             hull.guard(paint);
             hull.panel([-0.82, 1.87, 0.], [1.54, 0.61, 1.57], STEEL);
@@ -625,15 +702,18 @@ pub(super) fn parts(team: usize, kind: Kind, stride: Option<f32>) -> Parts {
 
 #[cfg(test)]
 pub(super) fn model(team: usize, kind: Kind) -> Mesh {
-    let Parts {
-        mut body,
-        mount,
-        barrel,
-    } = parts(team, kind, None);
-    for part in [mount, barrel].into_iter().flatten() {
-        body.merge(&part).expect("compatible articulated meshes");
+    parts(team, kind, None).assembled()
+}
+
+impl Parts {
+    fn assembled(mut self) -> Mesh {
+        for part in [self.mount, self.barrel].into_iter().flatten() {
+            self.body
+                .merge(&part)
+                .expect("compatible articulated meshes");
+        }
+        self.body
     }
-    body
 }
 
 /// Earthworks face +X like all other miniatures. Their garrison can change

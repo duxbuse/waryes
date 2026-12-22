@@ -75,6 +75,8 @@ fn pan_speed_in_screen_pixels_is_uniform_and_stops_on_release() {
 fn middle_drag_at_window_edge_tracks_pointer_without_extra_scroll() {
     let (mut g, mut w, mut controls) = scene();
     g.cursor = Some(vec2(2., 4.));
+    w.resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::ShiftLeft);
     let delta = vec2(-18., 7.);
     w.resource_mut::<ButtonInput<MouseButton>>()
         .press(MouseButton::Middle);
@@ -176,4 +178,23 @@ fn scrolling_reinforcements_never_changes_a_page_out_of_view() {
             .iter()
             .any(|i| matches!(i.action, Some(Action::Card(_))))
     );
+}
+
+#[test]
+fn middle_drag_orbits_the_same_point_at_the_same_scale_and_preserves_picking() {
+    let (mut g, mut w, mut controls) = scene();
+    g.zoom = g.zoom_for_width(700.);
+    let center = [-2200., 0.];
+    g.focus_point(center);
+    let span = g.span();
+    g.cursor = Some(g.field_rect().center());
+    w.resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Middle);
+    w.resource_mut::<AccumulatedMouseMotion>().delta = vec2(95., 0.);
+    g.camera(&controls.get(&w).unwrap(), 1. / 60.);
+    assert!(g.yaw.abs() > 0.2);
+    assert!((g.span() - span).abs() < 0.001);
+    assert!(g.project(center).distance(g.field_rect().center()) < 1.);
+    let p = [-2150., -38.];
+    assert!(Vec2::from(g.ground(g.project(p))).distance(p.into()) < 1.);
 }

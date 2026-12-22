@@ -114,7 +114,7 @@ fn intervening_roofs_block_sight_until_destroyed() {
         // The prototype uses the entire district as a roof. On a playable
         // board the landmark is surrounded by streets and individual houses.
         let scale = if map.index.is_some() {
-            site.landmark_scale()
+            site.landmark_scale() * map.size / 45000.
         } else {
             map.size / 100.
         };
@@ -128,7 +128,9 @@ fn intervening_roofs_block_sight_until_destroyed() {
         assert!(!map.clear_sight(east, west));
         assert!(map.clear_sight(north, shrine));
         assert!(!map.clear_sight(north, at(0., 1.6)));
-        assert!(map.clear_sight_with(west, east, |id| map.buildings[id].pos != shrine));
+        assert!(map.clear_sight_with(west, east, |id| {
+            map.roof(id).is_none_or(|(pos, _, _)| pos != shrine)
+        }));
         assert!(map.clear_sight(at(-1.8, 1.65), at(1.8, 1.65)));
     }
 }
@@ -261,8 +263,8 @@ fn each_town_has_multiple_exits_a_highway_connection_and_a_neighbour() {
 #[test]
 fn a_short_road_detour_only_pays_for_units_with_enough_road_speed() {
     let map = get(0);
-    let start = [-8000., 250.];
-    let end = [-6000., 250.];
+    let start = [-3555.56, 111.11];
+    let end = [-2666.67, 111.11];
     assert_eq!(map.route_with_field_cost(start, end, 1.2), vec![end]);
     let path = map.route_with_field_cost(start, end, 80. / 55.);
     assert_eq!(path.last(), Some(&end));
@@ -486,4 +488,67 @@ fn grove_edges_meander_around_a_dense_core() {
         passed += usize::from(varied == m.groves.len());
     }
     assert_eq!(passed, COUNT);
+}
+
+#[test]
+fn outlying_buildings_have_independent_garrisons_and_doors() {
+    use glam::{Vec2, vec2};
+    for i in 0..COUNT {
+        let map = get(i);
+        let metres = map.size / 45_000.;
+        let scale = map.size / 100.;
+        let mut ids = std::collections::HashSet::new();
+        let mut check = |p: Vec2| {
+            let id = map
+                .structure_at(p.into())
+                .unwrap_or_else(|| panic!("{} missing roof at {p}", map.name));
+            assert!(ids.insert(id), "{} duplicate roof at {p}", map.name);
+            let (centre, _, _) = map.roof(id).unwrap();
+            assert!(Vec2::from(centre).distance(p) < 0.01);
+            let door = map
+                .nearby_ground(centre)
+                .unwrap_or_else(|| panic!("{} inaccessible roof at {p}", map.name));
+            assert!(map.walkable(door));
+            assert!(
+                map.clear_sight(centre, door),
+                "{} {:?} obstructed at {centre:?} → {door:?}",
+                map.name,
+                map.facility_name(id)
+            );
+        };
+        for park in map.parks {
+            let centre = Vec2::from(park.centre(scale));
+            check(centre + vec2(32., -14.) * metres);
+            check(centre + vec2(-38., -3.) * metres);
+        }
+        for lake in map.reservoirs {
+            let dam = Vec2::from(lake.dam(scale));
+            let dir = (dam.y - lake.centre(scale)[1]).signum();
+            check(dam + vec2(0., 12. * dir) * metres);
+            check(dam + vec2(0., 94. * dir) * metres);
+            check(dam + vec2(33.5, 206. * dir) * metres);
+        }
+        for &gate in map.entries.iter().flatten() {
+            for dir in [-1., 1.] {
+                check(Vec2::from(gate) + vec2(gate[0].signum() * 74., 23. * dir) * metres);
+                check(Vec2::from(gate) + vec2(gate[0].signum() * 99., 159. * dir) * metres);
+            }
+        }
+    }
+}
+
+#[test]
+fn every_roof_has_a_unique_selection_and_walkable_exit() {
+    for i in 0..COUNT {
+        let map = get(i);
+        for id in 0..map.site_count() {
+            let (p, _, _) = map.roof(id).unwrap();
+            assert_eq!(map.structure_at(p), Some(id), "{} {p:?}", map.name);
+            assert!(
+                map.nearby_ground(p).is_some(),
+                "{} roof {id} at {p:?}",
+                map.name
+            );
+        }
+    }
 }

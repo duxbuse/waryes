@@ -5,14 +5,12 @@ use std::{collections::BTreeMap, sync::OnceLock};
 
 pub const MAX_POINTS: u32 = 50;
 pub const CARD_OUTSIDE_DIVISION: &str = "Card outside division";
-pub const MAX_GROUPS: usize = 4;
-pub const MAX_GROUP_CARDS: usize = 8;
-
 #[derive(Debug, Deserialize)]
 pub struct Catalog {
     pub units: Vec<UnitType>,
     pub divisions: Vec<Division>,
     pub starters: Vec<Deck>,
+    openings: BTreeMap<String, Vec<usize>>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -81,9 +79,24 @@ impl UnitType {
         metres_per_second(self.speed)
     }
 
-    /// Fixed-wing aircraft use their optics for air contacts only.
+    /// Fixed-wing aircraft have a short ground observation radius.
     pub fn ground_sight(&self) -> Option<f32> {
-        (self.category != "AIR").then_some(self.sight)
+        Some(if self.category == "AIR" {
+            1000.
+        } else {
+            self.sight
+        })
+    }
+
+    pub fn supply_radius(&self) -> f32 {
+        match self.id.as_str() {
+            "support_fob" => 500.,
+            "support_truck" | "support_heli" => 200.,
+            _ => 0.,
+        }
+    }
+    pub fn skimmer(&self) -> bool {
+        self.id.contains("_skimmer")
     }
 
     pub fn can_fly(&self) -> bool {
@@ -137,6 +150,7 @@ pub struct Weapon {
     pub suppression: f32,
     pub rate: f32,
     pub reload: f32,
+    pub salvo_length: u32,
     pub aim: f32,
     /// Aim time in seconds against fixed-wing targets, when different.
     pub plane_aim: Option<f32>,
@@ -149,6 +163,36 @@ pub struct Weapon {
 }
 
 impl Weapon {
+    /// Seconds between rounds. Some payloads specify only a reload time.
+    pub fn shot_interval(&self) -> f32 {
+        if self.rate > 0. {
+            60. / self.rate
+        } else if self.reload > 0. {
+            self.reload
+        } else {
+            f32::MAX
+        }
+    }
+
+    /// A burst requires faster fire within the salvo than between salvos.
+    /// Slow mounts retain their per-shot cadence even with a long listed salvo.
+    pub fn burst_size(&self) -> u32 {
+        if self.salvo_length > 1 && self.shot_interval() < self.reload {
+            self.salvo_length
+        } else {
+            1
+        }
+    }
+
+    /// Seconds from the final shot to the next available shot.
+    pub fn reload_interval(&self) -> f32 {
+        if self.burst_size() > 1 {
+            self.reload
+        } else {
+            self.shot_interval()
+        }
+    }
+
     pub fn accuracy_at(&self, rank: u32) -> f32 {
         self.accuracy + self.accuracy_per_rank * rank.min(2) as f32
     }
@@ -192,7 +236,6 @@ pub struct Deck {
     pub emblem: String,
     pub division: usize,
     pub cards: Vec<Card>,
-    pub groups: Vec<Group>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -201,12 +244,6 @@ pub struct Card {
     pub transport: Option<usize>,
     pub quantity: u32,
     pub veterancy: u32,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Group {
-    pub name: String,
-    pub cards: Vec<usize>,
 }
 
 pub fn catalog() -> &'static Catalog {
@@ -228,6 +265,15 @@ fn valid_name(value: &str, limit: usize) -> bool {
 }
 
 impl Deck {
+    /// Only authored starters have a prescribed opening. Player decks are planned from their cards.
+    pub(crate) fn opening_cards(&self) -> &'static [usize] {
+        let c = catalog();
+        c.openings
+            .get(&self.id)
+            .filter(|_| c.starters.iter().any(|d| d == self))
+            .map_or(&[], Vec::as_slice)
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         self.points().map(|_| ())
     }
@@ -294,21 +340,6 @@ impl Deck {
         }
         if points > MAX_POINTS {
             return Err("Deck exceeds 50 activation points".into());
-        }
-        if self.groups.len() > MAX_GROUPS {
-            return Err("Limit of four groups".into());
-        }
-        for group in &self.groups {
-            if !valid_name(&group.name, 32)
-                || !(1..=MAX_GROUP_CARDS).contains(&group.cards.len())
-                || group
-                    .cards
-                    .iter()
-                    .enumerate()
-                    .any(|(i, &n)| n >= self.cards.len() || group.cards[..i].contains(&n))
-            {
-                return Err("Invalid deployment group".into());
-            }
         }
         Ok(points)
     }

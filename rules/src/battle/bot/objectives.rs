@@ -82,25 +82,30 @@ impl State {
                         && !site.settlement.is_farm()
                         && inside(site.pos, z.pos, z.size)
                 });
-                let woods = [0., 450., 900., 1350.].into_iter().find_map(|d| {
-                    [
-                        [d, 0.],
-                        [-d, 0.],
-                        [0., d],
-                        [0., -d],
-                        [d, d],
-                        [-d, d],
-                        [d, -d],
-                        [-d, -d],
-                    ]
+                // Search out to the edges of this particular flag. A position
+                // behind two trees can see the flag without being seen from it.
+                let woods = [0., 0.125, 0.25, 0.375, 0.5]
                     .into_iter()
-                    .map(|[x, y]| [z.pos[0] + x, z.pos[1] + y])
-                    .find(|&p| {
-                        inside(p, z.pos, z.size)
-                            && map.cover(p) > maps::WOODLAND_THRESHOLD
-                            && map.walkable(p)
+                    .flat_map(|fraction| {
+                        let [x, y] = z.size.map(|width| width * fraction);
+                        [
+                            [x, 0.],
+                            [-x, 0.],
+                            [0., y],
+                            [0., -y],
+                            [x, y],
+                            [-x, y],
+                            [x, -y],
+                            [-x, -y],
+                        ]
                     })
-                });
+                    .map(|[x, y]| [z.pos[0] + x, z.pos[1] + y])
+                    .filter(|&p| {
+                        map.cover(p) > maps::WOODLAND_THRESHOLD
+                            && map.walkable(p)
+                            && self.clear_sight(p, z.pos)
+                    })
+                    .min_by_key(|&p| self.clear_sight(z.pos, p));
                 let mut flag = Objective {
                     urban,
                     woods,

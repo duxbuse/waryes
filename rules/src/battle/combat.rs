@@ -2,11 +2,13 @@
 //! stream. Only currently observed contacts may be selected or tracked.
 use super::*;
 use catalog::{AirDefence, Weapon};
+mod mounts;
 
 #[derive(Clone, Copy)]
 enum Mark {
     Unit(usize),
     Structure(usize),
+    Ground(Point),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -19,6 +21,7 @@ pub(super) enum TargetClass {
 impl Mark {
     fn pos(self, s: &State) -> Point {
         match self {
+            Self::Ground(p) => p,
             Self::Unit(j) => s.units[j].pos,
             Self::Structure(b) => s.building(b).expect("validated site").pos,
         }
@@ -26,15 +29,47 @@ impl Mark {
     fn class(self, s: &State) -> TargetClass {
         match self {
             Self::Unit(j) => s.units[j].target_class(),
-            Self::Structure(_) => TargetClass::Ground,
+            Self::Structure(_) | Self::Ground(_) => TargetClass::Ground,
         }
     }
 }
 
 impl Unit {
+    fn facing_armour(&self, origin: Point, d: f32, anti_air: bool) -> f32 {
+        let dot = ((self.pos[0] - origin[0]) * self.heading.cos()
+            + (self.pos[1] - origin[1]) * self.heading.sin())
+            / d.max(0.0001);
+        let face = if dot < -0.7 {
+            0
+        } else if dot > 0.7 {
+            2
+        } else {
+            1
+        };
+        let armour = self.data().armor[face];
+        if anti_air && self.airborne() {
+            armour * 0.25
+        } else {
+            armour
+        }
+    }
+
     /// At this threshold suppression prevents weapon discharge.
     pub fn suppressed(&self) -> bool {
         self.suppression >= 80.
+    }
+
+    /// A quiet foot unit benefits from extra stealth in woods and occupied sites.
+    /// Return the remaining exposure in ticks, or None outside that cover.
+    pub fn concealment_delay(&self, state: &State) -> Option<u32> {
+        (self.present() && self.on_foot() && self.cover(state) > maps::WOODLAND_THRESHOLD)
+            .then(|| self.exposure_ticks(state.tick))
+    }
+
+    fn exposure_ticks(&self, tick: u32) -> u32 {
+        self.shot.map_or(0, |(when, _)| {
+            (3 * HZ).saturating_sub(tick.saturating_sub(when))
+        })
     }
 
     fn cover(&self, state: &State) -> f32 {
@@ -43,6 +78,12 @@ impl Unit {
         } else {
             state.map().cover(self.pos)
         }
+    }
+
+    /// Foot troops can look up past their own canopy or roof. Skimmers
+    /// remain ground targets for range, ammunition and damage calculations.
+    pub(super) fn looks_up_at(&self, target: &Unit) -> bool {
+        target.airborne() || (self.on_foot() && target.lookout() == maps::Lookout::Skimmer)
     }
 
     pub(super) fn indirect(&self) -> bool {
@@ -86,6 +127,16 @@ impl Unit {
             .enumerate()
             .any(|(slot, w)| self.ammo.get(slot).is_some_and(|&n| n > 0) && w.matches(class, d))
     }
+
+    fn can_engage(&self, target: &Unit, d: f32, slot: Option<usize>) -> bool {
+        let class = target.target_class();
+        self.data().weapons.iter().enumerate().any(|(index, w)| {
+            slot.is_none_or(|s| s == index)
+                && self.ammo.get(index).is_some_and(|&n| n > 0)
+                && w.matches(class, d)
+                && w.pierces_at(self, target, d)
+        })
+    }
 }
 
 impl AirDefence {
@@ -111,6 +162,22 @@ impl AirDefence {
 }
 
 impl Weapon {
+    fn strength(&self, d: f32) -> f32 {
+        self.penetration * (1. + 0.5 * (1. - d / self.range.max(1.)))
+    }
+
+    /// Only take a direct shot if at least one penetration roll can succeed.
+    /// A weapon with a chance to penetrate may still glance on the actual roll.
+    pub fn can_penetrate(&self, shooter: &Unit, target: &Unit) -> bool {
+        self.pierces_at(shooter, target, distance(shooter.pos, target.pos))
+    }
+
+    fn pierces_at(&self, shooter: &Unit, target: &Unit, d: f32) -> bool {
+        let aa = shooter.data().air_defence;
+        aa == Some(AirDefence::Manpads)
+            || self.strength(d) > target.facing_armour(shooter.pos, d, aa.is_some())
+    }
+
     /// Required aim time for a contact in this weapon's range and target class.
     pub fn lock_ticks(&self, shooter: &Unit, contact: &Unit) -> Option<u32> {
         let class = contact.target_class();
@@ -148,7 +215,7 @@ impl State {
         let target = &self.units[i];
         target.team != shooter.team
             && target.present()
-            && !target.airborne()
+            && !shooter.looks_up_at(target)
             && !shooter.airborne()
             && !shooter.indirect()
             && shooter.can_reach(TargetClass::Ground, distance(shooter.pos, target.pos))
@@ -200,7 +267,7 @@ impl State {
         };
         let map = self.map();
         let u = &mut self.units[i];
-        u.aim = 0;
+        u.clear_aim();
         u.elapsed += 1;
         u.path.clear();
         if let Some(p) = destination {
@@ -219,9 +286,7 @@ impl State {
         if !u.present() {
             return false;
         }
-        let fired = u
-            .shot
-            .is_some_and(|(tick, _)| self.tick.saturating_sub(tick) < 3 * HZ);
+        let fired = u.exposure_ticks(self.tick) > 0;
         let manpads = u.data().air_defence == Some(AirDefence::Manpads);
         let airborne = u.airborne();
         let cover = if u.on_foot() { u.cover(self) } else { 0. };
@@ -249,14 +314,21 @@ impl State {
             let profile = observer.data();
             let sight = if airborne {
                 profile.air_optics.unwrap_or(profile.sight)
-            } else if let Some(range) = profile.ground_sight() {
-                range
             } else {
-                // An actual launch discloses only this battery to the plane
-                // it engaged. A lock or a shot at a helicopter is silent.
-                return u.plane_launch.is_some_and(|(tick, aircraft)| {
-                    aircraft == observer.id && self.tick.saturating_sub(tick) < 3 * HZ
-                });
+                if observer.plane()
+                    && u.plane_launch.is_some_and(|(tick, aircraft)| {
+                        aircraft == observer.id && self.tick.saturating_sub(tick) < 3 * HZ
+                    })
+                {
+                    // A launch reveals a battery in the open, but does not
+                    // give the aircraft a fix through a canopy or roof.
+                    return self.ground_lane(
+                        observer,
+                        u.pos,
+                        profile.ground_sight().unwrap_or_default(),
+                    );
+                }
+                profile.ground_sight().unwrap_or_default()
             };
             // Allow one float step for rounding at the inclusive edge.
             // For example, 1,500 m with 60% stealth rounds just below 600 m.
@@ -274,35 +346,63 @@ impl State {
             let dx = u.pos[0] - observer.pos[0];
             let dz = u.pos[1] - observer.pos[1];
             dx * dx + dz * dz <= distance_limit * distance_limit
-                && (airborne || observer.airborne() || self.clear_sight(observer.pos, u.pos))
+                && (observer.looks_up_at(u) || self.ground_lane(observer, u.pos, distance_limit))
         })
     }
 
-    fn contact(&self, i: usize, j: usize, limit: f32) -> Option<f32> {
+    fn contact(&self, i: usize, j: usize, limit: f32, slot: Option<usize>) -> Option<f32> {
         let u = &self.units[i];
         let target = &self.units[j];
         if target.team == u.team || !target.present() {
             return None;
         }
         let d = distance(u.pos, target.pos);
-        if d >= limit || !u.can_reach(target.target_class(), d) || !self.visible(target) {
+        if d >= limit {
             return None;
         }
-        (u.indirect() || target.airborne() || u.airborne() || self.clear_sight(u.pos, target.pos))
-            .then_some(d)
+        if !u.can_engage(target, d, slot) || !self.visible(target) {
+            return None;
+        }
+        ((u.indirect() && slot.is_none_or(|s| s == 0))
+            || u.looks_up_at(target)
+            || u.airborne()
+            || self.clear_sight(u.pos, target.pos))
+        .then_some(d)
+    }
+
+    // A mount already tracking a second contact can finish its burst when
+    // the primary disappears, even between scheduled acquisition scans.
+    fn secondary_contact(&self, i: usize) -> Option<usize> {
+        let u = &self.units[i];
+        if u.return_fire || u.target.is_none() {
+            return None;
+        }
+        u.weapons.iter().enumerate().find_map(|(slot, lock)| {
+            let j = self.index(lock.target.filter(|&id| Some(id) != u.target)?)?;
+            self.contact(i, j, f32::INFINITY, Some(slot)).map(|_| j)
+        })
     }
 
     fn auto_target(&mut self, i: usize) -> Option<usize> {
         let u = &self.units[i];
         let role = u.data().air_defence;
+        let tank = u.data().category == "TNK" && u.data().weapons.len() > 1;
+        let preferred_target = |target: &Unit| {
+            role.map_or_else(
+                || tank && target.data().category == "TNK",
+                |r| r.prefers(target),
+            )
+        };
         let pinned = if u.return_fire { u.retaliate } else { u.target };
         let current = pinned
             .and_then(|id| self.index(id))
-            .filter(|&j| self.contact(i, j, f32::INFINITY).is_some());
+            .filter(|&j| self.contact(i, j, f32::INFINITY, None).is_some())
+            .or_else(|| self.secondary_contact(i));
         if let Some(j) = current
             && (u.return_fire
                 || u.scan > self.tick
-                || role.is_none_or(|r| r.prefers(&self.units[j])))
+                || !tank && role.is_none()
+                || preferred_target(&self.units[j]))
         {
             return Some(j);
         }
@@ -325,7 +425,7 @@ impl State {
         let mut nearest = f32::INFINITY;
         let mut preferred = false;
         for j in 0..self.units.len() {
-            let priority = role.is_some_and(|r| r.prefers(&self.units[j]));
+            let priority = preferred_target(&self.units[j]);
             // Keep aiming at a valid contact unless a preferred class appears.
             if !priority && (preferred || current.is_some()) {
                 continue;
@@ -335,7 +435,7 @@ impl State {
             } else {
                 nearest
             };
-            if let Some(d) = self.contact(i, j, limit) {
+            if let Some(d) = self.contact(i, j, limit, None) {
                 nearest = d;
                 preferred = priority;
                 best = Some(j);
@@ -364,21 +464,26 @@ impl State {
         }
         let mark = match action {
             Some(Action::Attack(id)) => {
-                let Some(j) = self.index(id) else {
-                    return false;
-                };
-                if !self.visible(&self.units[j]) {
+                if let Some(j) = self.index(id).filter(|&j| self.visible(&self.units[j])) {
+                    Mark::Unit(j)
+                } else if u.orders.len() == 1
+                    && let Some(j) = self.secondary_contact(i)
+                {
+                    self.units[i].orders.clear();
+                    Mark::Unit(j)
+                } else {
                     return false;
                 }
-                Mark::Unit(j)
             }
+            Some(Action::AttackGround(p)) => Mark::Ground(p),
             Some(Action::AttackBuilding(b)) if self.buildings[b] > 0. => Mark::Structure(b),
             None | Some(Action::AttackMove(_)) => {
                 if let Some(j) = self.auto_target(i) {
                     Mark::Unit(j)
                 } else {
-                    self.units[i].target = None;
-                    self.units[i].aim = 0;
+                    if self.units[i].aim != 0 {
+                        self.units[i].clear_aim();
+                    }
                     return false;
                 }
             }
@@ -389,8 +494,36 @@ impl State {
         let d = distance(u.pos, pos);
         let class = mark.class(self);
         let map = self.map();
-        let clear = class != TargetClass::Ground || u.airborne() || self.clear_sight(u.pos, pos);
-        if !u.can_reach(class, d) || (!clear && matches!(mark, Mark::Structure(_)) && !u.indirect())
+        // A teammate may be spotting a hidden target for the aircraft.
+        let clear = u.airborne()
+            || matches!(mark, Mark::Unit(j) if u.looks_up_at(&self.units[j]))
+            || self.clear_sight(u.pos, pos);
+        // A longer-range rifle must not stop a deliberate approach before
+        // the squad's shorter-range anti-tank weapon can get a shot.
+        let in_range = match mark {
+            Mark::Unit(j) if matches!(action, Some(Action::Attack(_))) => {
+                let enemy = &self.units[j];
+                if u.can_engage(enemy, d, None) {
+                    true
+                } else {
+                    let armour = enemy.facing_armour(u.pos, d, u.data().air_defence.is_some());
+                    let can_close = u.data().weapons.iter().zip(&u.ammo).any(|(w, &ammo)| {
+                        ammo > 0
+                            && w.matches(class, 0.)
+                            && (u.data().air_defence == Some(AirDefence::Manpads)
+                                || w.strength(0.) > armour)
+                    });
+                    if !can_close {
+                        return false;
+                    }
+                    false
+                }
+            }
+            Mark::Unit(_) => true, // auto_target already checked the contact
+            _ => u.can_reach(class, d),
+        };
+        if !in_range
+            || (!clear && matches!(mark, Mark::Structure(_) | Mark::Ground(_)) && !u.indirect())
         {
             // A short change of angle must not turn into a long pursuit
             // when the spotted unit retreats out of range.
@@ -416,7 +549,7 @@ impl State {
             if u.path.is_empty() {
                 return false;
             }
-            u.aim = 0;
+            u.clear_aim();
             u.drive(map, false, traffic);
             return true;
         }
@@ -425,7 +558,7 @@ impl State {
         }
         let target = match mark {
             Mark::Unit(j) => Some(self.units[j].id),
-            Mark::Structure(_) => None,
+            Mark::Structure(_) | Mark::Ground(_) => None,
         };
         let u = &mut self.units[i];
         if matches!(action, Some(Action::Attack(_))) {
@@ -444,45 +577,65 @@ impl State {
             u.heading += turn / remain;
         }
         let data = u.data();
+        u.weapons.resize(data.weapons.len(), WeaponState::default());
+        // A queued fire mission gives each eligible weapon one complete
+        // volley. The quickest gun must not cancel a slower gun's first shot.
+        let queued = matches!(mark, Mark::Ground(_)) && u.orders.len() > 1;
+        let mut pending = false;
         for (slot, w) in data.weapons.iter().enumerate() {
-            let u = &mut self.units[i];
-            if !w.matches(class, d)
-                || slot > 0 && !clear
-                || (u.aim as f32) < w.aim_ticks(class)
-                || u.suppressed()
-                || u.timers.get(slot).is_none_or(|&t| t > 0.000001)
-                || u.ammo[slot] == 0
-            {
+            let Some(mark) = self.mount_target(i, slot, mark, clear) else {
+                continue;
+            };
+            let lock = &self.units[i].weapons[slot];
+            if queued && lock.total > 0 && lock.left == 0 {
                 continue;
             }
-            u.timers[slot] += if w.rate > 0. {
-                60. / w.rate
-            } else if w.reload > 0. {
-                w.reload
-            } else {
-                f32::MAX
+            let target = match mark {
+                Mark::Unit(j) => Some(self.units[j].id),
+                _ => None,
             };
-            u.ammo[slot] -= 1;
-            // Planes and missile AA carry their whole reserve. Other repeating weapons
-            // use a clip counter and reload automatically.
-            if u.ammo[slot] == 0 && !data.limited_ammo() && (w.rate > 0. || w.reload > 0.) {
-                u.ammo[slot] = w.ammo;
+            let class = mark.class(self);
+            if !self.units[i].track(slot, target, class) {
+                pending = true;
+                continue;
             }
+            let pos = mark.pos(self);
+            let u = &mut self.units[i];
+            let d = distance(u.pos, pos);
+            u.discharge(slot);
+            pending |= u.weapons[slot].left > 0;
             u.supply = 0;
             u.shot = Some((self.tick, pos));
             if class == TargetClass::Plane && !u.airborne() && data.air_defence.is_some() {
                 u.plane_launch = target.map(|id| (self.tick, id));
             }
+            // Resolve at discharge. Never acquire a lock on an unseen unit
+            // or use its position to steer a follow-up shot.
+            let impact = if let Mark::Ground(p) = mark {
+                let radius = if self.units[i].indirect() { 35. } else { 6. };
+                self.units
+                    .iter()
+                    .enumerate()
+                    .filter(|(j, t)| {
+                        *j != i && t.present() && !t.airborne() && distance(t.pos, p) <= radius
+                    })
+                    .min_by_key(|(_, t)| (distance(t.pos, p).to_bits(), t.id))
+                    .map(|(j, _)| Mark::Unit(j))
+                    .or_else(|| self.building_at(p).map(Mark::Structure))
+                    .unwrap_or(mark)
+            } else {
+                mark
+            };
             let reports = self.combat_history.as_ref().map(|_| {
-                let target = match mark {
+                let target = match impact {
                     Mark::Unit(j) => Some(j),
-                    Mark::Structure(_) => None,
+                    Mark::Structure(_) | Mark::Ground(_) => None,
                 };
                 self.observe_discharge(i, slot, target, pos)
             });
             let mut outcome = Outcome::Unaffected;
             for _ in 0..w.count {
-                outcome = outcome.max(self.resolve(i, mark, d, w));
+                outcome = outcome.max(self.resolve(i, impact, d, w));
                 if outcome == Outcome::Destroyed {
                     break;
                 }
@@ -490,11 +643,11 @@ impl State {
             if let Some(reports) = reports {
                 self.record_discharge(reports, outcome);
             }
-            if outcome == Outcome::Destroyed {
+            if outcome == Outcome::Destroyed && matches!(mark, Mark::Structure(_)) {
                 return true;
             }
         }
-        true
+        !queued || pending
     }
 
     fn resolve(&mut self, i: usize, mark: Mark, d: f32, w: &Weapon) -> Outcome {
@@ -505,6 +658,7 @@ impl State {
         let cover = match mark {
             Mark::Unit(j) if self.units[j].airborne() => 0.,
             Mark::Unit(j) => self.units[j].cover(self).min(0.8),
+            Mark::Ground(_) => return Outcome::Miss,
             Mark::Structure(_) => 0.,
         };
         let ratio = d / w.range.max(1.);
@@ -525,6 +679,7 @@ impl State {
         let scale = if fixed { 1. } else { 1. + 0.5 * (1. - ratio) };
         let points = (w.damage_at(u.veterancy) * scale).round();
         match mark {
+            Mark::Ground(_) => Outcome::Miss,
             Mark::Structure(b) => {
                 if hit {
                     self.buildings[b] = (self.buildings[b] - points * power).max(0.);
@@ -559,24 +714,8 @@ impl State {
                 if t.born != 0 && self.tick.saturating_sub(t.born) < 2 * HZ {
                     return Outcome::Unaffected;
                 }
-                let dot = ((t.pos[0] - origin[0]) * t.heading.cos()
-                    + (t.pos[1] - origin[1]) * t.heading.sin())
-                    / d.max(0.0001);
-                let armor = t.data().armor[if dot < -0.7 {
-                    0
-                } else if dot > 0.7 {
-                    2
-                } else {
-                    1
-                }];
-                // Heavy fliers use tank-scale armour values. Give dedicated
-                // AA a class bonus against air only, preserving ground armour.
-                let armor = if aa.is_some() && t.airborne() {
-                    armor * 0.25
-                } else {
-                    armor
-                };
-                let strength = w.penetration * scale;
+                let armor = t.facing_armour(origin, d, aa.is_some());
+                let strength = w.strength(d);
                 let penetrated = hit && (fixed || draw(&mut self.rng) * strength > armor);
                 let damage = if fixed && hit {
                     points
@@ -668,12 +807,202 @@ mod tests {
         gunner.ammo = gunner.data().weapons.iter().map(|w| w.ammo).collect();
         gunner.aim = 1000;
         gunner.target = Some(2);
+        gunner.weapons = vec![
+            WeaponState {
+                target: Some(2),
+                aim: 1000,
+                ..Default::default()
+            };
+            gunner.data().weapons.len()
+        ];
         s
+    }
+
+    fn soft_target() -> usize {
+        catalog()
+            .units
+            .iter()
+            .position(|u| u.id == "vanguard_command_squad")
+            .unwrap()
+    }
+
+    #[test]
+    fn approach_until_the_ion_gun_can_penetrate_even_within_rifle_range() {
+        let mut s = ready_gunner("vanguard_infantry_ion");
+        s.units[0].clear_aim();
+        s.units[0].pos = [-2200., 0.];
+        s.units[1].pos = [-1650., 0.];
+        s.units[1].heading = PI;
+        s.units.push(Unit {
+            id: 3,
+            pos: [-1655., 0.],
+            ..s.units[0].clone()
+        });
+        assert!(s.visible(&s.units[1]));
+        assert!(s.units[0].can_reach(TargetClass::Ground, 550.));
+        assert!(!s.units[0].can_engage(&s.units[1], 550., None));
+        assert!(s.engage(0, Some(Action::Attack(2))));
+        assert!(!s.units[0].path.is_empty());
+        assert!(s.units[0].shot.is_none());
+    }
+
+    #[test]
+    fn queued_ground_fire_completes_one_salvo_per_eligible_weapon() {
+        let mut s = ready_gunner("sdf_bastion_mbt");
+        s.units.truncate(1);
+        let u = &mut s.units[0];
+        u.clear_aim();
+        u.pos = [-2200., 0.];
+        let next = Action::Move([-2200., 80.]);
+        u.orders = vec![Action::AttackGround([-2200., 40.]), next];
+        for _ in 0..120 {
+            s.step();
+        }
+        assert_eq!(s.units[0].orders, [next]);
+        assert_eq!(s.units[0].ammo, [9, 10]);
+        assert!(s.units[0].timers[1] > 3.8);
+    }
+
+    #[test]
+    fn rear_armour_and_range_determine_whether_a_hull_gun_can_fire() {
+        let mut s = ready_gunner("sdf_bastion_mbt");
+        s.units[1].kind = catalog()
+            .units
+            .iter()
+            .position(|u| u.id == "vanguard_apc")
+            .unwrap();
+        let gun = &s.units[0].data().weapons[1];
+        s.units[1].pos = [200., 0.];
+        assert!(!gun.can_penetrate(&s.units[0], &s.units[1]));
+        s.units[1].pos = [199., 0.];
+        assert!(gun.can_penetrate(&s.units[0], &s.units[1]));
+        s.units[1].heading = PI;
+        assert!(!gun.can_penetrate(&s.units[0], &s.units[1]));
+    }
+
+    #[test]
+    fn limited_ammo_caps_the_last_burst_and_stop_preserves_reload() {
+        let mut s = ready_gunner("sdf_skyfortress_destroyer");
+        let u = &mut s.units[0];
+        u.ammo[0] = 3;
+        u.discharge(0);
+        assert_eq!(u.weapon_phase(0), WeaponPhase::Firing { left: 2, total: 3 });
+        u.timers[0] -= 0.1;
+        u.stop();
+        assert_eq!(u.ammo[0], 2);
+        assert!((u.timers[0] - 3.9).abs() < 0.001);
+        assert_eq!(u.weapons[0].left, 0);
+    }
+
+    #[test]
+    fn return_fire_never_finds_a_second_target_that_has_not_fired() {
+        let mut s = split_engagement();
+        s.units[0].orders.clear();
+        s.units[0].return_fire = true;
+        s.units[0].retaliate = Some(2);
+        s.step();
+        assert_eq!(s.units[0].weapons[0].target, Some(2));
+        assert_eq!(s.units[0].weapon_phase(1), WeaponPhase::Held);
+    }
+
+    #[test]
+    fn a_hull_gun_cannot_spend_its_burst_on_a_tank() {
+        let mut s = ready_gunner("sdf_bastion_mbt");
+        let rounds = s.units[0].ammo[1];
+        assert!(s.engage(0, Some(Action::Attack(2))));
+        assert_eq!(s.units[0].ammo[1], rounds);
+        assert_eq!(s.units[0].timers[1], 0.);
+        assert_eq!(s.units[0].weapon_phase(1), WeaponPhase::Held);
+        assert_eq!(s.for_seat(0).combat.len(), 1);
+    }
+
+    #[test]
+    fn losing_the_tank_does_not_cut_short_an_independent_burst() {
+        for ordered in [false, true] {
+            let mut s = split_engagement();
+            if !ordered {
+                s.units[0].orders.clear();
+            }
+            for _ in 0..30 {
+                s.step();
+            }
+            assert_eq!(s.units[0].target, Some(2));
+            assert_eq!(s.units[0].weapons[1].left, 9);
+            s.units.remove(1);
+            for _ in 0..9 {
+                s.step();
+            }
+            assert_eq!(s.units[0].weapons[1].target, Some(3));
+            assert_eq!(s.units[0].weapons[1].left, 8);
+        }
+    }
+
+    fn split_engagement() -> State {
+        let mut s = ready_gunner("sdf_bastion_mbt");
+        s.units[0].clear_aim();
+        s.units[0].orders = vec![Action::Attack(2)];
+        s.units[1].ammo.clear();
+        s.units.push(Unit {
+            id: 3,
+            kind: soft_target(),
+            hp: 1000.,
+            morale: 10000.,
+            ..s.units[1].clone()
+        });
+        s
+    }
+
+    #[test]
+    fn hiding_a_secondary_contact_only_drops_its_own_aim_in_the_snapshot() {
+        let mut s = split_engagement();
+        s.step();
+        s.units[2].pos = [9000., 9000.];
+        let view = s.for_seat(0);
+        assert_eq!(view.units.len(), 2);
+        assert_eq!(view.units[0].weapons[0].target, Some(2));
+        assert_eq!(view.units[0].weapons[1], WeaponState::default());
+        assert_eq!(s.units[0].weapons[1].target, Some(3));
+        s.step();
+        assert_eq!(s.units[0].weapon_phase(1), WeaponPhase::Held);
+    }
+
+    #[test]
+    fn hull_burst_tracks_infantry_independently_of_the_ordered_tank() {
+        let mut s = split_engagement();
+        for elapsed in 1..=351 {
+            s.tick += 1;
+            s.advance_units();
+            let gunner = &s.units[0];
+            assert_eq!(gunner.target, Some(2));
+            assert_eq!(gunner.weapons[0].target, Some(2));
+            assert_eq!(gunner.weapons[1].target, Some(3));
+            match elapsed {
+                15 => {
+                    assert_eq!(gunner.weapon_phase(0), WeaponPhase::Aiming(0.125));
+                    assert_eq!(gunner.weapon_phase(1), WeaponPhase::Aiming(0.5));
+                }
+                30 | 351 => assert_eq!(
+                    gunner.weapon_phase(1),
+                    WeaponPhase::Firing { left: 9, total: 10 }
+                ),
+                110 => assert_eq!(
+                    gunner.weapon_phase(1),
+                    WeaponPhase::Firing { left: 1, total: 10 }
+                ),
+                111 => assert_eq!(gunner.weapon_phase(1), WeaponPhase::Reloading(0.)),
+                120 => assert_eq!(gunner.weapon_phase(0), WeaponPhase::Reloading(0.)),
+                231 => assert!(
+                    matches!(gunner.weapon_phase(1), WeaponPhase::Reloading(f) if (f - 0.5).abs() < 0.001)
+                ),
+                _ => {}
+            }
+        }
     }
 
     #[test]
     fn both_bastion_guns_survive_one_filtered_tick() {
         let mut s = ready_gunner("sdf_bastion_mbt");
+        s.units[1].kind = soft_target();
         assert!(s.engage(0, Some(Action::Attack(2))));
         for seat in [0, 1, 2] {
             let reports = s.for_seat(seat).combat;
@@ -732,6 +1061,7 @@ mod tests {
         let offset = if target[0] < 0. { 4000. } else { -4000. };
         s.units[0].pos = [target[0] + offset, target[1]];
         s.units[0].target = None;
+        s.units[0].weapons[0].target = None;
         s.units[1].pos = [target[0] + 2. * offset, target[1]];
         assert!(s.engage(0, Some(Action::AttackBuilding(0))));
         let own = s.for_seat(0);
@@ -757,6 +1087,7 @@ mod tests {
     #[test]
     fn a_multi_round_discharge_reports_the_strongest_outcome_once() {
         let mut s = ready_gunner("sdf_militia");
+        s.units[1].kind = soft_target();
         assert!(s.units[0].data().weapons[0].count > 1);
         let mut control = s.clone();
         control.combat_history = None;

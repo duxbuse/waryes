@@ -12,6 +12,7 @@ use iroh::{
 };
 use isle_rules::{Order, State};
 use room::host;
+pub use room::{Lobby, LobbySeat};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::{fmt, thread, time::Duration};
 use tokio::{
@@ -32,6 +33,13 @@ pub enum Path {
 /// (e.g. a queue overflow or reconnect) is never treated as a rejection.
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Receipts {
+    /// Guest seat, RTT ms, down and up QUIC loss in tenths of a percent.
+    /// Upload is pending until the guest's first heartbeat on this connection.
+    #[serde(default)]
+    pub peers: Vec<(usize, u32, u16, Option<u16>)>,
+    // Public seat IDs stay fixed even if battle accounts are reassigned.
+    #[serde(default)]
+    present: Vec<usize>,
     newest: u64,
     seen: u64,
     accepted: u64,
@@ -91,6 +99,11 @@ pub struct View {
     pub state: State,
     pub receipts: Receipts,
     pub connected: bool,
+    /// Only the host may leave the pre-deployment lobby once all guests arrive.
+    pub host_lobby: bool,
+    pub can_deploy: bool,
+    pub lobby: Option<Lobby>,
+    pub local_only: bool,
     /// Seat 1 mirror retained for a two-player room.
     pub invite: Option<String>,
     /// Unclaimed tickets, visible only to the host. Never included in Debug.
@@ -117,18 +130,70 @@ impl fmt::Debug for View {
 }
 
 type Output = watch::Sender<View>;
-type Input = mpsc::Receiver<(u32, u64, Order)>;
+enum Local {
+    OpenDeployment,
+    SwitchTeam(usize),
+    Order(u32, u64, Order),
+}
+type Input = mpsc::Receiver<Local>;
 type Result<T> = std::result::Result<T, &'static str>;
 
 pub struct Session {
-    orders: mpsc::Sender<(u32, u64, Order)>,
+    orders: mpsc::Sender<Local>,
     next_id: AtomicU64,
     views: watch::Receiver<View>,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum HostRoute {
+    Automatic,
+    Local,
+    Internet,
+}
+
 enum Role {
-    Host(bool, Box<State>),
+    Host(HostRoute, Box<State>),
     Join(String),
+}
+
+impl Role {
+    fn initial_view(&self) -> View {
+        match self {
+            Self::Host(_, state) if state.phase == isle_rules::Phase::Lobby => View {
+                state: state.for_seat(0),
+                lobby: Some(Lobby::from_match(state, &[0])),
+                host_lobby: true,
+                present: vec![0],
+                status: "Opening room".into(),
+                ..View::default()
+            },
+            _ => View {
+                status: "Connecting".into(),
+                ..View::default()
+            },
+        }
+    }
+}
+
+#[test]
+fn room_opening_keeps_the_host_roster_and_map_while_route_is_pending() {
+    let mut state = State::default();
+    state.apply(
+        0,
+        Order::Setup {
+            map: 2,
+            difficulty: 1,
+        },
+    );
+    let view = Role::Host(HostRoute::Automatic, Box::new(state)).initial_view();
+    assert!(view.host_lobby);
+    assert!(!view.can_deploy);
+    assert!(view.invites.is_empty());
+    let lobby = view.lobby.unwrap();
+    assert_eq!(lobby.map, 2);
+    assert_eq!(lobby.me, 0);
+    assert!(lobby.seats[0].present);
+    assert!(!lobby.seats[1].present);
 }
 
 #[test]
@@ -157,7 +222,30 @@ impl Session {
 
     pub fn host_match(lan: bool, mut state: State) -> Self {
         state.enable_combat_feedback();
-        Self::spawn(Role::Host(lan, Box::new(state)))
+        let route = if lan {
+            HostRoute::Local
+        } else {
+            HostRoute::Internet
+        };
+        Self::spawn(Role::Host(route, Box::new(state)))
+    }
+
+    /// Prefer relay-assisted discovery and fall back to local addresses offline.
+    pub fn host_auto(mut state: State) -> Self {
+        state.enable_combat_feedback();
+        Self::spawn(Role::Host(HostRoute::Automatic, Box::new(state)))
+    }
+
+    /// No seat argument. Each player can change only their own team.
+    pub fn switch_team(&self) -> bool {
+        let view = self.views.borrow();
+        let Some(lobby) = &view.lobby else {
+            return false;
+        };
+        view.present.contains(&lobby.me)
+            && lobby
+                .switch_target()
+                .is_some_and(|team| self.orders.try_send(Local::SwitchTeam(team)).is_ok())
     }
 
     pub fn join(code: String) -> Self {
@@ -175,6 +263,11 @@ impl Session {
         view.has_changed().then(|| view.clone())
     }
 
+    /// This local-only instruction cannot arrive over a guest's wire protocol.
+    pub fn open_deployment(&self) -> bool {
+        self.views.borrow().can_deploy && self.orders.try_send(Local::OpenDeployment).is_ok()
+    }
+
     /// A bounded queue keeps the UI responsive under backpressure. The host
     /// independently authenticates the seat and validates the order and round.
     pub fn order(&self, order: Order) {
@@ -185,24 +278,23 @@ impl Session {
     /// Only View::receipts can confirm that the host accepted it.
     pub fn try_order(&self, order: Order) -> Option<u64> {
         let v = self.views.borrow();
-        if !v.connected {
+        if !v.connected
+            && !(matches!(
+                order,
+                Order::AddCpu { .. } | Order::Setup { .. } | Order::Deck(_)
+            ) && v.host_lobby)
+        {
             return None;
         }
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        self.orders.try_send((v.state.round, id, order)).ok()?;
+        self.orders
+            .try_send(Local::Order(v.state.round, id, order))
+            .ok()?;
         Some(id)
     }
 
     fn spawn(role: Role) -> Self {
-        let (output, mut views) = watch::channel(View {
-            status: if matches!(role, Role::Host(..)) {
-                "Opening room"
-            } else {
-                "Connecting"
-            }
-            .into(),
-            ..View::default()
-        });
+        let (output, mut views) = watch::channel(role.initial_view());
         views.mark_changed();
         let (orders, mut input) = mpsc::channel(64);
         let failed = output.clone();
@@ -232,10 +324,13 @@ impl Session {
 fn fail(output: &Output, message: &str) {
     output.send_modify(|v| {
         v.connected = false;
+        v.host_lobby = false;
+        v.can_deploy = false;
         v.path = Path::Waiting;
         v.invite = None;
         v.invites.clear();
         v.present.clear();
+        v.lobby = None;
         v.rtt_ms = None;
         v.status = message.into();
         v.error = Some(message.into());
@@ -252,6 +347,20 @@ fn pause(output: &Output) {
         v.present.clear();
         v.status = "Paused · reconnecting".into();
     });
+}
+
+// Cumulative loss on the current QUIC path. Exclude deliberate path MTU probes.
+fn path_stats(conn: &Connection) -> Option<(u32, u16)> {
+    let paths = conn.paths();
+    let stats = paths.iter().find(|p| p.is_selected())?.stats();
+    let sent = stats.sent_packets.saturating_sub(stats.sent_plpmtud_probes);
+    let lost = stats.lost_packets.saturating_sub(stats.lost_plpmtud_probes);
+    Some((
+        stats.rtt.as_millis() as u32,
+        ((lost as f64 * 1000.) / sent.max(1) as f64)
+            .round()
+            .min(1000.) as u16,
+    ))
 }
 
 fn route(conn: &Connection) -> (Path, Option<u32>) {
@@ -289,23 +398,54 @@ const RESUME_WINDOW: Duration = Duration::from_secs(30);
 // Version both the map and wire contract here. A mismatched build fails
 // during the QUIC handshake, before accepting any application messages.
 const ALPN: &[u8] = concat!(
-    "stellar-siege/conquest/15/rooms/",
+    "stellar-siege/conquest/20/rooms/",
     env!("CARGO_PKG_VERSION")
 )
 .as_bytes();
 
+#[tokio::test]
+async fn automatic_invites_fall_back_to_private_addresses_without_a_relay() {
+    let endpoint = Endpoint::builder(presets::Minimal)
+        .relay_mode(RelayMode::Disabled)
+        .bind()
+        .await
+        .unwrap();
+    let local = automatic_local_only(&endpoint, Duration::from_millis(30)).await;
+    assert!(local);
+    let invite = Invite {
+        addr: endpoint.addr(),
+        token: random_token(),
+    };
+    let decoded = Invite::parse(&invite.encode(local).unwrap()).unwrap();
+    assert!(decoded.addr.relay_urls().next().is_none());
+    assert!(decoded.addr.ip_addrs().next().is_some());
+    endpoint.close().await;
+}
+
+async fn automatic_local_only(ep: &Endpoint, wait: Duration) -> bool {
+    timeout(wait, ep.online()).await.is_err() || ep.addr().relay_urls().next().is_none()
+}
+
 async fn run(role: Role, output: &Output, input: &mut Input) -> Result<()> {
-    let (lan, invite, initial) = match role {
-        Role::Host(lan, state) => (lan, None, Some(state)),
+    let (route, invite, initial) = match role {
+        Role::Host(route, state) => (route, None, Some(state)),
         Role::Join(code) => {
             let ticket =
                 Invite::parse(&code).map_err(|_| "Invalid invite · copy the full game code")?;
             let lan = ticket.addr.relay_urls().next().is_none();
-            (lan, Some(ticket), None)
+            (
+                if lan {
+                    HostRoute::Local
+                } else {
+                    HostRoute::Internet
+                },
+                Some(ticket),
+                None,
+            )
         }
     };
     let ep = Endpoint::builder(presets::Minimal)
-        .relay_mode(if lan {
+        .relay_mode(if route == HostRoute::Local {
             RelayMode::Disabled
         } else {
             RelayMode::Default
@@ -315,11 +455,16 @@ async fn run(role: Role, output: &Output, input: &mut Input) -> Result<()> {
         .await
         .map_err(|_| "Cannot open a network socket")?;
     let session = async {
-        if !lan {
-            timeout(JOIN_TIMEOUT, ep.online())
-                .await
-                .map_err(|_| "Relay unreachable · check your connection")?;
-        }
+        let lan = match route {
+            HostRoute::Local => true,
+            HostRoute::Internet => {
+                timeout(JOIN_TIMEOUT, ep.online())
+                    .await
+                    .map_err(|_| "Relay unreachable · check your connection")?;
+                false
+            }
+            HostRoute::Automatic => automatic_local_only(&ep, Duration::from_secs(6)).await,
+        };
         match invite {
             Some(invite) => guest(&ep, invite, output, input).await,
             None => host(&ep, lan, output, input, *initial.expect("host setup")).await,
@@ -372,7 +517,7 @@ fn group_counts_survive_coalescing_and_expire_with_receipts() {
     assert_eq!(r.count(3), Some(0));
     assert_eq!(r.count(4), Some(1));
     r.record(2, 7);
-    let packet = codec::view(&State::default(), &r).unwrap();
+    let packet = codec::view(State::default(), &r).unwrap();
     let (_, mut view) = codec::read_view(&packet[4..]).unwrap();
     assert_eq!(view.count(2), Some(7));
     view.record(65, 5);

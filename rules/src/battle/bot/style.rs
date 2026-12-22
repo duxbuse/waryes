@@ -137,7 +137,6 @@ mod tests {
     #[test]
     fn custom_decks_in_one_division_can_use_different_styles() {
         let mut deck = catalog().starters[0].clone();
-        deck.groups.clear();
         deck.id = "custom".into();
         for (role, expected) in [
             ("TNK", PlayStyle::TankPush),

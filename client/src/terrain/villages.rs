@@ -1,5 +1,5 @@
-//! The simulation owns the district and its garrison as one object. Its
-//! buildings, yard lights and streets use metre dimensions within that site.
+//! Each structure is rendered against its own garrison and damage slot.
+//! Yard lights and streets use metre dimensions within the district.
 use super::*;
 mod architecture;
 mod farms;
@@ -17,9 +17,9 @@ impl Board {
     pub(super) fn towns(&self, destroyed: impl Fn(usize) -> bool) -> Geometry {
         let mut geo = Geometry::default();
         for (id, district) in self.map.buildings.iter().enumerate() {
-            let ruined = destroyed(id);
+            let ruined = self.ruins.is_empty() && destroyed(id);
             self.district(&mut geo, id, ruined, None);
-            self.landmark(&mut geo, district, id, ruined);
+            self.landmark(&mut geo, district, id, destroyed(id));
             if district.settlement.is_farm() {
                 self.field_yards(&mut geo, id, ruined, None);
             }
@@ -64,14 +64,15 @@ impl Board {
     ) {
         self.farm_detail(geo, tile);
         for (id, district) in self.map.buildings.iter().enumerate() {
+            let ruined = self.ruins.is_empty() && destroyed(id);
             // Outlying farms can be several tiles beyond the co-op.
             if district.settlement.is_farm() {
-                self.field_yards(geo, id, destroyed(id), Some(tile));
+                self.field_yards(geo, id, ruined, Some(tile));
             }
             let delta = Vec2::from(district.pos) / self.scale - (tile.as_vec2() * 2. + Vec2::ONE);
             let half = Vec2::from(district.clearing()) / (2. * self.scale);
             if delta.abs().cmple(half + Vec2::ONE).all() {
-                self.district(geo, id, destroyed(id), Some(tile));
+                self.district(geo, id, ruined, Some(tile));
             }
         }
     }
@@ -147,20 +148,20 @@ impl Board {
                 if !in_tile(plot.centre) {
                     return;
                 }
+                let house_ruined = ruined || self.ruined_at(plot.centre);
                 if detail.is_some() {
                     // Garden trees, like street trees, remain solid after a collapse.
                     plot.garden(p, lot, self.scale, |q, h| {
                         self.street_tree(&mut geo.land, q, h)
                     });
-                    if ruined {
-                        return;
+                    if !house_ruined {
+                        self.yard(geo, p, lot, plot);
                     }
-                    self.yard(geo, p, lot, plot);
                 }
                 plot.outbuildings(p, lot, self.scale, |support| {
                     self.structure(geo, support, ruined, detail.is_some());
                 });
-                if !ruined && matches!(plot.kind, b'm' | b'o' | b'h' | b'f' | b's') {
+                if !house_ruined && matches!(plot.kind, b'm' | b'o' | b'h' | b'f' | b's') {
                     self.special(geo, plot, detail.is_some());
                 } else {
                     self.structure(geo, plot, ruined, detail.is_some());
@@ -616,6 +617,10 @@ impl Board {
     }
 
     fn structure(&self, geo: &mut Geometry, plot: Plot, ruined: bool, detail: bool) {
+        let ruined = ruined || self.ruined_at(plot.centre);
+        if ruined && detail {
+            return;
+        }
         let Plot {
             centre,
             footprint,

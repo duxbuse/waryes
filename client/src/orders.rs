@@ -226,9 +226,13 @@ fn acceptance(
 
 fn waypoint(command: Command) -> Option<Point> {
     match command {
-        Command::Move(p) | Command::Fast(p) | Command::Reverse(p) | Command::AttackMove(p) => {
-            Some(p)
-        }
+        Command::Move(p)
+        | Command::Fast(p)
+        | Command::Reverse(p)
+        | Command::AttackMove(p)
+        | Command::AttackGround(p)
+        | Command::UnloadAt(p)
+        | Command::Reposition(p) => Some(p),
         _ => None,
     }
 }
@@ -257,6 +261,10 @@ fn order_label(order: &Order) -> Option<&'static str> {
             Command::Stop => "Stop",
             Command::ReturnFire(true) => "Return fire only",
             Command::ReturnFire(false) => "Fire freely",
+            Command::AttackGround(_) => "Fire on ground",
+            Command::UnloadAt(_) => "Fast move and unload",
+            Command::Reposition(_) => "Reposition",
+            Command::FaceDefense(_) => "Face defence",
             Command::DigIn => "Dig in",
             Command::Sell => "Refund",
             Command::Evacuate => "Evacuate",
@@ -264,7 +272,7 @@ fn order_label(order: &Order) -> Option<&'static str> {
         Order::Formation { .. } => Some("Formation"),
         Order::Disembark(_) => Some("Unload / exit"),
         Order::ToggleFire(_) => Some("Toggle fire policy"),
-        Order::Buy { .. } | Order::Starter | Order::Group(_) => Some("Deployment"),
+        Order::Buy { .. } | Order::Starter => Some("Deployment"),
         Order::Relaunch { .. } => Some("Sortie"),
         Order::Reinforce(_) => Some("Reinforcements"),
         _ => None,
@@ -275,14 +283,6 @@ pub const PAGE: usize = 8;
 
 fn cycle(index: usize, delta: i32, n: usize) -> usize {
     (index as i32 + delta).rem_euclid(n.max(1) as i32) as usize
-}
-
-impl Wave {
-    fn reopen(&mut self) {
-        self.submitted = None;
-        self.confirmed = false;
-        self.editing = true;
-    }
 }
 
 impl Mode {
@@ -297,6 +297,26 @@ impl Mode {
 }
 
 impl Game {
+    #[cfg(any(test, feature = "playtest"))]
+    pub(crate) fn launch_test_plane(&mut self) {
+        let s = self.sim.as_mut().unwrap();
+        let id = s.hangar.iter().find(|plane| plane.owner == 0).unwrap().id;
+        assert!(s.apply(
+            0,
+            Order::Relaunch {
+                id,
+                pos: [0., 0.],
+                gate: Some(1),
+                movement: Travel::Fast
+            }
+        ));
+        for _ in 0..3 * HZ {
+            s.step();
+        }
+        self.airwing = false;
+        self.sync();
+    }
+
     /// A transport write only queues input. Show the receipt returned by the
     /// authoritative seat, including rejections when two snapshots coalesce.
     pub(super) fn order(&mut self, order: Order) -> bool {
@@ -319,7 +339,7 @@ impl Game {
                 | Order::ToggleFire(_)
         );
         let first_order = tactical.then_some(self.state().tick / HZ);
-        let deployment = matches!(order, Order::Buy { .. } | Order::Starter | Order::Group(_));
+        let deployment = matches!(order, Order::Buy { .. } | Order::Starter);
         let mut queued = false;
         let mut single = None;
         let destination = match &order {
@@ -358,16 +378,12 @@ impl Game {
                 self.order_feedback.reject(destination);
                 return false;
             }
-            let sending_wave = self.wave.confirmed && matches!(order, Order::Reinforce(_));
             let Some(ticket) = session.try_order(order) else {
                 if label.is_some() {
                     self.order_feedback.reject(destination);
                 }
                 return false;
             };
-            if sending_wave {
-                self.wave.submitted = Some(ticket);
-            }
             if let Some(label) = label {
                 self.pending_orders.push(PendingOrder {
                     ticket,
@@ -401,7 +417,6 @@ impl Game {
             sim.bot(1);
             self.reset_round();
         }
-        self.stop_advance();
         self.sync();
         if let Some(dismount) = dismount {
             dismount.confirm(&mut self.selected, &self.view.state.units);
@@ -454,14 +469,6 @@ impl Game {
                 return true;
             }
             let label = pending.label;
-            let wave = self.wave.submitted == Some(pending.ticket);
-            if wave {
-                if count.is_some_and(|n| n > 0) {
-                    self.wave = Wave::default();
-                } else {
-                    self.wave.reopen();
-                }
-            }
             if let Some(accepted) = count.filter(|&n| n > 0) {
                 if let Some(dismount) = &pending.dismount {
                     dismount.confirm(&mut self.selected, units);
@@ -504,11 +511,7 @@ impl Game {
                         .record(Response::Unconfirmed, pending.destination);
                     "No confirmation"
                 };
-                notice = Some(match (wave, count) {
-                    (true, None) => "No confirmation · Check arrivals before resending".into(),
-                    (true, Some(0)) => "Wave rejected by host · Edit the saved plan".into(),
-                    _ => format!("{label}   ·   {reason}"),
-                });
+                notice = Some(format!("{label}   ·   {reason}"));
             }
             false
         });
@@ -576,71 +579,19 @@ impl Game {
         self.cancel_pointer();
         self.buying = None;
         self.relaunch = None;
-        self.pending_group.clear();
     }
-    pub(super) fn wave_cost(&self) -> u32 {
-        self.wave
-            .items
-            .iter()
-            .filter_map(|x| self.deck().cards.get(x.card))
-            .map(|c| c.cost())
-            .sum()
-    }
-
     fn airwing_fits(&self, cards: &[usize]) -> bool {
         let planes = cards
             .iter()
-            .chain(self.wave.items.iter().map(|x| &x.card))
             .filter(|&&i| catalog().units[self.deck().cards[i].unit].category == "AIR")
             .count();
         self.state().air_slots(self.team()).count() + planes <= isle_rules::AIRWING_LIMIT
-    }
-    /// Number of remaining payouts needed and unspent credits on dispatch.
-    pub(super) fn wave_budget(&self) -> Option<(u32, u32)> {
-        use isle_rules::{INCOME, INCOME_TICKS};
-        let s = self.state();
-        let cost = self.wave_cost();
-        let cash = s.credits[self.team()];
-        let count = cost.saturating_sub(cash).div_ceil(INCOME);
-        let remaining = ((s.regulation() - 1) / INCOME_TICKS).saturating_sub(s.tick / INCOME_TICKS);
-        (count <= remaining && self.wave.items.len() <= 64)
-            .then(|| (count, cash + count * INCOME - cost))
     }
     pub(super) fn available(&self, card: usize) -> u32 {
         self.state().remaining[self.team()]
             .get(card)
             .copied()
             .unwrap_or(0)
-            .saturating_sub(self.wave.items.iter().filter(|x| x.card == card).count() as u32)
-    }
-    /// Stock may have changed while a draft or earlier purchase was in flight.
-    pub(super) fn wave_shortage(&self) -> Option<usize> {
-        let stock = &self.state().remaining[self.team()];
-        let items = &self.wave.items;
-        (0..items.len().min(64)).find(|&i| {
-            let card = items[i].card;
-            let available = stock.get(card).copied().unwrap_or(0) as usize;
-            available <= i && items[..i].iter().filter(|x| x.card == card).count() >= available
-        })
-    }
-    pub(super) fn flush_wave(&mut self) {
-        if !self.wave.confirmed || self.wave.submitted.is_some() || !self.can_order() {
-            return;
-        }
-        if let Some(index) = self.wave_shortage() {
-            self.wave.reopen();
-            self.wave.page = index / 4;
-            self.message("Wave paused · Check stock in your draft");
-        } else if self.wave_cost() <= self.state().credits[self.team()] {
-            // The host accepts or rejects the entire batch. Keep the plan
-            // until that outcome arrives and never retry it automatically.
-            if !self.order(Order::Reinforce(self.wave.items.clone())) {
-                self.wave.reopen();
-                self.message("Wave rejected · Check stock and destinations");
-            } else if self.wave.submitted.is_none() {
-                self.wave = Wave::default();
-            }
-        }
     }
     fn issue(&mut self, action: Command, queue: bool) {
         self.issue_selection(Order::Command {
@@ -673,7 +624,7 @@ impl Game {
     pub(super) fn building_target(&self, p: Point) -> Option<usize> {
         let s = self.state();
         let cursor = self.project(p);
-        let first = s.map().buildings.len();
+        let first = s.map().site_count();
         let district = s.building_at(p);
         if let Some(id) = district
             && id >= first
@@ -690,7 +641,7 @@ impl Game {
                 self.mode == Mode::Garrison
                     || (self.metres_per_pixel() > 4.
                         && self
-                            .project(s.map().buildings[i].pos)
+                            .project(s.building(i).unwrap().pos)
                             .distance_squared(cursor)
                             < 64.)
             })
@@ -734,67 +685,48 @@ impl Game {
             self.finish_target(false);
             return;
         }
-        if self.buying.is_some() || !self.pending_group.is_empty() {
-            let cards = self
-                .buying
-                .map_or_else(|| self.pending_group.clone(), |card| vec![card]);
-            if !self.airwing_fits(&cards) {
+        if let Some(i) = self.buying {
+            if !self.airwing_fits(&[i]) {
                 self.order_feedback.reject(Some(pos));
                 self.message("Airwing full. Nine planes maximum.");
                 return;
             }
-            let deploy = self.state().phase == Phase::Lobby;
-            let mut items: Vec<Reinforcement> = Vec::new();
-            for &i in &cards {
-                if self.available(i) <= items.iter().filter(|x| x.card == i).count() as u32 {
-                    self.order_feedback.reject(Some(pos));
-                    self.message("Not enough stock for that order.");
-                    return;
-                }
-                if deploy && !self.state().deployable(self.team(), i, pos) {
+            if self.available(i) == 0 {
+                self.order_feedback.reject(Some(pos));
+                self.message("Not enough stock for that order.");
+                return;
+            }
+            let request = if self.state().phase == Phase::Lobby {
+                if !self.state().deployable(self.team(), i, pos) {
                     self.order_feedback.reject(Some(pos));
                     self.message("Deploy on clear ground behind your line.");
                     return;
                 }
+                self.selecting = Some(self.state().next_id);
+                Order::Buy { card: i, pos }
+            } else {
                 let card = self.deck().cards[i];
                 let mover = &catalog().units[card.transport.unwrap_or(card.unit)];
-                let pos = if !deploy && !mover.can_fly() {
+                let pos = if mover.can_fly() {
+                    pos
+                } else {
                     let Some(ground) = self.map().nearby_ground(pos) else {
                         self.order_feedback.reject(Some(pos));
                         self.message(self.ground_error(pos));
                         return;
                     };
                     ground
-                } else {
-                    pos
                 };
-                let movement = self.mode.travel();
-                items.push(Reinforcement {
+                Order::Reinforce(vec![Reinforcement {
                     card: i,
                     pos,
                     gate: self.gate,
-                    movement,
-                });
-            }
-            if self.wave.editing {
-                self.wave.items.extend(items);
-                self.wave.page = (self.wave.items.len() - 1) / 4;
-            } else {
-                if deploy {
-                    self.selecting = Some(self.state().next_id);
-                }
-                let request = if deploy {
-                    Order::Buy {
-                        card: items[0].card,
-                        pos,
-                    }
-                } else {
-                    Order::Reinforce(items)
-                };
-                if !self.order(request) {
-                    self.selecting = None;
-                    self.message("Cannot place that order. Check your credits.");
-                }
+                    movement: self.mode.travel(),
+                }])
+            };
+            if !self.order(request) {
+                self.selecting = None;
+                self.message("Cannot place that order. Check your credits.");
             }
             self.finish_target(queue);
             return;
@@ -825,6 +757,12 @@ impl Game {
     ) -> Result<Command, &'static str> {
         if pos.iter().any(|p| p.abs() > self.map().size * 0.5) {
             return Err("Outside the map. Stay inside the brass line.");
+        }
+        match self.mode {
+            Mode::AttackGround => return Ok(Command::AttackGround(pos)),
+            Mode::UnloadAt => return Ok(Command::UnloadAt(pos)),
+            Mode::Reposition => return Ok(Command::Reposition(pos)),
+            _ => {}
         }
         let clicked = contact.and_then(|id| self.unit(id));
         let building = self.building_target(pos);
@@ -878,6 +816,7 @@ impl Game {
                 Mode::Reverse => Command::Reverse(pos),
                 Mode::Attack => Command::AttackMove(pos),
                 Mode::Garrison => return Err("Choose a building to occupy."),
+                _ => unreachable!(),
             }
         };
         Ok(order)
@@ -890,40 +829,68 @@ impl Game {
         }
     }
     pub(super) fn perform(&mut self, a: Action) {
-        if self.wave.submitted.is_some()
-            && matches!(
-                a,
-                Action::Plan
-                    | Action::Card(_)
-                    | Action::Group(_)
-                    | Action::ConfirmWave
-                    | Action::Undo
-                    | Action::DropOrder(_)
-                    | Action::ClearWave
-            )
-        {
-            self.message("Waiting for wave confirmation");
-            return;
-        }
-        if matches!(
-            a,
-            Action::Menu
-                | Action::Pause
-                | Action::Guide(_)
-                | Action::Plan
-                | Action::Airwing
-                | Action::Settings
-                | Action::Card(_)
-                | Action::Group(_)
-        ) {
-            self.stop_advance();
-        }
         if matches!(a, Action::Category(_) | Action::Page(_)) {
             self.roster_open = true;
         }
         match a {
+            Action::SwitchTeam => {
+                if self.can_switch_team() {
+                    if let Some(session) = &self.session {
+                        session.switch_team();
+                    } else {
+                        self.setup_team ^= 1;
+                    }
+                }
+            }
             Action::Launch(room) => self.launch(room),
-            Action::Setup => self.room = Room::Setup,
+            Action::Setup => {
+                self.room = Room::Setup;
+                self.primary_friend = false;
+                if self.setup_team == 1 && self.team_size(0) < 5 {
+                    self.setup_team = 0;
+                }
+                self.deck_menu = None;
+            }
+            Action::PrimaryFriend => self.primary_friend = !self.primary_friend,
+            Action::DeckMenu(i) => {
+                self.deck_menu = Some(i);
+                self.deck_page = if i == 0 {
+                    self.armoury.selected
+                } else {
+                    self.opponent
+                } / 10;
+            }
+            Action::DeckPick(i, id) => {
+                if i == 0 {
+                    self.armoury.selected = id;
+                    if self.view.host_lobby
+                        && let Some(session) = &self.session
+                    {
+                        session.order(Order::Deck(self.chosen().clone()));
+                    }
+                } else {
+                    self.opponent = id;
+                }
+                self.deck_menu = None;
+            }
+            Action::DeckPage(d) => {
+                if d == 0 {
+                    self.deck_menu = None;
+                } else {
+                    self.deck_page =
+                        cycle(self.deck_page, d, self.armoury.decks().len().div_ceil(10));
+                }
+            }
+            Action::AddBot(team) => {
+                if let Some(session) = &self.session {
+                    let deck = self.cpu_deck(self.opponent).clone();
+                    session.order(Order::AddCpu {
+                        team,
+                        deck,
+                        difficulty: self.difficulty,
+                    });
+                }
+            }
             Action::Editor => {
                 self.armoury.open();
                 self.room = Room::Editor;
@@ -932,7 +899,21 @@ impl Game {
                 self.room = Room::Home;
                 self.options = false;
             }
-            Action::Board(i) => self.board = i,
+            Action::Board(i) => {
+                self.board = i;
+                if self.view.host_lobby
+                    && let Some(session) = &self.session
+                {
+                    session.order(Order::Setup {
+                        map: i,
+                        difficulty: self.difficulty,
+                    });
+                }
+            }
+            Action::Deck(delta) if self.view.lobby.is_some() => {
+                let id = cycle(self.armoury.selected, delta, self.armoury.decks().len());
+                self.perform(Action::DeckPick(0, id));
+            }
             Action::Deck(delta) => {
                 if self.in_match()
                     && (!self.can_order()
@@ -958,7 +939,11 @@ impl Game {
                 self.opponent = cycle(self.opponent, delta, self.armoury.decks().len())
             }
             Action::Difficulty => self.difficulty = (self.difficulty + 1) % 3,
-            Action::Teams => self.teams = !self.teams,
+            Action::OpenDeployment => {
+                if let Some(session) = &self.session {
+                    session.open_deployment();
+                }
+            }
             Action::ToggleCpu(team, index) => {
                 let cpu = &mut self.extra[team][index];
                 cpu.kind = if cpu.kind == SeatKind::Cpu {
@@ -1030,11 +1015,12 @@ impl Game {
             Action::Inspect => self.inspect(),
             Action::ResetView => {
                 self.gestures.zoom = None;
+                self.yaw = 0.;
                 self.zoom = 1.;
                 self.focus = Vec2::ZERO;
             }
             Action::Focus(p) => {
-                self.zoom = self.zoom.max(self.zoom_for_width(16_000.));
+                self.zoom = self.zoom.max(self.zoom_for_width(7_111.));
                 self.focus_point(p);
             }
             Action::Zoom(v) => {
@@ -1042,8 +1028,6 @@ impl Game {
                 self.zoom = (self.zoom * v).clamp(1., self.max_zoom());
                 self.clamp_focus();
             }
-            Action::Advance => self.toggle_advance(),
-            Action::Speed if self.advancing => self.stop_advance(),
             Action::Speed => self.speed = if self.speed >= 8 { 1 } else { self.speed * 2 },
             Action::Pause if self.paused && self.history.at_end() => self.restart_replay(),
             Action::Pause => self.paused = !self.paused,
@@ -1099,6 +1083,9 @@ impl Game {
             }
             _ if !self.can_order() => {}
             Action::DismissGuidance => self.guidance_dismissed = true,
+            Action::SelectType(kind) => {
+                self.select_type(Some(kind));
+            }
             Action::Select(id) if self.unit(id).is_some_and(Unit::present) => {
                 self.clear_task();
                 self.select_at_id(id);
@@ -1125,14 +1112,18 @@ impl Game {
                 self.page = 0;
             }
             Action::Page(d) => self.page = cycle(self.page, d, self.cards().len().div_ceil(PAGE)),
+            Action::RefundPlane(id) => {
+                self.order(Order::RefundPlane(id));
+            }
             Action::Card(i) => {
                 if self.buying == Some(i) {
                     self.clear_task();
                     return;
                 }
-                if self.wave.confirmed {
-                    self.order_feedback.reject(None);
-                    self.message("Edit or clear your confirmed wave first.");
+                if self.state().phase == Phase::Playing
+                    && catalog().units[self.deck().cards[i].unit].speed == 0.
+                {
+                    self.message("Place a supply base during deployment.");
                     return;
                 }
                 if self.available(i) == 0 {
@@ -1145,15 +1136,22 @@ impl Game {
                     self.message("Airwing full. Nine planes maximum, including planned purchases.");
                     return;
                 }
-                if self.state().credits[self.team()] < self.deck().cards[i].cost()
-                    && !self.wave.editing
-                {
+                if self.state().credits[self.team()] < self.deck().cards[i].cost() {
                     self.order_feedback.reject(None);
-                    self.message("Waiting for funds. Use Plan wave to reserve.");
+                    self.message("Insufficient funds. Wait for income or refund a unit.");
                     return;
                 }
                 self.clear_task();
                 self.manual_selection();
+                if self.state().phase == Phase::Lobby
+                    && catalog().units[self.deck().cards[i].unit].category == "AIR"
+                {
+                    let pos = self.map().entries[self.team()][0];
+                    if self.order(Order::Buy { card: i, pos }) {
+                        self.airwing = true;
+                    }
+                    return;
+                }
                 self.buying = Some(i);
                 self.selected.clear();
                 self.reset_travel();
@@ -1167,58 +1165,9 @@ impl Game {
                 self.deploy_batch(Order::Starter);
                 self.roster_open = false;
             }
-            Action::Group(i) => {
-                self.clear_task();
-                if self.state().phase == Phase::Lobby {
-                    self.deploy_batch(Order::Group(i));
-                } else if !self.wave.confirmed {
-                    self.manual_selection();
-                    self.selected.clear();
-                    self.pending_group = self.deck().groups[i].cards.clone();
-                    self.reset_travel();
-                }
-            }
             Action::Reset => {
                 self.perform(Action::Clear);
                 self.order(Order::ResetPlan);
-            }
-            Action::Plan => {
-                self.clear_task();
-                self.wave.editing = !self.wave.editing;
-                self.roster_open = self.wave.editing;
-                self.wave.confirmed = false;
-            }
-            Action::ConfirmWave
-                if !self.wave.items.is_empty()
-                    && self.wave_budget().is_some()
-                    && self.wave_shortage().is_none() =>
-            {
-                self.clear_task();
-                self.wave.editing = false;
-                self.roster_open = false;
-                self.wave.confirmed = true;
-                self.flush_wave();
-            }
-            Action::Gate(id) => self.gate = id,
-            Action::WavePage(dir) => {
-                self.wave.page = cycle(self.wave.page, dir, self.wave.items.len().div_ceil(4))
-            }
-            Action::Undo if !self.wave.items.is_empty() => {
-                self.perform(Action::DropOrder(self.wave.items.len() - 1))
-            }
-            Action::DropOrder(i) if i < self.wave.items.len() => {
-                self.wave.items.remove(i);
-                self.wave.page = self
-                    .wave
-                    .page
-                    .min(self.wave.items.len().saturating_sub(1) / 4);
-                self.wave.confirmed = false;
-                self.wave.editing = true;
-            }
-            Action::ClearWave => {
-                self.wave = Wave::default();
-                self.roster_open = false;
-                self.clear_task();
             }
             Action::Mode(mode)
                 if self.state().phase == Phase::Playing

@@ -36,7 +36,7 @@
   "tags": [],
   "isCommander": false,
   "commanderAuraRadius": 0,
-  "transportCapacity": 10,
+  "transportCapacity": 2,
   "canBeTransported": true,
   "transportSize": 1,
   "veterancyBonus": 0.1

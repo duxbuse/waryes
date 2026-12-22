@@ -83,7 +83,6 @@ fn stage(g: &mut Game, n: usize) {
             g.view.state.units[0].routing = false;
             g.view.state.units[0].morale = 55.;
             g.view.state.units[0].suppression = 30.;
-            g.perform(Action::Advance);
             let mut next = g.view.state.clone();
             next.tick += 8;
             let target = &mut next.units[if n == 4 { 3 } else { 4 }];
@@ -98,14 +97,13 @@ fn stage(g: &mut Game, n: usize) {
                     outcome: Outcome::Penetration,
                 }),
             }];
-            g.check_advance(&next);
             g.view.state = next;
         }
         5 => {
             let focus = hud::layout(g)
                 .into_iter()
                 .find_map(|i| i.action.filter(|a| matches!(a, Action::Focus(_))));
-            g.perform(focus.expect("advance focus"));
+            g.perform(focus.expect("combat alert"));
         }
         7 => {
             g.launch(Room::Practice);
@@ -145,26 +143,17 @@ fn stage(g: &mut Game, n: usize) {
         8 => {
             g.perform(Action::Clear);
             let card = g.state().remaining[0].iter().position(|&n| n >= 2).unwrap();
-            g.perform(Action::Plan);
             for i in 0..2 {
                 g.perform(Action::Card(card));
                 g.perform(Action::Gate(Some(i)));
                 g.perform(Action::Mode(Mode::Fast));
                 g.target(g.map().zones[i].pos, false, None);
             }
-            // Stage the wait, then use the local simulation to reject this draft.
-            g.wave.editing = false;
-            g.wave.confirmed = true;
-            g.wave.submitted = Some(1);
             g.zoom = 1.;
             g.focus_point([0., 0.]);
         }
         9 => {
-            let card = g.wave.items[0].card;
-            g.sim.as_mut().unwrap().remaining[0][card] = 1;
-            g.wave.submitted = None;
-            g.flush_wave();
-            assert!(g.wave.editing && g.wave.items.len() == 2);
+            g.perform(Action::Roster);
         }
         10 => {
             g.board = 3;

@@ -1,12 +1,12 @@
 use super::*;
 
 #[test]
-fn every_playable_map_is_forty_five_kilometres_wide() {
+fn every_playable_map_is_twenty_kilometres_wide() {
     assert_eq!(maps::COUNT, 5);
     for id in 0..maps::COUNT {
         let map = maps::get(id);
         assert!(
-            map.size == 45_000.,
+            map.size == 20_000.,
             "{} is {} metres wide",
             map.name,
             map.size

@@ -9,6 +9,7 @@ mod interaction;
 mod minimap;
 mod preferences;
 mod presentation;
+mod rings;
 mod teams;
 
 use super::{Action, Command, Game, Mode, Room};
@@ -18,10 +19,17 @@ pub(super) use board::roster_area;
 #[cfg(test)]
 pub(super) use icons::Icon;
 
-pub(super) use board::{hit, mini, over_roster, panel_at, target_at};
+pub(super) use board::{hit, mini, over_roster, panel_at, selection_area, target_at};
 pub(super) use interaction::Target;
 use isle_net::Path;
 use isle_rules::{HZ, Phase, catalog::catalog, maps};
+
+fn kmh(pace: f32) -> String {
+    format!("{pace:.2}")
+        .trim_end_matches('0')
+        .trim_end_matches('.')
+        .into()
+}
 
 fn travel_speed(card: isle_rules::catalog::Card) -> String {
     let mover = &catalog().units[card.transport.unwrap_or(card.unit)];
@@ -32,7 +40,10 @@ fn travel_speed(card: isle_rules::catalog::Card) -> String {
     } else {
         "Road"
     };
-    format!("{label} {} km/h", mover.road)
+    format!(
+        "{label} {} km/h",
+        kmh(mover.road * mover.speed_factor(card.veterancy))
+    )
 }
 
 fn aa_aim(weapon: &isle_rules::catalog::Weapon) -> String {
@@ -56,6 +67,15 @@ const RULE: u32 = 0x314553;
 const SELECTED: u32 = 0x263d4b;
 const SIDE: [&str; 2] = ["AZURE", "EMBER"];
 
+/// Team colours describe battlefield ownership. Factions keep their own palette across sides.
+pub(crate) fn faction_style(division: usize) -> (&'static str, u32) {
+    match catalog().divisions[division].faction.as_str() {
+        "sdf" => ("SDF", GREEN),
+        "vanguard" => ("Vanguard", GOLD),
+        _ => ("Independent", IVORY),
+    }
+}
+
 fn color(hex: u32) -> Color {
     if matches!(hex, CLEAR | MENU_SHADE) {
         Color::NONE
@@ -67,6 +87,8 @@ fn color(hex: u32) -> Color {
 #[derive(Resource)]
 pub(crate) struct HudAssets {
     icons: Handle<Image>,
+    rings: Handle<Image>,
+    weapons: Handle<Image>,
     bold: Handle<Font>,
     regular: Handle<Font>,
 }
@@ -78,6 +100,8 @@ pub fn setup(
 ) {
     commands.insert_resource(HudAssets {
         icons: images.add(icons::sheet()),
+        rings: images.add(rings::sheet()),
+        weapons: images.add(armoury::art::sheet()),
         bold: fonts.add(Font::from_bytes(
             include_bytes!("../fonts/DejaVuSansCondensed-Bold.ttf").to_vec(),
         )),
@@ -99,6 +123,8 @@ pub(crate) struct Item {
     disabled: bool,
     left: bool,
     icon: Option<icons::Icon>,
+    dial: Option<rings::Dial>,
+    weapon: Option<armoury::art::WeaponArt>,
     minimap: Option<usize>,
     fog: Option<Handle<Image>>,
 }
@@ -164,6 +190,8 @@ impl Layout {
             disabled: false,
             left: false,
             icon: None,
+            dial: None,
+            weapon: None,
             minimap: None,
             fog: None,
         });
@@ -229,6 +257,7 @@ pub fn paint(
 ) {
     let mut items = layout(&g);
     pointer.present(&g, &mut items, &mut commands);
+    rings::update(&items, &slots, &mut images, &assets.rings);
     while slots.0.len() > items.len() {
         commands.entity(slots.0.pop().unwrap().0).despawn();
     }
@@ -297,6 +326,18 @@ pub fn paint(
                 rect: Some(icon.rect()),
                 ..default()
             });
+        } else if let Some(dial) = &item.dial {
+            commands.entity(panel).insert(ImageNode {
+                image: assets.rings.clone(),
+                rect: Some(dial.rect()),
+                ..default()
+            });
+        } else if let Some(weapon) = item.weapon {
+            commands.entity(panel).insert(ImageNode {
+                image: assets.weapons.clone(),
+                rect: Some(weapon.rect()),
+                ..default()
+            });
         } else if let Some(id) = item.minimap {
             let handle = maps[id].get_or_insert_with(|| images.add(minimap::image(id)));
             commands
@@ -307,7 +348,11 @@ pub fn paint(
                 .entity(panel)
                 .insert(ImageNode::new(handle.clone()));
         } else if previous.is_some_and(|(_, _, last)| {
-            last.minimap.is_some() || last.fog.is_some() || last.icon.is_some()
+            last.minimap.is_some()
+                || last.fog.is_some()
+                || last.icon.is_some()
+                || last.dial.is_some()
+                || last.weapon.is_some()
         }) {
             commands.entity(panel).remove::<ImageNode>();
         }
@@ -385,7 +430,7 @@ impl Layout {
             "T attack move   •   F fast move   •   R reverse   •   Q stop",
             "E unload   •   Y dig in   •   H hold fire until attacked",
             "Right-click a friendly transport to board. X sells empty carriers.",
-            "G occupy a building   •   U exit   •   N plan wave",
+            "G occupy a building   •   U exit   •   I fire ground",
             "WASD pans. Tab cycles types. Shift+Tab inspects. Home fits the map.",
             "Space pauses solo play. F2 opens the field guide.",
         ]
@@ -430,7 +475,7 @@ pub(super) fn show_at(g: &Game, p: Vec2) -> bool {
 }
 
 fn notice_area(g: &Game) -> Option<Rect> {
-    if g.airwing || g.notice_time <= 0. || g.advance_focus.is_some() {
+    if g.airwing || g.notice_time <= 0. {
         return None;
     }
     let width = (g.notice.chars().count() as f32 * 8.5 + 24.).clamp(164., 442.);

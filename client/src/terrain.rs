@@ -40,6 +40,35 @@ mod tests {
     }
 
     #[test]
+    fn destroyed_outlying_roofs_lose_their_lights_and_upper_walls() {
+        let mut board = Board::new(0);
+        let build = |board: &Board| {
+            let mut geo = Geometry::default();
+            board.facilities(&mut geo);
+            geo
+        };
+        let live = build(&board);
+        board.ruins = vec![true; board.map.site_count()];
+        let fallen = build(&board);
+        assert!(fallen.fire.points.len() < live.fire.points.len());
+        let gate = Vec2::from(board.map.entries[0][1]);
+        let warehouse = (gate + vec2(-99., 159.)) / board.scale;
+        let height = |geo: &Geometry| {
+            geo.land
+                .points
+                .iter()
+                .filter_map(|&[x, y, z]| {
+                    let p = vec2(x, z);
+                    ((p - warehouse).abs().max_element() * board.scale <= 30.)
+                        .then_some((y - board.surface(p)) * board.scale)
+                })
+                .fold(0., f32::max)
+        };
+        assert!(height(&live) > 13.);
+        assert!(height(&fallen) < 13.);
+    }
+
+    #[test]
     fn junction_caps_follow_the_road_slope() {
         let board = Board::new(3);
         let mut terrain = Geometry::default();
@@ -104,6 +133,7 @@ pub(crate) struct Scene {
     destroyed: Vec<bool>,
     landscape: Vec<Entity>,
     towns: Vec<Entity>,
+    facilities: Vec<Entity>,
     detail: detail::Tiles,
     chart: Vec<Entity>,
     chart_key: Option<u8>,
@@ -119,10 +149,9 @@ pub fn draw(
     mut images: ResMut<Assets<Image>>,
 ) {
     let index = game.map_id();
-    let board = Board::new(index);
+    let mut board = Board::new(index);
     let changed = scene.map != Some(index);
-    let pixel =
-        (game.field_open() || game.room == crate::Room::Setup).then(|| game.span() / game.size.x);
+    let pixel = (game.field_open() || game.in_lobby()).then(|| game.span() / game.size.x);
     scene.draw_frame(&mut commands, &mut meshes, &mut materials, &board, pixel);
     if changed {
         for id in scene.landscape.drain(..) {
@@ -136,24 +165,48 @@ pub fn draw(
         geo.grain = Some((grain.clone(), board.scale));
         scene.landscape = geo.spawn(&mut commands, &mut meshes, &mut materials);
     }
-    let rebuild = changed
-        || scene
-            .destroyed
-            .iter()
-            .enumerate()
-            .any(|(id, &old)| old != game.destroyed(id));
-    if rebuild {
+    let mut towns_changed = changed;
+    let mut facilities_changed = changed;
+    if !changed {
+        for (id, old) in scene.destroyed.iter_mut().enumerate() {
+            let ruined = game.destroyed(id);
+            if *old != ruined {
+                *old = ruined;
+                if board.map.facility_name(id).is_some() {
+                    facilities_changed = true;
+                } else {
+                    towns_changed = true;
+                }
+            }
+        }
+    } else {
+        scene.destroyed = (0..board.map.site_count())
+            .map(|id| game.destroyed(id))
+            .collect();
+    }
+    if towns_changed || facilities_changed {
+        board.ruins.clone_from(&scene.destroyed);
+    }
+    if towns_changed {
         for id in scene.towns.drain(..) {
             commands.entity(id).despawn();
         }
-        scene.destroyed = (0..board.map.buildings.len())
-            .map(|id| game.destroyed(id))
-            .collect();
         let mut towns = board.towns(|i| scene.destroyed[i]);
         if let Some(grain) = &scene.grain {
             towns.grain = Some((grain.clone(), board.scale * 3.));
         }
         scene.towns = towns.spawn(&mut commands, &mut meshes, &mut materials);
+    }
+    if facilities_changed {
+        for id in scene.facilities.drain(..) {
+            commands.entity(id).despawn();
+        }
+        let mut sites = Geometry::default();
+        board.facilities(&mut sites);
+        if let Some(grain) = &scene.grain {
+            sites.grain = Some((grain.clone(), board.scale));
+        }
+        scene.facilities = sites.spawn(&mut commands, &mut meshes, &mut materials);
     }
     // Keep the diagram of the road network legible at strategic zoom.
     let chart = pixel.and_then(|px| roads::chart_key(px * board.scale));
@@ -182,12 +235,14 @@ pub fn draw(
         scene.chart = geo.spawn(&mut commands, &mut meshes, &mut materials);
     }
     let scene = &mut *scene;
-    scene.detail.update(&game, &board, rebuild, |ids, geo| {
-        for id in ids {
-            commands.entity(id).despawn();
-        }
-        geo.spawn(&mut commands, &mut meshes, &mut materials)
-    });
+    scene
+        .detail
+        .update(&game, &board, towns_changed, |ids, geo| {
+            for id in ids {
+                commands.entity(id).despawn();
+            }
+            geo.spawn(&mut commands, &mut meshes, &mut materials)
+        });
 }
 
 impl Geometry {
@@ -335,6 +390,7 @@ const PALETTES: [Colors; maps::COUNT] = [
     },
 ];
 struct Board {
+    ruins: Vec<bool>,
     map: &'static Map,
     id: usize,
     scale: f32,
@@ -363,13 +419,21 @@ fn point(p: Vec2, h: f32) -> Vec3 {
 
 impl Board {
     fn new(id: usize) -> Self {
-        let map = maps::get(id);
+        let map = maps::scenery(id);
         Self {
             map,
             id,
             scale: map.size / 100.,
             paint: PALETTES[id],
+            ruins: vec![],
         }
+    }
+    fn ruined_at(&self, p: Vec2) -> bool {
+        !self.ruins.is_empty()
+            && self
+                .map
+                .structure_at(self.pos(p))
+                .is_some_and(|id| self.ruins[id])
     }
     fn pos(&self, p: Vec2) -> [f32; 2] {
         (p * self.scale).to_array()
@@ -391,10 +455,27 @@ impl Board {
         self.roads(&mut geo);
         self.freight(&mut geo);
         self.woods(&mut geo.woodland);
-        self.parks(&mut geo);
-        self.reservoirs(&mut geo);
-        self.frontier(&mut geo);
         geo
+    }
+    fn facilities(&self, geo: &mut Geometry) {
+        self.parks(geo);
+        self.reservoirs(geo);
+        self.frontier(geo);
+        self.freight_yards(geo);
+    }
+    fn draw_ruin(&self, land: &mut Batch, p: Vec2) -> bool {
+        if !self.ruined_at(p) {
+            return false;
+        }
+        let id = self.map.structure_at(self.pos(p)).unwrap();
+        let (centre, size, _) = self.map.roof(id).unwrap();
+        self.rubble(
+            land,
+            Vec2::from(centre) / self.scale,
+            Vec2::from(size) * 0.5,
+            id,
+        );
+        true
     }
     fn landform(&self, p: Vec2) -> Vec3 {
         let shore = self.shore(p);

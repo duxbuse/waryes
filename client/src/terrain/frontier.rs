@@ -13,6 +13,9 @@ impl Board {
                 self.road_run(geo, origin, Vec2::new(dir * 50., origin.y));
                 for dz in [-23., 23.] {
                     let p = origin + vec2(dir * 74., dz) * u;
+                    if self.draw_ruin(&mut geo.land, p) {
+                        continue;
+                    }
                     let root = point(p, self.surface(p));
                     geo.land
                         .block(root + Vec3::Y * 5. * u, vec3(11., 16., 10.) * u, 0x514f5c);

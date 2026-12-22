@@ -133,14 +133,7 @@ impl State {
         [0, 1].map(|team| {
             let seen = match target {
                 Some(u) => u.team == team || target_visible,
-                None => self.units.iter().any(|u| {
-                    u.team == team
-                        && u.present()
-                        && u.data()
-                            .ground_sight()
-                            .is_some_and(|range| distance(u.pos, pos) <= range)
-                        && (u.airborne() || self.clear_sight(u.pos, pos))
-                }),
+                None => self.observes_ground(team, pos),
             };
             CombatEvent {
                 id: 0,

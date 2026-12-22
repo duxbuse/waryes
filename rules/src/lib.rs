@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 pub const AIRWING_LIMIT: usize = 9;
 pub const HZ: u32 = 60;
+pub const RELAY_OPEN_TICKS: u32 = 5 * 60 * HZ;
 pub const LANDING_TICKS: u32 = 2 * HZ;
 /// Time a dismounted squad needs to complete a field defence.
 pub const DIG_IN_TICKS: u32 = 30 * HZ;
@@ -35,6 +36,10 @@ pub enum Action {
     Fast(Point),
     Reverse(Point),
     Attack(u32),
+    AttackGround(Point),
+    UnloadAt(Point),
+    Reposition(Point),
+    FaceDefense(f32),
     AttackBuilding(usize),
     AttackMove(Point),
     Stop,
@@ -61,8 +66,13 @@ pub enum Order {
     },
     Deck(Deck),
     ResetPlan,
+    RefundPlane(u32),
+    AddCpu {
+        team: usize,
+        deck: Deck,
+        difficulty: usize,
+    },
     Starter,
-    Group(usize),
     Buy {
         card: usize,
         pos: Point,
@@ -97,6 +107,31 @@ pub enum Phase {
     Lobby,
     Playing,
     Finished,
+}
+
+/// One mount's private fire control. A ground or structure order can
+/// accumulate aim without a unit ID. Timers in Unit::timers use the same slot.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WeaponState {
+    pub target: Option<u32>,
+    pub aim: u32,
+    pub required: u32,
+    pub left: u32,
+    pub total: u32,
+    pub held: bool,
+    #[serde(skip)]
+    pub scan: u32,
+}
+
+/// Fractions increase clockwise from empty to full in the client.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum WeaponPhase {
+    Idle,
+    Held,
+    Aiming(f32),
+    Firing { left: u32, total: u32 },
+    Reloading(f32),
+    Ready,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -135,7 +170,10 @@ pub struct Unit {
     pub elapsed: u32,
     /// Command helicopter descent progress. Counts back down on takeoff.
     pub landing_ticks: u32,
+    /// Primary contact for movement, facing and order feedback.
     pub target: Option<u32>,
+    #[serde(default)]
+    pub weapons: Vec<WeaponState>,
     pub timers: Vec<f32>,
     pub retaliate: Option<u32>,
     pub scan: u32,
@@ -250,11 +288,19 @@ pub struct Site {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct State {
     pub round: u32,
+    /// Starting side of the host. Rematches alternate from this side.
+    #[serde(default)]
+    pub host_on_ember: bool,
+    /// Before deployment the two original primary seats can be team-mates.
+    /// Only the public lobby roster carries this transient configuration.
+    #[serde(skip)]
+    pub lobby_allies: bool,
     /// Present only on the normalized snapshot sent to an extra guest.
     pub view_team: Option<usize>,
     pub phase: Phase,
     pub tick: u32,
     pub ready: [bool; 2],
+    pub cpu_opponent: bool,
     pub scores: [u32; 2],
     pub credits: [u32; 2],
     pub kills: [u32; 2],
@@ -291,7 +337,12 @@ impl State {
         if let Some(team) = self.view_team {
             return team ^ (1 - seat);
         }
-        seat ^ ((self.round - 1) as usize % 2)
+        let host = usize::from(self.host_on_ember) ^ ((self.round - 1) as usize % 2);
+        if seat == 0 || self.lobby_allies {
+            host
+        } else {
+            1 - host
+        }
     }
     pub fn phase(&self) -> Phase {
         self.phase

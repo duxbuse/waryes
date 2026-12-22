@@ -153,8 +153,7 @@ impl Map {
     /// Check both the continuous shoreline and the swept footprint. Checking
     /// only the endpoints would allow a unit to cross an intervening trunk.
     pub fn segment_open(&self, from: Point, to: Point) -> bool {
-        self.ground_segment(from, to)
-            && self.obstacles.collision(from, to, |_, _, _| true).is_none()
+        self.ground_segment(from, to) && self.obstacles.collision(from, to).is_none()
     }
     fn broad_path(&self, from: Point, to: Point) -> Vec<Point> {
         if self.ground_segment(from, to) {

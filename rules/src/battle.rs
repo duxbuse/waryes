@@ -57,6 +57,17 @@ impl Unit {
     pub fn airborne(&self) -> bool {
         self.can_fly() && !self.landed()
     }
+    /// Hovering vehicles use elevated optics but retain their ground chassis,
+    /// target class and weapons. Landed helicopters have a ground viewpoint.
+    pub fn lookout(&self) -> maps::Lookout {
+        if self.airborne() {
+            maps::Lookout::Airborne
+        } else if self.data().skimmer() {
+            maps::Lookout::Skimmer
+        } else {
+            maps::Lookout::Ground
+        }
+    }
     pub fn plane(&self) -> bool {
         self.data().category == "AIR"
     }
@@ -73,22 +84,32 @@ impl Default for State {
 }
 
 impl State {
+    /// Undamaged authored roofs are identical on all peers of this build.
+    pub fn initial_buildings(map_id: usize) -> &'static [f32] {
+        use std::sync::OnceLock;
+        static HP: [OnceLock<Vec<f32>>; maps::COUNT] = [const { OnceLock::new() }; maps::COUNT];
+        HP[map_id].get_or_init(|| {
+            let map = maps::get(map_id);
+            (0..map.site_count())
+                .map(|i| sites::authored_integrity(map.roof(i).unwrap().1, map.size))
+                .collect()
+        })
+    }
     fn fresh(round: u32, map_id: usize, difficulty: usize, decks: [Deck; 2]) -> Self {
         let map = maps::get(map_id);
         let remaining = decks
             .each_ref()
             .map(|d| d.cards.iter().map(|c| c.quantity).collect());
-        let buildings = map
-            .buildings
-            .iter()
-            .map(|b| sites::authored_integrity(b.size, map.size))
-            .collect();
+        let buildings = Self::initial_buildings(map_id).to_vec();
         Self {
             round,
+            host_on_ember: false,
+            lobby_allies: false,
             view_team: None,
             phase: Phase::Lobby,
             tick: 0,
             ready: [false; 2],
+            cpu_opponent: false,
             scores: [0; 2],
             credits: [START_CREDITS; 2],
             kills: [0; 2],
@@ -150,7 +171,7 @@ impl State {
     }
 
     pub fn human_seats(&self) -> Vec<usize> {
-        (0..2)
+        (0..if self.cpu_opponent { 1 } else { 2 })
             .chain(
                 self.cpu
                     .iter()
@@ -187,7 +208,7 @@ impl State {
             || self.view_team.is_some()
             || team > 1
             || difficulty > 2
-            || self.cpu.iter().filter(|c| c.team == team).count() >= 4
+            || self.team_size(team) >= 5
             || deck.validate().is_err()
         {
             return false;
@@ -202,11 +223,66 @@ impl State {
             credits: START_CREDITS,
             remaining,
         });
-        if !human && !self.bot_opening(self.cpu.len() + 1) {
+        if !human && !self.lobby_allies && !self.bot_opening(self.cpu.len() + 1) {
             self.cpu.pop();
             return false;
         }
         true
+    }
+
+    pub fn team_size(&self, team: usize) -> usize {
+        (0..self.cpu.len() + 2)
+            .filter(|&s| self.team(s) == team)
+            .count()
+    }
+
+    /// The room authenticates the caller. CPU players and other human seats
+    /// keep their team, deck and identity even if a side becomes empty.
+    pub fn switch_lobby_team(&mut self, seat: usize) -> bool {
+        let human = |owner: usize| owner < 2 || self.cpu.get(owner - 2).is_none_or(|c| c.human);
+        if self.phase != Phase::Lobby
+            || self.view_team.is_some()
+            || !self.votes_empty()
+            || !self.human_seats().contains(&seat)
+            || self.team_size(1 - self.team(seat)) >= 5
+            || self.units.iter().any(|u| human(u.owner))
+            || self.hangar.iter().any(|u| human(u.owner))
+        {
+            return false;
+        }
+        if seat < 2 {
+            if seat == 0 {
+                self.host_on_ember = !self.host_on_ember;
+                self.decks.swap(0, 1);
+            }
+            self.lobby_allies = !self.lobby_allies;
+            self.reset_battle(self.map_id, self.difficulty, false);
+        } else {
+            self.cpu[seat - 2].team ^= 1;
+        }
+        true
+    }
+
+    /// Battle accounts reserve one primary commander on each side. If both
+    /// original primaries now share a side, exchange the second account with
+    /// an opposing commander. The room keeps each connection's original ID.
+    /// Returns the seat now using battle account 1, or None for an empty team.
+    pub fn prepare_deployment(&mut self) -> Option<usize> {
+        if !self.lobby_allies {
+            return Some(1);
+        }
+        let team = self.team(0);
+        let index = self.cpu.iter().position(|c| c.team != team)?;
+        let opposing = &mut self.cpu[index];
+        opposing.team = team;
+        std::mem::swap(&mut self.decks[1 - team], &mut opposing.deck);
+        std::mem::swap(&mut self.difficulty, &mut opposing.difficulty);
+        let was_bot = self.cpu_opponent;
+        self.cpu_opponent = !opposing.human;
+        opposing.human = !was_bot;
+        self.lobby_allies = false;
+        self.reset_battle(self.map_id, self.difficulty, false);
+        Some(index + 2)
     }
 
     fn reset_battle(&mut self, map: usize, difficulty: usize, rematch: bool) {
@@ -215,6 +291,9 @@ impl State {
             decks.swap(0, 1);
         }
         let mut next = Self::fresh(self.round + u32::from(rematch), map, difficulty, decks);
+        next.cpu_opponent = self.cpu_opponent;
+        next.host_on_ember = self.host_on_ember;
+        next.lobby_allies = self.lobby_allies;
         if self.combat_history.is_some() {
             next.enable_combat_feedback();
         }
@@ -226,7 +305,7 @@ impl State {
             c.remaining = c.deck.cards.iter().map(|card| card.quantity).collect();
             let automated = !c.human;
             next.cpu.push(c);
-            if automated {
+            if automated && !next.lobby_allies {
                 next.bot_opening(next.cpu.len() + 1);
             }
         }
@@ -248,7 +327,15 @@ impl State {
         } else {
             return 0;
         };
-        if self.view_team.is_some() || self.phase != Phase::Playing && ready {
+        if self.view_team.is_some()
+            || self.phase != Phase::Playing && ready
+            || self.lobby_allies
+                && !(seat == 0
+                    && matches!(
+                        order,
+                        Order::Setup { .. } | Order::AddCpu { .. } | Order::Deck(_)
+                    ))
+        {
             return 0;
         }
         let team = self.team(seat);
@@ -259,6 +346,14 @@ impl State {
                 self.winner = Some(1 - team);
                 self.clear_votes();
             }
+            (
+                Phase::Lobby,
+                Order::AddCpu {
+                    team,
+                    deck,
+                    difficulty,
+                },
+            ) if seat == 0 => return usize::from(self.add_cpu(team, deck, difficulty)),
             (Phase::Lobby, Order::Setup { map, difficulty })
                 if seat == 0 && map < maps::COUNT && difficulty <= 2 && self.votes_empty() =>
             {
@@ -272,11 +367,19 @@ impl State {
                 }
                 self.reset_deployment(owner);
             }
-            (Phase::Lobby, Order::ResetPlan) => self.reset_deployment(owner),
-            (Phase::Lobby, Order::Starter) => return usize::from(self.deploy_group(owner, None)),
-            (Phase::Lobby, Order::Group(i)) => {
-                return usize::from(self.deploy_group(owner, Some(i)));
+            (Phase::Lobby, Order::RefundPlane(id)) => {
+                let Some(i) = self
+                    .hangar
+                    .iter()
+                    .position(|a| a.id == id && a.owner == owner)
+                else {
+                    return 0;
+                };
+                let card = self.hangar.remove(i).card;
+                self.refund_card(owner, card);
             }
+            (Phase::Lobby, Order::ResetPlan) => self.reset_deployment(owner),
+            (Phase::Lobby, Order::Starter) => return usize::from(self.deploy_starter(owner)),
             (Phase::Lobby | Phase::Playing, Order::Buy { card, pos }) => {
                 return usize::from(self.purchase(owner, &[(card, pos)]));
             }
@@ -422,26 +525,54 @@ impl State {
         view.bot_memory = BotMemory::default();
         view.units
             .retain(|u| u.team == team || (self.phase != Phase::Lobby && self.visible(u)));
+        // Retain indices for pending orders. Unseen works disclose neither
+        // coordinates nor integrity, including when their occupants disappear.
+        for (i, d) in view.defenses.iter_mut().enumerate() {
+            let id = self.map().site_count() + i;
+            if !view.units.iter().any(|u| u.building == Some(id))
+                && !self.observes_ground(team, d.pos)
+            {
+                d.pos = self.map().entries[team][0];
+                d.heading = 0.;
+                d.heavy = false;
+                view.buildings[id] = 0.;
+            }
+        }
         let visible: Vec<_> = view.units.iter().map(|u| u.id).collect();
         for u in &mut view.units {
             u.movement_residual = [0.; 2];
-            // A newly spotted gun must not disclose shots from before contact.
-            u.shot = None;
+            // Preserve a friendly squad’s exposure timer without sharing the aim point
+            // or any pre-contact shot history from opponents.
+            u.shot = u
+                .shot
+                .filter(|&(when, _)| {
+                    u.owner == team && u.team == team && self.tick.saturating_sub(when) < 3 * HZ
+                })
+                .map(|(when, _)| (when, u.pos));
             u.plane_launch = None;
             u.retaliate = None;
             u.scan = 0;
             if u.team != team || u.owner != team {
                 u.air_slot = None;
                 u.timers.clear();
+                u.weapons.clear();
                 u.target = None;
                 u.aim = 0;
-            } else if u
-                .target
-                .is_some_and(|id| visible.binary_search(&id).is_err())
-            {
+            } else {
                 // A contact may have moved out of sight later in this tick.
-                u.target = None;
-                u.aim = 0;
+                let hidden = |id| visible.binary_search(&id).is_err();
+                if u.target.is_some_and(hidden) {
+                    u.target = None;
+                    u.aim = 0;
+                }
+                for weapon in &mut u.weapons {
+                    weapon.scan = 0;
+                    if weapon.target.is_some_and(hidden) {
+                        weapon.target = None;
+                        weapon.aim = 0;
+                        weapon.required = 0;
+                    }
+                }
             }
             if u.team != team {
                 u.orders.clear();
@@ -453,7 +584,14 @@ impl State {
                 u.supply = 0;
                 u.elapsed = 0;
             } else {
-                let hidden = |order: &Action| matches!(order,Action::Attack(id) if visible.binary_search(id).is_err());
+                let hidden = |order: &Action| match *order {
+                    Action::Attack(id) => visible.binary_search(&id).is_err(),
+                    Action::AttackBuilding(b) | Action::Garrison(b) => {
+                        b >= self.map().site_count()
+                            && view.buildings.get(b).is_none_or(|&hp| hp <= 0.)
+                    }
+                    _ => false,
+                };
                 if u.orders.first().is_some_and(hidden) {
                     u.path.clear();
                 }
@@ -461,5 +599,35 @@ impl State {
             }
         }
         view
+    }
+
+    // Authored buildings are public. Orders must not locate a hidden field
+    // position by guessing its stable site ID.
+    fn known_site(&self, team: usize, b: usize) -> bool {
+        let fixed = self.map().site_count();
+        b < fixed
+            || self.defenses.get(b - fixed).is_some_and(|d| {
+                self.observes_ground(team, d.pos)
+                    || self.units.iter().any(|u| {
+                        u.building == Some(b) && u.present() && (u.team == team || self.visible(u))
+                    })
+            })
+    }
+
+    fn ground_lane(&self, observer: &Unit, pos: Point, range: f32) -> bool {
+        self.map()
+            .ground_visible_from(observer.lookout(), observer.pos, pos, range, |i| {
+                self.buildings[i] > 0.
+            })
+    }
+
+    fn observes_ground(&self, team: usize, pos: Point) -> bool {
+        self.units.iter().any(|u| {
+            u.present()
+                && u.team == team
+                && u.data()
+                    .ground_sight()
+                    .is_some_and(|r| distance(u.pos, pos) <= r && self.ground_lane(u, pos, r))
+        })
     }
 }

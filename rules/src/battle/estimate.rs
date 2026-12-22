@@ -3,28 +3,10 @@
 use super::*;
 use catalog::Card;
 
-fn crew_multiplier(mover: &UnitType, veterancy: u32) -> f32 {
-    if mover.can_fly() {
-        1.
-    } else {
-        1. + 0.2 * mover.veterancy_bonus * veterancy as f32
-    }
-}
-
 impl Card {
-    fn mover_bonus(self, mover: &UnitType) -> f32 {
-        // Carriers spawn with a fresh crew, even for veteran passengers.
-        let rank = if self.transport.is_some() {
-            0
-        } else {
-            self.veterancy
-        };
-        crew_multiplier(mover, rank)
-    }
-
     pub(super) fn top_speed_mps(self) -> f32 {
         let mover = &catalog().units[self.transport.unwrap_or(self.unit)];
-        mover.road_mps().max(mover.field_mps()) * self.mover_bonus(mover)
+        mover.road_mps().max(mover.field_mps()) * mover.speed_factor(self.veterancy)
     }
 }
 
@@ -45,7 +27,7 @@ pub(super) fn travel_ticks(
         return Some(0);
     }
     let mover = &catalog().units[card.transport.unwrap_or(card.unit)];
-    let pace = mover.road_mps() * card.mover_bonus(mover);
+    let pace = mover.road_mps() * mover.speed_factor(card.veterancy);
     let metres = if mover.can_fly() {
         distance(start, end)
     } else {
@@ -70,7 +52,9 @@ impl State {
             return None;
         }
         let reverse = match u.orders.first()? {
-            Action::Move(_) | Action::Fast(_) | Action::AttackMove(_) => false,
+            Action::Move(_) | Action::Fast(_) | Action::UnloadAt(_) | Action::AttackMove(_) => {
+                false
+            }
             Action::Reverse(_) => true,
             _ => return None,
         };
@@ -87,7 +71,7 @@ impl State {
         } else {
             return None;
         };
-        let pace = mover.road_mps() * crew_multiplier(mover, u.veterancy);
+        let pace = mover.road_mps() * mover.speed_factor(u.veterancy);
         let ticks = ticks_at_pace(metres, pace, reverse)?.checked_add(u.landing_ticks)?;
         if u.plane()
             && u.fuel_left(self.tick).saturating_sub(ticks)
@@ -144,7 +128,7 @@ mod tests {
             pos: s.map().entries[0][1],
             ..Default::default()
         };
-        // A fresh jet can reach the far gate. After two minutes on station
+        // A fresh jet can reach the far gate. With less fuel remaining
         // the one-way trip still fits, but there is no fuel to return.
         let far_arrival = s.delivery_arrival_tick(&d).unwrap();
         s.tick = d.tick;
@@ -152,7 +136,7 @@ mod tests {
         s.deliver();
         let u = &s.units[0];
         assert_eq!(s.remaining_travel_ticks(u), Some(far_arrival - d.tick));
-        s.tick += 120 * HZ;
+        s.tick += u.data().fuel_ticks() * 85 / 100 - (far_arrival - d.tick) * 3 / 4;
         assert!(far_arrival - d.tick < u.fuel_left(s.tick));
         assert_eq!(s.remaining_travel_ticks(u), None);
 
@@ -170,6 +154,7 @@ mod tests {
         // Even right by its own gate the jet must retain 15% of its tank.
         u.path = vec![[u.pos[0] - 1000., u.pos[1]]];
         u.orders = vec![Action::Move(u.path[0])];
+        s.tick = u.born;
         let short = s.remaining_travel_ticks(&u).unwrap();
         s.tick = u.born + 255 * HZ - short;
         assert_eq!(s.remaining_travel_ticks(&u), None);
@@ -265,5 +250,22 @@ mod tests {
         assert_eq!(s.delivery_arrival_tick(&d), Some(d.tick));
         d.gate = usize::MAX;
         assert_eq!(s.delivery_arrival_tick(&d), None);
+    }
+
+    #[test]
+    fn carrier_and_passenger_enter_with_the_purchased_rank() {
+        let mut state = State::default();
+        let card = &mut state.decks[0].cards[0];
+        assert!(card.transport.is_some());
+        card.veterancy = 2;
+        let mover = &catalog().units[card.transport.unwrap()];
+        assert!(card.top_speed_mps() > mover.road_mps());
+        state.deliveries.push(Delivery {
+            pos: state.map().zones[0].pos,
+            ..Default::default()
+        });
+        state.deliver();
+        assert_eq!(state.units.len(), 2);
+        assert!(state.units.iter().all(|u| u.veterancy == 2));
     }
 }

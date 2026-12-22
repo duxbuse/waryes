@@ -28,9 +28,13 @@ impl Building {
         let crossing = Vec2::from(self.pos) + vec2(-w / 14., d * 3. / 7.);
         let at = |x, y| (crossing + vec2(x, y)).to_array();
         let half = hall_half_width(self.settlement);
-        emit(at(-235., -50.), [half * 2., 29.], 20.);
-        for i in [-1., 0., 1.] {
-            emit(at(-235. + i * (half - 11.), -50.), [32., 41.], 27.);
+        // The central pavilion and both wings are parts of one hall.
+        // Give it one door and one damage record at its centre.
+        emit(at(-235., -50.), [half * 2. + 10., 41.], 27.);
+        for x in [-3. * w / 7. + 76., 4. * w / 7. - 76.] {
+            for z in [-16., 4.] {
+                emit(at(x, z), [108., 19.], 12.);
+            }
         }
         for (x, z, width) in west_sheds(-3. * w / 7. + 22.) {
             emit(at(x, z), [width - 12., 24.], 14.);
@@ -50,7 +54,7 @@ impl Building {
 #[test]
 fn freight_buildings_fit_in_the_reserved_row() {
     for index in 0..crate::maps::COUNT {
-        let map = crate::maps::get(index);
+        let map = crate::maps::scenery(index);
         for site in map.buildings.iter().filter(|s| s.settlement.is_city()) {
             let [width, depth] = site.size;
             site.station(|[x, y], [w, d], _| {

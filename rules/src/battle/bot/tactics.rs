@@ -195,6 +195,7 @@ impl State {
             }
         }
         if matches!(role, Role::Infantry | Role::Recon)
+            && !unit.skimmer()
             && let Some(p) = flag.woods
         {
             return p;
@@ -223,6 +224,30 @@ mod tests {
     }
 
     #[test]
+    fn scouts_can_watch_red_hill_through_a_two_tree_screen() {
+        let mut s = State::default();
+        assert!(s.apply(
+            0,
+            Order::Setup {
+                map: 2,
+                difficulty: 1
+            }
+        ));
+        let j = s
+            .map()
+            .zones
+            .iter()
+            .position(|z| z.name == "Red Hill")
+            .unwrap();
+        let flag = s.map().zones[j].pos;
+        let woods = s.objectives(0, &vec![None; s.zones.len()], &[])[j]
+            .woods
+            .expect("woodland overlooking the flag");
+        assert!(s.clear_sight(woods, flag));
+        assert!(!s.clear_sight(flag, woods));
+    }
+
+    #[test]
     fn tanks_find_open_sight_lines_and_squads_use_woodland_on_the_playable_maps() {
         let mut s = State::default();
         let tank = catalog()
@@ -234,6 +259,11 @@ mod tests {
             .units
             .iter()
             .find(|u| u.id == "sdf_trooper")
+            .unwrap();
+        let skimmer = catalog()
+            .units
+            .iter()
+            .find(|u| u.id == "vanguard_swift_skimmer_auto")
             .unwrap();
         let mut cover = 0;
         for map in 0..maps::COUNT {
@@ -250,9 +280,18 @@ mod tests {
                     open += 1;
                 }
                 if flag.woods.is_some() {
+                    assert_eq!(
+                        s.field_position(0, Role::of(skimmer), skimmer, j, flag, z.pos),
+                        z.pos
+                    );
                     let p = s.field_position(0, Role::of(infantry), infantry, j, flag, z.pos);
                     assert!(inside(p, z.pos, z.size) && s.map().walkable(p));
                     assert!(s.map().cover(p) > maps::WOODLAND_THRESHOLD);
+                    assert!(
+                        s.clear_sight(p, z.pos),
+                        "map {map}, zone {j} at {:?} cannot be seen from {p:?}",
+                        z.pos
+                    );
                     cover += 1;
                 }
             }

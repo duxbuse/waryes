@@ -56,80 +56,6 @@ fn an_untouched_purchase_still_selects_the_new_vehicle() {
     assert!(g.selecting.is_none());
 }
 
-fn planned_wave() -> Game {
-    let mut g = Game::default();
-    g.launch(Room::Practice);
-    g.perform(Action::Vote);
-    let sim = g.sim.as_mut().unwrap();
-    sim.credits[0] = 1500;
-    g.sync();
-    let card = g.state().remaining[0].iter().position(|&n| n >= 2).unwrap();
-    g.perform(Action::Plan);
-    for gate in [0, 1] {
-        g.perform(Action::Card(card));
-        g.perform(Action::Gate(Some(gate)));
-        g.perform(Action::Mode(Mode::Fast));
-        g.target(g.map().zones[gate].pos, false, None);
-    }
-    assert_eq!(g.wave.items.len(), 2);
-    g
-}
-
-#[test]
-fn a_shortage_points_to_the_excess_wave_order_before_resubmission() {
-    let mut g = planned_wave();
-    let card = g.wave.items[0].card;
-    g.sim.as_mut().unwrap().remaining[0][card] = 1;
-    g.sync();
-    let items = hud::layout(&g);
-    assert_eq!(g.wave_shortage(), Some(1));
-    assert!(!items.iter().any(|i| i.action == Some(Action::ConfirmWave)));
-    g.order_feedback.advance(0.1);
-    g.perform(Action::ConfirmWave);
-    assert!(g.wave.editing && !g.wave.confirmed);
-    assert!(g.order_feedback.new.is_none());
-    g.perform(Action::Undo);
-    assert!(
-        hud::layout(&g)
-            .iter()
-            .any(|i| i.action == Some(Action::ConfirmWave))
-    );
-}
-
-#[test]
-fn a_shortage_after_confirmation_reopens_the_draft_before_dispatch() {
-    let mut g = planned_wave();
-    let plan = g.wave.items.clone();
-    g.sim.as_mut().unwrap().credits[0] = 0;
-    g.sync();
-    g.perform(Action::ConfirmWave);
-    assert!(g.wave.confirmed);
-    g.sim.as_mut().unwrap().remaining[0][plan[0].card] = 1;
-    g.sync();
-    g.flush_wave();
-    assert!(g.wave.editing && !g.wave.confirmed);
-    assert_eq!(g.wave.items, plan);
-}
-
-#[test]
-fn rejected_wave_keeps_the_editable_plan_and_does_not_retry() {
-    let mut g = planned_wave();
-    let plan = g.wave.items.clone();
-    let card = plan[0].card;
-    g.sim.as_mut().unwrap().remaining[0][card] = 1;
-    g.perform(Action::ConfirmWave);
-    assert_eq!(g.order_feedback.new, Some(Response::Rejected));
-    assert_eq!(g.wave.items, plan);
-    assert!(g.wave.editing && !g.wave.confirmed);
-    g.sim.as_mut().unwrap().remaining[0][card] = 2;
-    g.flush_wave();
-    assert!(g.state().deliveries.is_empty());
-    g.perform(Action::DropOrder(1));
-    g.perform(Action::ConfirmWave);
-    assert!(g.wave.items.is_empty());
-    assert_eq!(g.state().deliveries.len(), 1);
-}
-
 #[test]
 fn shift_boarding_and_occupying_confirm_the_queued_action() {
     let mut g = Game::default();
@@ -286,69 +212,8 @@ fn pending_deployment_still_gets_its_receipt_after_manual_selection() {
 }
 
 #[test]
-fn network_wave_waits_for_its_own_receipt_before_discarding_the_plan() {
-    for outcome in [Some(true), Some(false), None] {
-        let mut g = planned_wave();
-        let plan = g.wave.items.clone();
-        g.wave.editing = false;
-        g.wave.confirmed = true;
-        g.wave.submitted = Some(2);
-        let mut sent = pending(2, false);
-        g.pending_orders.push(pending(1, false));
-        g.view.receipts = serde_json::from_str(r#"{"newest":1,"seen":1,"accepted":1}"#).unwrap();
-        if outcome.is_none() {
-            sent.sent -= Duration::from_secs(4);
-        }
-        g.confirm_orders();
-        g.pending_orders.push(sent);
-        let controls = [
-            Action::Plan,
-            Action::ConfirmWave,
-            Action::Undo,
-            Action::ClearWave,
-        ];
-        assert!(
-            !hud::layout(&g)
-                .iter()
-                .any(|item| item.action.is_some_and(|a| controls.contains(&a)))
-        );
-        for action in controls {
-            g.perform(action);
-        }
-        for action in [Action::Card(plan[0].card), Action::Group(0)] {
-            g.notice.clear();
-            g.perform(action);
-            assert_eq!(g.notice, "Waiting for wave confirmation");
-        }
-        g.flush_wave();
-        assert_eq!(g.wave.items, plan);
-        assert!(g.state().deliveries.is_empty());
-        g.view.receipts = serde_json::from_str(match outcome {
-            Some(true) => r#"{"newest":2,"seen":3,"accepted":3}"#,
-            Some(false) => r#"{"newest":2,"seen":3,"accepted":2}"#,
-            None => r#"{"newest":1,"seen":1,"accepted":1}"#,
-        })
-        .unwrap();
-        g.confirm_orders();
-        assert_eq!(g.wave.submitted, None);
-        assert!(!g.wave.confirmed);
-        if outcome == Some(true) {
-            assert!(g.wave.items.is_empty() && !g.wave.editing);
-        } else {
-            assert_eq!(g.wave.items, plan);
-            assert!(g.wave.editing);
-            g.flush_wave();
-            assert!(g.state().deliveries.is_empty());
-            if outcome.is_none() {
-                assert!(g.notice.contains("Check arrivals"));
-            }
-        }
-    }
-}
-
-#[test]
 #[ignore = "local UDP"]
-fn lan_guest_retains_selection_queue_and_rejected_wave() {
+fn lan_guest_retains_selection_and_queue_after_rejection() {
     let host = Session::host(true);
     let deadline = Instant::now() + Duration::from_secs(20);
     let wait = || {
@@ -366,6 +231,9 @@ fn lan_guest_retains_selection_queue_and_rejected_wave() {
     let mut g = Game::default();
     g.launch(Room::Guest);
     g.session = Some(Session::join(code));
+    while !host.open_deployment() {
+        wait();
+    }
     let sync = |g: &mut Game| {
         wait();
         g.sync();
@@ -497,26 +365,12 @@ fn lan_guest_retains_selection_queue_and_rejected_wave() {
     };
     let plan = vec![item; count as usize];
     let cash = g.state().credits[team];
-    g.wave.items = plan.clone();
-    // Before the next snapshot, the client's last stock report is too high.
-    g.view.state.remaining[team][card] = count;
-    g.perform(Action::ConfirmWave);
-    assert!(g.wave.submitted.is_some());
+    assert!(g.order(Order::Reinforce(plan)));
     receive(&mut g);
-    assert_eq!(g.wave.items, plan);
-    assert!(g.wave.editing && !g.wave.confirmed);
     assert_eq!(g.state().credits[team], cash);
-    g.perform(Action::Undo);
-    let cost = g.wave_cost();
-    g.perform(Action::ConfirmWave);
-    g.flush_wave();
-    assert_eq!(g.pending_orders.len(), 1);
+    assert!(g.order(Order::Reinforce(vec![item])));
     receive(&mut g);
-    assert!(g.wave.items.is_empty());
-    assert_eq!(g.state().credits[team], cash - cost);
-    eprintln!(
-        "Host rejected an overstock wave. Retained all {count} lines and charged once after correction."
-    );
+    assert_eq!(g.state().credits[team], cash - g.deck().cards[card].cost());
 }
 
 #[test]

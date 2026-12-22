@@ -48,8 +48,8 @@ impl Game {
                 Action::Clear => {
                     self.inspected.is_some() || self.placing() || self.mode != Mode::Move
                 }
-                Action::Mode(mode) => {
-                    self.placing() && self.state().phase == Phase::Playing && mode != Mode::Garrison
+                Action::Mode(Mode::Move | Mode::Fast | Mode::Reverse | Mode::Attack) => {
+                    self.placing() && self.state().phase == Phase::Playing
                 }
                 _ => false,
             });
@@ -59,6 +59,20 @@ impl Game {
                 match action {
                     Action::Clear => true,
                     Action::Mode(Mode::Garrison) => u.can_enter_building(),
+                    Action::Mode(Mode::AttackGround) => {
+                        self.accepts(u, Command::AttackGround(u.pos))
+                    }
+                    Action::Mode(Mode::UnloadAt) => {
+                        u.can_take_waypoint()
+                            && (u
+                                .orders
+                                .iter()
+                                .any(|a| matches!(a, Command::Mount(_) | Command::Pickup(_)))
+                                || self.state().units.iter().any(|p| p.mounted == Some(u.id)))
+                    }
+                    Action::Mode(Mode::Reposition) => {
+                        self.state().phase == Phase::Lobby && u.present()
+                    }
                     Action::Mode(_) => u.can_take_waypoint(),
                     // E disembarks passengers and also releases building occupants.
                     Action::Command(Command::Unload) if u.building.is_some() => {
@@ -93,7 +107,7 @@ impl Game {
                 action,
                 Action::Command(
                     Command::DigIn | Command::Unload | Command::Ungarrison | Command::Evacuate
-                )
+                ) | Action::Mode(Mode::AttackGround)
             )
         {
             return "Available in battle";
@@ -136,6 +150,8 @@ impl Game {
             }
             Action::Command(Command::Sell) => "Empty unarmed transport only",
             Action::Command(Command::Evacuate) => "Needs an active plane",
+            Action::Mode(Mode::AttackGround) => "No ground weapon",
+            Action::Mode(Mode::UnloadAt) => "Load troops first",
             Action::Mode(_) if self.controlled_selection().all(|u| u.building.is_some()) => {
                 "Exit the building first"
             }

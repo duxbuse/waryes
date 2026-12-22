@@ -164,7 +164,7 @@ impl Layout {
         );
         self.label(
             [x + 438., y + 458., 370., 37.],
-            "T attack move  •  Q stop  •  Y dig in  •  N plan wave",
+            "T attack move  •  Q stop  •  Y dig in  •  I fire ground",
             14.,
             MUTED,
         );

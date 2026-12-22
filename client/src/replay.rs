@@ -227,6 +227,7 @@ pub(super) struct History {
     observed_tick: Option<u32>,
     motion: Vec<Motion>,
     reports: Vec<CombatEvent>,
+    pub craters: field::Craters,
     last_report: u32,
     pub flags: Vec<Moment>,
     pub fights: Vec<Moment>,
@@ -273,6 +274,7 @@ impl History {
             {
                 self.kills.push(moment);
             }
+            self.craters.observe(s, report);
             self.reports.push(report);
         }
     }
@@ -571,9 +573,8 @@ impl Game {
             self.guide = None;
             self.airwing = false;
             self.relaunch = None;
-            self.wave = Wave::default();
+
             self.buying = None;
-            self.pending_group.clear();
             h.recorded = true;
             if !cfg!(test)
                 && !(cfg!(feature = "playtest") && std::env::var_os("ISLE_SCENE").is_some())
@@ -634,6 +635,7 @@ mod tests {
     fn replay_presents_filtered_hits_once_and_seeks_silently() {
         use isle_rules::{CombatEvent, CombatUnit, Impact, Outcome};
         let mut g = crossing();
+        g.view.state.units[0].pos = [-3200., 0.];
         let seen = CombatEvent {
             id: 7,
             tick: g.view.state.tick + HZ / 4,

@@ -204,6 +204,9 @@ impl Board {
             let tangent = (end - at(154.)).normalize() * u;
             pipe(land, mid - tangent, mid + tangent, 3. * u, RIM);
         }
+        if self.draw_ruin(land, junction + vec2(5.5, 0.) * u) {
+            return;
+        }
         land.block(base + vec3(5.5, 1., 0.) * u, vec3(23., 7., 11.) * u, METAL);
         land.block(base + vec3(5.5, 4.8, 0.) * u, vec3(24., 1., 12.) * u, BLUE);
         for x in [0., 11.] {

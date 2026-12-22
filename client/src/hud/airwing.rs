@@ -99,7 +99,11 @@ impl Layout {
                         "Ready".into(),
                         format!("Rank {}  •  {} kills", a.crew.veterancy + 1, a.crew.kills),
                         GREEN,
-                        Some(("Call in free", Action::Relaunch(a.id))),
+                        if s.phase == Phase::Lobby {
+                            Some(("Refund", Action::RefundPlane(a.id)))
+                        } else {
+                            Some(("Call in free", Action::Relaunch(a.id)))
+                        },
                     )
                 } else {
                     (
@@ -168,10 +172,25 @@ mod tests {
         for seat in 0..2 {
             assert!(s.apply(seat, Order::Ready));
         }
+        for plane in s.hangar.clone() {
+            assert!(s.apply(
+                0,
+                Order::Relaunch {
+                    id: plane.id,
+                    pos: [0., 0.],
+                    gate: Some(1),
+                    movement: isle_rules::Travel::Fast
+                }
+            ));
+        }
+        for _ in 0..15 * HZ {
+            s.step();
+        }
         let edge = -s.map().size * 0.5;
         for u in s.units.iter_mut().take(3) {
             u.pos[0] = edge + 1.;
         }
+        s.units[0].born = s.tick;
         s.units[1].hp = 2.;
         s.units[2].ammo.fill(0);
         for i in [0, 3] {

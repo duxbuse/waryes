@@ -13,14 +13,7 @@ impl Target {
     /// let the player drag off the button to cancel before committing.
     pub(crate) fn confirm_on_release(self, active: bool) -> bool {
         !active && self.action != Action::Scrub
-            || matches!(
-                self.action,
-                Action::Menu
-                    | Action::Reset
-                    | Action::Vote
-                    | Action::ClearWave
-                    | Action::ConfirmWave
-            )
+            || matches!(self.action, Action::Menu | Action::Reset | Action::Vote)
     }
 }
 

@@ -285,7 +285,19 @@ impl Centre {
         }
         // Unload the first squad early. It can entrench by the landing
         // zone while the second transport continues to the far approach.
-        let dest = if slot == 0 {
+        let dest = if self.squads.len() == 1 {
+            // One guard must cover both the landing and the forward half.
+            [0.08, 0.16, 0.02]
+                .into_iter()
+                .filter_map(|offset| {
+                    s.map().nearby_ground([
+                        z.pos[0] - sign(u.team) * offset * z.size[0],
+                        self.landing[1],
+                    ])
+                })
+                .find(|&p| inside(p, z.pos, z.size) && distance(p, self.landing) < 1000.)
+                .unwrap_or(self.landing)
+        } else if slot == 0 {
             self.landing
         } else {
             // A commander can stop at the first metre of a flag. A position
@@ -298,13 +310,23 @@ impl Centre {
                 .map(|w| w.range)
                 .fold(0., f32::max)
                 .clamp(200., 1000.);
-            s.map()
-                .nearby_ground([
-                    z.pos[0] - sign(u.team) * (z.size[0] * 0.5 - reach * 0.6),
-                    z.pos[1] + reach * 0.25,
-                ])
-                .filter(|&p| inside(p, z.pos, z.size))
-                .unwrap_or(self.landing)
+            let x =
+                z.pos[0] - sign(u.team) * (z.size[0] * 0.5 - (reach * 0.6).min(z.size[0] * 0.35));
+            let side = (reach * 0.25).min(z.size[1] * 0.35);
+            [
+                x,
+                z.pos[0] - sign(u.team) * z.size[0] * 0.4,
+                z.pos[0] - sign(u.team) * z.size[0] * 0.05,
+            ]
+            .into_iter()
+            .flat_map(|x| {
+                [side, 0., -side, z.size[1] * 0.45, -z.size[1] * 0.45]
+                    .into_iter()
+                    .map(move |offset| [x, z.pos[1] + offset])
+            })
+            .filter_map(|p| s.map().nearby_ground(p))
+            .find(|&p| inside(p, z.pos, z.size) && (p[0] - z.pos[0]) * sign(u.team) < 0.)
+            .unwrap_or(self.landing)
         };
         if u.can_fly() && !safe_flight(risks, u.pos, dest, false) {
             if !u.orders.is_empty() {
@@ -415,7 +437,7 @@ mod tests {
                 );
                 assert!(
                     drops.iter().any(|&p| (p[0] - z.pos[0]) * sign(team) < 0.),
-                    "no forward guard on map {map}"
+                    "no forward guard on map {map} for {team}, {drops:?} near {z:?}"
                 );
             }
         }
@@ -461,7 +483,7 @@ mod tests {
                         && u.data().weapons.iter().any(|w| {
                             w.ground
                                 && distance(p, entrance) <= w.range
-                                && distance(p, entrance) >= 0.7 * w.range
+                                && distance(p, entrance) >= (0.7 * w.range).min(z.size[0] * 0.44)
                         })
                 })));
         }
@@ -492,7 +514,14 @@ mod tests {
         for flank in [-1., 1.] {
             assert!(deployed().any(|u| s.field_role(u) == Role::Recon && u.pos[1] * flank > 0.));
         }
-        assert!(deployed().any(|u| u.plane() && u.data().weapons.iter().any(|w| w.air)));
+        assert!(s.deliveries.iter().any(|a| {
+            a.crew.is_some()
+                && a.owner == 0
+                && catalog().units[s.decks[0].cards[a.card].unit]
+                    .weapons
+                    .iter()
+                    .any(|w| w.air)
+        }));
         assert!(deployed().any(|u| u.data().air_defence.is_some() && !u.on_foot()));
     }
 

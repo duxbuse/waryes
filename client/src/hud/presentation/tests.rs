@@ -60,7 +60,6 @@ fn menu_choices_keep_a_single_primary_action_and_clear_press_targets() {
 fn multiplayer_setup_and_lobby_keep_each_seat_on_a_single_row() {
     let mut g = Game::default();
     g.perform(Action::Setup);
-    g.perform(Action::Teams);
     for team in 0..2 {
         g.perform(Action::ToggleCpu(team, 0));
         g.perform(Action::ToggleFriend(team, 1));
@@ -68,32 +67,91 @@ fn multiplayer_setup_and_lobby_keep_each_seat_on_a_single_row() {
     for size in [vec2(1280., 720.), vec2(1920., 1080.), vec2(1280., 1563.)] {
         g.size = size;
         g.room = Room::Setup;
+        g.view = isle_net::View::default();
         let items = layout(&g);
         check_controls(&g, &items);
         let deck = action(&items, Action::CpuDeck(0, 0, 1));
         assert!(deck.rect.width() >= 30. && deck.rect.height() <= 42.);
-        // The longest starter needs at least 167 px at the roster type size.
+        // The two-line CPU cell includes a faction label and trimmed deck name.
         let name = &g.cpu_deck(g.extra[0][0].deck).name;
-        let slot = items.iter().find(|i| i.content == *name).unwrap();
+        let slot = items.iter().find(|i| i.content == short(name, 24)).unwrap();
         assert!(slot.rect.width() >= 167.);
         // Exercise the real lobby layout without opening a network session.
         g.room = Room::Lan;
+        g.view.can_deploy = false;
+        g.view.host_lobby = true;
         g.view.invites = g
             .invited_seats()
             .into_iter()
             .map(|(seat, _, _)| (seat, String::new()))
             .collect();
-        g.view.present = vec![0, 1];
+        g.view.present = vec![0];
+        g.view.lobby = Some(isle_net::Lobby {
+            map: 0,
+            me: 0,
+            seats: (0..6)
+                .map(|id| isle_net::LobbySeat {
+                    team: usize::from(matches!(id, 1 | 4 | 5)),
+                    cpu: matches!(id, 1 | 2 | 4),
+                    present: id == 0,
+                })
+                .collect(),
+        });
         let roster = layout(&g);
         check_controls(&g, &roster);
         assert!(
             roster
                 .iter()
-                .any(|i| i.content == "Host · You" && i.rect.height() <= 42.)
+                .any(|i| i.content.starts_with("You  /") && i.rect.height() <= 42.)
         );
         assert!(!roster.iter().any(|i| i.action == Some(Action::Copy(1))));
         action(&roster, Action::Copy(3));
         action(&roster, Action::Copy(5));
+        g.view.present = vec![0, 3, 5];
+        g.view.invites.clear();
+        for (id, seat) in g.view.lobby.as_mut().unwrap().seats.iter_mut().enumerate() {
+            seat.present = g.view.present.contains(&id);
+        }
+        g.view.host_lobby = true;
+        g.view.can_deploy = true;
+        let ready = layout(&g);
+        check_controls(&g, &ready);
+        action(&ready, Action::OpenDeployment);
+        action(&ready, Action::AddBot(1));
+        action(&ready, Action::SwitchTeam);
+        let original = g.project(g.map().zones[0].pos);
+        g.view.lobby.as_mut().unwrap().me = 3;
+        g.view.host_lobby = false;
+        g.view.can_deploy = false;
+        g.room = Room::Guest;
+        let guest = layout(&g);
+        check_controls(&g, &guest);
+        assert_eq!(g.project(g.map().zones[0].pos), original);
+        assert!(guest.iter().any(|i| i.content == "Team roster"));
+        assert!(guest.iter().all(|i| !matches!(
+            i.action,
+            Some(Action::AddBot(_) | Action::Board(_) | Action::OpenDeployment)
+        )));
+        action(&guest, Action::DeckMenu(0));
+        for rows in [&ready, &guest] {
+            let button = action(rows, Action::SwitchTeam);
+            assert_eq!(
+                rows.iter()
+                    .filter(|i| i.action == Some(Action::SwitchTeam))
+                    .count(),
+                1
+            );
+            let me = rows
+                .iter()
+                .find(|i| i.content.starts_with("You  /"))
+                .unwrap();
+            assert_eq!(button.rect.min.y, me.rect.min.y);
+        }
+        assert!(
+            ready
+                .iter()
+                .all(|i| !matches!(i.action, Some(Action::Copy(_))))
+        );
     }
 }
 
@@ -107,7 +165,7 @@ fn tall_setup_keeps_the_controls_and_briefing_next_to_the_map() {
     for id in 0..maps::COUNT {
         g.perform(Action::Board(id));
         let items = layout(&g);
-        let toolbar = action(&items, Action::Teams).rect;
+        let toolbar = action(&items, Action::Join).rect;
         let description = items
             .iter()
             .find(|i| i.content == g.map().description)
@@ -128,6 +186,12 @@ fn home_setup_and_deployment_explain_enter() {
         g.size = size;
         let home = layout(&g);
         assert!(action(&home, Action::Setup).content.contains("Enter"));
+        assert!(action(&home, Action::Setup).content.contains("Play"));
+        assert!(
+            !home
+                .iter()
+                .any(|i| matches!(i.action, Some(Action::Launch(_))))
+        );
         check_controls(&g, &home);
         g.perform(Action::Setup);
         let setup = layout(&g);
@@ -136,6 +200,10 @@ fn home_setup_and_deployment_explain_enter() {
                 .content
                 .contains("Enter")
         );
+        assert!(setup.iter().all(|i| !i.content.contains("Seat 1")
+            && !i.content.contains("Host on LAN")
+            && !i.content.contains("Host online")));
+        action(&setup, Action::SwitchTeam);
         check_controls(&g, &setup);
         g.launch(Room::Practice);
         let empty = layout(&g);
@@ -150,9 +218,10 @@ fn home_setup_and_deployment_explain_enter() {
 }
 
 #[test]
-fn setup_previews_match_every_flag_and_clear_for_team_editing() {
+fn setup_previews_match_every_flag_alongside_the_permanent_roster() {
     let mut g = Game::default();
     g.perform(Action::Setup);
+    assert!(layout(&g).iter().any(|i| i.content == "Team roster"));
     for size in [vec2(1280., 720.), vec2(1720., 720.), vec2(1280., 1563.)] {
         g.size = size;
         for id in 0..maps::COUNT {
@@ -175,13 +244,11 @@ fn setup_previews_match_every_flag_and_clear_for_team_editing() {
                 );
                 labels.push(flag.rect);
             }
-            g.perform(Action::Teams);
-            assert!(
-                !layout(&g)
-                    .iter()
-                    .any(|i| i.content.contains(g.map().zones[0].name))
-            );
-            g.perform(Action::Teams);
+            let roster = action(&items, Action::ToggleCpu(1, 3)).rect;
+            for label in labels {
+                assert!(label.min.x > roster.max.x, "flag hidden by roster");
+            }
+            assert!(items.iter().any(|i| i.content == "SDF" && i.ink == GREEN));
         }
     }
     g.perform(Action::ToggleFriend(0, 0));
@@ -191,6 +258,10 @@ fn setup_previews_match_every_flag_and_clear_for_team_editing() {
             .content
             .contains("Enter")
     );
+    // Inviting a team-mate keeps the opposing CPU configurable.
+    action(&host, Action::Difficulty);
+    g.perform(Action::PrimaryFriend);
+    let host = layout(&g);
     assert!(
         host.iter()
             .all(|i| !matches!(i.action, Some(Action::Opponent(_) | Action::Difficulty)))
@@ -326,4 +397,64 @@ fn rematch_count_includes_guests_and_excludes_cpu_allies() {
     s.cpu[1].ready = true;
     g.view.state = s.for_seat(0);
     assert!(layout(&g).iter().any(|i| i.content.contains("2 / 3")));
+}
+
+#[test]
+fn setup_dropdown_lists_the_player_and_opponent_decks_and_preserves_the_roster() {
+    let mut g = Game::default();
+    g.perform(Action::Setup);
+    for side in 0..2 {
+        g.perform(Action::DeckMenu(side));
+        let items = layout(&g);
+        check_controls(&g, &items);
+        for id in 0..g.armoury.decks().len().min(10) {
+            action(&items, Action::DeckPick(side, id));
+        }
+        g.perform(Action::DeckPick(side, 3));
+        assert_eq!(
+            if side == 0 {
+                g.armoury.selected
+            } else {
+                g.opponent
+            },
+            3
+        );
+        assert!(g.deck_menu.is_none());
+        assert!(layout(&g).iter().any(|i| i.content == "Team roster"));
+    }
+}
+
+#[test]
+fn setup_switch_leaves_other_rows_in_place_and_disallows_empty_or_full_sides() {
+    let mut g = Game::default();
+    g.perform(Action::Setup);
+    g.perform(Action::SwitchTeam);
+    let empty = layout(&g);
+    check_controls(&g, &empty);
+    assert_eq!(g.lobby_team(), 1);
+    assert_eq!(g.team_size(0), 0);
+    assert_eq!(g.team_size(1), 2);
+    assert!(
+        empty
+            .iter()
+            .all(|i| i.action != Some(Action::Launch(Room::Practice)))
+    );
+    g.launch(Room::Practice);
+    assert!(g.room == Room::Setup);
+    for i in 0..5 {
+        g.perform(Action::ToggleCpu(0, i));
+    }
+    let full = layout(&g);
+    check_controls(&g, &full);
+    assert_eq!(g.team_size(0), 5);
+    assert!(full.iter().all(|i| i.action != Some(Action::SwitchTeam)));
+    g.perform(Action::SwitchTeam);
+    assert_eq!(g.lobby_team(), 1);
+    g.perform(Action::ToggleCpu(0, 0));
+    g.perform(Action::SwitchTeam);
+    let restored = layout(&g);
+    check_controls(&g, &restored);
+    action(&restored, Action::ToggleCpu(0, 4));
+    assert_eq!(g.team_size(0), 5);
+    assert_eq!(g.team_size(1), 1);
 }

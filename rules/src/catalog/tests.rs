@@ -2,6 +2,37 @@ use super::*;
 use serde_json::json;
 
 #[test]
+fn weapon_cadence_distinguishes_burst_spacing_from_reload() {
+    let weapon = |id: &str| {
+        catalog()
+            .units
+            .iter()
+            .flat_map(|u| &u.weapons)
+            .find(|w| w.id == id)
+            .unwrap()
+    };
+    for (id, burst, spacing, reload) in [
+        ("sdf_heavy_auto_cannon_hull", 10, 0.15, 4.),
+        ("sdf_auto_cannon_30mm_air", 6, 0.25, 4.),
+        ("sdf_rotary_cannon_tank", 40, 0.05, 4.),
+        ("sdf_cannon_120mm", 1, 7.5, 7.5),
+        ("sdf_aa_rocket", 1, 6., 6.),
+        ("vanguard_heavy_bolter_pintle", 1, 10., 10.),
+        ("vanguard_kinetic_pistol", 1, 1.5, 1.5),
+    ] {
+        let w = weapon(id);
+        assert_eq!(w.burst_size(), burst, "{id}");
+        assert_eq!(w.shot_interval(), spacing, "{id}");
+        assert_eq!(w.reload_interval(), reload, "{id}");
+    }
+    assert_eq!(weapon("vanguard_heavy_bolter_pintle").salvo_length, 10);
+    for w in catalog().units.iter().flat_map(|u| &u.weapons) {
+        assert!(w.salvo_length > 0 && w.shot_interval() > 0.);
+        assert_eq!(w.burst_size() > 1, w.shot_interval() < w.reload_interval());
+    }
+}
+
+#[test]
 fn aircraft_cruise_speeds_span_their_class_ranges() {
     for (helicopter, min, max) in [(true, 150., 350.), (false, 600., 1800.)] {
         let mut speeds = Vec::new();
@@ -28,15 +59,13 @@ fn catalogue_is_complete_and_starter_costs_and_saved_decks_are_stable() {
     let c = catalog();
     assert_eq!(
         (c.starters.len(), c.units.len(), c.divisions.len()),
-        (8, 124, 8)
+        (8, 127, 8)
     );
     let costs = [465, 795, 580, 410, 545, 470, 555, 400];
     for (i, d) in c.starters.iter().enumerate() {
         assert_eq!(d.points(), Ok([49, 49, 49, 50, 46, 49, 50, 49][i]));
-        assert_eq!(d.groups.len(), 3);
         assert_eq!(
-            d.groups[0]
-                .cards
+            d.opening_cards()
                 .iter()
                 .map(|&n| d.cards[n].cost())
                 .sum::<u32>(),
@@ -51,7 +80,7 @@ fn catalogue_is_complete_and_starter_costs_and_saved_decks_are_stable() {
 }
 
 #[test]
-fn validation_rejects_corrupt_cards_groups_and_unapproved_transports() {
+fn validation_rejects_corrupt_cards_and_unapproved_transports() {
     let source = &catalog().starters[0];
     for change in [
         |d: &mut Deck| d.division = usize::MAX,
@@ -60,8 +89,6 @@ fn validation_rejects_corrupt_cards_groups_and_unapproved_transports() {
         |d: &mut Deck| d.cards[0].transport = None,
         |d: &mut Deck| d.cards[0].veterancy = u32::MAX,
         |d: &mut Deck| d.cards[0].quantity = u32::MAX,
-        |d: &mut Deck| d.groups[0].cards.push(0),
-        |d: &mut Deck| d.groups[0].cards[0] = usize::MAX,
         |d: &mut Deck| d.name.clear(),
         |d: &mut Deck| d.cards.clear(),
     ] {
@@ -79,7 +106,7 @@ fn matched_legacy_rows_preserve_squad_identity() {
         "groups":[{"name":"Watch","cards":[1]}],"activationPoints":999});
     let deck = Deck::from_saved(saved.clone()).unwrap();
     assert_eq!(deck.cards.len(), 1);
-    assert_eq!(deck.groups[0].cards, [0]);
+    assert_eq!(catalog().units[deck.cards[0].unit].id, "sdf_stormtrooper");
     assert_eq!(deck.points(), Ok(1));
     saved["units"][0]["quantity"] = json!(7);
     assert!(Deck::from_saved(saved).is_err());
@@ -260,7 +287,10 @@ fn helicopters_use_light_medium_and_heavy_health_pools() {
             | "sdf_command_lift"
             | "vanguard_command_lift"
             | "vanguard_kestrel" => 4.,
-            "sdf_falcon_aa" | "sdf_falcon_gunship_at" | "sdf_falcon_gunship_rotary" => 6.,
+            "support_heli"
+            | "sdf_falcon_aa"
+            | "sdf_falcon_gunship_at"
+            | "sdf_falcon_gunship_rotary" => 6.,
             "vanguard_raven_aa" | "vanguard_raven_dropship" | "vanguard_raven_hunter" => 8.,
             _ => panic!("Assign a helicopter class to {}", u.id),
         };
@@ -503,4 +533,13 @@ fn only_selected_divisions_offer_light_log_command_helicopters() {
             assert!(u.armor.iter().all(|&v| v <= 3.));
         }
     }
+}
+
+#[test]
+fn saved_decks_ignore_retired_group_indices_and_export_only_cards() {
+    let mut data = catalog().starters[0].to_saved();
+    data["groups"] = json!([{"name":"Legacy","cards":[999]}]);
+    let loaded = Deck::from_saved(data).unwrap();
+    assert_eq!(loaded.cards, catalog().starters[0].cards);
+    assert!(loaded.to_saved().get("groups").is_none());
 }

@@ -4,6 +4,7 @@ mod awareness;
 mod clarity;
 mod eligibility;
 mod guidance;
+mod impacts;
 mod interaction;
 mod manoeuvre;
 mod pacing;
@@ -11,6 +12,7 @@ mod passing;
 mod replay_motion;
 mod spectacle;
 mod visibility;
+mod weapon_rings;
 use super::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use std::{fs, io::Write, path::PathBuf, time::Instant};
@@ -34,6 +36,10 @@ pub fn install(app: &mut App) {
         return;
     };
     let folder = PathBuf::from(std::env::var_os("ISLE_SHOTS").expect("ISLE_SHOTS"));
+    if scene == "weapon-rings" {
+        weapon_rings::install(app, folder);
+        return;
+    }
     if scene == "passing" {
         passing::install(app, folder);
         return;
@@ -48,6 +54,10 @@ pub fn install(app: &mut App) {
     }
     if scene == "clarity" {
         clarity::install(app, folder);
+        return;
+    }
+    if matches!(scene.as_str(), "ordnance" | "craters") {
+        impacts::install(app, folder, scene == "craters");
         return;
     }
     if scene == "spectacle" {
@@ -87,6 +97,28 @@ pub fn install(app: &mut App) {
     let window = vec2(width as f32, height as f32);
     g.size = window / g.settings.interface.scale(window);
     prepare_scene(&mut g, &scene);
+    if scene == "turntable" {
+        // Sample the actual Armoury animation at a steady 24 fps.
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_secs_f64(1. / 24.),
+        ));
+    } else if scene == "opening" {
+        // Record the actual live start cue through the game's mixer, even on a muted host.
+        let path = folder.join("opening.s16");
+        g.settings.master = 75;
+        g.settings.effects = 85;
+        g.settings.ambience = 0;
+        let mut mixer = audio::OfflineMixer::default();
+        app.add_systems(
+            Update,
+            (move |g: Res<Game>| {
+                if g.feedback.horn {
+                    fs::write(&path, mixer.opening(&g)).unwrap();
+                }
+            })
+            .after(present_combat),
+        );
+    }
     app.insert_resource(Script {
         scene,
         folder,
@@ -97,6 +129,111 @@ pub fn install(app: &mut App) {
         settled_frames: 0,
     })
     .add_systems(Update, drive.after(refresh).before(controls::input));
+}
+
+#[test]
+fn sight_scenes_use_the_selected_squad_in_cover_and_in_a_garrison() {
+    for scene in ["cover", "garrison"] {
+        let mut g = Game::default();
+        prepare_scene(&mut g, scene);
+        let u = g.unit(g.selected[0]).unwrap();
+        assert_eq!(u.concealment_delay(g.state()), Some(0));
+        assert_eq!(u.building.is_some(), scene == "garrison");
+        if scene == "cover" {
+            // Demonstrate the difference between cover and a blocked sight line.
+            for offset in [-400., 0., 400.] {
+                let clearing = [u.pos[0] + 1000., u.pos[1] + offset];
+                assert!(g.state().clear_sight(u.pos, clearing));
+                assert!(g.map().cover(clearing) <= maps::WOODLAND_THRESHOLD);
+            }
+        }
+        assert!(g.project(u.pos).distance(g.field_rect().center()) < 1.);
+        let radius = catalog().units[u.kind].ground_sight().unwrap();
+        assert!(radius / g.metres_per_pixel() < g.field_rect().width() / 2.);
+    }
+}
+
+#[test]
+fn overhead_shadow_scenes_swap_the_observer_and_keep_the_roof_centred() {
+    for (scene, side) in [("east", 1.), ("west", -1.)] {
+        let mut g = Game::default();
+        prepare_scene(&mut g, scene);
+        let pos = g.unit(g.selected[0]).unwrap().pos;
+        let site = g.state().building(0).unwrap();
+        assert!(g.project(site.pos).distance(g.field_rect().center()) < 1.);
+        assert!(g.field_rect().contains(g.project(pos)));
+        for (direction, expected) in [
+            (side, maps::AirSight::Clear),
+            (-side, maps::AirSight::Blocked),
+        ] {
+            let p = [
+                site.pos[0] + direction * (site.size[0] * 0.5 + 2.),
+                site.pos[1],
+            ];
+            assert_eq!(g.map().air_sight(pos, p, |_| true), expected);
+        }
+    }
+}
+
+#[test]
+fn overhead_scenes_keep_the_ground_squad_hidden_and_the_helicopter_visible() {
+    for (above, below) in [("canopy", "treetops"), ("roofs", "windows")] {
+        let [sky, ground] = [above, below].map(|scene| {
+            let mut g = Game::default();
+            prepare_scene(&mut g, scene);
+            g
+        });
+        let aircraft = sky.unit(sky.selected[0]).unwrap();
+        let squad = ground.unit(ground.selected[0]).unwrap();
+        assert!(aircraft.airborne());
+        assert!(squad.concealment_delay(ground.state()).is_some());
+        assert!(sky.unit(squad.id).is_none());
+        assert!(ground.unit(aircraft.id).is_some());
+        assert!(
+            !ground.state().clear_sight(squad.pos, aircraft.pos),
+            "choose a position where an ordinary ground contact would be hidden"
+        );
+        for pos in [squad.pos, aircraft.pos] {
+            assert_eq!(sky.project(pos), ground.project(pos));
+            assert!(sky.field_rect().contains(sky.project(pos)));
+        }
+    }
+}
+
+#[test]
+fn ambush_and_approach_show_the_same_ground_with_opposite_player_views() {
+    let [ambush, approach] = ["ambush", "approach"].map(|scene| {
+        let mut g = Game::default();
+        prepare_scene(&mut g, scene);
+        g
+    });
+    let hidden = ambush.unit(ambush.selected[0]).unwrap();
+    let exposed = approach.unit(approach.selected[0]).unwrap();
+    assert_eq!(hidden.concealment_delay(ambush.state()), Some(0));
+    assert_eq!(exposed.concealment_delay(approach.state()), None);
+    assert!(ambush.unit(exposed.id).is_some());
+    assert!(approach.unit(hidden.id).is_none());
+    for (scene, offset, spotted) in [("graze", 2.5, false), ("flank", 4., true)] {
+        let mut g = Game::default();
+        prepare_scene(&mut g, scene);
+        let scout = g.unit(exposed.id).unwrap();
+        assert_eq!(scout.pos, [exposed.pos[0], exposed.pos[1] + offset]);
+        assert_eq!(g.project(hidden.pos), ambush.project(hidden.pos));
+        assert_eq!(g.unit(hidden.id).is_some(), spotted);
+    }
+    for pos in [hidden.pos, exposed.pos] {
+        assert_eq!(ambush.project(pos), approach.project(pos));
+        assert!(ambush.field_rect().contains(ambush.project(pos)));
+    }
+}
+
+#[test]
+fn turntable_records_a_single_carrier_in_the_expanded_inspector() {
+    let mut g = Game::default();
+    prepare_scene(&mut g, "turntable");
+    let (id, _) = g.armoury.preview().expect("visible model");
+    assert!(catalog().units[id].capacity > 0);
+    assert!(g.armoury.preview_area().width() >= 700.);
 }
 
 #[test]
@@ -154,6 +291,25 @@ fn grain_stop(g: &Game) -> [f32; 2] {
         .unwrap()
         .at
         .into()
+}
+
+// Keep the same positions and camera for both sides. Only the normal
+// player filter determines which units are visible to each team.
+fn sight_pair(scene: &str) -> bool {
+    matches!(
+        scene,
+        "ambush"
+            | "approach"
+            | "graze"
+            | "flank"
+            | "canopy"
+            | "treetops"
+            | "roofs"
+            | "east"
+            | "west"
+            | "windows"
+            | "skimmer"
+    )
 }
 
 fn prepare_scene(g: &mut Game, scene: &str) {
@@ -399,6 +555,50 @@ fn prepare_scene(g: &mut Game, scene: &str) {
         "mapkey" => g.perform(Action::Guide(Some(8))),
         "guide" => g.perform(Action::Guide(Some(2))),
         "editor" => g.perform(Action::Editor),
+        "behemoth" | "antiair" => {
+            g.perform(Action::Editor);
+            let id = if scene == "behemoth" {
+                "sdf_behemoth"
+            } else {
+                "sdf_cloudguard"
+            };
+            let (deck, card) = g
+                .armoury
+                .decks()
+                .iter()
+                .enumerate()
+                .find_map(|(i, d)| {
+                    d.cards
+                        .iter()
+                        .position(|card| catalog().units[card.unit].id == id)
+                        .map(|j| (i, j))
+                })
+                .unwrap();
+            g.armoury.change(Edit::Select(deck)).unwrap();
+            g.armoury.change(Edit::Card(card)).unwrap();
+            g.armoury.change(Edit::Weapons).unwrap();
+        }
+        "inspection" | "weapons" | "turntable" | "aim" | "morale" | "stealth" | "compare" => {
+            let squad = !matches!(scene, "inspection" | "turntable");
+            g.perform(Action::Editor);
+            g.armoury.change(Edit::Card(0)).unwrap();
+            if scene == "compare" {
+                g.armoury.change(Edit::Pin).unwrap();
+            }
+            g.armoury
+                .change(Edit::Rank(if squad { 2 } else { 1 }))
+                .unwrap();
+            g.armoury
+                .change(if squad {
+                    Edit::Weapons
+                } else {
+                    Edit::Transport
+                })
+                .unwrap();
+            if scene == "turntable" {
+                g.armoury.change(Edit::Enlarge).unwrap();
+            }
+        }
         "teams" | "teamplay" => {
             g.perform(Action::Setup);
             for team in 0..2 {
@@ -410,22 +610,131 @@ fn prepare_scene(g: &mut Game, scene: &str) {
                 g.perform(Action::ToggleFriend(0, 1));
                 g.perform(Action::ToggleFriend(1, 1));
             }
-            g.perform(Action::Teams);
             if scene == "teamplay" {
                 g.launch(Room::Practice);
                 g.perform(Action::Vote);
             }
         }
         "setup" => g.perform(Action::Setup),
+        "swapped" => {
+            g.perform(Action::Setup);
+            g.perform(Action::ToggleFriend(0, 0));
+            g.perform(Action::SwitchTeam);
+        }
+        scene if sight_pair(scene) => {
+            g.launch(Room::Practice);
+            g.guidance_dismissed = true;
+            g.paused = true;
+            let s = g.sim.as_mut().unwrap();
+            s.host_on_ember = !matches!(scene, "ambush" | "treetops" | "windows");
+            s.phase = Phase::Playing;
+            let site = matches!(scene, "roofs" | "windows" | "east" | "west").then_some(0);
+            let closeup = matches!(scene, "east" | "west");
+            let origin = match scene {
+                "treetops" | "canopy" => [-3700., 812.],
+                _ => site.map_or([-3576., 812.], |id| s.building(id).unwrap().pos),
+            };
+            let (width, dx, dz, profiles) = match scene {
+                "east" | "west" => (
+                    286.,
+                    if scene == "east" { 115. } else { -115. },
+                    0.,
+                    ["sdf_manpads", "vanguard_raven_hunter"],
+                ),
+                "roofs" | "windows" | "canopy" | "treetops" => {
+                    (610., 255., 0., ["sdf_manpads", "vanguard_raven_hunter"])
+                }
+                "skimmer" => (
+                    1150.,
+                    514.,
+                    27.,
+                    ["sdf_trooper_mech", "vanguard_swift_skimmer_auto"],
+                ),
+                _ => {
+                    let offset = match scene {
+                        "graze" => 2.5,
+                        "flank" => 4.,
+                        _ => 0.,
+                    };
+                    (144., 72., offset, ["sdf_trooper_mech"; 2])
+                }
+            };
+            s.units = profiles
+                .into_iter()
+                .enumerate()
+                .map(|(team, name)| {
+                    let (kind, profile) = catalog()
+                        .units
+                        .iter()
+                        .enumerate()
+                        .find(|(_, u)| u.id == name)
+                        .unwrap();
+                    Unit {
+                        id: team as u32 + 1,
+                        kind,
+                        team,
+                        owner: team,
+                        pos: if team == 0 {
+                            origin
+                        } else {
+                            [origin[0] + dx, origin[1] + dz]
+                        },
+                        building: if team == 0 { site } else { None },
+                        heading: team as f32 * std::f32::consts::PI,
+                        hp: profile.hp,
+                        ammo: profile.weapons.iter().map(|w| w.ammo).collect(),
+                        morale: 100.,
+                        return_fire: true,
+                        ..default()
+                    }
+                })
+                .collect();
+            g.selected = vec![s.units[s.team(0)].id];
+            g.sync();
+            g.zoom = g.zoom_for_width(width);
+            g.focus_point(if closeup {
+                origin
+            } else {
+                [origin[0] + dx * 0.5, origin[1]]
+            });
+        }
+        "cover" | "garrison" | "roof" => {
+            g.launch(Room::Practice);
+            g.perform(Action::Starter);
+            g.perform(Action::Vote);
+            g.guidance_dismissed = true;
+            let town = g.atlas_position(-4., -4.);
+            let s = g.sim.as_mut().unwrap();
+            let building = (scene != "cover").then(|| s.map().structure_at(town).unwrap());
+            let position = if let Some(id) = building {
+                s.building(id).unwrap().pos
+            } else {
+                // A walkable gap on the eastern edge of the trees above
+                // the Plough approach. The squad can see across the fields.
+                [-4070., 220.]
+            };
+            let unit = s
+                .units
+                .iter_mut()
+                .find(|u| u.owner == 0 && catalog().units[u.kind].id == "sdf_trooper_mech")
+                .unwrap();
+            unit.mounted = None;
+            unit.pos = position;
+            unit.building = building;
+            g.selected = vec![unit.id];
+            g.paused = true;
+            g.sync();
+            g.zoom = g.zoom_for_width(if scene == "roof" { 520. } else { 4500. });
+            g.focus_point(position);
+        }
         "cards" | "deployment-start" => {
             g.launch(Room::Practice);
             if scene == "cards" {
                 g.perform(Action::Roster);
             }
         }
-        "close" | "deploy" | "practice" | "battle" | "result" | "victory" | "replay" | "wave" => {
-            g.launch(Room::Practice)
-        }
+        "opening" | "close" | "deploy" | "practice" | "battle" | "result" | "victory"
+        | "replay" | "wave" => g.launch(Room::Practice),
         _ => panic!("Unknown ISLE_SCENE"),
     }
 }
@@ -505,10 +814,56 @@ fn drive(
             g.sync();
             t.stage > 120 && secs > 3.
         }
-        "sight" | "optics" => {
-            g.cursor = Some(g.field_rect().center());
+        "aim" | "morale" | "stealth" => {
+            let cell = match name.as_str() {
+                "aim" => vec2(471., 291.),
+                "morale" => vec2(105., 544.5),
+                _ => vec2(105., 493.5),
+            };
+            g.cursor = Some((g.size * 0.5 - vec2(600., 340.)).round() + cell);
+            t.settled_frames += 1;
+            t.settled_frames >= 50 && secs > 3.5
+        }
+        name if sight_pair(name)
+            || matches!(name, "sight" | "optics" | "cover" | "garrison" | "roof") =>
+        {
+            let mut cursor = g.field_rect().center();
+            if sight_pair(name) {
+                cursor = g.project(g.unit(g.selected[0]).unwrap().pos);
+            } else if name == "roof" {
+                let id = g.unit(g.selected[0]).unwrap().building.unwrap();
+                let site = g.state().building(id).unwrap();
+                cursor = g.project([site.pos[0] + site.size[0] * 0.24, site.pos[1]]);
+            }
+            g.cursor = Some(cursor);
+            t.settled_frames += 1;
+            if t.stage == 0 {
+                if t.settled_frames >= 45 && secs > 6.5 {
+                    assert!(g.sight.is_none());
+                    commands
+                        .spawn(Screenshot::primary_window())
+                        .observe(save_to_disk(t.folder.join(format!("{name}-base.png"))));
+                    t.stage = 1;
+                    t.settled_frames = 0;
+                }
+                return;
+            }
             keys.press(KeyCode::KeyC);
-            secs > 2.8 && g.sight.is_some()
+            if t.settled_frames < 12 {
+                false
+            } else {
+                let preview = g.sight.expect("Hold C over the battlefield");
+                if sight_pair(name) || matches!(name, "cover" | "garrison" | "roof") {
+                    let squad = g.unit(g.selected[0]).unwrap();
+                    assert!(Vec2::from(preview.origin).distance(squad.pos.into()) < 1.);
+                    assert_eq!(
+                        preview.vantage == sight::Vantage::Garrison,
+                        squad.building.is_some()
+                    );
+                    assert_eq!(preview.rings().count(), 6);
+                }
+                true
+            }
         }
         "formation" => {
             let field = g.field_rect();
@@ -538,7 +893,62 @@ fn drive(
             secs > 2.6
         }
         "host" | "guest" => {
-            if g.view.connected && t.stage < 2 && secs > 2. {
+            // Witness the guest switching to co-op in a real room before
+            // either commander buys a unit. Both bots should stay on Ember.
+            if name == "guest" && g.view.lobby.is_some() && g.team_size(1) == 3 && secs > 3.8 {
+                t.settled_frames += 1;
+                if t.settled_frames == 8 {
+                    commands
+                        .spawn(Screenshot::primary_window())
+                        .observe(save_to_disk(t.folder.join("guest-lobby.png")));
+                }
+                if t.settled_frames == 16 {
+                    assert_eq!(g.lobby_team(), 1);
+                    g.perform(Action::SwitchTeam);
+                    t.saved = Instant::now();
+                }
+            }
+            if g.view.can_deploy && t.settled_frames == 0 {
+                for _ in 0..2 {
+                    g.perform(Action::AddBot(1));
+                }
+                t.settled_frames = 1;
+            }
+            if let Some(lobby) = &g.view.lobby
+                && g.team_size(0) == 2
+            {
+                assert_eq!(
+                    lobby.seats.iter().map(|s| s.team).collect::<Vec<_>>(),
+                    [0, 0, 1, 1]
+                );
+                if t.settled_frames == 1 {
+                    t.saved = Instant::now();
+                }
+                t.settled_frames += 1;
+                let shot = match (name.as_str(), t.settled_frames) {
+                    ("guest", 24) => Some("guest-switched.png"),
+                    ("host", 12) => Some("lobby-ready.png"),
+                    _ => None,
+                };
+                if let Some(shot) = shot {
+                    commands
+                        .spawn(Screenshot::primary_window())
+                        .observe(save_to_disk(t.folder.join(shot)));
+                }
+                if g.view.can_deploy
+                    && t.settled_frames >= 26
+                    && t.saved.elapsed().as_secs_f32() > 1.5
+                    && t.stage == 1
+                {
+                    g.perform(Action::OpenDeployment);
+                    // The invite has already been consumed.
+                    t.stage = 4;
+                }
+            }
+            if name == "host" && g.view.connected {
+                g.cursor = Some(vec2(g.size.x - 115., 31.));
+            }
+            if g.can_order() && matches!(t.stage, 0 | 4) && secs > 2. {
                 g.perform(Action::Starter);
                 t.stage = 2;
             }
@@ -549,7 +959,18 @@ fn drive(
                 g.perform(Action::Vote);
                 t.stage = 3;
             }
-            g.state().tick > HZ * 4
+            if g.state().tick > HZ * 4 {
+                assert!(
+                    g.view
+                        .receipts
+                        .peers
+                        .iter()
+                        .any(|(_, _, _, up)| up.is_some())
+                );
+                true
+            } else {
+                false
+            }
         }
         "tour" => {
             if t.stage == 0 && secs > 1. {
@@ -574,7 +995,10 @@ fn drive(
             }
             false
         }
-        "lobby" => secs > 2.6 && g.view.invites.len() == 3,
+        "lobby" => {
+            t.settled_frames += 1;
+            t.settled_frames >= 75 && secs > 4. && g.view.invites.len() == g.invited_seats().len()
+        }
         "diagnostics" => {
             if t.stage == 0 && secs > 0.7 {
                 keys.press(KeyCode::F3);
@@ -594,7 +1018,29 @@ fn drive(
             assert_eq!(g.state().cpu.len(), 8);
             g.state().tick > HZ * 4
         }
-        "menu" | "setup" | "teams" | "mapkey" | "guide" | "editor" => secs > 2.6,
+        "turntable" => {
+            // Allow asynchronous mesh uploads and shader compilation to finish.
+            if secs < 3.5 {
+                return;
+            }
+            let index = t.settled_frames;
+            t.settled_frames += 1;
+            if let Some(frame) = index.checked_sub(30) {
+                if frame < 22 * 24 {
+                    commands
+                        .spawn(Screenshot::primary_window())
+                        .observe(save_to_disk(t.folder.join(format!("turn-{frame:03}.png"))));
+                } else {
+                    t.capture = Some(Instant::now());
+                }
+            }
+            false
+        }
+        "menu" | "setup" | "swapped" | "teams" | "mapkey" | "guide" | "editor" | "inspection"
+        | "weapons" | "behemoth" | "antiair" | "compare" => {
+            t.settled_frames += 1;
+            t.settled_frames >= 55 && secs > 3.5
+        }
         _ => {
             if t.stage == 0 && secs > 0.6 {
                 keys.press(KeyCode::KeyP);
@@ -614,7 +1060,15 @@ fn drive(
             }
             if name == "deploy" {
                 secs > 3.
+            } else if name == "opening" {
+                g.state().tick > HZ
+                    && g.feedback.start_banner > 0.
+                    && t.folder.join("opening.s16").is_file()
             } else if name == "practice" {
+                if t.stage == 2 && g.state().tick > 2 * HZ {
+                    keys.press(KeyCode::Tab);
+                    t.stage = 3;
+                }
                 g.state().tick > 4 * HZ
             } else {
                 if t.stage == 2 && g.state().phase == Phase::Playing {
@@ -658,8 +1112,10 @@ fn drive(
                             g.zoom = 4.3;
                         }
                         if name == "wave" {
-                            g.perform(Action::Plan);
-                            g.perform(Action::Group(1));
+                            if let Some(i) = (0..g.deck().cards.len()).find(|&i| g.available(i) > 0)
+                            {
+                                g.perform(Action::Card(i));
+                            }
                             let target = g.map().zones[5].pos;
                             g.target(target, false, None);
                         }
@@ -782,7 +1238,8 @@ fn encounter(g: &mut Game, index: usize) {
     }
     g.feedback = default();
     g.feedback.update(state, 0, 0.);
-    g.feedback.active[0].age = 0.032;
+    // Freeze these stills at contact, including rounds with travel time.
+    g.feedback.active[0].age = g.feedback.active[0].flight.travel() + 0.032;
     g.settings.reduced_flashes = take == "reduced";
     g.zoom = match take {
         "sector-hit" => g.zoom_for_width(2700.),

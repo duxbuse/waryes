@@ -12,8 +12,6 @@ struct Saved {
     #[serde(default)]
     fixed_command_stock: bool,
     #[serde(default)]
-    groups: Vec<Group>,
-    #[serde(default)]
     description: String,
     #[serde(default)]
     emblem: String,
@@ -38,7 +36,7 @@ impl Deck {
         }).collect::<Vec<_>>();
         json!({"id":self.id,"name":self.name,"description":self.description,"emblem":self.emblem,
             "divisionId":c.divisions[self.division].id,"activationPoints":self.points().unwrap_or(0),
-            "fixedCommandStock":true,"groups":self.groups,"units":cards})
+            "fixedCommandStock":true,"units":cards})
     }
 
     pub fn from_saved(input: Value) -> Result<Self, String> {
@@ -56,7 +54,6 @@ impl Deck {
                 .ok_or("Unknown unit")
         };
         let mut cards = Vec::new();
-        let mut remap = Vec::new();
         let mut balance = BTreeMap::<usize, i64>::new();
         if saved.units.len() > MAX_POINTS as usize {
             return Err("Too many cards".into());
@@ -73,9 +70,7 @@ impl Deck {
                     return Err("Invalid standalone transport".into());
                 }
                 *balance.entry(unit).or_default() += i64::from(row.quantity);
-                remap.push(None);
             } else {
-                remap.push(Some(cards.len()));
                 cards.push(Card {
                     unit,
                     transport,
@@ -107,16 +102,6 @@ impl Deck {
                 }
             }
         }
-        let mut groups = saved.groups;
-        for group in &mut groups {
-            for id in &mut group.cards {
-                *id = remap
-                    .get(*id)
-                    .copied()
-                    .flatten()
-                    .ok_or("Group references a missing squad")?;
-            }
-        }
         let deck = Self {
             id: saved.id,
             name: saved.name.trim().into(),
@@ -124,7 +109,6 @@ impl Deck {
             emblem: saved.emblem,
             division,
             cards,
-            groups,
         };
         deck.validate()?;
         Ok(deck)

@@ -58,6 +58,11 @@
     "HEL": [
       3,
       4
+    ],
+    "LOG": [
+      1,
+      1,
+      2
     ]
   },
   "roster": [
@@ -490,6 +495,39 @@
         "sdf_armored_transport",
         "sdf_transport_truck"
       ]
+    },
+    {
+      "unitId": "support_truck",
+      "maxCards": 1,
+      "availability": {
+        "rookie": 0,
+        "trained": 3,
+        "veteran": 0,
+        "elite": 0,
+        "legend": 0
+      }
+    },
+    {
+      "unitId": "support_heli",
+      "maxCards": 1,
+      "availability": {
+        "rookie": 0,
+        "trained": 2,
+        "veteran": 0,
+        "elite": 0,
+        "legend": 0
+      }
+    },
+    {
+      "unitId": "support_fob",
+      "maxCards": 1,
+      "availability": {
+        "rookie": 0,
+        "trained": 1,
+        "veteran": 0,
+        "elite": 0,
+        "legend": 0
+      }
     }
   ]
 }

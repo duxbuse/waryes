@@ -63,7 +63,7 @@ pub(super) fn image(id: usize) -> Image {
     // Water services form a fine dashed layer beneath the transport map.
     for main in crate::terrain::water_mains(id) {
         for &span in main.path.array_windows::<2>() {
-            let [a, b] = span.map(|p| project(p.into()));
+            let [a, b] = span.map(|p| project((p * map.size / maps::scenery(id).size).into()));
             let count = a.distance(b).ceil().max(1.) as usize;
             for i in 0..count {
                 if i % 5 < 3 {
@@ -84,7 +84,7 @@ pub(super) fn image(id: usize) -> Image {
             }
         }
     }
-    let railway = crate::terrain::railway(id);
+    let railway = map.railway();
     let links = railway
         .paths()
         .flat_map(|p| p.array_windows::<2>().copied());

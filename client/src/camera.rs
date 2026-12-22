@@ -61,8 +61,15 @@ impl Game {
     /// Keep the camera centre independent of transient panels. The central
     /// rectangle is always clear at home and when focussing a unit.
     pub(super) fn field_rect(&self) -> Rect {
-        if self.room == Room::Setup {
-            Rect::new(475., 65., self.size.x - 35., self.size.y - 120.)
+        if self.in_lobby() {
+            // The left column controls the match, the middle one is the
+            // persistent team roster. Keep the whole map in its own column.
+            Rect::new(
+                (self.size.x * 0.05).min(94.) + 760.,
+                65.,
+                self.size.x - 35.,
+                self.size.y - 120.,
+            )
         } else if self.docked() {
             let bottom = if self.history.cursor.is_some() {
                 274.
@@ -82,7 +89,7 @@ impl Game {
 
     fn flat(&self, p: Point) -> Vec2 {
         let world = Vec2::from(p) * self.scale();
-        world - Vec2::Y * 0.75 * terrain::surface(self, world)
+        Vec2::from_angle(self.yaw).rotate(world) - Vec2::Y * 0.75 * terrain::surface(self, world)
     }
     pub(super) fn metres_per_pixel(&self) -> f32 {
         self.span() / self.size.x / self.scale()
@@ -103,7 +110,13 @@ impl Game {
     /// include the terrain beyond the camera's central safe rectangle.
     pub(super) fn map_viewport(&self) -> Rect {
         if self.docked() || !self.field_open() {
-            self.field_rect()
+            let mut view = self.field_rect();
+            // Dock mixed cards above the command shelf without moving the camera
+            // when Tab switches the selected subgroup.
+            if self.docked() && self.field_open() {
+                view.max.y = view.max.y.min(hud::selection_area(self).min.y);
+            }
+            view
         } else {
             Rect::new(0., self.field_rect().min.y, self.size.x, self.size.y)
         }
@@ -137,7 +150,7 @@ impl Game {
         // Fit the middle gate and its flanking approaches between the score
         // and command bars, including on ultrawide displays.
         let field = self.field_rect().size();
-        let width = 16_000_f32.max(14_400. * field.x / (field.y * SCREEN_TO_BOARD.y));
+        let width = 7_111_f32.max(6400. * field.x / (field.y * SCREEN_TO_BOARD.y));
         self.zoom = self.zoom_for_width(width);
         // The left edge has no permanent panel. Frame the actual boundary
         // there, keeping the right-hand gate clear of the inspector.
@@ -162,10 +175,10 @@ impl Game {
                     .total_cmp(&b.distance_squared(center.into()))
             });
         if let Some(town) = nearest
-            && town.distance(center.into()) < 11_000.
+            && town.distance(center.into()) < 4900.
         {
             let offset = self.flat(town.into()).y - focus.y;
-            let allowance = self.scale() * 3600.;
+            let allowance = self.scale() * 1600.;
             focus.y += (offset * 0.5).clamp(-allowance, allowance);
         }
         if extra > 0. {
@@ -201,6 +214,10 @@ impl Game {
     // The north and south edges follow piecewise-linear ridges. Sample
     // at their knots so Home includes the full boundary at every aspect.
     fn projected_bounds(&self) -> Rect {
+        if self.yaw != 0. {
+            let (s, c) = self.yaw.sin_cos();
+            return Rect::from_center_size(Vec2::ZERO, Vec2::splat(100. * (s.abs() + c.abs())));
+        }
         static BOUNDS: [OnceLock<Rect>; maps::COUNT] = [const { OnceLock::new() }; maps::COUNT];
         *BOUNDS[self.map_id()].get_or_init(|| self.edge_bounds(-50., 50.))
     }
@@ -234,7 +251,7 @@ impl Game {
         self.focus = self.focus.clamp(-limit, limit);
         // Include both corners and every ridge under the visible strip.
         // A centre-only clamp can hide a low bank beside a high ridge.
-        if limit.y > 0. && limit.x > 0. {
+        if self.yaw == 0. && limit.y > 0. && limit.x > 0. {
             let half = visible.x * 0.5;
             let edges = self.edge_bounds(self.focus.x - half, self.focus.x + half);
             let offset = edges.center().y - bounds.center().y;
@@ -268,7 +285,7 @@ impl Game {
     pub(super) fn span(&self) -> f32 {
         if self.room == Room::Home {
             235. * self.scale()
-        } else if self.room != Room::Setup && !self.field_open() {
+        } else if !self.in_lobby() && !self.field_open() {
             68.
         } else {
             let field = self.field_rect().size() - Vec2::splat(16.);
@@ -278,7 +295,7 @@ impl Game {
         }
     }
     pub(super) fn center(&self) -> Vec2 {
-        if self.field_open() || self.room == Room::Setup {
+        if self.field_open() || self.in_lobby() {
             self.projected_bounds().center()
                 + if self.field_open() {
                     self.focus
@@ -299,11 +316,12 @@ impl Game {
             + (p - self.size * 0.5) * vec2(1., 1.25) * self.span() / self.size.x)
             / self.scale();
         // All five height fields are monotone under this orthographic tilt.
+        let world = |y| Vec2::from_angle(-self.yaw).rotate(vec2(flat.x, y));
         let reach = self.map().size * 0.1;
         let (mut low, mut high) = (flat.y - reach, flat.y + reach);
         for _ in 0..20 {
             let mid = (low + high) * 0.5;
-            if mid - 0.75 * terrain::surface(self, vec2(flat.x, mid) * self.scale()) / self.scale()
+            if mid - 0.75 * terrain::surface(self, world(mid) * self.scale()) / self.scale()
                 < flat.y
             {
                 low = mid;
@@ -311,6 +329,6 @@ impl Game {
                 high = mid;
             }
         }
-        [flat.x, (low + high) * 0.5]
+        world((low + high) * 0.5).into()
     }
 }

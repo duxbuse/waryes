@@ -22,7 +22,7 @@ pub(super) struct Plate {
     pub towns: &'static [Town],
 }
 
-pub const PLAYABLE_SIZE: i32 = 45_000;
+pub const PLAYABLE_SIZE: i32 = 20_000;
 
 pub(super) const PLATES: [Plate; 5] = [ISLE, WARD, FORGE, FJORD, CROWN];
 

@@ -1,17 +1,24 @@
-//! Native card, group and division editor. The draft stays separate from the
+//! Native card and division editor. The draft stays separate from the
 //! active deck until it validates and saves successfully.
 use super::*;
 use bevy::clipboard::Clipboard;
-use isle_rules::catalog::{Card, Deck, Division, Entry, MAX_GROUP_CARDS, MAX_GROUPS, catalog};
+use isle_rules::catalog::{Card, Deck, Division, Entry, catalog};
 use storage::Library;
 use trial::Trial;
 
+pub(super) mod art;
 mod inspect;
 mod storage;
 #[cfg(test)]
 mod tests;
 mod trial;
 mod ui;
+mod weapons;
+
+fn symbol(l: &mut Layout, icon: icons::Icon, x: f32, centre_y: f32, side: f32, ink: u32) {
+    l.text([x, centre_y - side / 2., side, side], "", 1., ink, CLEAR)
+        .icon = Some(icon);
+}
 
 const CARDS: usize = 11;
 const DECKS: usize = 8;
@@ -30,29 +37,30 @@ pub enum Edit {
     Share,
     Import,
     Rename,
-    NameGroup,
+    DeckTitle,
     Cancel,
     Accept,
     Card(usize),
     Page(usize),
     Category(usize),
     Choice(usize),
+    DropCard(usize),
     Roster(usize),
     Rank(u32),
     Transport,
+    PickTransport(usize),
     Add,
     Replace,
     Remove,
-    Tab(bool),
-    Group(usize),
-    NewGroup,
-    RemoveGroup,
+    Cards,
+    Weapons,
     Trial,
     Opponent,
     Inspect,
     Analysis(bool),
     Carrier,
     Pin,
+    Enlarge,
 }
 
 pub struct Armoury {
@@ -66,15 +74,19 @@ pub struct Armoury {
     category: usize,
     roster_page: usize,
     choice: Card,
-    groups: bool,
-    group: usize,
+    weapons: bool,
+    enlarged: bool,
+    last_click: Option<(Edit, f64)>,
     opponent: usize,
     trial: Trial,
     inspecting: bool,
     analysis: bool,
     carrier: bool,
+    transports_open: bool,
+    hover_carrier: Option<usize>,
     pinned: Option<usize>,
-    typing: Option<(Edit, String)>,
+    typing: Option<String>,
+    pinned_rank: u32,
     confirm: Option<Edit>,
     status: String,
 }
@@ -101,13 +113,17 @@ impl Armoury {
             category: 0,
             roster_page: 0,
             choice,
-            groups: false,
-            group: 0,
+            weapons: false,
+            enlarged: false,
+            last_click: None,
+            pinned_rank: 0,
             opponent: 4,
             trial: Trial::default(),
             inspecting: false,
             analysis: false,
             carrier: false,
+            transports_open: false,
+            hover_carrier: None,
             pinned: None,
             typing: None,
             confirm: None,
@@ -137,8 +153,9 @@ impl Armoury {
     fn set_draft(&mut self, deck: Deck) {
         self.trial = Trial::default();
         self.draft = deck;
-        self.groups = false;
-        self.group = 0;
+        self.weapons = false;
+        self.enlarged = false;
+        self.last_click = None;
         self.page = 0;
         self.card = 0;
         if let Some(first) = self.draft.cards.first() {
@@ -164,6 +181,21 @@ impl Armoury {
         *column = column.saturating_add(1);
         if let Err(e) = self.library.flush() {
             self.status = e;
+        }
+    }
+
+    pub(crate) fn click(&mut self, edit: Edit, now: f64) -> Edit {
+        let previous = self.last_click.take();
+        let double = match edit {
+            Edit::DeckTitle => Edit::Rename,
+            Edit::Choice(index) => Edit::DropCard(index),
+            _ => return edit,
+        };
+        if previous.is_some_and(|(action, t)| action == edit && now - t < 0.35) {
+            double
+        } else {
+            self.last_click = Some((edit, now));
+            edit
         }
     }
 
@@ -255,9 +287,23 @@ impl Armoury {
         };
     }
 
+    pub(crate) fn preview(&self) -> Option<(usize, usize)> {
+        (self.inspecting && !self.analysis)
+            .then(|| (self.focus(), usize::from(self.division().faction != "sdf")))
+    }
+    pub(crate) fn preview_area(&self) -> Rect {
+        if self.enlarged {
+            Rect::new(14., 129., 736., 569.)
+        } else {
+            Rect::new(14., 122., 280., 312.)
+        }
+    }
+
     fn focus(&self) -> usize {
         if self.carrier {
-            self.choice.transport.unwrap_or(self.choice.unit)
+            self.hover_carrier
+                .or(self.choice.transport)
+                .unwrap_or(self.choice.unit)
         } else {
             self.choice.unit
         }
@@ -289,13 +335,47 @@ impl Armoury {
         Ok(())
     }
 
-    fn change(&mut self, action: Edit) -> Result<(), String> {
+    pub(crate) fn change(&mut self, action: Edit) -> Result<(), String> {
         use Edit::*;
+        if !matches!(
+            action,
+            Enlarge
+                | Carrier
+                | Choice(_)
+                | Category(_)
+                | Roster(_)
+                | Rank(_)
+                | Transport
+                | PickTransport(_)
+        ) {
+            self.enlarged = false;
+        }
+        self.hover_carrier = None;
+        if !matches!(action, Transport) {
+            self.transports_open = false;
+        }
+        if matches!(
+            action,
+            Choice(_) | Card(_) | PickTransport(_) | Rank(_) | Transport | Weapons
+        ) {
+            self.inspecting = true;
+            self.analysis = false;
+        }
         match action {
+            Enlarge => self.enlarged = !self.enlarged,
             Inspect => self.inspecting = !self.inspecting,
             Analysis(show) => self.analysis = show,
-            Carrier => self.carrier = !self.carrier,
-            Pin => self.pinned = self.pinned.is_none().then(|| self.focus()),
+            Carrier if self.choice.transport.is_some() => {
+                self.carrier = !self.carrier;
+                self.weapons = true;
+            }
+            Pin => {
+                self.pinned = self.pinned.is_none().then(|| self.focus());
+                self.pinned_rank = self.choice.veterancy;
+            }
+            DeckTitle => self.status = "Double-click the title to rename this deck.".into(),
+            Cards => self.weapons = false,
+            Weapons => self.weapons = true,
             Select(id) => self.load(id),
             DeckPage(i) => self.deck_page = i,
             Clone => {
@@ -322,21 +402,14 @@ impl Armoury {
                 self.load(0);
                 self.status = "Local deck deleted.".into();
             }
-            Rename => self.typing = Some((Rename, self.draft.name.clone())),
-            NameGroup if !self.draft.groups.is_empty() => {
-                self.typing = Some((NameGroup, self.draft.groups[self.group].name.clone()))
-            }
+            Rename => self.typing = Some(self.draft.name.clone()),
             Accept => {
-                if let Some((kind, text)) = self.typing.take() {
+                if let Some(text) = self.typing.take() {
                     let name = text.trim();
                     if name.is_empty() {
                         return Err("Enter a name first".into());
                     }
-                    if kind == Rename {
-                        self.draft.name = name.into();
-                    } else {
-                        self.draft.groups[self.group].name = name.into();
-                    }
+                    self.draft.name = name.into();
                 }
             }
             Cancel => self.typing = None,
@@ -349,22 +422,16 @@ impl Armoury {
                 }
             }
             Roster(i) => self.roster_page = i,
-            Choice(index) => self.choose(&self.division().roster[index]),
-            Card(index) if self.groups => {
-                let group = self
-                    .draft
-                    .groups
-                    .get_mut(self.group)
-                    .ok_or("Create a group first")?;
-                if let Some(pos) = group.cards.iter().position(|&j| j == index) {
-                    if group.cards.len() == 1 {
-                        return Err("Keep one card or remove the group".into());
-                    }
-                    group.cards.remove(pos);
-                } else if group.cards.len() < MAX_GROUP_CARDS {
-                    group.cards.push(index);
+            DropCard(index) => {
+                self.change(Choice(index))?;
+                return self.change(Add);
+            }
+            Choice(index) => {
+                let entry = &self.division().roster[index];
+                if entry.unit != self.choice.unit {
+                    self.choose(entry);
                 } else {
-                    return Err("A group holds up to eight cards".into());
+                    self.carrier = false;
                 }
             }
             Card(index) => {
@@ -380,11 +447,19 @@ impl Armoury {
                 self.choice.quantity = count;
             }
             Transport => {
-                let options = &self.entry().transports;
-                if let Some(current) = self.choice.transport {
-                    let i = options.iter().position(|&id| id == current).unwrap_or(0);
-                    self.choice.transport = Some(options[(i + 1) % options.len()]);
+                self.transports_open = !self.transports_open;
+                if self.transports_open {
+                    self.carrier = true;
+                    self.weapons = true;
                 }
+            }
+            PickTransport(id) => {
+                if !self.entry().transports.contains(&id) {
+                    return Err("Transport unavailable".into());
+                }
+                self.choice.transport = Some(id);
+                self.weapons = true;
+                self.carrier = true;
             }
             Add | Replace => {
                 let mut candidate = self.draft.clone();
@@ -399,43 +474,16 @@ impl Armoury {
                 self.card = id;
                 self.page = id / CARDS;
                 self.draft = candidate;
+                self.weapons = false;
             }
             Remove if !self.draft.cards.is_empty() => {
                 self.draft.cards.remove(self.card);
-                for group in &mut self.draft.groups {
-                    group.cards.retain(|&index| index != self.card);
-                    for index in &mut group.cards {
-                        if *index > self.card {
-                            *index -= 1;
-                        }
-                    }
-                }
-                self.draft.groups.retain(|g| !g.cards.is_empty());
-                self.group = self.group.min(self.draft.groups.len().saturating_sub(1));
+                self.weapons = false;
                 self.card = self.card.min(self.draft.cards.len().saturating_sub(1));
                 self.page = self.card / CARDS;
                 if let Some(card) = self.draft.cards.get(self.card) {
                     self.inspect(*card);
                 }
-            }
-            Tab(groups) => self.groups = groups,
-            Group(i) => self.group = i,
-            NewGroup => {
-                if self.draft.groups.len() == MAX_GROUPS {
-                    return Err("A deck holds up to four groups".into());
-                }
-                if self.draft.cards.is_empty() {
-                    return Err("Add a card before creating a group".into());
-                }
-                self.group = self.draft.groups.len();
-                self.draft.groups.push(isle_rules::catalog::Group {
-                    name: format!("Group {}", self.group + 1),
-                    cards: vec![self.card],
-                });
-            }
-            RemoveGroup if !self.draft.groups.is_empty() => {
-                self.draft.groups.remove(self.group);
-                self.group = self.group.saturating_sub(1);
             }
             Trial => self.trial.run(
                 self.draft.clone(),
@@ -447,11 +495,7 @@ impl Armoury {
             }
             _ => (),
         }
-        if matches!(
-            action,
-            Add | Replace | Remove | RemoveGroup | NewGroup | Accept | Clone
-        ) || self.groups && matches!(action, Card(_))
-        {
+        if matches!(action, Add | Replace | Remove | Accept | Clone) {
             self.trial = trial::Trial::default();
         }
         Ok(())
@@ -466,6 +510,21 @@ fn copy_name(original: &str) -> String {
     text + " copy"
 }
 
+/// The same candidate drives the stats, weapons and rotating model.
+/// Merely browsing never changes the transport which Add will purchase.
+pub(crate) fn preview_transport(g: &mut Game) {
+    if g.armoury.transports_open {
+        g.armoury.hover_carrier = match g.cursor.and_then(|p| hit(g, p)) {
+            Some(Action::Armoury(Edit::PickTransport(id))) => Some(id),
+            _ => None,
+        };
+    }
+}
+
+pub(crate) fn deck_drop(g: &Game, p: Vec2) -> bool {
+    let offset = (g.size * 0.5 - vec2(600., 340.)).round();
+    !g.armoury.enlarged && Rect::new(306., 160., 748., 617.).contains(p - offset)
+}
 pub(super) fn draw(l: &mut Layout, g: &Game) {
     ui::draw(l, g);
 }
@@ -474,6 +533,10 @@ impl Armoury {
     pub fn input(&mut self, keys: &ButtonInput<KeyCode>) -> bool {
         use KeyCode::*;
         if self.typing.is_none() {
+            if self.enlarged && keys.just_pressed(Escape) {
+                self.enlarged = false;
+                return true;
+            }
             if keys.just_pressed(F2) {
                 let _ = self.change(Edit::Rename);
                 return true;
@@ -490,7 +553,7 @@ impl Armoury {
             }
             return true;
         }
-        let (kind, text) = self.typing.as_mut().unwrap();
+        let text = self.typing.as_mut().unwrap();
         let shift = keys.pressed(ShiftLeft) || keys.pressed(ShiftRight);
         if keys.just_pressed(Backspace) {
             text.pop();
@@ -520,7 +583,7 @@ impl Armoury {
                     _ => continue,
                 }
             };
-            if text.encode_utf16().count() < if *kind == Edit::NameGroup { 32 } else { 40 } {
+            if text.encode_utf16().count() < 40 {
                 text.push(ch);
             }
         }

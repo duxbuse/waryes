@@ -461,7 +461,7 @@ fn reserve_yards(
 #[test]
 fn each_farming_village_has_at_least_three_working_farmyards() {
     for index in 0..crate::maps::COUNT {
-        let map = crate::maps::get(index);
+        let map = crate::maps::scenery(index);
         for (id, site) in map.buildings.iter().enumerate() {
             if site.settlement.is_farm() {
                 let farm = map.districts(index).farmland(id);
@@ -483,7 +483,7 @@ fn each_farming_village_has_at_least_three_working_farmyards() {
 
 #[test]
 fn barley_cross_retains_its_western_crop_strip() {
-    let map = crate::maps::get(0);
+    let map = crate::maps::scenery(0);
     let d = map.districts(0);
     let id = map
         .buildings

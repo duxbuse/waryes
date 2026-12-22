@@ -262,6 +262,7 @@ impl State {
                         self.building(b)
                             .is_some_and(|house| inside(house.pos, z.pos, z.size))
                             && self.buildings[b] > 0.
+                            && self.known_site(team, b)
                             && !enemies.iter().any(|e| e.building == Some(b))
                             && !self
                                 .units
@@ -406,7 +407,7 @@ impl State {
 }
 
 impl State {
-    // CPUs use a tactical opening. Human players have an editable starter group.
+    // CPUs use a tactical opening. Human players can buy a starter.
     // All costs and stock are charged normally.
     pub(super) fn bot_opening(&mut self, owner: usize) -> bool {
         let team = self.side(owner);
@@ -416,7 +417,7 @@ impl State {
         let style = PlayStyle::from_deck(deck);
         let escort = matches!(style, PlayStyle::Mechanized | PlayStyle::InfantrySupport);
         let air = style == PlayStyle::AirPower;
-        let opening = deck.groups.first();
+        let opening = deck.opening_cards();
         let cards = |role: &str| {
             let mut group = (0..deck.cards.len())
                 .filter(|&i| {
@@ -424,12 +425,7 @@ impl State {
                     !data.commander && data.category == role && !data.weapons.is_empty()
                 })
                 .collect::<Vec<_>>();
-            group.sort_by_key(|&i| {
-                (
-                    !opening.is_some_and(|g| g.cards.contains(&i)),
-                    !style.prefers(deck.cards[i]),
-                )
-            });
+            group.sort_by_key(|&i| (!opening.contains(&i), !style.prefers(deck.cards[i])));
             group
         };
         let map = self.map();

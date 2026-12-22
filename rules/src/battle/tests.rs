@@ -12,7 +12,10 @@ fn opening_uses_deck_groups_and_paired_stock_before_the_clock_runs() {
             .iter()
             .filter(|u| u.card == i && u.mounted.is_none())
             .count();
-        assert_eq!(card.quantity - game.remaining[0][i], bought as u32);
+        assert_eq!(
+            card.quantity - game.remaining[0][i],
+            (bought + game.hangar.iter().filter(|a| a.card == i).count()) as u32
+        );
     }
     assert_eq!(game.tick, 0);
     assert!(game.for_seat(1).units.is_empty());
@@ -164,20 +167,20 @@ fn squad() -> State {
 #[test]
 fn boarding_closes_the_gap_from_both_sides_and_stops_at_contact() {
     let mut s = tactical_fixture(&["sdf_transport_truck", "sdf_trooper"]);
-    s.units[0].pos = [-5000., 0.];
-    s.units[1].pos = [-4400., 0.];
+    s.units[0].pos = [-2200., 0.];
+    s.units[1].pos = [-1600., 0.];
     assert!(order(&mut s, 2, Action::Mount(1)));
     advance(&mut s, HZ);
-    assert!(s.units[1].pos[0] < -4400.);
+    assert!(s.units[1].pos[0] < -1600.);
     assert!(
-        s.units[0].pos[0] > -5000.,
+        s.units[0].pos[0] > -2200.,
         "the truck must come to meet the squad"
     );
     // 600 m at 120 + 15 km/h takes 16 s. A truck alone needs 18 s.
     advance(&mut s, 15 * HZ);
     assert_eq!(s.units[1].mounted, Some(1));
     let pickup = s.units[0].pos;
-    assert!((pickup[0] + 4468.).abs() < 3.);
+    assert!((pickup[0] + 1668.).abs() < 3.);
     advance(&mut s, HZ);
     assert_eq!(s.units[0].pos, pickup);
     assert_eq!(s.units[1].pos, pickup);
@@ -188,28 +191,28 @@ fn boarding_closes_the_gap_from_both_sides_and_stops_at_contact() {
 fn boarding_does_not_steer_an_allied_commanders_transport() {
     let mut s = tactical_fixture(&["sdf_transport_truck", "sdf_trooper"]);
     s.units[0].owner = 2;
-    s.units[0].pos = [-5000., 0.];
-    s.units[1].pos = [-4970., 0.];
+    s.units[0].pos = [-2200., 0.];
+    s.units[1].pos = [-2170., 0.];
     assert!(!order(&mut s, 1, Action::Pickup(2)));
     assert!(order(&mut s, 2, Action::Mount(1)));
     advance(&mut s, 8 * HZ);
-    assert_eq!(s.units[0].pos, [-5000., 0.]);
+    assert_eq!(s.units[0].pos, [-2200., 0.]);
     assert_eq!(s.units[1].mounted, Some(1));
 }
 
 #[test]
 fn boarding_resumes_interrupted_travel_but_honours_later_orders() {
     let mut s = tactical_fixture(&["sdf_transport_truck", "sdf_trooper"]);
-    s.units[0].pos = [-4700., 0.];
-    s.units[1].pos = [-4400., 0.];
-    let onward = Action::Fast([-5000., 0.]);
+    s.units[0].pos = [-1900., 0.];
+    s.units[1].pos = [-1600., 0.];
+    let onward = Action::Fast([-2200., 0.]);
     assert!(!order(&mut s, 1, Action::Pickup(2)));
     assert!(order(&mut s, 1, onward));
     assert!(order(&mut s, 2, Action::Mount(1)));
     assert_eq!(s.units[0].orders, [Action::Pickup(2), onward]);
     advance(&mut s, HZ);
     let pickup_leg = s.units[0].pos;
-    assert!(pickup_leg[0] > -4700.);
+    assert!(pickup_leg[0] > -1900.);
 
     let mut stopped = s.clone();
     assert!(order(&mut stopped, 1, Action::Stop));
@@ -227,15 +230,15 @@ fn boarding_resumes_interrupted_travel_but_honours_later_orders() {
     assert_eq!(s.units[1].mounted, Some(1));
     assert_eq!(s.units[0].orders, [onward]);
     advance(&mut s, 20 * HZ);
-    assert_eq!(s.units[1].pos, [-5000., 0.]);
+    assert_eq!(s.units[1].pos, [-2200., 0.]);
 }
 
 #[test]
 fn boarding_routes_around_obstacles_with_either_unit_moving_first() {
     for (carrier, squad) in [(0, 1), (1, 0)] {
         let mut s = tactical_fixture(&["sdf_armored_transport", "sdf_trooper"]);
-        s.units[0].pos = [-1945., -1800.];
-        s.units[1].pos = [-1655., -1800.];
+        s.units[0].pos = [-864.44, -800.];
+        s.units[1].pos = [-735.56, -800.];
         assert!(!s.map().segment_open(s.units[0].pos, s.units[1].pos));
         s.units.swap(carrier, 0);
         s.units[0].id = 1;
@@ -261,8 +264,8 @@ fn boarding_routes_around_obstacles_with_either_unit_moving_first() {
 #[test]
 fn boarding_recovers_when_traffic_deflects_the_squad_off_the_shared_route() {
     let mut s = tactical_fixture(&["sdf_transport_truck", "sdf_trooper"]);
-    s.units[0].pos = [-5000., 0.];
-    s.units[1].pos = [-4400., 0.];
+    s.units[0].pos = [-2200., 0.];
+    s.units[1].pos = [-1600., 0.];
     assert!(order(&mut s, 2, Action::Mount(1)));
     advance(&mut s, 14 * HZ);
     s.units[1].pos[1] += 6.;
@@ -273,11 +276,11 @@ fn boarding_recovers_when_traffic_deflects_the_squad_off_the_shared_route() {
 #[test]
 fn boarding_a_helicopter_meets_on_ground_and_aborts_when_the_squad_is_lost() {
     let mut s = tactical_fixture(&["sdf_grav_lander", "sdf_trooper"]);
-    s.units[0].pos = [-5000., 0.];
-    s.units[1].pos = [-4400., 0.];
+    s.units[0].pos = [-2200., 0.];
+    s.units[1].pos = [-1600., 0.];
     assert!(order(&mut s, 2, Action::Mount(1)));
     advance(&mut s, HZ);
-    assert!(s.units[0].pos[0] > -5000. && s.units[1].pos[0] < -4400.);
+    assert!(s.units[0].pos[0] > -2200. && s.units[1].pos[0] < -1600.);
     let mut lost = s.clone();
     lost.units[1].hp = 0.;
     advance(&mut lost, HZ);
@@ -291,13 +294,13 @@ fn boarding_a_helicopter_meets_on_ground_and_aborts_when_the_squad_is_lost() {
 #[test]
 fn boarding_a_group_serves_the_nearest_squad_first_without_extra_movement() {
     let mut s = tactical_fixture(&["sdf_transport_truck", "sdf_trooper", "sdf_trooper"]);
-    s.units[0].pos = [-4700., 0.];
-    s.units[1].pos = [-5000., 0.];
-    s.units[2].pos = [-4600., 0.];
+    s.units[0].pos = [-1900., 0.];
+    s.units[1].pos = [-2200., 0.];
+    s.units[2].pos = [-1800., 0.];
     assert_eq!(s.command_count(0, &[2, 3], Action::Mount(1), false), 2);
     assert_eq!(s.units[0].orders, [Action::Pickup(3)]);
     advance(&mut s, HZ);
-    assert!((s.units[0].pos[0] + 4666.667).abs() < 0.01);
+    assert!((s.units[0].pos[0] + 1866.667).abs() < 0.01);
     advance(&mut s, 2 * HZ);
     assert_eq!(s.units[2].mounted, Some(1));
     assert_eq!(s.units[0].orders, [Action::Pickup(2)]);
@@ -309,27 +312,27 @@ fn boarding_a_group_serves_the_nearest_squad_first_without_extra_movement() {
 #[test]
 fn boarding_helps_the_first_ready_squad_when_two_pickups_are_queued() {
     let mut s = tactical_fixture(&["sdf_transport_truck", "sdf_trooper", "sdf_trooper"]);
-    s.units[0].pos = [-4700., 0.];
-    s.units[1].pos = [-4800., 0.];
-    s.units[2].pos = [-4550., 0.];
-    assert!(order(&mut s, 2, Action::Move([-4900., 0.])));
-    assert!(order(&mut s, 3, Action::Move([-4555., 0.])));
+    s.units[0].pos = [-1900., 0.];
+    s.units[1].pos = [-2000., 0.];
+    s.units[2].pos = [-1750., 0.];
+    assert!(order(&mut s, 2, Action::Move([-2100., 0.])));
+    assert!(order(&mut s, 3, Action::Move([-1755., 0.])));
     assert!(s.command(0, &[2, 3], Action::Mount(1), true));
     advance(&mut s, 6 * HZ);
     assert_eq!(s.units[2].mounted, Some(1));
-    assert_eq!(s.units[1].orders.first(), Some(&Action::Move([-4900., 0.])));
+    assert_eq!(s.units[1].orders.first(), Some(&Action::Move([-2100., 0.])));
 }
 
 #[test]
 fn boarding_now_takes_priority_over_waiting_for_a_queued_squad() {
     let mut s = tactical_fixture(&["sdf_transport_truck", "sdf_trooper", "sdf_trooper"]);
-    s.units[0].pos = [-4700., 0.];
-    s.units[1].pos = [-5000., 0.];
-    s.units[2].pos = [-4600., 0.];
-    assert!(order(&mut s, 2, Action::Move([-4950., 0.])));
+    s.units[0].pos = [-1900., 0.];
+    s.units[1].pos = [-2200., 0.];
+    s.units[2].pos = [-1800., 0.];
+    assert!(order(&mut s, 2, Action::Move([-2150., 0.])));
     assert!(s.command(0, &[2], Action::Mount(1), true));
     advance(&mut s, HZ);
-    assert_eq!(s.units[0].pos, [-4700., 0.]);
+    assert_eq!(s.units[0].pos, [-1900., 0.]);
     assert!(order(&mut s, 3, Action::Mount(1)));
     advance(&mut s, 3 * HZ);
     assert_eq!(s.units[2].mounted, Some(1));
@@ -524,7 +527,7 @@ fn normal_foot_squad_can_occupy_leave_and_dig_in() {
     advance(&mut s, 2 * HZ);
     assert_eq!(s.units[1].building, None);
     assert!(order(&mut s, passenger, Action::DigIn));
-    let id = s.map().buildings.len();
+    let id = s.map().site_count();
     advance(&mut s, 30 * HZ - 1);
     assert_eq!(s.buildings.len(), id);
     s.step();
@@ -614,6 +617,7 @@ fn spotted_target_orders_expire_outside_vision_and_never_reveal_cargo() {
 #[test]
 fn combat_respects_aim_ammo_and_protection() {
     let mut s = skirmish();
+    s.units[1].kind = kind("vanguard_command_squad");
     let (id, enemy) = (s.units[0].id, s.units[1].id);
     s.units[1].pos = s.units[0].pos;
     s.units[1].return_fire = true;
@@ -773,8 +777,7 @@ fn every_starter_has_a_legal_opening_on_all_five_maps() {
             assert!(s.credits[0] >= 100);
             assert!(s.units.iter().all(|u| s.deployable(0, u.card, u.pos)));
             assert!(
-                deck.groups[0]
-                    .cards
+                deck.opening_cards()
                     .iter()
                     .all(|&i| s.remaining[0][i] < deck.cards[i].quantity)
             );
@@ -881,6 +884,7 @@ fn mixed_selection_applies_special_orders_only_to_eligible_friendly_units() {
 #[test]
 fn return_fire_can_defend_without_canceling_a_move() {
     let mut s = skirmish();
+    s.units[1].kind = kind("vanguard_command_squad");
     let (id, enemy) = (s.units[0].id, s.units[1].id);
     let pos = s.units[0].pos;
     s.units[1].pos = pos;
@@ -903,7 +907,7 @@ fn return_fire_can_defend_without_canceling_a_move() {
 
 #[test]
 fn reverse_turns_do_not_delay_turret_return_fire() {
-    let mut s = aa_match("sdf_bastion_mbt", "vanguard_hunter_tank", [-4900., 0.]);
+    let mut s = aa_match("sdf_bastion_mbt", "vanguard_command_squad", [-4900., 0.]);
     s.units[0].pos = [-4900., 0.];
     assert!(order(&mut s, 1, Action::ReturnFire(true)));
     assert!(order(&mut s, 1, Action::Reverse([-4900., 100.])));
@@ -949,7 +953,7 @@ fn lost_transmission_uses_a_single_timed_contestable_recovery() {
     s.step();
     let site = s.relay.clone().unwrap();
     assert_eq!(site.opens, s.tick + 30 * HZ);
-    assert_eq!(site.until, site.opens + 60 * HZ);
+    assert_eq!(site.until, site.opens + 300 * HZ);
     s.units[0].pos = site.pos;
     advance(&mut s, 30 * HZ);
     assert_eq!(s.relay.as_ref().unwrap().held, 0);
@@ -1062,8 +1066,8 @@ fn transport_truck_drives_at_catalogue_kilometres_per_hour() {
     for (z, kmh) in [(0., 120.), (80., 50.)] {
         let mut truck = Unit {
             kind: kind("sdf_transport_truck"),
-            pos: [-5000., z],
-            path: vec![[-3600., z]],
+            pos: [-2600., z],
+            path: vec![[-1200., z]],
             ..Default::default()
         };
         let start = truck.pos;
@@ -1088,9 +1092,9 @@ fn ground_speed_changes_at_the_pavement_edge_even_within_the_causeway_band() {
         .iter()
         .position(|u| u.id == "sdf_armored_transport")
         .unwrap();
-    for (z, paved) in [(0., true), (10., true), (12., false), (200., false)] {
+    for (z, paved) in [(0., true), (10., true), (12., false), (100., false)] {
         for reverse in [false, true] {
-            let start = [-2000., z];
+            let start = [-2200., z];
             assert!(map.road(start));
             let mut unit = Unit {
                 kind,
@@ -1119,6 +1123,7 @@ fn ground_speed_changes_at_the_pavement_edge_even_within_the_causeway_band() {
 #[test]
 fn repeating_slots_cycle_after_the_last_release_in_the_clip() {
     let mut s = skirmish();
+    s.units[1].kind = kind("vanguard_command_squad");
     let enemy = s.units[1].id;
     let id = s.units[0].id;
     s.units[1].pos = s.units[0].pos;
@@ -1255,7 +1260,7 @@ fn persistent_trench_survives_exit_reuse_and_destruction() {
     assert!(order(&mut s, carrier, Action::Unload));
     assert!(!order(&mut s, carrier, Action::DigIn));
     let pos = s.units[1].pos;
-    let b = s.map().buildings.len();
+    let b = s.map().site_count();
     s.units[1].heading = 0.;
     assert!(order(&mut s, id, Action::DigIn));
     advance(&mut s, 10 * HZ);
@@ -1352,7 +1357,7 @@ fn private_human_slots_vote_control_and_redeploy_on_the_other_side() {
         }
     ));
     assert!(s.apply(3, Order::Deck(decks[2].clone())));
-    assert!(s.apply(3, Order::Group(0)));
+    assert!(s.apply(3, Order::Starter));
     assert!(s.apply(3, Order::ResetPlan));
     let p = s.map().entries[0][0];
     assert!(s.apply(0, Order::Buy { card: 0, pos: p }));
@@ -1641,6 +1646,8 @@ fn spotted_across_a_street(shooter: &str) -> State {
 }
 
 fn spotted_pair(shooter: &str, source: Point, target: Point) -> State {
+    let source = source.map(|x| x * 4. / 9.);
+    let target = target.map(|x| x * 4. / 9.);
     let mut s = aa_match(shooter, "vanguard_hunter_tank", target);
     s.units[0].pos = source;
     s.units[1].owner = 1;
@@ -1693,12 +1700,18 @@ fn blocked_direct_fire_cancels_a_stale_chase_and_restarts_aim() {
 }
 
 fn spotted_near_a_corner() -> State {
-    spotted_pair("sdf_bastion_mbt", [-10870., -17441.], [-10730., -17441.])
+    // The tank starts screened, with a clear lane one four-metre sidestep away.
+    let s = spotted_pair("sdf_bastion_mbt", [-10870., -17443.], [-10730., -17443.]);
+    let [x, y] = s.units[0].pos;
+    assert!(s.clear_sight([x, y + 4.], s.units[1].pos));
+    s
 }
 
 #[test]
 fn blocked_side_step_finds_a_lane() {
     let mut s = spotted_near_a_corner();
+    // Test the firing lane without a return shot killing the stepping tank.
+    s.units[1].ammo.clear();
     let from = s.units[0].pos;
     let enemy = s.units[1].pos;
     assert!(s.attack_blocked(&s.units[0], 2));
@@ -2107,11 +2120,17 @@ fn with_fighter() -> State {
     let card = fighter_card(&s);
     let pos = s.map().entries[0][0];
     assert!(s.apply(0, Order::Buy { card, pos }));
-    let id = s.units[0].id;
+    assert!(s.units.is_empty());
+    let id = s.hangar[0].id;
     assert!(!order(&mut s, id, Action::Evacuate));
     for seat in 0..2 {
         assert!(s.apply(seat, Order::Ready));
     }
+    assert!(s.apply(0, relaunch(id)));
+    advance(&mut s, 3 * HZ);
+    s.units[0].stop();
+    s.units[0].born = 0;
+    s.tick = 0;
     s.units[0].pos = [0., 0.];
     s
 }
@@ -2177,7 +2196,7 @@ fn low_fuel_reserves_the_flight_home_and_counts_return_time() {
     s.tick = total - home;
     s.step();
     assert!(s.units[0].evacuating());
-    assert!(s.units[0].fuel_left(s.tick) > total * 15 / 100);
+    assert_eq!(s.units[0].fuel_left(s.tick), home - 1);
 }
 
 #[test]
@@ -2303,7 +2322,7 @@ fn manpads_see_and_engage_helicopters_at_full_range_without_extending_plane_rang
 }
 
 #[test]
-fn manpads_stay_hidden_while_aiming_then_briefly_reveal_themselves_to_helicopters() {
+fn manpads_reveal_their_launch_in_the_open_but_not_under_a_canopy() {
     for team in ["sdf_manpads_reserve", "sdf_manpads", "sdf_manpads_sf"] {
         for helicopter in [
             "vanguard_raven_hunter",
@@ -2328,7 +2347,11 @@ fn manpads_stay_hidden_while_aiming_then_briefly_reveal_themselves_to_helicopter
                 assert!(s.units[0].shot.is_some());
                 assert_eq!(
                     s.for_seat(1).units.len(),
-                    2,
+                    if map.cover(pos) > maps::WOODLAND_THRESHOLD {
+                        1
+                    } else {
+                        2
+                    },
                     "{team} / {helicopter} at {pos:?}"
                 );
                 s.tick += 3 * HZ;
@@ -2336,6 +2359,122 @@ fn manpads_stay_hidden_while_aiming_then_briefly_reveal_themselves_to_helicopter
             }
         }
     }
+}
+
+#[test]
+fn two_trees_screen_a_woodland_squad_from_the_open_field_on_black_isle() {
+    // This lane passes two trunks, at x = -3550 and -3539, before leaving the wood.
+    let woods = [-3576., 812.];
+    let field = [-3504., 812.];
+    let mut s = aa_match("sdf_trooper_mech", "sdf_trooper_mech", field);
+    s.units[0].pos = woods;
+    s.units[1].owner = 1;
+    assert!(s.map().walkable(woods) && s.map().walkable(field));
+    assert_eq!(s.units[0].concealment_delay(&s), Some(0));
+    assert_eq!(s.units[1].concealment_delay(&s), None);
+    assert!(s.clear_sight(woods, field));
+    assert!(!s.clear_sight(field, woods));
+    assert_eq!(s.for_seat(0).units.len(), 2);
+    assert_eq!(s.for_seat(1).units.len(), 1);
+
+    // After a 2.5 m sidestep the ray passes 1.12 m and 1.55 m from the
+    // trunk centres. It misses the trunks but still clips both crowns.
+    s.units[1].pos = [field[0], field[1] + 2.5];
+    assert!(s.clear_sight(woods, s.units[1].pos));
+    assert!(!s.clear_sight(s.units[1].pos, woods));
+    assert_eq!(s.for_seat(1).units.len(), 1);
+
+    // At 4 m the observer clears one crown and can now see into the wood.
+    s.units[1].pos = [field[0], field[1] + 4.];
+    assert_eq!(s.units[1].concealment_delay(&s), None);
+    assert!(s.clear_sight(s.units[1].pos, woods));
+    assert_eq!(s.for_seat(1).units.len(), 2);
+}
+
+#[test]
+fn a_single_tree_leaves_detection_up_to_the_woodland_stealth_bonus() {
+    let woods = [-3576., 812.];
+    let mut s = aa_match("sdf_trooper_mech", "sdf_trooper_mech", [-3062., 839.]);
+    s.units[0].pos = woods;
+    s.units[1].owner = 1;
+    // The same treeline seen past one trunk. Good becomes Very Good
+    // in cover, giving a detection limit of 660 m before terrain, 515.54 m here.
+    assert!(s.clear_sight(s.units[1].pos, woods));
+    assert!(s.visible(&s.units[0]));
+    s.units[1].pos[0] += 1.;
+    assert!(s.clear_sight(s.units[1].pos, woods));
+    assert!(!s.visible(&s.units[0]));
+    assert!(s.visible(&s.units[1]));
+    s.units[0].shot = Some((s.tick, s.units[1].pos));
+    assert!(s.visible(&s.units[0]));
+    s.tick += 3 * HZ;
+    assert!(!s.visible(&s.units[0]));
+}
+
+#[test]
+fn overhead_observers_cannot_pick_out_the_squad_at_the_treeline_or_in_a_house() {
+    for id in [
+        "sdf_falcon_gunship_at",
+        "vanguard_star_fighter",
+        "vanguard_scout_skimmer",
+        "vanguard_swift_skimmer_auto",
+    ] {
+        let mut s = aa_match("sdf_trooper_mech", id, [-3062., 839.]);
+        s.units[1].owner = 1;
+        s.units[0].pos = [-3576., 812.];
+        assert!(s.clear_sight(s.units[1].pos, s.units[0].pos));
+        assert_eq!(s.for_seat(1).units.len(), 1, "{id} into foliage");
+        assert_eq!(s.for_seat(0).units.len(), 2, "looking up at {id}");
+        s.units[0].shot = Some((s.tick, s.units[1].pos));
+        assert!(!s.visible(&s.units[0]), "{id} after a shot");
+        s.units[0].shot = None;
+        let house = s.building(0).unwrap().pos;
+        s.units[0].building = Some(0);
+        s.units[0].pos = house;
+        s.units[1].pos = [house[0] + 240., house[1]];
+        assert!(!s.visible(&s.units[0]), "{id} into a garrison");
+        assert!(s.visible(&s.units[1]), "from the garrison at {id}");
+    }
+}
+
+#[test]
+fn overhead_sight_reaches_only_a_hundred_metres_into_cover_and_keeps_open_ground() {
+    for id in ["sdf_falcon_gunship_at", "vanguard_star_fighter"] {
+        let mut s = aa_match("sdf_bastion_mbt", id, [0., 0.]);
+        for pos in [[-3576., 812.], s.building(0).unwrap().pos] {
+            s.units[0].pos = pos;
+            s.units[1].pos = [pos[0] + 100., pos[1]];
+            assert!(s.visible(&s.units[0]), "{id} at 100m");
+            s.units[1].pos[0] += 1.;
+            assert!(!s.visible(&s.units[0]), "{id} at 101m");
+        }
+        s.units[0].pos = s.map().entries[0][1];
+        s.units[1].pos = [s.units[0].pos[0] + 500., s.units[0].pos[1]];
+        assert!(s.visible(&s.units[0]), "{id} in the open");
+    }
+}
+
+#[test]
+fn infantry_have_a_clear_overhead_shot_at_a_skimmer_from_a_screened_garrison() {
+    let mut s = aa_match("sdf_trooper_mech", "vanguard_swift_skimmer_auto", [0., 0.]);
+    let p = s.building(0).unwrap().pos;
+    s.units[0].pos = p;
+    s.units[0].building = Some(0);
+    let target = (0..16)
+        .map(|i| {
+            let angle = i as f32 * std::f32::consts::TAU / 16.;
+            [p[0] + angle.cos() * 270., p[1] + angle.sin() * 270.]
+        })
+        .find(|&q| s.map().walkable(q) && !s.clear_sight(p, q))
+        .unwrap();
+    s.units[1].pos = target;
+    assert!(s.visible(&s.units[1]));
+    assert!(!s.attack_blocked(&s.units[0], 2));
+    assert!(order(&mut s, 1, Action::Attack(2)));
+    assert!(s.engage(0, Some(Action::Attack(2))));
+    assert!(s.units[0].aim > 0);
+    s.units[1].kind = kind("vanguard_apc");
+    assert!(!s.visible(&s.units[1]));
 }
 
 #[test]
@@ -2354,9 +2493,11 @@ fn forest_conceals_a_quiet_manpads_team_at_close_range() {
 #[test]
 fn infantry_cover_hides_commanders_and_squads_until_they_fire() {
     let mut s = aa_match("sdf_command_squad", "vanguard_raven_hunter", [500., 0.]);
-    let pos = s.building(0).unwrap().pos;
+    // A landed helicopter looks down an open street using ground LOS.
+    s.units[1].landing_ticks = LANDING_TICKS;
+    let pos = s.building(8).unwrap().pos;
     s.units[0].pos = pos;
-    s.units[0].building = Some(0);
+    s.units[0].building = Some(8);
     s.units[1].pos = [pos[0] + 500., pos[1]];
     let mut commanders = 0;
     for (kind, data) in catalog().units.iter().enumerate() {
@@ -2375,7 +2516,7 @@ fn infantry_cover_hides_commanders_and_squads_until_they_fire() {
 }
 
 #[test]
-fn infantry_cover_applies_in_woods_and_field_defences_but_leaves_vehicles_and_open_ground_alone() {
+fn canopy_screens_ground_troops_and_vehicles_while_open_defences_only_hide_troops() {
     let mut s = aa_match("vanguard_command_squad", "sdf_falcon_gunship_at", [0., 0.]);
     let map = s.map();
     let open = map.entries[0][1];
@@ -2402,7 +2543,7 @@ fn infantry_cover_applies_in_woods_and_field_defences_but_leaves_vehicles_and_op
             "vanguard_apc",
         ] {
             s.units[0].kind = kind(id);
-            assert!(s.visible(&s.units[0]), "{id}");
+            assert_eq!(s.visible(&s.units[0]), seen, "{id}");
         }
     }
     s.units[0].kind = kind("vanguard_command_squad");
@@ -2481,10 +2622,12 @@ fn normal_optics_respect_open_ground_stealth_at_the_contact_boundary() {
 #[test]
 fn quiet_cover_advances_one_stealth_tier_up_to_exceptional() {
     let mut s = aa_match("sdf_trooper", "vanguard_raven_hunter", [0., 0.]);
-    let pos = s.building(0).unwrap().pos;
+    // A landed helicopter looks down an open street using ground LOS.
+    s.units[1].landing_ticks = LANDING_TICKS;
+    let pos = s.building(8).unwrap().pos;
     s.units[0].pos = pos;
-    s.units[0].building = Some(0);
-    // A building halves air observation range before the squad's stealth.
+    s.units[0].building = Some(8);
+    // A building halves vehicle observation range before the squad's stealth.
     for (id, limit) in [
         ("sdf_hwt_missile", 429.), // Medium to Good
         ("sdf_trooper", 330.),     // Good to Very Good
@@ -3073,7 +3216,7 @@ fn suppressed_cpu_unit_waits_for_morale_before_it_rejoins() {
 }
 
 #[test]
-fn plane_eyes_only_pick_up_air_contacts_and_ground_spotted_by_allies() {
+fn plane_eyes_pick_up_nearby_ground_contacts_and_distant_air_contacts() {
     for (idx, plane) in catalog()
         .units
         .iter()
@@ -3082,15 +3225,13 @@ fn plane_eyes_only_pick_up_air_contacts_and_ground_spotted_by_allies() {
     {
         let mut s = aa_match("sdf_nova_fighter_strike", "vanguard_hunter_tank", [20., 0.]);
         s.units[0].kind = idx;
-        assert_eq!(
-            s.for_seat(0).units.len(),
-            1,
-            "{} discovered the tank",
-            plane.id
-        );
+        assert_eq!(plane.ground_sight(), Some(1000.));
+        assert!(s.visible(&s.units[1]));
+        s.units[1].pos = [1001., 0.];
         s.units[1].shot = Some((0, s.units[0].pos));
         assert!(!s.visible(&s.units[1]));
         s.units[1].shot = None;
+        s.units[1].pos = [20., 0.];
         s.units[1].kind = kind("vanguard_raven_hunter");
         assert!(s.visible(&s.units[1]));
         s.units[1].kind = kind("vanguard_star_fighter");
@@ -3099,6 +3240,8 @@ fn plane_eyes_only_pick_up_air_contacts_and_ground_spotted_by_allies() {
         let mut scout = s.units[0].clone();
         scout.id = 3;
         scout.kind = kind("sdf_falcon_gunship_at");
+        s.units[1].pos = [1001., 0.];
+        scout.pos = s.units[1].pos;
         s.units.push(scout);
         assert!(s.visible(&s.units[1]));
         s.units[2].hp = 0.;
@@ -3107,11 +3250,94 @@ fn plane_eyes_only_pick_up_air_contacts_and_ground_spotted_by_allies() {
 }
 
 #[test]
+fn overhead_cover_conceals_aa_launches_ground_impacts_and_field_works() {
+    let mut s = aa_match("sdf_manpads", "vanguard_star_fighter", [-3062., 839.]);
+    let woods = [-3576., 812.];
+    s.units[0].pos = woods;
+    s.dig_in(0);
+    let wall = s.units[0].building.unwrap();
+    s.units[1].owner = 1;
+    s.units[0].plane_launch = Some((s.tick, s.units[1].id));
+    s.units[0].shot = Some((s.tick, s.units[1].pos));
+    assert_eq!(s.for_seat(1).units.len(), 1);
+    assert_eq!(s.for_seat(1).buildings[wall], 0.);
+    assert!(s.observe_discharge(0, 0, None, woods)[1].impact.is_none());
+    assert!(!s.may_order(&s.units[1], Action::AttackBuilding(wall)));
+    s.units[1].kind = kind("sdf_falcon_gunship_at");
+    assert!(!s.may_order(&s.units[1], Action::AttackBuilding(wall)));
+    s.units[1].pos = [woods[0] + 75., woods[1]];
+    assert!(s.for_seat(1).buildings[wall] > 0.);
+    assert!(s.observe_discharge(0, 0, None, woods)[1].impact.is_some());
+    assert!(s.may_order(&s.units[1], Action::AttackBuilding(wall)));
+    s.units[1].orders.push(Action::AttackBuilding(wall));
+    s.units[1].path.push(woods);
+    s.units[1].pos = [-3062., 839.];
+    let view = s.for_seat(1);
+    assert!(view.units[0].orders.is_empty() && view.units[0].path.is_empty());
+}
+
+#[test]
+fn overhead_spotting_keeps_an_unseen_garrison_private_until_a_squad_approaches() {
+    let mut s = aa_match("sdf_trooper", "sdf_falcon_gunship_at", [0., 0.]);
+    let pos = s.building(8).unwrap().pos;
+    s.units[0].pos = pos;
+    s.units[0].building = Some(8);
+    s.units[1].pos = [pos[0] + 250., pos[1]];
+    let mut scout = s.units[1].clone();
+    scout.id = 3;
+    scout.kind = kind("vanguard_infantry");
+    scout.pos = [pos[0] + 1900., pos[1]];
+    s.units.push(scout);
+    assert!(!s.visible(&s.units[0]));
+    assert!(s.may_order(&s.units[2], Action::Garrison(8)));
+    s.units[2].pos = [pos[0] + 15., pos[1]];
+    assert!(s.visible(&s.units[0]));
+    assert!(!s.may_order(&s.units[2], Action::Garrison(8)));
+}
+
+#[test]
+fn a_short_roof_shadow_conceals_infantry_from_flight_without_blocking_their_aim() {
+    for aircraft in ["sdf_falcon_gunship_at", "vanguard_star_fighter"] {
+        let mut s = aa_match("sdf_manpads", aircraft, [0., 0.]);
+        let site = s.building(0).unwrap();
+        let [x, z] = site.pos;
+        s.units[1].pos = [x + 255., z];
+        s.units[0].pos = [x - site.size[0] / 2. - 2., z];
+        assert!(!s.visible(&s.units[0]));
+        assert!(s.visible(&s.units[1]));
+        assert!(s.engage(0, Some(Action::Attack(2))));
+        s.units[0].pos[0] -= 26.;
+        assert!(s.visible(&s.units[0]));
+    }
+}
+
+#[test]
+fn overhead_spotting_can_be_supplied_by_a_ground_scout() {
+    let mut s = aa_match(
+        "sdf_falcon_gunship_at",
+        "vanguard_hunter_tank",
+        [-3576., 812.],
+    );
+    s.units[0].pos = [-3062., 839.];
+    assert!(!s.visible(&s.units[1]));
+    assert!(!s.engage(0, Some(Action::Attack(2))));
+    let mut scout = s.units[0].clone();
+    scout.kind = kind("sdf_trooper");
+    scout.id = 3;
+    s.units.push(scout);
+    assert!(s.visible(&s.units[1]));
+    assert!(s.engage(0, Some(Action::Attack(2))));
+    s.units[2].hp = 0.;
+    assert!(!s.engage(0, Some(Action::Attack(2))));
+    assert_eq!(s.for_seat(0).units[0].target, None);
+}
+
+#[test]
 fn plane_eyes_reveal_only_the_battery_that_actually_fired_for_three_seconds() {
     let mut s = aa_match("sdf_horizon", "vanguard_star_fighter", [3600., 0.]);
     let mut other = s.units[0].clone();
     other.id = 3;
-    other.pos = [3540., 0.];
+    other.pos = [2400., 0.];
     s.units.push(other);
     s.enable_combat_feedback();
     s.units[1].hp = 1000.;
@@ -3149,6 +3375,7 @@ fn plane_eyes_do_not_pick_up_a_launch_at_a_helicopter() {
     let mut plane = s.units[1].clone();
     plane.id = 3;
     plane.kind = kind("vanguard_star_fighter");
+    plane.pos = [1200., 0.];
     s.units.push(plane);
     for _ in 0..HZ {
         s.tick += 1;
@@ -3181,4 +3408,215 @@ fn fire_control_only_discloses_visible_locks_and_owner_reload() {
     assert!(lost.units[0].target.is_none());
     assert_eq!(lost.units[0].aim, 0);
     assert_eq!(lost.units[0].timers, vec![0.75]);
+}
+
+#[test]
+fn queued_drop_from_passenger_drives_fast_after_pickup_and_unloads() {
+    let mut s = tactical_fixture(&["sdf_transport_truck", "sdf_trooper"]);
+    s.units[0].pos = [-2200., 0.];
+    s.units[1].pos = [-2130., 0.];
+    let goal = [-1800., 0.];
+    assert!(order(&mut s, 2, Action::Mount(1)));
+    assert!(s.command(0, &[2], Action::UnloadAt(goal), true));
+    assert_eq!(
+        s.units[0].orders,
+        [Action::Pickup(2), Action::UnloadAt(goal)]
+    );
+    advance(&mut s, 3 * HZ);
+    assert_eq!(s.units[1].mounted, Some(1));
+    advance(&mut s, 13 * HZ);
+    assert_eq!(s.units[1].mounted, None);
+    assert!(distance(s.units[1].pos, goal) < 30.);
+}
+
+#[test]
+fn mixed_boarding_reserves_the_nearest_seats_without_overbooking() {
+    let mut s = tactical_fixture(&[
+        "sdf_centurion_apc",
+        "sdf_transport_truck",
+        "sdf_trooper",
+        "sdf_trooper",
+        "sdf_trooper",
+        "sdf_trooper",
+        "sdf_trooper",
+        "sdf_trooper",
+    ]);
+    for (i, u) in s.units.iter_mut().enumerate() {
+        u.pos = [if i == 1 || i == 2 { -2000. } else { -2200. }, 0.];
+    }
+    assert_eq!(
+        s.command_count(0, &[1, 2, 3, 4, 5, 6, 7, 8], Action::Mount(1), false),
+        5
+    );
+    assert_eq!(s.units[2].orders, [Action::Mount(2)]);
+    assert_eq!(s.units[3].orders, [Action::Mount(1)]);
+    advance(&mut s, 15 * HZ);
+    assert_eq!([s.passengers(1), s.passengers(2)], [2, 3]);
+}
+
+#[test]
+fn ground_fire_spends_ammunition_without_a_contact_or_lock() {
+    let mut s = tactical_fixture(&["sdf_barrage_launcher"]);
+    let target = [-2200., 0.];
+    s.units[0].pos = [-5200., 0.];
+    s.units[0].timers = vec![0.; s.units[0].ammo.len()];
+    let ammo = s.units[0].ammo.clone();
+    assert!(order(&mut s, 1, Action::AttackGround(target)));
+    advance(&mut s, 20 * HZ);
+    assert_ne!(s.units[0].ammo, ammo);
+    assert_eq!(s.units[0].orders, [Action::AttackGround(target)]);
+    assert!(order(&mut s, 1, Action::Stop));
+    assert!(s.units[0].orders.is_empty());
+}
+
+#[test]
+fn rotating_a_wall_keeps_construction_progress_and_hides_it_outside_sight() {
+    let mut s = tactical_fixture(&["sdf_trooper"]);
+    s.units[0].pos = [-2200., 0.];
+    assert!(order(&mut s, 1, Action::DigIn));
+    advance(&mut s, HZ);
+    assert!(order(&mut s, 1, Action::FaceDefense(1.25)));
+    advance(&mut s, DIG_IN_TICKS - HZ);
+    let id = s.units[0].building.unwrap();
+    assert_eq!(s.for_seat(0).building(id).unwrap().heading, 1.25);
+    let hidden = s.for_seat(1).building(id).unwrap();
+    assert_eq!(hidden.hp, 0.);
+    assert_ne!(hidden.pos, s.units[0].pos);
+    assert!(!s.available_building(id, 1));
+}
+
+#[test]
+fn stationary_logistics_rearm_friendly_units_but_cannot_repair_themselves() {
+    for source in ["support_truck", "support_heli", "support_fob"] {
+        let mut s = tactical_fixture(&[source, "sdf_bastion_mbt"]);
+        s.units[0].pos = [-2200., 0.];
+        s.units[0].hp = 1.;
+        s.units[1].pos = [-2100., 0.];
+        s.units[1].ammo.fill(0);
+        advance(&mut s, 4 * HZ);
+        assert!(s.units[1].ammo[0] > 0);
+        assert_eq!(s.units[0].hp, 1.);
+    }
+}
+
+#[test]
+fn deployment_move_respects_front_and_refunds_the_whole_purchase() {
+    let mut s = State::default();
+    let credits = s.credits[0];
+    let pos = s.map().entries[0][1];
+    assert!(s.apply(0, Order::Buy { card: 0, pos }));
+    let id = s.units[0].id;
+    let goal = [pos[0] + 50., pos[1]];
+    assert!(!order(&mut s, id, Action::Reposition([9000., 0.])));
+    assert!(order(&mut s, id, Action::Reposition(goal)));
+    assert!(s.units.iter().all(|u| u.pos == goal));
+    assert!(order(&mut s, id, Action::Sell));
+    assert!(s.units.is_empty());
+    assert_eq!(s.credits[0], credits);
+}
+
+#[test]
+fn a_secondary_house_has_a_separate_door_garrison_and_integrity() {
+    let mut s = tactical_fixture(&["sdf_trooper"]);
+    let id = s.map().buildings.len();
+    let (pos, _, town) = s.map().roof(id).unwrap();
+    assert_eq!(s.building_at(pos), Some(id));
+    s.units[0].pos = s.building(id).unwrap().exit(s.map()).unwrap();
+    assert!(order(&mut s, 1, Action::Garrison(id)));
+    advance(&mut s, 4 * HZ);
+    assert_eq!(s.units[0].building, Some(id));
+    s.buildings[id] = 0.;
+    assert!(s.buildings[town] > 0.);
+}
+
+#[test]
+fn outlying_facilities_take_squads_and_eject_them_when_destroyed() {
+    for name in [
+        "Park lodge",
+        "Lookout",
+        "Dam control room",
+        "Pumping hall",
+        "Pump house",
+        "Goods shed",
+        "Freight yard",
+        "Gatehouse",
+        "Supply warehouse",
+    ] {
+        let mut s = tactical_fixture(&["sdf_trooper", "sdf_bastion_mbt"]);
+        let map = s.map();
+        let site = (0..map.site_count())
+            .find(|&id| map.facility_name(id) == Some(name))
+            .unwrap_or_else(|| panic!("missing {name}"));
+        let door = s.building(site).unwrap().exit(map).unwrap();
+        s.units[0].pos = door;
+        assert!(order(&mut s, 1, Action::Garrison(site)), "{name}");
+        advance(&mut s, 3 * HZ);
+        assert_eq!(s.units[0].building, Some(site), "{name}");
+        assert_eq!(s.building_at(s.units[0].pos), Some(site), "{name}");
+        s.units[1].pos = door;
+        s.units[1].timers = vec![0.; s.units[1].ammo.len()];
+        s.buildings[site] = 1.;
+        assert!(order(&mut s, 2, Action::AttackBuilding(site)));
+        advance(&mut s, 12 * HZ);
+        assert_eq!(s.buildings[site], 0., "{name}");
+        assert_eq!(s.units[0].building, None, "{name}");
+        assert!(map.walkable(s.units[0].pos), "{name}");
+        assert!(!order(&mut s, 1, Action::Garrison(site)), "{name}");
+    }
+}
+
+#[test]
+fn lobby_switch_moves_only_the_human_and_keeps_decks_through_a_rematch() {
+    let mut game = State::default();
+    let host = game.decks[0].clone();
+    let guest = game.decks[1].clone();
+    let other = catalog().starters[2].clone();
+    let bot = catalog().starters[6].clone();
+    assert!(game.add_guest(0, other.clone()));
+    assert!(game.add_cpu(1, bot.clone(), 2));
+    assert!(!game.switch_lobby_team(3));
+    assert!(!game.switch_lobby_team(13));
+    assert!(game.switch_lobby_team(0));
+    assert_eq!([0, 1, 2, 3].map(|s| game.team(s)), [1, 1, 0, 1]);
+    assert_eq!(game.decks[1], host);
+    let second = game.prepare_deployment().unwrap();
+    assert_eq!(second, 2);
+    assert_eq!(game.decks[0], other);
+    assert_eq!(game.cpu[0].deck, guest);
+    assert_eq!(game.cpu[1].deck, bot);
+    assert_eq!([0, second, 1, 3].map(|s| game.team(s)), [1, 1, 0, 1]);
+    for seat in [0, 1, second] {
+        assert!(game.apply(seat, Order::Starter));
+        assert!(game.apply(seat, Order::Ready));
+    }
+    assert!(!game.switch_lobby_team(0));
+    assert!(game.apply(second, Order::Forfeit));
+    for seat in [0, 1, second] {
+        assert!(game.apply(seat, Order::Rematch));
+    }
+    assert_eq!([0, second, 1, 3].map(|s| game.team(s)), [0, 0, 1, 0]);
+    assert_eq!(game.decks[0], host);
+    assert_eq!(game.for_seat(second).decks[0], guest);
+    assert_eq!(game.decks[1], other);
+}
+
+#[test]
+fn an_empty_team_must_be_filled_and_a_full_team_cannot_take_another_player() {
+    let mut game = State::default();
+    assert!(game.switch_lobby_team(1));
+    assert_eq!([game.team(0), game.team(1)], [0, 0]);
+    assert_eq!(game.prepare_deployment(), None);
+    assert!(!game.apply(0, Order::Ready));
+    for i in 0..5 {
+        assert!(game.add_cpu(1, catalog().starters[i].clone(), 2));
+    }
+    assert!(!game.switch_lobby_team(0));
+    assert!(!game.switch_lobby_team(1));
+    assert!(!game.add_guest(1, catalog().starters[0].clone()));
+    assert_eq!(game.prepare_deployment(), Some(2));
+    assert!(game.cpu_opponent);
+    assert!(game.cpu[0].human);
+    assert_eq!(game.difficulty, 2);
+    assert_eq!(game.team(2), 0);
+    assert_eq!(game.team(1), 1);
 }

@@ -86,6 +86,19 @@ fn cues(g: &Game, view: View) -> Vec<mix::Cue> {
             interval_ms: 120,
         });
     }
+    if g.feedback.horn {
+        cues.push(mix::Cue {
+            source: None,
+            sound: Sound::Horn,
+            seed: 0,
+            pan: 0.,
+            gain: 0.9,
+            priority: 3.,
+            distant: 0.,
+            sector: 0,
+            interval_ms: 500,
+        });
+    }
     for alert in &g.feedback.alerts {
         let sound = if alert.lost {
             Sound::Loss
@@ -150,6 +163,25 @@ impl OfflineMixer {
             player: Some(music::Player::default()),
             ..Default::default()
         }
+    }
+
+    /// Keep the whole call even when the desktop capture runs below 30 fps.
+    pub fn opening(&mut self, g: &Game) -> Vec<u8> {
+        let mut pcm = vec![[0; 2]; RATE * synthesis::HORN_SECONDS];
+        let attack = self.frame(g);
+        pcm[..attack.len()].copy_from_slice(&attack);
+        let levels = self.output.control.load(Ordering::Acquire).to_le_bytes();
+        render(
+            &mut self.mix,
+            None,
+            &g.playlist,
+            levels,
+            &mut pcm[attack.len()..],
+        );
+        pcm.into_iter()
+            .flatten()
+            .flat_map(i16::to_le_bytes)
+            .collect()
     }
 
     pub fn frame(&mut self, g: &Game) -> [[i16; 2]; RATE / 30] {
@@ -332,7 +364,8 @@ impl Output {
             self.retry_at = None;
         }
         if live
-            && (g.order_feedback.new.is_some()
+            && (g.feedback.horn
+                || g.order_feedback.new.is_some()
                 || !g.feedback.new.is_empty()
                 || !g.feedback.alerts.is_empty())
         {
@@ -695,9 +728,16 @@ mod tests {
         });
         game.feedback.update(&state, 0, 0.);
         let first = cues(&game, View::new(&game));
+        assert_eq!(first.len(), 1);
         assert_eq!(first[0].sound, Sound::Hull);
-        assert_eq!(first[1].sound, Sound::Hit);
-        assert!(first[0].pan < 0. && first[1].pan > 0.);
+        assert!(first[0].pan < 0.);
+        game.feedback.update(&state, 0, 0.10);
+        assert!(cues(&game, View::new(&game)).is_empty());
+        game.feedback.update(&state, 0, 0.05);
+        let impact = cues(&game, View::new(&game));
+        assert_eq!(impact.len(), 1);
+        assert_eq!(impact[0].sound, Sound::Hit);
+        assert!(impact[0].pan > 0.);
         game.feedback.update(&state, 0, 0.);
         assert!(cues(&game, View::new(&game)).is_empty());
         state.combat[0].source = None;
@@ -705,7 +745,7 @@ mod tests {
         game.feedback.update(&state, 0, 0.);
         let second = cues(&game, View::new(&game));
         assert_eq!(second.len(), 1);
-        assert_eq!(second[0].pan, first[1].pan);
+        assert_eq!(second[0].pan, impact[0].pan);
         assert_eq!(second[0].sound, Sound::Hit);
     }
 

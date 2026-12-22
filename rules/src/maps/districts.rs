@@ -808,7 +808,7 @@ impl Map {
 #[test]
 fn outskirts_and_field_yards_connect_to_usable_town_entrances() {
     for index in 0..crate::maps::COUNT {
-        let map = crate::maps::get(index);
+        let map = crate::maps::scenery(index);
         let districts = map.districts(index);
         let mut checked = 0;
         for (id, site) in map.buildings.iter().enumerate() {
@@ -862,7 +862,7 @@ fn outskirts_and_field_yards_connect_to_usable_town_entrances() {
 #[test]
 fn garrisons_are_reachable_from_every_town_entrance() {
     for index in 0..crate::maps::COUNT {
-        let map = crate::maps::get(index);
+        let map = crate::maps::scenery(index);
         for site in &map.buildings {
             let entry = map.nearby_ground(site.pos).expect("accessible entrance");
             assert!(map.walkable(entry));

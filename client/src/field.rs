@@ -1,10 +1,13 @@
 //! Shared low-poly meshes. A small render pool retains the high-water mark
 //! across snapshots. Game IDs never double as indices into render storage.
 mod atmosphere;
+mod crater;
 mod effects;
+pub(crate) use effects::Craters;
 mod marks;
 mod models;
 mod motion;
+mod preview;
 use super::*;
 use bevy::{
     asset::RenderAssetUsages,
@@ -16,12 +19,14 @@ use bevy::{
     render::render_resource::PrimitiveTopology,
 };
 use marks::*;
+pub(crate) use models::deployed;
 pub(super) use motion::replay_stride;
 
 #[derive(Resource)]
 pub(super) struct Art {
     chassis: Vec<Handle<Mesh>>,
     rigs: Vec<Rig>,
+    previews: preview::Gallery,
     earthworks: usize,
     paint: Handle<StandardMaterial>,
     markings: Handle<Mesh>,
@@ -124,6 +129,7 @@ pub(super) fn setup(
             });
         }
     }
+    let previews = preview::Gallery::new(&mut store);
     let earthworks = chassis.len();
     for heavy in [false, true] {
         for ruined in [false, true] {
@@ -170,6 +176,7 @@ pub(super) fn setup(
     commands.insert_resource(Art {
         chassis,
         rigs,
+        previews,
         earthworks,
         paint: mats.add(StandardMaterial {
             perceptual_roughness: 0.61,
@@ -287,10 +294,12 @@ pub(super) fn label_gap(g: &Game, u: &Unit) -> f32 {
 
 // Advance overlays along the eye ray, keeping the projected pixel fixed
 // even at street level. A fixed vertical lift would displace them uphill.
-const OVERLAY: Vec3 = vec3(0., 0.8, 0.6);
+pub(super) const OVERLAY: Vec3 = vec3(0., 0.8, 0.6);
 
 struct Painter<'a> {
     g: &'a Game,
+    eye: Vec3,
+    rotation: Quat,
     ink: Marks,
     pixel: f32,
     visible: Rect,
@@ -299,9 +308,15 @@ struct Painter<'a> {
 impl<'a> Painter<'a> {
     fn begin(g: &'a Game, mesh: &mut Mesh) -> Self {
         let pixel = g.span() / g.size.x;
+        let rotation = Quat::from_rotation_y(g.yaw);
+        let eye = rotation * OVERLAY;
+        let mut ink = Marks::begin(mesh);
+        ink.eye = eye;
         Self {
             g,
-            ink: Marks::begin(mesh),
+            eye,
+            rotation,
+            ink,
             pixel,
             muzzles: HashMap::new(),
             visible: g.visible_world().inflate(24. * pixel),
@@ -313,7 +328,7 @@ impl<'a> Painter<'a> {
     }
 
     fn symbol(&self, p: Vec2, size: f32) -> Base {
-        Base::flat(self.ground(p) + OVERLAY, size)
+        Base::flat(self.ground(p) + self.eye, size)
     }
 
     fn ground_rotation(&self, p: Vec2, k: f32, heading: f32) -> Quat {
@@ -335,7 +350,7 @@ impl<'a> Painter<'a> {
         let fade = 1. - mark.progress;
         let radius = 10. + 13. * fade * fade;
         let mut ring = self.symbol(pos, self.pixel);
-        ring.p += OVERLAY * 0.045;
+        ring.p += self.eye * 0.045;
         let color = match mark.response {
             Response::Accepted => GOLD,
             Response::Queued => vec3(0.26, 1.24, 0.68),
@@ -387,7 +402,7 @@ impl<'a> Painter<'a> {
         let along = |v: Vec2| vec3(v.x, 0., v.y) * self.pixel;
         for i in (lo * count).floor() as usize..(hi * count).ceil() as usize {
             let t = (i as f32 + 0.5) / count;
-            let center = self.ground(from.lerp(to, t)) + OVERLAY;
+            let center = self.ground(from.lerp(to, t)) + self.eye;
             if i % 4 == 3 {
                 Base {
                     p: center,
@@ -421,22 +436,30 @@ impl<'a> Painter<'a> {
             let phase = (clock * 1.6).fract();
             for i in (lo * count).floor() as usize..(hi * count).ceil() as usize {
                 let at = start.lerp(end, (i as f32 + phase) / count);
-                let dot = self.ground(at) + OVERLAY;
+                let dot = self.ground(at) + self.eye;
                 self.ink.diamond(dot, 2.1 * self.pixel, color);
             }
         };
         let order = u.orders.first().copied();
         let color = match order {
-            Some(Command::AttackMove(_) | Command::Attack(_) | Command::AttackBuilding(_)) => {
-                vec3(2., 0.26, 0.1)
-            }
-            Some(Command::Fast(_)) => vec3(0.21, 1.34, 0.74),
+            Some(
+                Command::AttackMove(_)
+                | Command::AttackGround(_)
+                | Command::Attack(_)
+                | Command::AttackBuilding(_),
+            ) => vec3(2., 0.26, 0.1),
+            Some(Command::Fast(_) | Command::UnloadAt(_)) => vec3(0.21, 1.34, 0.74),
             Some(Command::Reverse(_)) => BONE,
             _ => GOLD,
         };
         if u.path.is_empty()
             && let Some(
-                Command::Move(p) | Command::Fast(p) | Command::AttackMove(p) | Command::Reverse(p),
+                Command::Move(p)
+                | Command::Fast(p)
+                | Command::AttackGround(p)
+                | Command::UnloadAt(p)
+                | Command::AttackMove(p)
+                | Command::Reverse(p),
             ) = order
         {
             segment(p, color);
@@ -452,6 +475,8 @@ impl<'a> Painter<'a> {
                 Some(
                     Command::Move(_)
                         | Command::Fast(_)
+                        | Command::AttackGround(_)
+                        | Command::UnloadAt(_)
                         | Command::AttackMove(_)
                         | Command::Reverse(_)
                 )
@@ -464,6 +489,8 @@ impl<'a> Painter<'a> {
             let destination = match order {
                 Command::Move(pos)
                 | Command::Fast(pos)
+                | Command::UnloadAt(pos)
+                | Command::AttackGround(pos)
                 | Command::Reverse(pos)
                 | Command::AttackMove(pos) => *pos,
                 Command::Mount(id) | Command::Attack(id) if lead => {
@@ -482,9 +509,10 @@ impl<'a> Painter<'a> {
                 _ => continue,
             };
             let color = match order {
-                Command::AttackMove(_) | Command::Attack(_) | Command::AttackBuilding(_) => {
-                    vec3(1.5, 0.26, 0.1)
-                }
+                Command::AttackMove(_)
+                | Command::AttackGround(_)
+                | Command::Attack(_)
+                | Command::AttackBuilding(_) => vec3(1.5, 0.26, 0.1),
                 _ => vec3(0.26, 1.24, 0.68),
             };
             let next = Vec2::from(destination) * scale;
@@ -513,11 +541,11 @@ impl<'a> Painter<'a> {
             .unwrap_or_else(|| Vec2::from_angle(u.heading));
         let step = dir * (5. * self.g.scale());
         let slope = self.ground(p + step) - self.ground(p - step);
-        let forward = (slope - OVERLAY * slope.dot(OVERLAY)).normalize_or(Vec3::X);
+        let forward = (slope - self.eye * slope.dot(self.eye)).normalize_or(Vec3::X);
         Base {
-            p: body + OVERLAY,
+            p: body + self.eye,
             x: forward * radius,
-            z: forward.cross(OVERLAY) * radius,
+            z: forward.cross(self.eye) * radius,
         }
     }
 
@@ -543,7 +571,7 @@ impl<'a> Painter<'a> {
         };
         if flying && (body.y - ground.y) > 15. * self.pixel {
             self.ink
-                .line(ground + OVERLAY, body + OVERLAY, self.pixel, INK);
+                .line(ground + self.eye, body + self.eye, self.pixel, INK);
             self.symbol(p, 3. * self.pixel)
                 .arc(&mut self.ink, 1., 0.45, 0.0..1., TEAM[u.team]);
         }
@@ -654,8 +682,9 @@ pub(super) fn animate(
         title.translation -= *title.right() * g.span() * 222. / g.size.x;
         **pose = title;
     } else {
-        **pose = Transform::from_translation(vec3(center.x, 80., center.y + 60.))
-            .looking_to(-OVERLAY, Vec3::Y);
+        let rotation = Quat::from_rotation_y(g.yaw);
+        **pose = Transform::from_translation(rotation * vec3(center.x, 80., center.y + 60.))
+            .looking_to(rotation * -OVERLAY, Vec3::Y);
     }
     if let Projection::Orthographic(ref mut projection) = **projection {
         projection.scaling_mode = ScalingMode::FixedHorizontal {
@@ -673,7 +702,8 @@ pub(super) fn animate(
             100.
         } else {
             let mid = Vec2::from(g.ground(g.field_rect().center())) * g.scale();
-            (pose.translation - vec3(mid.x, terrain::surface(&g, mid), mid.y)).dot(OVERLAY)
+            (pose.translation - vec3(mid.x, terrain::surface(&g, mid), mid.y))
+                .dot(Quat::from_rotation_y(g.yaw) * OVERLAY)
         };
         let half = 0.15 + g.span().max(g.span() * g.size.y / g.size.x) * 0.9;
         shadows.minimum_distance = (depth - half).max(0.1);
@@ -690,6 +720,15 @@ pub(super) fn animate(
             Visibility::Hidden
         });
     }
+    if g.room == Room::Editor
+        && let Some((id, faction)) = g.armoury.preview()
+    {
+        let elapsed = clock.as_ref().map_or(0., |t| t.elapsed_secs());
+        for (part, transform) in art.previews.scene(&g, pose, id, faction, elapsed) {
+            pool.place(&mut commands, &art, count, part, transform);
+            count += 1;
+        }
+    }
     let seconds = clock.map_or(0., |t| t.delta_secs());
     let dt = pool.poses.begin(&g, seconds);
     pool.air
@@ -698,6 +737,7 @@ pub(super) fn animate(
         let mut mesh = meshes.get_mut(&art.markings).expect("field markings");
         let mut painter = Painter::begin(&g, &mut mesh);
         let pip = 4. * painter.pixel;
+        painter.craters();
         painter.objectives();
         painter.order_pulse();
         let mut group = Formation::default();
@@ -744,16 +784,19 @@ pub(super) fn animate(
                     count += 1;
                 }
                 if rig.barrel.is_some() || role(u) == models::Kind::Battery {
-                    painter.muzzles.insert(u.id, muzzle + OVERLAY * 1.02);
+                    painter.muzzles.insert(u.id, muzzle + painter.eye * 1.02);
                 }
             }
         }
         // The footprint of an empty or ruined site still matches its hit box.
         let state = g.state();
-        for id in g.map().buildings.len()..state.buildings.len() {
+        for id in g.map().site_count()..state.buildings.len() {
             let Some(site) = state.building(id) else {
                 continue;
             };
+            if site.hp == 0. && site.pos == g.map().entries[g.team()][0] {
+                continue;
+            }
             let projected = g.project(site.pos);
             if projected.min_element() < -margin || (g.size - projected).min_element() < -margin {
                 continue;
@@ -761,7 +804,10 @@ pub(super) fn animate(
             let p = Vec2::from(site.pos) * scale;
             let kind = art.earthworks + 2 * usize::from(site.heavy) + usize::from(site.hp <= 0.);
             if site.size[0] * scale < painter.pixel * 6. {
-                let marker = painter.symbol(p, 3.5 * painter.pixel);
+                let mut marker = painter.symbol(p, 3.5 * painter.pixel);
+                let rotation = Quat::from_rotation_y(-site.heading - std::f32::consts::FRAC_PI_2);
+                marker.x = rotation * marker.x;
+                marker.z = rotation * marker.z;
                 let color = if site.hp > 0. { BONE } else { INK };
                 for side in [-1., 1.] {
                     painter.ink.line(
@@ -976,38 +1022,104 @@ impl Painter<'_> {
                 if a.abs().max_element().max(b.abs().max_element()) > 50. {
                     continue;
                 }
-                let lift = Vec3::Y * 0.004;
+                let lift = self.eye * 1.1;
                 let start = self.ground(a) + lift;
                 let end = self.ground(b) + lift;
-                self.ink.line(start, end, pixel * 1.65, tint);
+                self.ink.line(start, end, pixel * 4., INK);
+                let front = self.eye * 0.008;
+                self.ink
+                    .line(start + front, end + front, pixel * 2.25, tint);
             }
         };
-        if sight.optics.is_some() {
-            if sight.radius > 0. {
-                ring(sight.radius, 0x72c8ff);
-            }
-            if let Some((_, radius)) = sight.air_ring {
-                ring(radius, 0xffcb60);
-            }
-        } else {
-            for (_, r, rgb) in crate::sight::RINGS {
-                ring(r, rgb);
-            }
+        for (_, r, rgb) in sight.rings() {
+            ring(r, rgb);
         }
-        let anchor = self.ground(centre) + Vec3::Y * 0.002;
-        for d in [Vec3::X, vec3(0., 0.6, -0.8)] {
-            self.ink.line(
-                anchor - d * pixel * 9.,
-                anchor + d * pixel * 9.,
-                pixel * 3.8,
-                INK,
-            );
-            self.ink.line(
-                anchor - d * pixel * 9.,
-                anchor + d * pixel * 9.,
-                pixel * 1.7,
-                Vec3::ONE,
-            );
+        if let Some((_, radius)) = sight.air_ring {
+            ring(radius, 0xffcb60);
+        }
+        let anchor = self.ground(centre) + self.eye * 1.15;
+        // Leave the spot under the pointer unobstructed.
+        for axis in [Vec3::X, vec3(0., 0.6, -0.8)] {
+            let step = self.rotation * axis * pixel;
+            for side in [-1., 1.] {
+                let start = anchor + step * (side * 6.);
+                let end = anchor + step * (side * 18.);
+                self.ink.line(start, end, pixel * 5., INK);
+                let front = self.eye * 0.008;
+                self.ink
+                    .line(start + front, end + front, pixel * 2., Vec3::ONE);
+            }
         }
     }
+}
+
+#[test]
+fn a_crater_survives_the_blast_and_seeking_back_hides_it_until_landing() {
+    use isle_rules::{CombatEvent, CombatUnit, Impact, Launch, Outcome};
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    g.view.state.phase = Phase::Playing;
+    g.history(0.);
+    let pos = [-3480., 812.];
+    let gun = CombatUnit {
+        pos: [-3650., 812.],
+        id: 8,
+        owner: 0,
+        airborne: false,
+        kind: catalog()
+            .units
+            .iter()
+            .position(|u| u.id == "sdf_tremor_cannon")
+            .unwrap(),
+    };
+    g.view.state.tick = HZ;
+    g.view.state.combat.push(CombatEvent {
+        id: 1,
+        tick: HZ,
+        source: Some(Launch { unit: gun, slot: 0 }),
+        impact: Some(Impact {
+            pos,
+            unit: None,
+            outcome: Outcome::Miss,
+        }),
+    });
+    g.history(0.);
+    g.feedback.update(&g.view.state, 0, 0.);
+    g.zoom = g.zoom_for_width(160.);
+    g.focus_point(pos);
+    let count = |g: &Game| {
+        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all());
+        let mut painter = Painter::begin(g, &mut mesh);
+        painter.craters();
+        painter.ink.finish(&mut mesh);
+        mesh.count_vertices()
+    };
+    assert_eq!(count(&g), 0, "still in flight");
+    g.view.state.tick += HZ;
+    g.history(0.);
+    g.feedback.update(&g.view.state, 0, 1.);
+    let scar = count(&g);
+    assert!(scar > 0, "the projectile left no crater");
+    g.view.state.combat.clear();
+    g.view.state.tick += 115 * HZ;
+    g.feedback.update(&g.view.state, 0, 115.);
+    g.history(0.);
+    assert!(g.feedback.active.is_empty());
+    assert_eq!(count(&g), scar);
+    g.view.connected = false;
+    g.perform(Action::Replay);
+    g.focus_point(pos);
+    assert_eq!(count(&g), 0);
+    g.skip_replay(1);
+    assert_eq!(
+        count(&g),
+        0,
+        "seek to launch must not reveal future craters"
+    );
+    g.skip_replay(1);
+    assert_eq!(count(&g), scar);
+    g.skip_replay(-2);
+    assert_eq!(count(&g), 0);
+    g.launch(Room::Practice);
+    assert_eq!(count(&g), 0);
 }

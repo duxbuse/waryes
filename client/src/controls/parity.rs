@@ -100,20 +100,26 @@ fn deck_shortcuts_stay_clear_of_menu_help_and_diagnostics() {
 }
 
 #[test]
-fn n_toggles_the_wave_planner_in_battle_without_selecting_units() {
-    let mut g = opening();
-    g.perform(Action::Clear);
-    tap(&mut g, &[KeyN]);
-    assert!(!g.wave.editing);
+fn retired_deck_shortcuts_never_spend_stock_or_arm_a_purchase() {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    g.perform(Action::Roster);
+    tap(&mut g, &[AltLeft, Digit2]);
+    assert!(g.state().units.is_empty());
     g.perform(Action::Vote);
-    assert!(g.selected.is_empty());
+    g.perform(Action::Roster);
+    tap(&mut g, &[AltRight, Digit1]);
+    assert!(!g.placing());
+}
+
+#[test]
+fn n_no_longer_opens_the_planner() {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    g.perform(Action::Vote);
+    let before = g.roster_open;
     tap(&mut g, &[KeyN]);
-    assert!(g.wave.editing && g.roster_open);
-    tap(&mut g, &[KeyN]);
-    assert!(!g.wave.editing && !g.roster_open);
-    g.view.connected = false;
-    tap(&mut g, &[KeyN]);
-    assert!(!g.wave.editing);
+    assert_eq!(before, g.roster_open);
 }
 
 #[test]
@@ -371,10 +377,10 @@ fn airwing_locates_evacuates_and_calls_the_same_plane_back_for_free() {
         .iter()
         .position(|c| catalog().units[c.unit].category == "AIR")
         .unwrap();
-    let pos = g.map().entries[0][0];
     g.perform(Action::Card(card));
-    g.target(pos, false, None);
+    assert!(g.airwing && g.state().units.is_empty());
     g.perform(Action::Vote);
+    g.launch_test_plane();
     let id = g
         .state()
         .units
@@ -755,6 +761,7 @@ fn contextual_empty_tank_disables_impossible_commands_on_keys_and_toolbar() {
     g.selected = vec![id];
     for (key, action) in [
         (KeyE, Action::Command(Command::Unload)),
+        (KeyO, Action::Mode(Mode::UnloadAt)),
         (KeyU, Action::Command(Command::Ungarrison)),
         (KeyG, Action::Mode(Mode::Garrison)),
         (KeyY, Action::Command(Command::DigIn)),
@@ -769,6 +776,21 @@ fn contextual_empty_tank_disables_impossible_commands_on_keys_and_toolbar() {
         );
         assert!(g.keyboard(&keys).is_none(), "{key:?} shortcut");
         assert!(!g.notice.is_empty());
+    }
+}
+
+#[test]
+fn ground_fire_and_unload_at_keys_follow_the_selected_units() {
+    let mut g = opening();
+    tap(&mut g, &[KeyI]);
+    assert!(g.mode == Mode::Move);
+    assert_eq!(g.notice, "Available in battle");
+    g.perform(Action::Vote);
+    for (key, mode) in [(KeyI, Mode::AttackGround), (KeyO, Mode::UnloadAt)] {
+        let action = Action::Mode(mode);
+        assert!(hud::layout(&g).iter().any(|i| i.action == Some(action)));
+        tap(&mut g, &[key]);
+        assert!(g.mode == mode);
     }
 }
 
@@ -851,6 +873,7 @@ fn contextual_hold_toggle_ignores_units_unable_to_change_fire_policy() {
 fn contextual_loaded_transports_and_evacuating_planes_explain_the_actual_block() {
     let mut g = opening();
     g.perform(Action::Vote);
+    g.launch_test_plane();
     let loaded = g.state().units.iter().find_map(|u| u.mounted).unwrap();
     let step = g.map().size / 100.;
     let water = (-49..=49)
@@ -1052,6 +1075,9 @@ fn responsive_guest_feedback_precedes_host_confirmation() {
     let mut g = Game::default();
     g.launch(Room::Guest);
     g.session = Some(Session::join(invite));
+    while !host.open_deployment() {
+        pause();
+    }
     while !g.can_order() {
         pause();
         g.sync();
@@ -1086,7 +1112,10 @@ fn responsive_guest_feedback_precedes_host_confirmation() {
         "Guest click through pending HUD {immediate:?}, host response through HUD {:?}, including polling",
         start.elapsed()
     );
-    assert!(g.order(Order::Group(99)));
+    assert!(g.order(Order::Buy {
+        card: 99,
+        pos: [0.; 2]
+    }));
     assert!(g.notice.contains("Pending"));
     while !g.pending_orders.is_empty() {
         pause();
@@ -1198,35 +1227,16 @@ fn reinforcements_default_to_fast_and_keep_explicit_arrival_choices() {
     assert_eq!(g.state().deliveries[0].movement, Travel::Fast);
     assert!(g.mode == Mode::Move && !g.placing());
 
-    g.perform(Action::Plan);
     g.perform(Action::Card(card));
     tap(&mut g, &[KeyR]);
     tap(&mut g, &[]);
     g.target(pos, true, None);
-    assert_eq!(g.wave.items[0].movement, Travel::Reverse);
+    assert_eq!(g.state().deliveries[1].movement, Travel::Reverse);
     assert!(g.placing() && g.mode == Mode::Fast);
     g.target(pos, true, None);
-    assert_eq!(g.wave.items[1].movement, Travel::Fast);
+    assert_eq!(g.state().deliveries[2].movement, Travel::Fast);
     tap(&mut g, &[KeyM]);
     g.target(pos, false, None);
-    assert_eq!(g.wave.items[2].movement, Travel::Normal);
-    g.perform(Action::ClearWave);
-
-    g.perform(Action::Plan);
-    g.perform(Action::Group(1));
-    assert!(g.mode == Mode::Fast);
-    let count = g.pending_group.len();
-    g.target(pos, false, None);
-    assert!(count > 1 && g.wave.items.len() == count);
-    assert!(g.wave.items.iter().all(|i| i.movement == Travel::Fast));
-    g.perform(Action::Group(1));
-    g.perform(Action::Mode(Mode::Attack));
-    g.target(pos, false, None);
-    assert_eq!(g.wave.items.len(), 2 * count);
-    assert!(
-        g.wave.items[count..]
-            .iter()
-            .all(|i| i.movement == Travel::Attack)
-    );
+    assert_eq!(g.state().deliveries[3].movement, Travel::Normal);
     assert!(g.mode == Mode::Move && !g.placing());
 }

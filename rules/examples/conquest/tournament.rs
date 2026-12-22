@@ -64,7 +64,7 @@ fn revision(map: usize, decks: &[Deck]) -> String {
         .collect();
     let bytes = serde_json::to_vec(&(
         env!("CARGO_PKG_VERSION"),
-        "scout-screen-v14",
+        "independent-weapons-v21",
         map,
         maps::get(map).size,
         speeds,
@@ -223,6 +223,16 @@ fn round_robin_has_all_pairs_and_an_exact_floor() {
             flag
         );
     }
+}
+
+#[test]
+fn overhead_cover_changes_invalidate_unrestricted_aerial_spotting() {
+    assert_ne!(revision(0, &catalog().starters), "ae375e2cb6da3d49");
+}
+
+#[test]
+fn treeline_matches_cannot_resume_single_tree_blockers() {
+    assert_ne!(revision(0, &catalog().starters), "732ca69218ac5e97");
 }
 
 #[test]

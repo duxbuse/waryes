@@ -20,7 +20,7 @@
   "autonomy": null,
   "optics": "Very Good",
   "stealth": "Good",
-  "forwardDeploy": 2000,
+  "forwardDeploy": 3500,
   "weapons": [
     {
       "weaponId": "vanguard_kinetic_carbine",

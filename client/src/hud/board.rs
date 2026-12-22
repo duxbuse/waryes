@@ -1,3 +1,5 @@
+mod selection;
+pub(crate) use selection::area as selection_area;
 mod stats;
 
 use super::*;
@@ -9,6 +11,8 @@ use isle_rules::{Control, DIG_IN_TICKS, INCOME_TICKS, Unit};
 fn card_title(kind: usize) -> &'static str {
     let u = &catalog().units[kind];
     match u.id.as_str() {
+        "support_fob" => "Supply FOB",
+        "support_heli" => "Resupply Heli",
         "sdf_bastion_commander" => "Bastion CMD",
         "sdf_bastion_mbt_hunter" => "Bastion Hunter",
         "sdf_bastion_mbt_rotary" => "Bastion Rotary",
@@ -68,8 +72,58 @@ pub(crate) fn mini(g: &Game) -> Rect {
         g.size.y - 16.,
     )
 }
-fn has_roster(g: &Game) -> bool {
+pub(crate) fn has_roster(g: &Game) -> bool {
     g.docked() || g.roster_open
+}
+
+fn stakes(g: &Game) -> Option<String> {
+    let s = g.state();
+    let final_push = s.tick + 3 * 60 * HZ >= s.regulation()
+        || s.scores.iter().any(|&score| score * 10 >= s.goal() * 9);
+    if s.phase != Phase::Playing || !final_push {
+        return None;
+    }
+    let us = g.team();
+    let gap = s.scores[us] as i32 - s.scores[1 - us] as i32;
+    let lead = match gap.cmp(&0) {
+        std::cmp::Ordering::Equal => "Tied".into(),
+        std::cmp::Ordering::Greater => format!("Ahead {gap}"),
+        std::cmp::Ordering::Less => format!("Behind {}", -gap),
+    };
+    let mut rate = [0; 2];
+    for (zone, control) in g.map().zones.iter().zip(&s.zones) {
+        if let Some(owner) = control.owner
+            && !control.contested
+            && control.capturing.is_none()
+        {
+            rate[owner] += zone.points;
+        }
+    }
+    Some(format!(
+        "{lead} · +{} vs +{} / {}s",
+        rate[us],
+        rate[1 - us],
+        isle_rules::SCORE_TICKS / HZ
+    ))
+}
+
+#[test]
+fn late_stakes_use_our_seat_and_exclude_contested_and_changing_flags() {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    g.perform(Action::Vote);
+    let mut next = g.view.state.clone();
+    next.tick = next.regulation() - 60 * HZ;
+    next.zones[0].owner = Some(0);
+    next.zones[1].owner = Some(1);
+    next.zones[1].contested = true;
+    next.zones[2].owner = Some(1);
+    next.zones[2].capturing = Some(0);
+    next.scores = [900, 915];
+    g.view.state = next;
+    assert_eq!(stakes(&g).as_deref(), Some("Behind 15 · +1 vs +0 / 4s"));
+    g.room = Room::Guest;
+    assert_eq!(stakes(&g).as_deref(), Some("Ahead 15 · +0 vs +1 / 4s"));
 }
 
 fn income(g: &Game) -> String {
@@ -89,25 +143,56 @@ fn has_toolbar(g: &Game) -> bool {
 }
 
 fn idle_orders(g: &Game) -> bool {
-    !has_toolbar(g) && g.inspected.is_none() && !g.wave.editing && g.wave.items.is_empty()
+    !has_toolbar(g) && g.inspected.is_none()
+}
+
+// The deployment controls take 136 px. During battle, reserve only
+// the rows actually in use above the selected unit's details.
+fn unused_header(g: &Game) -> f32 {
+    if g.state().phase == Phase::Lobby {
+        return 0.;
+    }
+    let speed = if g.room == Room::Practice { 48. } else { 0. };
+    let arrivals = if g.state().deliveries.is_empty() {
+        0.
+    } else {
+        48.
+    };
+    136. - speed - arrivals
 }
 
 pub(super) fn hint_top(g: &Game) -> f32 {
-    if idle_orders(g) { 234. } else { 414. }
+    (if idle_orders(g) { 234. } else { 414. }) - unused_header(g)
+}
+
+fn network_hover(g: &Game) -> bool {
+    !g.view.receipts.peers.is_empty()
+        && g.cursor
+            .is_some_and(|p| Rect::new(g.size.x - 228., 0., g.size.x - 12., 42.).contains(p))
 }
 
 fn toolbar_area(g: &Game) -> Rect {
-    let mid = if g.docked() { 406. } else { g.size.x * 0.5 };
-    Rect::new(mid - 376., g.size.y - 72., mid + 376., g.size.y - 8.)
+    let (mid, width) = if g.docked() {
+        (406., 788.)
+    } else {
+        (g.size.x * 0.5, (g.size.x - 480.).min(902.))
+    };
+    Rect::new(
+        mid - width * 0.5,
+        g.size.y - 72.,
+        mid + width * 0.5,
+        g.size.y - 8.,
+    )
 }
 
 // All inspector items and their hover targets share this translation.
 fn details_shift(g: &Game) -> Vec2 {
-    if g.docked() {
+    let shift = if g.docked() {
         vec2(-240., g.size.y - 442.)
     } else {
         vec2(0., -18.)
-    }
+    };
+    shift - Vec2::Y * unused_header(g)
 }
 
 fn tactical_panels(g: &Game) -> [Rect; 4] {
@@ -133,7 +218,9 @@ fn tactical_panels(g: &Game) -> [Rect; 4] {
 }
 
 pub(crate) fn panel_at(g: &Game, p: Vec2) -> bool {
-    !g.map_viewport().contains(p) || tactical_panels(g).iter().any(|r| r.contains(p))
+    !g.map_viewport().contains(p)
+        || tactical_panels(g).iter().any(|r| r.contains(p))
+        || !g.docked() && selection::area(g).contains(p)
 }
 
 /// While issuing orders, only the markers and commander alert accept
@@ -165,15 +252,13 @@ pub(crate) fn over_roster(g: &Game, p: Vec2) -> bool {
 
 const CARD_TOP: f32 = 65.;
 const CARD_HEIGHT: f32 = 36.;
-const GROUP_HEIGHT: f32 = 30.;
 pub(crate) fn roster_area(g: &Game) -> Rect {
     if g.docked() {
         Rect::new(12., g.size.y - 372., 800., g.size.y - 104.)
     } else if has_roster(g) {
         let count = g.card_indices().skip(g.page * PAGE).take(PAGE).count();
         let rows = count.div_ceil(2).max(1);
-        let groups = g.deck().groups.len().div_ceil(2);
-        let h = CARD_TOP + rows as f32 * CARD_HEIGHT + groups as f32 * GROUP_HEIGHT + 8.;
+        let h = CARD_TOP + rows as f32 * CARD_HEIGHT + 8.;
         Rect::new(8., 48., 444., 48. + h)
     } else {
         roster_button()
@@ -190,13 +275,30 @@ struct PlaceInfo {
 fn inspect_ground(g: &Game, p: Vec2, radar: bool) -> Option<PlaceInfo> {
     let map = g.map();
     let scale = map.size / 100.;
-    let rail = crate::terrain::railway(g.map_id());
+    let rail = map.railway();
     // Three minimap pixels are enough to find a small village or a dam.
     let radius = if radar {
         map.size * 3. / mini(g).width()
     } else {
         0.
     };
+    if !radar
+        && let Some(id) = map.structure_at(p.into())
+        && let Some(title) = map.facility_name(id)
+        && let Some(site) = g.state().building(id)
+    {
+        let intact = site.hp > 0.;
+        return Some(PlaceInfo {
+            title,
+            kind: if intact { "Garrison" } else { "Ruins" },
+            detail: format!("Integrity   {:.0} / {:.0}", site.hp, site.max_hp),
+            note: if intact {
+                format!("Space for {} squads", site.capacity)
+            } else {
+                "Cannot occupy".into()
+            },
+        });
+    }
     let site = if radar {
         map.buildings
             .iter()
@@ -211,7 +313,18 @@ fn inspect_ground(g: &Game, p: Vec2, radar: bool) -> Option<PlaceInfo> {
         g.state()
             .building_at(p.into())
             .filter(|&i| i < map.buildings.len())
-            .or_else(|| map.structure_at(p.into()))
+            .or_else(|| {
+                map.structure_at(p.into())
+                    .and_then(|id| map.roof(id).map(|(_, _, town)| town))
+                    .or_else(|| {
+                        map.buildings.iter().position(|b| {
+                            (p - Vec2::from(b.pos))
+                                .abs()
+                                .cmple(Vec2::from(b.size) * 0.5)
+                                .all()
+                        })
+                    })
+            })
     };
     if let Some(i) = site {
         let b = &map.buildings[i];
@@ -300,9 +413,10 @@ fn inspect_ground(g: &Game, p: Vec2, radar: bool) -> Option<PlaceInfo> {
     } else {
         (6. * g.metres_per_pixel()).clamp(22., 250.)
     };
-    let close = |path: &[Vec2]| {
+    let near = |path: &[Vec2], scale: f32| {
         path.array_windows::<2>()
             .filter_map(|&[a, b]| {
+                let [a, b] = [a * scale, b * scale];
                 let d = b - a;
                 let nearest = a + d * ((p - a).dot(d) / d.length_squared()).clamp(0., 1.);
                 let distance = nearest.distance_squared(p);
@@ -310,6 +424,7 @@ fn inspect_ground(g: &Game, p: Vec2, radar: bool) -> Option<PlaceInfo> {
             })
             .min_by(f32::total_cmp)
     };
+    let close = |path: &[Vec2]| near(path, 1.);
     if let Some(route) = rail
         .routes
         .iter()
@@ -343,7 +458,9 @@ fn inspect_ground(g: &Game, p: Vec2, radar: bool) -> Option<PlaceInfo> {
     }
     let (_, town) = crate::terrain::water_mains(g.map_id())
         .iter()
-        .filter_map(|m| close(&m.path).map(|d| (d, m.town)))
+        .filter_map(|m| {
+            near(&m.path, map.size / maps::scenery(g.map_id()).size).map(|d| (d, m.town))
+        })
         .min_by(|a, b| a.0.total_cmp(&b.0))?;
     Some(PlaceInfo {
         title: "Water main",
@@ -393,7 +510,9 @@ fn suppressed(u: &Unit) -> bool {
 
 // The inspector reads the same filtered contacts and weapon thresholds as
 // the simulation. An attack order can precede the first tick of acquisition.
-fn fire_control(g: &Game, u: &Unit) -> Option<String> {
+fn fire_control(g: &Game, u: &Unit) -> Option<(icons::Icon, String)> {
+    use icons::Icon;
+    use isle_rules::WeaponPhase;
     if g.state().phase != Phase::Playing || u.owner != g.team() || g.history.cursor.is_some() {
         return None;
     }
@@ -404,12 +523,15 @@ fn fire_control(g: &Game, u: &Unit) -> Option<String> {
         _ => None,
     };
     let contact = ordered.or(u.target).and_then(|id| g.unit(id));
-    if (!aa && contact.is_none()) || !u.ammo.iter().any(|&n| n > 0) {
+    let tracking = u.weapons.iter().any(|lock| lock.aim > 0);
+    if (!aa && contact.is_none() && !tracking) || !u.ammo.iter().any(|&n| n > 0) {
         return None;
     }
-    let elapsed = contact
-        .filter(|t| u.target == Some(t.id))
-        .map_or(0, |_| u.aim);
+    for slot in 0..u.weapons.len() {
+        if let WeaponPhase::Firing { left, total } = u.weapon_phase(slot) {
+            return Some((Icon::Weapon, format!("Burst · {left}/{total} left")));
+        }
+    }
     // A tank can engage aircraft with its secondary gun while the main gun
     // is empty or reloading. Show the next weapon that could actually fire.
     let ready = d
@@ -420,50 +542,67 @@ fn fire_control(g: &Game, u: &Unit) -> Option<String> {
             if u.ammo.get(slot).copied().unwrap_or(0) == 0 {
                 return None;
             }
-            let required = match contact {
-                Some(target) => w.lock_ticks(u, target)?,
-                None => 0,
+            let (required, elapsed) = if tracking {
+                let lock = u.weapons.get(slot).filter(|lock| lock.aim > 0)?;
+                (lock.required, lock.aim)
+            } else if let Some(target) = contact {
+                let required = w.lock_ticks(u, target)?;
+                if !w.can_penetrate(u, target) {
+                    return None;
+                }
+                (
+                    required,
+                    if u.target == Some(target.id) {
+                        u.aim
+                    } else {
+                        0
+                    },
+                )
+            } else {
+                (0, 0)
             };
             let aim = required.saturating_sub(elapsed) as f32 / HZ as f32;
             let reload = u.timers.get(slot).copied().unwrap_or_default();
-            Some((required, aim, reload))
+            Some((required, aim, reload, elapsed))
         })
         .min_by(|a, b| a.1.max(a.2).total_cmp(&b.1.max(b.2)));
-    let Some((required, aim, reload)) = ready else {
-        return ordered.map(|_| "Out of range".into());
+    let Some((required, aim, reload, elapsed)) = ready else {
+        if let Some(target) = contact
+            && d.weapons
+                .iter()
+                .zip(&u.ammo)
+                .any(|(w, &ammo)| ammo > 0 && w.lock_ticks(u, target).is_some())
+        {
+            return Some((Icon::Weapon, "Cannot penetrate".into()));
+        }
+        return ordered.map(|_| (Icon::Range, "Out of range".into()));
     };
     let tenths = |s: f32| (s * 10. - 0.0001).ceil().max(1.) / 10.;
     if reload > aim.max(0.000001) && reload < f32::MAX {
-        return Some(format!("Reloading · {:.1}s", tenths(reload)));
+        return Some((Icon::Reload, format!("Reloading · {:.1}s", tenths(reload))));
     }
     if aim > 0. {
         let what = if aa { "Locking" } else { "Aiming" };
-        return Some(format!(
-            "{what} {}% · {:.1}s",
-            elapsed * 100 / required,
-            tenths(aim)
+        return Some((
+            Icon::AimTime,
+            format!("{what} {}% · {:.1}s", elapsed * 100 / required, tenths(aim)),
         ));
     }
-    if contact.is_some() {
-        return Some(if aa { "Locked" } else { "Engaging" }.into());
+    if tracking || contact.is_some() {
+        return Some((Icon::Weapon, if aa { "Locked" } else { "Engaging" }.into()));
     }
     if aa && !u.can_fly() && u.orders.is_empty() && !u.return_fire && u.building.is_none() {
         if g.feedback.lost_lock(u.id) {
-            return Some("Lock lost".into());
+            return Some((Icon::AimTime, "Lock lost".into()));
         }
-        let w = d.weapons.first()?;
-        return Some(format!(
-            "Ready · {:.0}% · {} dmg",
-            w.accuracy_at(u.veterancy) * 100.,
-            w.damage_at(u.veterancy)
-        ));
+        return Some((Icon::Accuracy, "Ready".into()));
     }
     None
 }
 
 fn sight_area(g: &Game, preview: crate::sight::Preview) -> Rect {
-    let mut origin = g.field_rect().min + Vec2::splat(8.);
-    let width = 182.;
+    let mut origin = g.map_viewport().min + Vec2::splat(8.);
+    let width = 208.;
     if g.diagnostics.is_some() {
         let timings = preferences::diagnostics_area(g);
         if origin.x + width > timings.min.x {
@@ -473,15 +612,10 @@ fn sight_area(g: &Game, preview: crate::sight::Preview) -> Rect {
     if !g.docked() && has_roster(g) {
         origin.y = origin.y.max(roster_area(g).max.y + 8.);
     }
-    let height = if preview.radius == 0. {
-        82.
-    } else if preview.air_ring.is_some() {
-        103.
-    } else if preview.optics.is_some() {
-        82.
-    } else {
-        166.
-    };
+    let rows = preview.rings().count()
+        + usize::from(preview.air_ring.is_some())
+        + 2 * usize::from(preview.vantage.overhead_limit());
+    let height = 124. + 21. * rows as f32;
     Rect::from_corners(origin, origin + vec2(width, height))
 }
 
@@ -495,6 +629,7 @@ struct MarkerSpace {
 impl MarkerSpace {
     fn new(g: &Game) -> Self {
         let occupied: Vec<_> = [
+            Some(selection::area(g)).filter(|r| !r.is_empty()),
             alert::area(g),
             notice_area(g),
             g.sight.map(|preview| sight_area(g, preview)),
@@ -683,10 +818,15 @@ impl Layout {
             CLEAR,
         );
 
-        let (status, tint) = link(g);
-        if live {
+        // Keep the two buttons stationary even if a connection sample is
+        // temporarily unavailable. The last 216 px align with the inspector.
+        self.small([w - 416., 5., 82., 31.], "Inspect", Action::Inspect, false);
+        self.small([w - 329., 5., 95., 31.], "F1   Menu", Action::Menu, false);
+        let x = w - 228.;
+        let network = !g.view.receipts.peers.is_empty() && g.history.cursor.is_none();
+        if live && !network_hover(g) {
             self.text(
-                [w - 401., 1., 186., 21.],
+                [x, 1., 216., 21.],
                 format!(
                     "{}  ·  {} km  ·  R{:02}",
                     g.map().name,
@@ -697,12 +837,81 @@ impl Layout {
                 TEAM[t],
                 CLEAR,
             );
-            self.text([w - 401., 21., 186., 17.], status, 11., tint, CLEAR);
-        } else {
-            self.text([w - 401., 2., 186., 37.], status, 12., tint, CLEAR);
         }
-        self.small([w - 207., 5., 91., 31.], "Inspect", Action::Inspect, false);
-        self.small([w - 111., 5., 103., 31.], "F1   Menu", Action::Menu, false);
+        if !network {
+            let (status, tint) = link(g);
+            let bounds = if live {
+                [x, 21., 216., 17.]
+            } else {
+                [x, 2., 216., 37.]
+            };
+            self.text(bounds, status, if live { 11. } else { 12. }, tint, CLEAR);
+        }
+    }
+
+    // The worst link fits on the existing status line. With one guest the
+    // legend replaces the map label on hover and never covers the field.
+    fn network_readout(&mut self, g: &Game) {
+        let peers = &g.view.receipts.peers;
+        if peers.is_empty() {
+            return;
+        }
+        let x = g.size.x - 228.;
+        let hover = network_hover(g);
+        if hover || g.docked() {
+            let title = format!("{} · Guest loss ↓ Down ↑ Up", g.view.status);
+            self.text([x, 1., 216., 20.], title, 11., IVORY, CLEAR);
+        }
+        let loss = |n: u16| format!("{:.1}%", f32::from(n) * 0.1);
+        for (i, &(seat, ms, down, up)) in peers.iter().enumerate() {
+            if !hover && i > 0 {
+                break;
+            }
+            let y = 21. + 20. * i as f32;
+            if i > 0 {
+                self.block([x, y, 216., 20.], if i % 2 == 0 { INK } else { RAISED });
+            }
+            let warning = down.max(up.unwrap_or_default()) > 20 || ms > 150;
+            let tint = if warning {
+                GOLD
+            } else if hover {
+                GREEN
+            } else {
+                MUTED
+            };
+            let ping = if ms == 0 {
+                "<1 ms".to_owned()
+            } else if ms > 9999 {
+                "10+ s".to_owned()
+            } else {
+                format!("{ms} ms")
+            };
+            self.text([x, y, 33., 20.], format!("P{}", seat + 1), 12., tint, CLEAR);
+            self.text([x + 33., y, 55., 20.], ping, 12., tint, CLEAR);
+            self.text(
+                [x + 88., y, 57., 20.],
+                format!("↓{}", loss(down)),
+                12.,
+                tint,
+                CLEAR,
+            );
+            self.text(
+                [x + 145., y, 57., 20.],
+                format!("↑{}", up.map_or_else(|| "—".into(), loss)),
+                12.,
+                tint,
+                CLEAR,
+            );
+            if i == 0 {
+                self.text(
+                    [x + 202., y, 14., 20.],
+                    if hover { "▴" } else { "▾" },
+                    12.,
+                    MUTED,
+                    CLEAR,
+                );
+            }
+        }
     }
 
     pub(super) fn board(&mut self, g: &Game) {
@@ -713,42 +922,75 @@ impl Layout {
             let legend = sight_area(g, preview);
             let [x, y] = legend.min.to_array();
             self.block([x, y, legend.width(), legend.height()], INK);
+            self.block([x, y, 3., 48.], GOLD);
             self.label(
-                [x + 10., y + 4., 160., 23.],
-                "C     LINE OF SIGHT",
+                [x + 12., y + 4., 162., 22.],
+                "GROUND LINE OF SIGHT",
                 13.,
                 GOLD,
             );
-            if preview.radius == 0. {
+            self.text([x + 176., y + 6., 22., 19.], "C", 13., IVORY, RAISED);
+            let origin = preview.vantage.label();
+            let observer = match preview.optics {
+                Some(i) => format!("{origin}   /   {} optics", crate::sight::RINGS[i].0),
+                None => format!("{origin}   /   All optics"),
+            };
+            self.label([x + 12., y + 25., 190., 21.], observer, 13., IVORY);
+            self.block([x + 10., y + 51., 188., 1.], RULE);
+            self.label([x + 12., y + 55., 94., 20.], "●  Visible", 13., 0x7ec5ff);
+            self.label([x + 108., y + 55., 94., 20.], "●  Blocked", 13., 0xff8179);
+            let mut row = y + 76.;
+            if preview.vantage == crate::sight::Vantage::Airborne {
+                let percent = (maps::TREE_SIGHT_FACTOR * 100.).round();
                 self.label(
-                    [x + 10., y + 26., 164., 20.],
-                    "Air contacts only",
+                    [x + 12., row, 188., 20.],
+                    format!("●  One tree · {percent}% range"),
                     13.,
-                    0xffcb60,
+                    crate::sight::PARTIAL_TINT,
                 );
             } else {
-                self.label([x + 10., y + 26., 82., 20.], "●  Visible", 13., 0x7ec5ff);
-                self.label([x + 92., y + 26., 84., 20.], "●  Blocked", 13., 0xff8179);
-            }
-            let mut row = y + 51.;
-            for (i, (name, radius, tint)) in crate::sight::RINGS.into_iter().enumerate() {
-                if preview.radius == 0. || preview.optics.is_some_and(|k| k != i) {
-                    continue;
-                }
-                let tint = if preview.optics.is_some() {
-                    0x7ec5ff
+                let trees = if g.map().cover(preview.origin) > maps::WOODLAND_THRESHOLD {
+                    "Third tree blocks sight"
                 } else {
-                    tint
+                    "Second tree blocks sight"
                 };
+                self.label([x + 12., row, 188., 20.], trees, 13., IVORY);
+            }
+            row += 21.;
+            if preview.vantage.overhead_limit() {
+                let limit = format!("Woods & roofs · {} m", maps::OVERHEAD_COVER_RANGE);
+                self.label([x + 12., row, 188., 20.], limit, 13., GOLD);
+                self.label(
+                    [x + 12., row + 21., 188., 20.],
+                    "Looking up is unaffected",
+                    13.,
+                    IVORY,
+                );
+                row += 42.;
+            }
+            let heading = if preview.optics.is_some() {
+                "TARGET STEALTH"
+            } else {
+                "OPTICS"
+            };
+            self.label([x + 12., row + 1., 125., 18.], heading, 11., MUTED);
+            self.label([x + 140., row + 1., 64., 18.], "RANGE", 11., MUTED);
+            row += 20.;
+            for (name, radius, tint) in preview.rings() {
                 self.block([x + 11., row + 8., 12., 3.], tint);
                 self.label([x + 30., row, 86., 20.], name, 13., IVORY);
-                self.label([x + 119., row, 58., 20.], format!("{radius} m"), 13., MUTED);
+                self.label([x + 140., row, 65., 20.], format!("{radius} m"), 13., tint);
                 row += 21.;
             }
             if let Some((label, radius)) = preview.air_ring {
                 self.block([x + 11., row + 8., 12., 3.], 0xffcb60);
                 self.label([x + 30., row, 86., 20.], label, 13., IVORY);
-                self.label([x + 119., row, 58., 20.], format!("{radius} m"), 13., MUTED);
+                self.label(
+                    [x + 140., row, 65., 20.],
+                    format!("{radius} m"),
+                    13.,
+                    0xffcb60,
+                );
             }
         }
         self.command_strip(g);
@@ -859,8 +1101,10 @@ impl Layout {
             item.rect.min += shift;
             item.rect.max += shift;
         }
+        self.selection_cards(g);
         self.toolbar(g);
         self.combat_alert(g);
+        self.network_readout(g);
         if !g.can_order() {
             for i in &mut self.0 {
                 if !matches!(
@@ -929,6 +1173,10 @@ impl Layout {
                 space.reserve(vec2(x, y), vec2(132., 22.), [y], true)
             });
             if let Some(slot) = label {
+                if g.cursor.is_some_and(|p| slot.contains(p)) {
+                    let left = (slot.center().x - 162.).clamp(field.min.x, field.max.x - 324.);
+                    self.text([left,slot.max.y+2.,324.,46.],"Hold uncontested for 15s with any unit.\nRecover up to 30 points of your deficit.",13.,IVORY,INK);
+                }
                 self.text([slot.min.x, slot.min.y, 132., 22.], msg, 11., tint, INK)
                     .action = Some(marker(r.pos));
             }
@@ -986,7 +1234,7 @@ impl Layout {
         badges.sort_unstable_by_key(|&(u, _, selected, _, command)| {
             (!command, !selected, !u.routing, u.owner != team, u.id)
         });
-        for (u, anchor, selected, aboard, command) in badges {
+        for &(u, anchor, selected, aboard, command) in &badges {
             let y = anchor.y;
             let kind = &catalog().units[u.kind];
             let mine = u.owner == team;
@@ -1031,6 +1279,14 @@ impl Layout {
                 "DUG"
             } else if u.building.is_some() {
                 "IN"
+            } else if kind.category == "REC" {
+                if kind.can_be_transported {
+                    "♟ REC"
+                } else if kind.can_fly() {
+                    "✦ REC"
+                } else {
+                    "◆ REC"
+                }
             } else if kind.category == "INF" && kind.capacity > 0 {
                 "TRP"
             } else {
@@ -1069,6 +1325,38 @@ impl Layout {
                 ],
                 side,
             );
+        }
+        // Reserve labels first. Starting a volley must never move a click target.
+        if s.phase == Phase::Playing && g.history.cursor.is_none() {
+            let mut index = 0;
+            badges.sort_unstable_by_key(|&(u, _, selected, ..)| (!selected, u.id));
+            for &(u, anchor, selected, ..) in &badges {
+                if u.owner != team || u.team != team {
+                    continue;
+                }
+                let Some(dial) = rings::Dial::active(u, selected, index, field.width()) else {
+                    continue;
+                };
+                let size = Vec2::splat(dial.diameter);
+                let base = anchor - Vec2::Y * (crate::field::label_gap(g, u) + size.y * 0.5);
+                let side = Vec2::X * (19. + size.x * 0.5);
+                let Some(r) = [base, base - Vec2::Y * 18., base + side, base - side]
+                    .into_iter()
+                    .map(|p| Rect::from_center_size(p, size))
+                    .find(|r| {
+                        space.free(r.inflate(0.5))
+                            && badges
+                                .iter()
+                                .all(|&(_, other, ..)| !r.inflate(6.).contains(other))
+                    })
+                else {
+                    continue;
+                };
+                space.occupied.push(r.inflate(0.5));
+                self.text([r.min.x, r.min.y, size.x, size.y], "", 1., CLEAR, CLEAR)
+                    .dial = Some(dial);
+                index += 1;
+            }
         }
         if let Some((p, queued)) = g.order_preview()
             && space.on_map(p, 12.)
@@ -1152,12 +1440,18 @@ impl Layout {
             ("Beyond map edge", MUTED)
         } else if !map.ground(p) {
             ("Open water", TEAM[0])
+        } else if let Some(id) = g.state().building_at(p) {
+            (
+                map.facility_name(id).unwrap_or_else(|| {
+                    map.roof(id)
+                        .map_or("Dug in", |(_, _, town)| map.buildings[town].name)
+                }),
+                GOLD,
+            )
         } else if !map.walkable(p) {
             ("Solid obstacle", GOLD)
         } else if map.shore(p) < 0. {
             ("Causeway", GOLD)
-        } else if let Some(id) = g.state().building_at(p) {
-            (map.buildings.get(id).map_or("Dug in", |b| b.name), GOLD)
         } else if map.highway(p) {
             ("Highway", GOLD)
         } else if map.paved(p) {
@@ -1239,13 +1533,13 @@ impl Layout {
         }
         // Mark the latest planned destination or next arriving wave without
         // intercepting a minimap click.
-        let destination = g.wave.items.last().map(|item| item.pos).or_else(|| {
+        let destination = {
             g.state()
                 .deliveries
                 .iter()
                 .min_by_key(|d| d.tick)
                 .map(|d| d.pos)
-        });
+        };
         if g.history.cursor.is_none()
             && let Some(dest) = destination
         {
@@ -1310,6 +1604,8 @@ impl Layout {
         let s = g.state();
         let team = g.team();
         let deck = g.deck();
+        let (faction, identity) = faction_style(deck.division);
+        let title = format!("{faction}  ·  {}", deck.name);
         let rect = roster_area(g);
         let dock = g.docked();
         let y = rect.min.y;
@@ -1322,19 +1618,14 @@ impl Layout {
             let next = if dock { 198. } else { 251. };
             self.text(
                 [40., y + 3., next - 44., 26.],
-                short(&deck.name, if dock { 19 } else { 26 }),
+                short(&title, if dock { 20 } else { 28 }),
                 12.,
-                TEAM[team],
+                identity,
                 CLEAR,
             );
             self.small([next, y + 4., 24., 24.], "›", Action::Deck(1), false);
         } else {
-            self.label(
-                [22., y + 3., 203., 26.],
-                short(&deck.name, 24),
-                13.,
-                TEAM[team],
-            );
+            self.label([22., y + 3., 203., 26.], short(&title, 26), 13., identity);
         }
         if dock {
             self.label(
@@ -1344,8 +1635,7 @@ impl Layout {
                 GOLD,
             );
             self.text([121., y + 31., 102., 28.], income(g), 13., MUTED, CLEAR);
-            self.label([20., y + 106., 62., 25.], "GROUPS", 11., MUTED);
-            self.airwing_link(g, [82., y + 106., 138., 25.], false);
+            self.airwing_link(g, [16., y + 113., 204., 32.], false);
         }
         let (x, page_y, page_width) = if dock {
             (16., y + 76., 112.)
@@ -1478,33 +1768,16 @@ impl Layout {
                 CLEAR,
             );
         }
-        let groups_y = rect.max.y - 5. - deck.groups.len().div_ceil(2) as f32 * GROUP_HEIGHT;
-        for (i, group) in deck.groups.iter().enumerate() {
-            let (x, top) = if dock {
-                (16., y + 135. + i as f32 * GROUP_HEIGHT)
-            } else {
-                (
-                    16. + (i % 2) as f32 * 214.,
-                    groups_y + (i / 2) as f32 * GROUP_HEIGHT,
-                )
-            };
-            self.text(
-                [x, top, 206., 27.],
-                short(&group.name, 24),
-                13.,
-                IVORY,
-                NAVY,
-            )
-            .action = Some(Action::Group(i));
-        }
     }
     fn details(&mut self, g: &Game) {
         let x = g.size.x - 228.;
         let s = g.state();
-        let shortage = g.wave_shortage();
+
         let compact = idle_orders(g) && !g.docked();
-        self.block([x, 70., 216., if compact { 177. } else { 357. }], INK);
-        self.block([x, 70., 216., 1.], RULE);
+        let top = 70. + unused_header(g);
+        let bottom = if compact { 247. } else { 427. };
+        self.block([x, top, 216., bottom - top], INK);
+        self.block([x, top, 216., 1.], RULE);
         if s.phase == Phase::Lobby {
             if g.can_order() {
                 let count = s.units.iter().filter(|u| u.owner == g.team()).count();
@@ -1563,134 +1836,41 @@ impl Layout {
                 );
             }
         } else {
-            if g.wave.submitted.is_some() {
-                self.disabled([x + 8., 79., 200., 36.], "Sending wave…");
-            } else {
-                self.small(
-                    [x + 8., 79., 200., 36.],
-                    if g.wave.confirmed {
-                        "Edit confirmed wave   [N]"
-                    } else if g.wave.editing {
-                        "Finish planning   [N]"
-                    } else {
-                        "Plan wave   [N]"
-                    },
-                    Action::Plan,
-                    g.wave.editing,
+            if let Some(d) = s.deliveries.iter().min_by_key(|d| d.tick) {
+                let gate = d.tick.saturating_sub(s.tick).div_ceil(HZ);
+                let goal = match s.delivery_arrival_tick(d) {
+                    Some(tick) => format!("Goal ~{}", clock(tick.saturating_sub(s.tick))),
+                    None if d.crew.is_some() => "Fuel limit".into(),
+                    None => "Goal —".into(),
+                };
+                self.text(
+                    [x + 8., top + 3., 200., 22.],
+                    format!("{} inbound", s.deliveries.len()),
+                    13.,
+                    IVORY,
+                    CLEAR,
+                );
+                self.text(
+                    [x + 8., top + 25., 200., 20.],
+                    format!("Gate {gate}s · {goal}"),
+                    12.,
+                    GREEN,
+                    CLEAR,
                 );
             }
-            if !g.wave.items.is_empty() {
-                let budget = g.wave_budget();
-                let note = match budget {
-                    Some((0, cash)) => format!("{} cr · Now · {cash} left", g.wave_cost()),
-                    Some((n, cash)) => format!(
-                        "{} cr · {n} wave{} · {cash} left",
-                        g.wave_cost(),
-                        if n == 1 { "" } else { "s" }
-                    ),
-                    None if g.wave.items.len() > 64 => "64 orders per wave".into(),
-                    None => format!("{} cr · Insufficient funds", g.wave_cost()),
-                };
-                self.text([x + 8., 117., 200., 24.], note, 12., GOLD, CLEAR);
-                if g.wave.submitted.is_some() {
-                    self.text(
-                        [x + 8., 144., 200., 29.],
-                        "Waiting for host",
-                        14.,
-                        GOLD,
-                        CLEAR,
-                    );
-                } else if let Some(index) = shortage {
-                    self.text(
-                        [x + 8., 144., 200., 29.],
-                        format!("Order {} · Out of stock", index + 1),
-                        14.,
-                        0xff8179,
-                        NAVY,
-                    );
-                } else if g.wave.confirmed {
-                    self.text(
-                        [x + 8., 144., 200., 29.],
-                        format!("Confirmed · {} orders", g.wave.items.len()),
-                        14.,
-                        GREEN,
-                        CLEAR,
-                    );
-                } else if budget.is_some() {
-                    self.small(
-                        [x + 8., 144., 200., 29.],
-                        format!("Confirm wave  ({})", g.wave.items.len()),
-                        Action::ConfirmWave,
-                        true,
-                    );
-                } else {
-                    self.text(
-                        [x + 8., 144., 200., 29.],
-                        "Reduce wave size",
-                        14.,
-                        TEAM[1],
-                        NAVY,
-                    );
-                }
-                if g.wave.submitted.is_none() {
-                    self.small([x + 8., 178., 97., 25.], "Undo", Action::Undo, false);
-                    self.small(
-                        [x + 111., 178., 97., 25.],
-                        "Clear",
-                        Action::ClearWave,
-                        false,
-                    );
-                }
-            } else {
-                let next = s.deliveries.iter().min_by_key(|d| d.tick);
-                let row = [x + 8., 120., 200., if next.is_some() { 25. } else { 31. }];
-                let eta = next.map(|_| format!("{} inbound", s.deliveries.len()));
-                if let Some(d) = next {
-                    let gate = d.tick.saturating_sub(s.tick).div_ceil(HZ);
-                    let goal = match s.delivery_arrival_tick(d) {
-                        Some(tick) => format!("Goal ~{}", clock(tick.saturating_sub(s.tick))),
-                        None if d.crew.is_some() => "Fuel limit".into(),
-                        None => "Goal —".into(),
-                    };
-                    self.text(
-                        [x + 8., 145., 200., 18.],
-                        format!("Gate {gate}s · {goal}"),
-                        12.,
-                        GREEN,
-                        CLEAR,
-                    );
-                }
-                if g.room == Room::Practice && !g.paused {
-                    let label = match (g.advancing, eta) {
-                        (true, None) => "Return to 1×".into(),
-                        (false, None) => "8× to next event".into(),
-                        (true, Some(text)) => format!("1×   /   {text}"),
-                        (false, Some(text)) => format!("8×   /   {text}"),
-                    };
-                    self.small(row, label, Action::Advance, g.advancing);
-                } else {
-                    self.text(
-                        row,
-                        eta.as_deref().unwrap_or("No arrivals pending"),
-                        14.,
-                        MUTED,
-                        NAVY,
-                    );
-                }
-                if g.room == Room::Practice {
-                    self.small(
-                        [x + 8., 164., 95., 32.],
-                        if g.paused { "Resume" } else { "Pause" },
-                        Action::Pause,
-                        g.paused,
-                    );
-                    self.small(
-                        [x + 109., 164., 99., 32.],
-                        format!("{}× speed", g.speed),
-                        Action::Speed,
-                        false,
-                    );
-                }
+            if g.room == Room::Practice {
+                self.small(
+                    [x + 8., 166., 95., 32.],
+                    if g.paused { "Resume" } else { "Pause" },
+                    Action::Pause,
+                    g.paused,
+                );
+                self.small(
+                    [x + 109., 166., 99., 32.],
+                    format!("{}× speed", g.speed),
+                    Action::Speed,
+                    false,
+                );
             }
         }
         self.block([x + 10., 206., 196., 1.], RULE);
@@ -1715,11 +1895,7 @@ impl Layout {
                 .action = Some(Action::All);
             }
         } else if s.phase == Phase::Playing && g.placing() {
-            let cards = g.buying.as_slice().iter().chain(&g.pending_group);
-            let total = cards
-                .clone()
-                .map(|&i| g.deck().cards[i].cost())
-                .sum::<u32>();
+            let total = g.buying.map_or(0, |i| g.deck().cards[i].cost());
             let label = if let Some(id) = g.relaunch {
                 s.hangar
                     .iter()
@@ -1730,13 +1906,14 @@ impl Layout {
                 let c = g.deck().cards[i];
                 short(&catalog().units[c.unit].name, 24)
             } else {
-                format!("{} reinforcements", cards.count())
+                String::new()
             };
             self.label([x + 10., 217., 196., 36.], label, 14., GOLD);
-            self.label(
-                [x + 10., 254., 196., 24.],
+            self.metric(
+                [x + 10., 254., 196., 22.],
+                icons::Icon::Cost,
                 format!("{total} cr     /     ENTRY POINT"),
-                12.,
+                MUTED,
                 MUTED,
             );
             for i in 0usize..4 {
@@ -1767,113 +1944,99 @@ impl Layout {
             }
         } else if let Some(u) = g.inspected_unit() {
             self.inspector(g, x, u);
-        } else if g.wave.editing && !g.wave.items.is_empty() {
-            let page = g.wave.page;
-            let pages = g.wave.items.len().div_ceil(4);
-            self.small_if(
-                [x + 10., 219., 36., 30.],
-                "‹",
-                Action::WavePage(-1),
-                pages > 1,
-            );
-            self.text(
-                [x + 48., 219., 119., 30.],
-                format!("DRAFT   {} / {pages}", page + 1),
-                12.,
-                GOLD,
-                NAVY,
-            );
-            self.small_if(
-                [x + 170., 219., 36., 30.],
-                "›",
-                Action::WavePage(1),
-                pages > 1,
-            );
-            for (i, item) in g.wave.items.iter().enumerate().skip(page * 4).take(4) {
-                let card = g.deck().cards[item.card];
-                let y = 255. + (i % 4) as f32 * 41.;
-                let tint = if shortage == Some(i) { 0xff8179 } else { IVORY };
-                self.label(
-                    [x + 11., y, 157., 18.],
-                    format!("{}. {}", i + 1, card_title(card.unit)),
-                    12.,
-                    tint,
-                );
-                let gate = item
-                    .gate
-                    .map_or_else(|| "Auto".into(), |i| format!("Gate {}", i + 1));
-                self.label(
-                    [x + 11., y + 18., 157., 17.],
-                    format!("{} cr · {gate} · {:?}", card.cost(), item.movement),
-                    11.,
-                    MUTED,
-                );
-                self.small([x + 173., y, 32., 34.], "×", Action::DropOrder(i), false);
-            }
         } else if let Some(card) = g.buying {
             let c = g.deck().cards[card];
             let u = &catalog().units[c.unit];
+            use icons::Icon;
             self.label([x + 11., 219., 194., 42.], short(&u.name, 34), 15., GOLD);
-            self.label(
-                [x + 11., 264., 194., 40.],
-                c.transport
-                    .map(|i| format!("+ {}", catalog().units[i].name))
-                    .unwrap_or_else(|| {
-                        if u.category == "AIR" {
-                            format!("AIR   /   {}s fuel", u.fuel_ticks() / HZ)
-                        } else {
-                            u.category.clone()
-                        }
-                    }),
-                13.,
-                IVORY,
-            );
-            let aa = u.weapons.first().filter(|_| u.air_defence.is_some());
-            let split_aim = aa.filter(|w| w.plane_aim.is_some()).map(aa_aim);
-            let (height, size) = if split_aim.is_some() {
-                (23., 13.)
+            let (icon, role) = if let Some(i) = c.transport {
+                (Icon::Capacity, format!("+ {}", catalog().units[i].name))
+            } else if u.category == "AIR" {
+                (
+                    Icon::Fuel,
+                    format!("AIR   /   {}s fuel", u.fuel_ticks() / HZ),
+                )
             } else {
-                (25., 14.)
+                (Icon::Category, u.category.clone())
             };
-            for (i, t) in [
-                format!("{} HP · {}", u.hp, travel_speed(c)),
-                if u.ground_sight().is_none() {
-                    format!("Air only   {} m", u.sight.max(u.air_sight))
-                } else if let Some(radius) = u.helicopter_sight() {
-                    format!("HEL {radius} m · AIR {} m", u.weapons[0].range)
-                } else if let Some(radius) = u.air_optics {
-                    format!("Air {radius} m · Ground {} m", u.sight)
-                } else if let Some((label, radius)) = crate::sight::air_ring(u) {
-                    format!("{label} {radius} m · Sight {} m", u.sight)
-                } else {
-                    format!("Vision   {} m", u.sight)
-                },
-                format!("Stock   {}   /   {} cr", g.available(card), c.cost()),
-                if let Some(w) = aa {
-                    if w.helicopter_range.is_some() {
-                        format!(
-                            "{:.0}% hit  •  {} damage",
-                            w.accuracy_at(c.veterancy) * 100.,
-                            w.damage_at(c.veterancy)
-                        )
-                    } else if split_aim.is_some() {
-                        format!("{} m  •  {} missiles", w.range, w.ammo)
-                    } else {
-                        format!("{} m  /  {}", w.range, aa_aim(w))
-                    }
-                } else {
-                    format!("Forward   +{} m", u.forward)
-                },
-            ]
-            .into_iter()
-            .chain(split_aim)
-            .enumerate()
-            {
-                self.label(
-                    [x + 11., 309. + i as f32 * height, 195., height],
-                    t,
-                    size,
+            self.metric([x + 11., 264., 194., 40.], icon, role, MUTED, IVORY);
+            let mut metric = |row: f32, offset: f32, width: f32, icon, value: String| {
+                self.metric(
+                    [x + 11. + offset, 309. + row * 23., width, 22.],
+                    icon,
+                    value,
                     MUTED,
+                    MUTED,
+                );
+            };
+            metric(0., 0., 63., Icon::Health, format!("{} HP", u.hp));
+            metric(0., 63., 132., Icon::Speed, travel_speed(c));
+            let (icon, sight) = if u.ground_sight().is_none() {
+                (
+                    Icon::Optics,
+                    format!("Air only   {} m", u.sight.max(u.air_sight)),
+                )
+            } else if let Some(radius) = u.helicopter_sight() {
+                (
+                    Icon::Range,
+                    format!("HEL {radius} m · AIR {} m", u.weapons[0].range),
+                )
+            } else if let Some(radius) = u.air_optics {
+                (
+                    Icon::Optics,
+                    format!("Air {radius} m · Ground {} m", u.sight),
+                )
+            } else if let Some((label, radius)) = crate::sight::air_ring(u) {
+                (
+                    Icon::Optics,
+                    format!("{label} {radius} m · Sight {} m", u.sight),
+                )
+            } else {
+                (Icon::Optics, format!("Vision   {} m", u.sight))
+            };
+            metric(1., 0., 195., icon, sight);
+            metric(
+                2.,
+                0.,
+                98.,
+                Icon::Deploys,
+                format!("Stock   {}", g.available(card)),
+            );
+            metric(2., 98., 97., Icon::Cost, format!("{} cr", c.cost()));
+            if let Some(w) = u.weapons.first().filter(|_| u.air_defence.is_some()) {
+                if w.helicopter_range.is_some() {
+                    metric(
+                        3.,
+                        0.,
+                        98.,
+                        Icon::Accuracy,
+                        format!("{:.0}% hit", w.accuracy_at(c.veterancy) * 100.),
+                    );
+                    metric(
+                        3.,
+                        98.,
+                        97.,
+                        Icon::Damage,
+                        format!("{} damage", w.damage_at(c.veterancy)),
+                    );
+                } else {
+                    metric(3., 0., 98., Icon::Range, format!("{} m", w.range));
+                    if w.plane_aim.is_some() {
+                        metric(3., 98., 97., Icon::Ammo, format!("{} missiles", w.ammo));
+                    } else {
+                        metric(3., 98., 97., Icon::AimTime, aa_aim(w));
+                    }
+                }
+                if w.plane_aim.is_some() {
+                    metric(4., 0., 195., Icon::AimTime, aa_aim(w));
+                }
+            } else {
+                metric(
+                    3.,
+                    0.,
+                    195.,
+                    Icon::Forward,
+                    format!("Forward   +{} m", u.forward),
                 );
             }
         } else if let Some(u) = g.selected.first().and_then(|&id| g.unit(id)) {
@@ -1907,6 +2070,7 @@ impl Layout {
         }
     }
     fn inspector(&mut self, g: &Game, x: f32, u: &Unit) {
+        use icons::Icon;
         let d = &catalog().units[u.kind];
         self.unit_stats(g, x, u);
         if u.owner != g.team() {
@@ -1918,13 +2082,22 @@ impl Layout {
         let selected = g.selected.len();
         let mut remaining = 0;
         let mut dug_in = 0;
+        let mut concealed = 0;
         for unit in g.controlled_selection() {
+            if selected > 1 && unit.concealment_delay(g.state()) == Some(0) {
+                concealed += 1;
+            }
             if unit.orders.first() == Some(&Command::DigIn) {
                 remaining = remaining.max(DIG_IN_TICKS.saturating_sub(unit.elapsed));
             } else if unit.dug_in {
                 dug_in += 1;
             }
         }
+        let cover = if selected == 1 {
+            u.concealment_delay(g.state())
+        } else {
+            None
+        };
         let title = if remaining > 0 {
             let progress = 1. - remaining as f32 / DIG_IN_TICKS as f32;
             self.block([x + 11., 240., 194., 2.], RULE);
@@ -1934,6 +2107,16 @@ impl Layout {
             format!("{selected} SELECTED   ·   {dug_in} DUG IN")
         } else if u.dug_in {
             "1 SELECTED   ·   DUG IN".into()
+        } else if concealed > 0 {
+            format!("{concealed}/{selected} concealed")
+        } else if let Some(ticks) = cover {
+            if ticks > 0 {
+                format!("{selected}  ·  Stealth in {}s", ticks.div_ceil(HZ))
+            } else if d.covered_stealth > d.stealth {
+                "Concealed  ·  +1 stealth".into()
+            } else {
+                "Concealed  ·  Max stealth".into()
+            }
         } else {
             match g.arrival.filter(|a| a.unit == u.id) {
                 Some(crate::Arrival {
@@ -1946,7 +2129,16 @@ impl Layout {
                 _ => format!("{selected} SELECTED"),
             }
         };
-        self.label([x + 11., 218., 199., 26.], title, 13., GOLD);
+        self.label(
+            [x + 11., 218., 199., 26.],
+            title,
+            13.,
+            if (cover == Some(0) || concealed > 0) && remaining == 0 && dug_in == 0 {
+                GREEN
+            } else {
+                GOLD
+            },
+        );
         let cargo = g.state().units.iter().find(|v| v.mounted == Some(u.id));
         let pinned = suppressed(u) && !u.routing && !u.evacuating();
         let blocked = matches!(u.orders.first(), Some(Command::Attack(id)) if g.state().attack_blocked(u, *id));
@@ -1956,6 +2148,7 @@ impl Layout {
             Some(Command::Pickup(_)) => Some("Picking up infantry"),
             _ => None,
         };
+        let mut status_icon = None;
         let status = if u.routing {
             "Routing".into()
         } else if u.evacuating() {
@@ -1969,7 +2162,8 @@ impl Layout {
                 "Repositioning"
             }
             .into()
-        } else if let Some(status) = &firing {
+        } else if let Some((icon, status)) = &firing {
+            status_icon = Some(*icon);
             status.clone()
         } else if let Some(status) = boarding {
             status.into()
@@ -1993,6 +2187,7 @@ impl Layout {
         } else if matches!(u.orders.first(), Some(Command::DigIn)) {
             "Digging in".into()
         } else if let Some(site) = u.building.and_then(|i| g.state().building(i)) {
+            status_icon = Some(Icon::Health);
             let name = if !site.defensive {
                 "Garrison"
             } else if site.heavy {
@@ -2002,6 +2197,7 @@ impl Layout {
             };
             format!("{name}   {:.0} HP", site.hp)
         } else if !u.plane() && d.limited_ammo() && u.ammo.first() == Some(&0) {
+            status_icon = Some(Icon::Ammo);
             "Empty · resupply at gate".into()
         } else if u.return_fire {
             "Return fire only".into()
@@ -2015,32 +2211,59 @@ impl Layout {
             "Holding".into()
         };
         let warning = pinned || u.routing || blocked;
-        let status = if u.plane() {
+        let color = if warning { GOLD } else { IVORY };
+        let row = [x + 11., 361., 195., 22.];
+        if u.plane() {
             let fuel = u.fuel_left(g.state().tick).div_ceil(HZ);
             let state = if pinned { "Suppressed" } else { &status };
-            format!("Fuel {fuel}s · {state}")
+            if let Some(icon) = status_icon {
+                self.metric(
+                    [x + 11., 361., 57., 22.],
+                    Icon::Fuel,
+                    format!("{fuel}s"),
+                    MUTED,
+                    color,
+                );
+                self.metric([x + 68., 361., 138., 22.], icon, state, MUTED, color);
+            } else {
+                self.metric(
+                    row,
+                    Icon::Fuel,
+                    format!("Fuel {fuel}s · {state}"),
+                    MUTED,
+                    color,
+                );
+            }
         } else if !warning
-            && firing.is_none()
             && boarding.is_none()
-            && let Some(w) = d
-                .weapons
-                .first()
-                .filter(|w| w.helicopter_range.is_some() && u.ammo.first() != Some(&0))
+            && let Some(w) = d.weapons.first()
+            && (status_icon == Some(Icon::Accuracy)
+                || (firing.is_none()
+                    && status_icon.is_none()
+                    && !u.return_fire
+                    && w.helicopter_range.is_some()
+                    && u.ammo.first() != Some(&0)))
         {
-            format!(
-                "{:.0}% · {} dmg · {status}",
-                w.accuracy_at(u.veterancy) * 100.,
-                w.damage_at(u.veterancy)
-            )
+            self.label([x + 11., 361., 77., 22.], status, 12., IVORY);
+            self.metric(
+                [x + 88., 361., 52., 22.],
+                Icon::Accuracy,
+                format!("{:.0}%", w.accuracy_at(u.veterancy) * 100.),
+                MUTED,
+                IVORY,
+            );
+            self.metric(
+                [x + 140., 361., 70., 22.],
+                Icon::Damage,
+                format!("{} dmg", w.damage_at(u.veterancy)),
+                MUTED,
+                IVORY,
+            );
+        } else if let Some(icon) = status_icon {
+            self.metric(row, icon, status, MUTED, color);
         } else {
-            status
-        };
-        self.label(
-            [x + 11., 361., 195., 24.],
-            status,
-            13.,
-            if warning { GOLD } else { IVORY },
-        );
+            self.label([x + 11., 361., 195., 24.], status, 13., color);
+        }
         let rect = [x + 10., 389., 196., 29.];
         if let Some((message, action)) = capture_hint(g) {
             self.text(
@@ -2086,20 +2309,25 @@ impl Layout {
             tint,
         );
         self.small([x + 177., 215., 31., 29.], "×", Action::Clear, false);
-        self.label(
+        use icons::Icon;
+        self.metric(
             [x + 11., 365., 194., 22.],
+            Icon::Stealth,
             format!("Stealth   {}", d.stealth_rating),
-            13.,
+            MUTED,
             MUTED,
         );
-        let equipment = if d.capacity > 0 {
-            format!("Transport capacity   {}", d.capacity)
+        let (icon, equipment) = if d.capacity > 0 {
+            (
+                Icon::Capacity,
+                format!("Transport capacity   {}", d.capacity),
+            )
         } else if let Some(w) = d.weapons.first() {
-            short(&w.name, 26)
+            (Icon::Weapon, short(&w.name, 23))
         } else {
-            "Unarmed".into()
+            (Icon::Weapon, "Unarmed".into())
         };
-        self.label([x + 11., 389., 194., 23.], equipment, 13., IVORY);
+        self.metric([x + 11., 389., 194., 22.], icon, equipment, MUTED, IVORY);
     }
     fn toolbar(&mut self, g: &Game) {
         use icons::Icon;
@@ -2129,6 +2357,11 @@ impl Layout {
                 Action::Mode(Mode::Attack),
                 Icon::Attack,
             ),
+            (
+                "Fire ground   I",
+                Action::Mode(Mode::AttackGround),
+                Icon::FireGround,
+            ),
             ("Reverse   R", Action::Mode(Mode::Reverse), Icon::Reverse),
             (
                 if selected { "Stop   Q" } else { "Stop" },
@@ -2142,8 +2375,17 @@ impl Layout {
             ),
             ("Evac   V", evac, Icon::Evac),
             ("Unload   E", Action::Command(Command::Unload), Icon::Unload),
+            (
+                "Unload at   O",
+                Action::Mode(Mode::UnloadAt),
+                Icon::UnloadAt,
+            ),
             ("Occupy   G", Action::Mode(Mode::Garrison), Icon::Occupy),
-            ("Exit   U", Action::Command(Command::Ungarrison), Icon::Exit),
+            if g.state().phase == Phase::Lobby {
+                ("Reposition   J", Action::Mode(Mode::Reposition), Icon::Move)
+            } else {
+                ("Exit   U", Action::Command(Command::Ungarrison), Icon::Exit)
+            },
             (
                 if g.state().phase == Phase::Lobby {
                     "Refund   L"
@@ -2164,7 +2406,20 @@ impl Layout {
         if has_toolbar(g) {
             self.block([bar.min.x, bar.min.y, bar.width(), bar.height()], INK);
             let hover = g.cursor.filter(|_| g.can_order());
-            let stride = (bar.width() - 8.) / if mixed_air { 13. } else { 12. };
+            // Reserve extra width for the longer captions. Even with both
+            // Dig in and Evac displayed, each target is at least 48 px.
+            let extra = |action| match action {
+                Action::Mode(Mode::AttackGround) => 14.,
+                Action::Mode(Mode::UnloadAt) => 6.,
+                Action::Mode(Mode::Reposition) => 12.,
+                Action::Command(Command::ReturnFire(_)) => 10.,
+                _ => 0.,
+            };
+            let reserved = row.iter().map(|&(_, a, _)| extra(a)).sum::<f32>();
+            let columns = row.len() - usize::from(!mixed_air);
+            let base = (bar.width() - 8. - reserved) / columns as f32;
+            let font = (base * 0.21).min(12.);
+
             let mut x = bar.min.x + 4.;
             let y = bar.min.y + 4.;
             for (title, action, icon) in row {
@@ -2181,7 +2436,8 @@ impl Layout {
                     IVORY
                 };
                 let fill = if active { SELECTED } else { CLEAR };
-                let item = self.text([x + 1., y, stride - 2., 56.], title, 12., ink, fill);
+                let stride = base + extra(action);
+                let item = self.text([x + 1., y, stride - 2., 56.], title, font, ink, fill);
                 item.icon = Some(icon);
                 item.action = (count > 0).then_some(action);
                 item.disabled = count == 0;
@@ -2192,6 +2448,10 @@ impl Layout {
                         context = Some(format!("{count} of {} eligible", g.selected.len()));
                     } else if action == dig {
                         context = Some(format!("Build cover  ·  {}s", DIG_IN_TICKS / HZ));
+                    } else if icon == Icon::FireGround {
+                        context = Some("Fire at a ground position".into());
+                    } else if icon == Icon::UnloadAt {
+                        context = Some("Fast move and unload".into());
                     }
                 }
                 if let Some(key) = item.caption().1 {
@@ -2226,12 +2486,7 @@ impl Layout {
                 "Click a destination   •   Shift repeats   •   Right-click or Esc cancels",
                 "Shift repeats  •  Esc cancels",
             )
-        } else if g.wave.editing {
-            (
-                "Choose a card or group, then click its destination.",
-                "Pick cards and destinations",
-            )
-        } else if let Some(stakes) = g.stakes() {
+        } else if let Some(stakes) = stakes(g) {
             standings = stakes;
             (standings.as_str(), standings.as_str())
         } else {
@@ -2326,34 +2581,132 @@ fn capture_hint(g: &Game) -> Option<(String, Option<Action>)> {
 }
 
 #[test]
-fn solo_speed_control_accelerates_to_next_event_and_cancels() {
+fn solo_speed_controls_are_manual_and_arrival_times_are_read_only() {
     let mut g = Game::default();
     g.launch(Room::Practice);
     g.perform(Action::Vote);
-    let button = |g: &Game, label| {
-        layout(g)
-            .into_iter()
-            .find(|i| i.content == label)
-            .unwrap_or_else(|| panic!("missing {label}"))
-    };
-    let start = button(&g, "8× to next event");
-    assert!(start.action.is_some() && start.action == hit(&g, start.rect.center()));
-    g.perform(start.action.unwrap());
-    assert_eq!(g.speed, 8);
-    let stop = button(&g, "Return to 1×");
-    g.perform(stop.action.unwrap());
+    for speed in [1, 2, 4, 8] {
+        let items = layout(&g);
+        assert!(!items.iter().any(|i| i.content.contains("next event")));
+        assert!(!items.iter().any(|i| i.content.contains("No arrivals")));
+        let button = items
+            .iter()
+            .find(|i| i.action == Some(Action::Speed))
+            .unwrap();
+        assert_eq!(button.content, format!("{speed}× speed"));
+        g.perform(hit(&g, button.rect.center()).unwrap());
+    }
     assert_eq!(g.speed, 1);
     g.view.state.deliveries.push(isle_rules::Delivery {
         tick: 3 * HZ,
         ..default()
     });
-    let arrival = layout(&g)
-        .into_iter()
-        .find(|i| i.content.contains("inbound"))
-        .unwrap();
-    assert!(arrival.action == Some(Action::Advance));
-    g.room = Room::Guest;
-    assert!(!layout(&g).iter().any(|i| i.action == Some(Action::Advance)));
+    for room in [Room::Practice, Room::Guest] {
+        g.room = room;
+        let items = layout(&g);
+        let arrival = items.iter().find(|i| i.content == "1 inbound").unwrap();
+        assert!(arrival.action.is_none() && hit(&g, arrival.rect.center()).is_none());
+        assert_eq!(
+            items.iter().any(|i| i.action == Some(Action::Pause)),
+            room == Room::Practice
+        );
+    }
+}
+
+#[test]
+fn ground_fire_and_unload_at_share_the_bottom_row_for_mixed_selections() {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    g.perform(Action::Vote);
+    let plane = Unit {
+        kind: catalog()
+            .units
+            .iter()
+            .position(|d| d.category == "AIR")
+            .unwrap(),
+        hp: 10.,
+        id: g.state().next_id,
+        ..default()
+    };
+    g.selected.push(plane.id);
+    g.view.state.units.push(plane);
+    for size in [vec2(1280., 720.), vec2(1280., 1563.)] {
+        g.size = size;
+        let items = layout(&g);
+        let mut icons = Vec::new();
+        for (mode, name, key) in [
+            (Mode::Attack, "Attack", "T"),
+            (Mode::AttackGround, "Fire ground", "I"),
+            (Mode::UnloadAt, "Unload at", "O"),
+        ] {
+            let mut matches = items
+                .iter()
+                .filter(|i| i.action == Some(Action::Mode(mode)));
+            let item = matches.next().unwrap_or_else(|| panic!("missing {name}"));
+            assert!(matches.next().is_none());
+            assert!(
+                toolbar_area(&g).contains(item.rect.center()),
+                "{name} outside toolbar"
+            );
+            assert!(item.rect.width() >= 48. && item.rect.height() >= 48.);
+            assert_eq!(item.caption(), (name, Some(key)));
+            assert!(hit(&g, item.rect.center()) == item.action);
+            let icon = item.icon.unwrap();
+            assert!(!icons.contains(&icon) && icon != icons::Icon::Unload);
+            icons.push(icon);
+        }
+        let row: Vec<_> = items
+            .iter()
+            .filter(|i| i.icon.is_some() && toolbar_area(&g).contains(i.rect.center()))
+            .collect();
+        assert_eq!(row.len(), 15);
+        assert!(row.windows(2).all(|w| w[0].rect.max.x <= w[1].rect.min.x));
+        assert!(row.last().unwrap().rect.max.x <= toolbar_area(&g).max.x);
+        g.cursor = Some(
+            row.iter()
+                .find(|i| i.caption().0 == "Unload at")
+                .unwrap()
+                .rect
+                .center(),
+        );
+        assert!(layout(&g).iter().any(|i| i.content.contains("eligible")));
+    }
+}
+
+#[test]
+fn ground_and_unload_at_require_a_weapon_and_passengers_or_a_queued_pickup() {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    g.perform(Action::Vote);
+    g.view.state.units = vec![Unit {
+        kind: catalog()
+            .units
+            .iter()
+            .position(|d| d.id == "sdf_transport_truck")
+            .unwrap(),
+        hp: 10.,
+        id: 1,
+        ..default()
+    }];
+    g.selected = vec![1];
+    for (mode, name, why) in [
+        (Mode::AttackGround, "Fire ground", "No ground weapon"),
+        (Mode::UnloadAt, "Unload at", "Load troops first"),
+    ] {
+        let items = layout(&g);
+        let item = items.iter().find(|i| i.caption().0 == name).unwrap();
+        assert!(item.disabled && item.action.is_none());
+        g.cursor = Some(item.rect.center());
+        assert_eq!(g.blocked_reason(Action::Mode(mode)), why);
+        assert!(layout(&g).iter().any(|i| i.content == why));
+    }
+    g.view.state.units[0].orders.push(Command::Pickup(2));
+    assert!(g.toolbar_enabled(Action::Mode(Mode::UnloadAt)));
+    g.selected.clear();
+    g.buying = Some(0);
+    for mode in [Mode::AttackGround, Mode::UnloadAt] {
+        assert!(!g.toolbar_enabled(Action::Mode(mode)));
+    }
 }
 
 #[test]
@@ -2927,7 +3280,7 @@ fn fixed_shortcuts_match_the_toolbar_and_field_guide() {
     g.perform(Action::Starter);
     g.perform(Action::Vote);
     let items = layout(&g);
-    for title in ["Attack   T", "Stop   Q", "Dig in   Y", "Plan wave   [N]"] {
+    for title in ["Attack   T", "Stop   Q", "Dig in   Y"] {
         assert!(items.iter().any(|i| i.content == title), "{title}");
     }
     for (page, tag) in [
@@ -2935,7 +3288,7 @@ fn fixed_shortcuts_match_the_toolbar_and_field_guide() {
         (3, "Tap or hold T"),
         (3, "Q stops"),
         (3, "Y digs in over 30s"),
-        (6, "press N"),
+        (6, "Fire ground"),
     ] {
         g.guide = Some(page);
         assert!(layout(&g).iter().any(|i| i.content.contains(tag)), "{tag}");
@@ -2953,7 +3306,13 @@ fn wasd_hints_match_the_pause_menu_and_camera_settings() {
     let mut preferences = Layout::default();
     preferences.preferences(&g);
     for panel in [menu, preferences] {
-        for hint in ["WASD", "T attack move", "Q stop", "Y dig in", "N plan wave"] {
+        for hint in [
+            "WASD",
+            "T attack move",
+            "Q stop",
+            "Y dig in",
+            "I fire ground",
+        ] {
             assert!(panel.0.iter().any(|i| i.content.contains(hint)), "{hint}");
         }
         assert!(!panel.0.iter().any(|i| i.content.contains("Contextual")));
@@ -2969,7 +3328,7 @@ fn order_hints_follow_the_selection() {
     for has_selection in [true, false] {
         let mut layout = Layout::default();
         layout.board(&g);
-        assert!(layout.0.iter().any(|i| i.content == "Plan wave   [N]"));
+        assert!(!layout.0.iter().any(|i| i.content.contains("Plan wave")));
         for title in ["Attack   T", "Stop   Q", "Dig in   Y"] {
             assert_eq!(
                 layout.0.iter().any(|item| item.content == title),
@@ -3061,7 +3420,7 @@ fn inspect_the_main_between_a_pump_and_its_town() {
     g.perform(Action::Clear);
     g.zoom = g.zoom_for_width(2000.);
     let line = &crate::terrain::water_mains(0)[22];
-    let p = line.path[0].lerp(line.path[1], 0.2);
+    let p = line.path[0].lerp(line.path[1], 0.2) * g.map().size / maps::scenery(0).size;
     let tip = inspect_ground(&g, p, false).unwrap();
     assert_eq!(tip.title, "Water main");
     assert_eq!(tip.detail, g.map().supply(22).name);
@@ -3213,7 +3572,7 @@ fn replay_badges_follow_known_boarding_and_recovery_in_both_directions() {
             g.view.state.defenses.push(site);
             g.view.state.buildings.push(site.max_hp());
         }
-        g.view.state.units[3].building = (tick == HZ).then_some(g.map().buildings.len());
+        g.view.state.units[3].building = (tick == HZ).then_some(g.map().site_count());
         g.view.state.units[3].dug_in = tick == HZ;
         samples.push(badges(&g));
         g.history(0.);
@@ -3295,7 +3654,9 @@ fn fire_control_tracks_the_correct_aircraft_lock_and_reload() {
     assert!(shows(&g, "Lock lost"));
     g.view.state.tick += 2 * HZ;
     g.feedback.update(&g.view.state, 0, 0.);
-    assert!(shows(&g, "Ready · 30% · 4 dmg"));
+    assert!(shows(&g, "Ready"));
+    assert_eq!(stat_value(&layout(&g), icons::Icon::Accuracy), Some("30%"));
+    assert_eq!(stat_value(&layout(&g), icons::Icon::Damage), Some("4 dmg"));
 }
 
 #[test]
@@ -3374,6 +3735,38 @@ fn selected_reinforcement_keeps_a_live_estimate_after_entry() {
 }
 
 #[test]
+fn fire_control_reports_rounds_between_shots_in_a_burst() {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    g.perform(Action::Vote);
+    let unit = Unit {
+        kind: catalog()
+            .units
+            .iter()
+            .position(|u| u.id == "sdf_bastion_mbt")
+            .unwrap(),
+        ammo: vec![4, 7],
+        timers: vec![1., 0.1],
+        weapons: vec![
+            default(),
+            isle_rules::WeaponState {
+                aim: 30,
+                required: 30,
+                total: 10,
+                left: 7,
+                ..default()
+            },
+        ],
+        orders: vec![Command::AttackGround([100., 0.])],
+        ..default()
+    };
+    assert_eq!(
+        fire_control(&g, &unit),
+        Some((icons::Icon::Weapon, "Burst · 7/10 left".into()))
+    );
+}
+
+#[test]
 fn fire_control_follows_the_loaded_weapon_that_can_engage() {
     let mut g = Game::default();
     g.launch(Room::Practice);
@@ -3399,10 +3792,16 @@ fn fire_control_follows_the_loaded_weapon_that_can_engage() {
         team: 1,
         ..default()
     }];
-    assert_eq!(fire_control(&g, &u).as_deref(), Some("Aiming 50% · 0.3s"));
+    assert_eq!(
+        fire_control(&g, &u),
+        Some((icons::Icon::AimTime, "Aiming 50% · 0.3s".into()))
+    );
     u.aim = HZ;
     u.timers[1] = 0.45;
-    assert_eq!(fire_control(&g, &u).as_deref(), Some("Reloading · 0.5s"));
+    assert_eq!(
+        fire_control(&g, &u),
+        Some((icons::Icon::Reload, "Reloading · 0.5s".into()))
+    );
     u.target = None;
     u.kind = kind("sdf_manpads");
     u.ammo = vec![3];
@@ -3463,7 +3862,7 @@ fn compact_roster_folds_without_moving_the_map_or_losing_the_filter() {
     assert!(!card(&g));
     assert_eq!(g.category, 3);
     assert_eq!(home, g.project(g.map().zones[0].pos));
-    g.perform(Action::Plan);
+    g.perform(Action::Roster);
     assert!(card(&g));
 }
 
@@ -3608,10 +4007,37 @@ fn left_edge_is_usable_from_the_first_deployment_on_every_board() {
 }
 
 #[test]
+fn roster_ends_at_the_cards_without_saved_group_buttons() {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    g.perform(Action::Roster);
+    for size in [vec2(1440., 810.), vec2(1265., 1545.)] {
+        g.size = size;
+        let items = layout(&g);
+        assert!(!items.iter().any(|item| { item.content == "GROUPS" }));
+        let wing = items
+            .iter()
+            .find(|i| i.action == Some(Action::Airwing))
+            .unwrap();
+        assert!(hit(&g, wing.rect.center()) == Some(Action::Airwing));
+        let bottom = items
+            .iter()
+            .filter(|item| matches!(item.action, Some(Action::Card(_))))
+            .map(|item| item.rect.max.y)
+            .reduce(f32::max)
+            .unwrap();
+        if !g.docked() {
+            let below = vec2(100., bottom + 16.);
+            assert!(!over_roster(&g, below) && !panel_at(&g, below));
+        }
+    }
+}
+
+#[test]
 fn left_drawer_folds_in_all_phases_without_disturbing_placement() {
     let mut g = Game::default();
     g.launch(Room::Practice);
-    for phase in [None, Some(Action::Vote), Some(Action::Plan)] {
+    for phase in [None, Some(Action::Vote)] {
         if let Some(action) = phase {
             g.perform(action);
         }
@@ -3625,7 +4051,7 @@ fn left_drawer_folds_in_all_phases_without_disturbing_placement() {
             assert!(hit(g, item.rect.center()) == Some(action));
             g.perform(action);
         };
-        if !g.wave.editing {
+        {
             assert!(!has_roster(&g));
             press(&mut g, Action::Roster);
         }
@@ -3693,11 +4119,9 @@ fn starter_on_black_isle_keeps_both_approaches_clear_of_the_hud() {
         let field = g.field_rect();
         let gate = g.map().entries[g.team()][1];
         let mut checked = 0;
-        for unit in
-            g.state().units.iter().filter(|u| {
-                u.owner == g.team() && u.present() && (u.pos[1] - gate[1]).abs() < 6500.
-            })
-        {
+        for unit in g.state().units.iter().filter(|u| {
+            u.owner == g.team() && u.present() && (u.pos[1] - gate[1]).abs() < g.map().size * 0.145
+        }) {
             let p = g.project(unit.pos);
             assert!(
                 p.y >= field.min.y + 12. && p.y <= field.max.y - 12.,
@@ -3769,4 +4193,153 @@ fn dig_in_from_toolbar_shows_progress_and_protection_in_a_mixed_selection() {
     step(&mut g, 5 * HZ);
     assert!(!g.unit(squad).unwrap().dug_in);
     assert!(g.toolbar_enabled(dig));
+}
+
+#[test]
+fn network_summary_and_duel_hover_stay_inside_the_top_right_corner() {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    g.view.receipts.peers = vec![(1, 42, 23, Some(4))];
+    for size in [vec2(1280., 720.), vec2(1280., 1563.)] {
+        g.size = size;
+        let corner = Rect::new(size.x - 228., 0., size.x, 42.);
+        for cursor in [None, Some(vec2(size.x - 115., 31.))] {
+            g.cursor = cursor;
+            let items = layout(&g);
+            for s in ["P2", "42 ms", "2.3%", "0.4%"] {
+                let item = items
+                    .iter()
+                    .find(|item| item.content.contains(s))
+                    .unwrap_or_else(|| panic!("missing {s} at {cursor:?}"));
+                assert!(
+                    corner.contains(item.rect.min) && corner.contains(item.rect.max),
+                    "{s} outside header at {:?}",
+                    item.rect
+                );
+            }
+            assert!(
+                items
+                    .iter()
+                    .filter(|item| matches!(item.action, Some(Action::Menu | Action::Inspect)))
+                    .all(|item| item.rect.intersect(corner).is_empty())
+            );
+        }
+    }
+}
+
+#[test]
+fn peer_details_show_both_directions_and_distinguish_missing_samples() {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    g.view.receipts.peers = vec![(1, 42, 23, Some(4)), (4, 16, 0, None)];
+    g.cursor = Some(vec2(g.size.x - 115., 31.));
+    let items = layout(&g);
+    for s in ["P2", "P5", "42 ms", "2.3%", "0.4%", "Down", "Up", "—"] {
+        assert!(items.iter().any(|i| i.content.contains(s)), "{s}");
+    }
+}
+
+#[test]
+fn network_hover_lists_a_full_room_only_above_the_inspector() {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    g.size = vec2(1280., 720.);
+    g.view.receipts.peers = (1..10).map(|id| (id, 158, 1000, Some(1000))).collect();
+    g.cursor = Some(vec2(g.size.x - 115., 31.));
+    let items = layout(&g);
+    for id in 2..=10 {
+        let label = items
+            .iter()
+            .find(|i| i.content == format!("P{id}"))
+            .unwrap();
+        assert!(label.rect.min.x >= g.size.x - 228.);
+        assert!(label.rect.max.y <= 210.);
+    }
+    g.cursor = Some(g.field_rect().center());
+    let items = layout(&g);
+    assert!(!items.iter().any(|i| i.content == "P10"));
+    for value in ["↓100.0%", "↑100.0%"] {
+        assert!(items.iter().any(|i| i.content == value && i.ink == GOLD));
+    }
+}
+
+#[test]
+fn mixed_cards_report_strength_and_respond_to_tab() {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    g.perform(Action::Starter);
+    let mut n = 0;
+    for step in 0..2 {
+        let items = layout(&g);
+        let strengths: Vec<_> = items
+            .iter()
+            .filter(|i| i.content.ends_with("% HP"))
+            .collect();
+        if step == 0 {
+            n = strengths.len();
+            assert!(n > 1);
+        }
+        assert_eq!(strengths.len(), n);
+        assert_eq!(
+            strengths.iter().filter(|i| i.ink == GOLD).count(),
+            if step == 0 { n } else { 1 }
+        );
+        assert!(g.cycle_type());
+        if step == 1 {
+            let item = items
+                .iter()
+                .find(|i| matches!(i.action, Some(Action::SelectType(_))))
+                .unwrap();
+            let Some(Action::SelectType(kind)) = hit(&g, item.rect.center()) else {
+                panic!("card must take a click")
+            };
+            g.perform(Action::SelectType(kind));
+            assert!(g.controlled_selection().all(|u| u.kind == kind));
+        }
+    }
+}
+#[test]
+fn woods_indicator_shows_when_quiet_stealth_returns() {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    g.perform(Action::Vote);
+    let s = g.sim.as_mut().unwrap();
+    let tree = (-90..90)
+        .flat_map(|x| (-90..90).map(move |z| [x as f32 * 100., z as f32 * 100.]))
+        .find(|&p| s.map().cover(p) > maps::WOODLAND_THRESHOLD && s.map().walkable(p))
+        .unwrap();
+    let unit = s
+        .units
+        .iter_mut()
+        .find(|u| u.owner == 0 && catalog().units[u.kind].id == "sdf_trooper_mech")
+        .unwrap();
+    unit.mounted = None;
+    unit.pos = tree;
+    unit.shot = Some((0, tree));
+    g.selected = vec![unit.id];
+    for (tick, tag) in [
+        (0, "Stealth in 3s"),
+        (2 * HZ, "Stealth in 1s"),
+        (3 * HZ, "Concealed  ·  +1 stealth"),
+    ] {
+        g.sim.as_mut().unwrap().tick = tick;
+        g.sync();
+        assert!(layout(&g).iter().any(|i| i.content.contains(tag)), "{tag}");
+    }
+    let vehicle = g
+        .state()
+        .units
+        .iter()
+        .find(|u| u.owner == g.team() && u.present() && catalog().units[u.kind].capacity > 0)
+        .unwrap()
+        .id;
+    g.selected.push(vehicle);
+    for _ in 0..2 {
+        assert!(
+            layout(&g)
+                .iter()
+                .any(|i| i.content.contains("1/2 concealed"))
+        );
+        g.selected.reverse();
+    }
 }

@@ -21,6 +21,18 @@ impl State {
             extra.remaining = stock;
         }
         self.units.retain(|u| u.owner != owner);
+        self.hangar.retain(|a| a.owner != owner);
+    }
+
+    pub(super) fn refund_card(&mut self, owner: usize, card: usize) {
+        let price = self.account(owner).0.cards[card].cost();
+        if owner < 2 {
+            self.credits[owner] += price;
+            self.remaining[owner][card] += 1;
+        } else {
+            self.cpu[owner - 2].credits += price;
+            self.cpu[owner - 2].remaining[card] += 1;
+        }
     }
 
     /// Each deployed card has one unmounted root. Buying a transport pair
@@ -35,15 +47,7 @@ impl State {
             .collect::<Vec<_>>();
         for &i in indices {
             let card = self.units[i].card;
-            let price = self.account(owner).0.cards[card].cost();
-            if owner < 2 {
-                self.credits[owner] += price;
-                self.remaining[owner][card] += 1;
-            } else {
-                let cpu = &mut self.cpu[owner - 2];
-                cpu.credits += price;
-                cpu.remaining[card] += 1;
-            }
+            self.refund_card(owner, card);
         }
         self.units
             .retain(|u| !ids.contains(&u.mounted.unwrap_or(u.id)));
@@ -100,13 +104,7 @@ impl State {
             .iter()
             .copied()
             .find(|&i| catalog().units[deck.cards[i].unit].commander);
-        let mut core = deck
-            .groups
-            .first()
-            .filter(|_| catalog().starters.iter().any(|d| d.id == deck.id))
-            .into_iter()
-            .flat_map(|g| g.cards.iter().copied())
-            .chain(commander);
+        let mut core = deck.opening_cards().iter().copied().chain(commander);
         while !cards.is_empty() && opening.len() < 55 {
             let slot = if let Some(index) = core.next() {
                 let Some(slot) = cards
@@ -149,7 +147,7 @@ impl State {
         opening
     }
 
-    pub(super) fn deploy_group(&mut self, owner: usize, group: Option<usize>) -> bool {
+    pub(super) fn deploy_starter(&mut self, owner: usize) -> bool {
         let team = self.side(owner);
         let lane = if owner < 2 {
             0.
@@ -160,14 +158,7 @@ impl State {
                 .count();
             [0.02, -0.02, 0.04, -0.04][n]
         };
-        let indices = if let Some(n) = group {
-            let Some(group) = self.account(owner).0.groups.get(n) else {
-                return false;
-            };
-            group.cards.clone()
-        } else {
-            self.opening(owner)
-        };
+        let indices = self.opening(owner);
         let width = self.map().size;
         let mut batch = Vec::new();
         for index in indices {
@@ -202,8 +193,6 @@ impl State {
             }
             if let Some(point) = site {
                 batch.push((index, point));
-            } else if group.is_some() {
-                return false;
             }
         }
         self.purchase(owner, &batch)
@@ -262,6 +251,7 @@ impl State {
                     .iter()
                     .all(|v| v.is_finite() && v.abs() <= self.map().size * 0.5)
                 || self.phase == Phase::Lobby && !self.deployable(owner, index, dest)
+                || self.phase == Phase::Playing && catalog().units[card.unit].speed == 0.
                 || self.phase == Phase::Playing
                     && !catalog().units[card.transport.unwrap_or(card.unit)].can_fly()
                     && !self.map().walkable(dest)
@@ -296,7 +286,19 @@ impl State {
         }
         for (&item, crew) in batch.iter().zip(crews) {
             if self.phase == Phase::Lobby {
-                self.spawn_pair(owner, item.card, item.pos, crew);
+                if let Some(crew) = crew {
+                    self.hangar.push(Aircraft {
+                        id: self.next_id,
+                        owner,
+                        card: item.card,
+                        crew,
+                        service: Service::Refuel,
+                        ready: 0,
+                    });
+                    self.next_id += 1;
+                } else {
+                    self.spawn_pair(owner, item.card, item.pos, None);
+                }
             } else {
                 self.enqueue(owner, item, crew);
             }
@@ -352,13 +354,14 @@ impl State {
                 veterancy,
                 ammo: data.weapons.iter().map(|w| w.ammo).collect(),
                 timers: vec![0.; data.weapons.len()],
+                weapons: vec![WeaponState::default(); data.weapons.len()],
                 scan: (draw(&mut self.rng) * HZ as f32) as u32,
                 ..Unit::default()
             });
             self.next_id += 1;
         };
         if let Some(kind) = entry.transport {
-            spawn(kind, 0, None);
+            spawn(kind, entry.veterancy, None);
         }
         spawn(entry.unit, entry.veterancy, entry.transport.map(|_| id));
         if let Some(crew) = crew {

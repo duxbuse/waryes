@@ -2,7 +2,6 @@
 
 //! Native Stellar Siege. Gameplay data and simulation live in isle-rules.
 //! Only a seat's filtered state ever reaches the board, HUD and replay.
-mod advance;
 mod audio;
 mod camera;
 mod controls;
@@ -53,6 +52,9 @@ enum Mode {
     Reverse,
     Attack,
     Garrison,
+    AttackGround,
+    UnloadAt,
+    Reposition,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -64,9 +66,9 @@ enum Action {
     Settings,
     Guide(Option<usize>),
     DismissGuidance,
-    Advance,
     Airwing,
     TrackPlane(u32),
+    RefundPlane(u32),
     Relaunch(u32),
     Adjust(usize, i32),
     Track(i32),
@@ -79,7 +81,13 @@ enum Action {
     Deck(i32),
     Opponent(i32),
     Difficulty,
-    Teams,
+    OpenDeployment,
+    PrimaryFriend,
+    SwitchTeam,
+    DeckMenu(usize),
+    DeckPick(usize, usize),
+    DeckPage(i32),
+    AddBot(usize),
     ToggleCpu(usize, usize),
     ToggleFriend(usize, usize),
     CpuDeck(usize, usize, i32),
@@ -89,6 +97,7 @@ enum Action {
     Copy(usize),
     Vote,
     Select(u32),
+    SelectType(usize),
     All,
     Clear,
     ResetView,
@@ -98,14 +107,7 @@ enum Action {
     Category(usize),
     Card(usize),
     Starter,
-    Group(usize),
     Reset,
-    Plan,
-    ConfirmWave,
-    ClearWave,
-    Undo,
-    DropOrder(usize),
-    WavePage(i32),
     Gate(Option<usize>),
     Mode(Mode),
     Command(Command),
@@ -121,16 +123,6 @@ enum Action {
     EndReplay,
     Focus(Point),
     Target(Point),
-}
-
-#[derive(Default)]
-struct Wave {
-    items: Vec<Reinforcement>,
-    page: usize,
-    editing: bool,
-    confirmed: bool,
-    /// A sent wave stays intact until the host replies.
-    submitted: Option<u64>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -161,8 +153,11 @@ struct Game {
     board: usize,
     opponent: usize,
     difficulty: usize,
-    teams: bool,
-    extra: [[Seat; 4]; 2],
+    primary_friend: bool,
+    setup_team: usize,
+    deck_menu: Option<usize>,
+    deck_page: usize,
+    extra: [[Seat; 5]; 2],
     armoury: Armoury,
     settings: Settings,
     playlist: audio::Playlist,
@@ -178,17 +173,15 @@ struct Game {
     buying: Option<usize>,
     airwing: bool,
     relaunch: Option<u32>,
-    pending_group: Vec<usize>,
-    wave: Wave,
+
     gate: Option<usize>,
     guide: Option<usize>,
     guidance_dismissed: bool,
-    advancing: bool,
-    advance_focus: Option<Point>,
     mode: Mode,
     roster_open: bool,
     category: usize,
     page: usize,
+    yaw: f32,
     focus: Vec2,
     zoom: f32,
     opening_view: bool,
@@ -222,7 +215,10 @@ impl Default for Game {
             board: 0,
             opponent: 4,
             difficulty: 1,
-            teams: false,
+            primary_friend: false,
+            setup_team: 0,
+            deck_menu: None,
+            deck_page: 0,
             extra: std::array::from_fn(|side| {
                 std::array::from_fn(|i| Seat {
                     kind: SeatKind::Closed,
@@ -244,17 +240,15 @@ impl Default for Game {
             buying: None,
             airwing: false,
             relaunch: None,
-            pending_group: vec![],
-            wave: Wave::default(),
+
             gate: None,
             guide: None,
             guidance_dismissed: false,
-            advancing: false,
-            advance_focus: None,
             mode: Mode::Move,
             roster_open: false,
             category: 0,
             page: 0,
+            yaw: 0.,
             focus: Vec2::ZERO,
             zoom: 1.,
             opening_view: false,
@@ -340,7 +334,9 @@ impl Game {
         &self.armoury.decks()[self.armoury.selected]
     }
     fn map_id(&self) -> usize {
-        if self.in_match() {
+        if let Some(roster) = &self.view.lobby {
+            roster.map
+        } else if self.in_match() {
             self.view.state.map_id
         } else {
             self.board
@@ -383,7 +379,6 @@ impl Game {
             }
     }
     fn message(&mut self, msg: &str) {
-        self.advance_focus = None;
         self.notice = msg.into();
         self.notice_time = 3.;
     }
@@ -392,7 +387,7 @@ impl Game {
         self.groups = Default::default();
         self.gestures = Default::default();
         self.clear_task();
-        self.wave = Wave::default();
+
         self.gate = None;
         self.guide = None;
         self.airwing = false;
@@ -406,12 +401,11 @@ impl Game {
         self.confirm = false;
         self.paused = false;
         self.speed = 1;
-        self.advancing = false;
-        self.advance_focus = None;
         self.options = false;
         self.page = 0;
         self.roster_open = false;
         self.category = 0;
+        self.yaw = 0.;
         self.focus = Vec2::ZERO;
         self.zoom = 1.;
         self.opening_view = true;
@@ -419,10 +413,51 @@ impl Game {
         self.pending_orders.clear();
         self.order_feedback = Default::default();
     }
-    /// (authority seat index, team, slot printed in the lobby). CPU and
-    /// human seats use the same sequential owner IDs after the two leaders.
+    fn in_lobby(&self) -> bool {
+        self.room == Room::Setup || self.view.lobby.is_some()
+    }
+    fn lobby_team(&self) -> usize {
+        self.view
+            .lobby
+            .as_ref()
+            .map_or(self.setup_team, |l| l.seats[l.me].team)
+    }
+    fn team_size(&self, team: usize) -> usize {
+        if let Some(lobby) = &self.view.lobby {
+            return lobby.seats.iter().filter(|s| s.team == team).count();
+        }
+        usize::from(team == self.setup_team)
+            + usize::from(team == 1)
+            + self.extra[team]
+                .iter()
+                .filter(|s| s.kind != SeatKind::Closed)
+                .count()
+    }
+    fn can_switch_team(&self) -> bool {
+        if let Some(lobby) = &self.view.lobby {
+            self.view.present.contains(&lobby.me) && lobby.switch_target().is_some()
+        } else {
+            self.room == Room::Setup && self.team_size(1 - self.setup_team) < 5
+        }
+    }
+    fn teams_filled(&self) -> bool {
+        self.team_size(0) > 0 && self.team_size(1) > 0
+    }
+    fn setup_room(&self) -> Room {
+        if self.with_friends() {
+            Room::Online
+        } else {
+            Room::Practice
+        }
+    }
+    /// Stable network identities follow the line-up across side changes.
+    #[cfg(any(test, feature = "playtest"))]
     fn invited_seats(&self) -> Vec<(usize, usize, usize)> {
-        let mut out = vec![(1, 1, 1)];
+        let mut out = if self.primary_friend {
+            vec![(1, 1, 1)]
+        } else {
+            Vec::new()
+        };
         let mut id = 2;
         for (team, row) in self.extra.iter().enumerate() {
             for (index, slot) in row.iter().enumerate() {
@@ -430,7 +465,11 @@ impl Game {
                     continue;
                 }
                 if slot.kind == SeatKind::Friend {
-                    out.push((id, team, index + 2));
+                    out.push((
+                        id,
+                        team,
+                        index + 1 + usize::from(self.setup_team == team) + usize::from(team == 1),
+                    ));
                 }
                 id += 1;
             }
@@ -438,18 +477,28 @@ impl Game {
         out
     }
     fn with_friends(&self) -> bool {
-        self.extra
-            .iter()
-            .flatten()
-            .any(|s| s.kind == SeatKind::Friend)
+        self.primary_friend
+            || self
+                .extra
+                .iter()
+                .flatten()
+                .any(|s| s.kind == SeatKind::Friend)
     }
     fn launch(&mut self, room: Room) {
-        if room == Room::Practice && self.with_friends() {
+        if room == Room::Practice && !self.teams_filled() {
             self.room = Room::Setup;
-            self.teams = true;
-            self.message("Choose Host online or LAN for human seats.");
+            self.message("Each team needs a player or CPU.");
             return;
         }
+        if room == Room::Practice && self.with_friends() {
+            self.room = Room::Setup;
+            self.message("Create invites for the selected friends.");
+            return;
+        }
+        if matches!(room, Room::Online | Room::Lan) && !self.with_friends() {
+            self.primary_friend = true;
+        }
+        self.deck_menu = None;
         self.reset_round();
         self.guest_initialized = false;
         self.session = None;
@@ -469,6 +518,13 @@ impl Game {
         );
         s.apply(0, Order::Deck(self.chosen().clone()));
         if room != Room::Guest {
+            s.cpu_opponent = !self.primary_friend;
+            if s.cpu_opponent {
+                s.apply(1, Order::Deck(self.cpu_deck(self.opponent).clone()));
+            }
+            if self.setup_team == 1 {
+                s.switch_lobby_team(0);
+            }
             for (team, seats) in self.extra.iter().enumerate() {
                 for slot in seats {
                     let added = match slot.kind {
@@ -480,7 +536,6 @@ impl Game {
                     };
                     if !added {
                         self.room = Room::Setup;
-                        self.teams = true;
                         self.message("CPU deployment failed. Choose another deck.");
                         return;
                     }
@@ -488,14 +543,22 @@ impl Game {
             }
         }
         if room == Room::Practice {
+            if s.prepare_deployment().is_none() {
+                self.room = Room::Setup;
+                self.message("Each team needs a player or CPU.");
+                return;
+            }
             s.enable_combat_feedback();
-            s.apply(1, Order::Deck(self.cpu_deck(self.opponent).clone()));
             s.bot(1);
             self.sim = Some(s);
             self.view.connected = true;
             self.sync();
         } else if room != Room::Guest {
-            self.session = Some(Session::host_match(room == Room::Lan, s));
+            self.session = Some(if room == Room::Lan {
+                Session::host_match(true, s)
+            } else {
+                Session::host_auto(s)
+            });
         }
     }
     /// Local orders refresh immediately, including edits at tick zero. Between
@@ -512,9 +575,7 @@ impl Game {
     }
     fn sync(&mut self) {
         if let Some(ref s) = self.sim {
-            let next = s.for_seat(0);
-            self.check_advance(&next);
-            self.view.state = next;
+            self.view.state = s.for_seat(0);
         }
         if let Some(ref mut session) = self.session {
             let Some(view) = session.next_view() else {
@@ -526,6 +587,9 @@ impl Game {
                 return;
             };
             let old = self.view.state.round;
+            if view.connected && !self.view.connected {
+                self.deck_menu = None;
+            }
             self.view = view;
             if self.view.state.round != old {
                 self.reset_round();
@@ -603,10 +667,6 @@ fn practice(mut game: ResMut<Game>) {
             s.bot(1);
             s.step();
         }
-    }
-    // Sample transient combat reports even when several fixed updates run in one frame.
-    if game.advancing {
-        game.sync_frame();
     }
 }
 
@@ -687,7 +747,7 @@ fn refresh(
     game.notice_time -= time.delta_secs();
     game.order_feedback.advance(time.delta_secs());
     game.sync_frame();
-    game.flush_wave();
+
     game.history(time.delta_secs());
     let g = &mut *game;
     let k = if g.history.cursor.is_some() {
@@ -728,7 +788,7 @@ fn present_combat(mut game: ResMut<Game>, time: Res<Time<Real>>) {
         // Replay advances effects on its own clock, including pause and seek.
         return;
     }
-    if g.view.state.phase != Phase::Playing || !g.in_match() {
+    if g.view.state.phase == Phase::Finished || !g.in_match() {
         g.feedback = feedback::Feedback::default();
     } else if !g.view.connected {
         g.feedback.disconnect();

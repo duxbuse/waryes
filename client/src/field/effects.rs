@@ -1,8 +1,12 @@
 //! Only the observed parts of a discharge may contribute geometry.
+mod craters;
+pub(crate) use craters::Craters;
+mod impacts;
 mod projectiles;
+use impacts::Strike;
 
 use super::*;
-use crate::feedback::Flight;
+use crate::feedback::{Flight, shot_seed};
 use audio::Sound;
 use isle_rules::{CombatUnit, Impact, Launch, Outcome};
 
@@ -16,6 +20,7 @@ const PLASMA: Vec3 = vec3(0.36, 4.8, 8.);
 // direction nor weapon family is available for an unseen discharge.
 struct Shot {
     launch: Launch,
+    tick: u32,
     kind: Sound,
     flight: Flight,
     age: f32,
@@ -38,13 +43,16 @@ fn direction(turn: f32) -> Vec3 {
 }
 
 impl Painter<'_> {
+    fn screen_direction(&self, turn: f32) -> Vec3 {
+        self.rotation * direction(turn)
+    }
     fn burst(&mut self, p: Vec3, radius: f32, tint: Vec3, spokes: usize, seed: f32) {
         let step = 1. / spokes as f32;
         for i in 0..spokes {
             let angle = i as f32 * step + seed;
-            let a = p + direction(angle) * radius * 0.36;
-            let b = p + direction(angle + step * 0.5) * radius;
-            let c = p + direction(angle + step) * radius * 0.36;
+            let a = p + self.screen_direction(angle) * radius * 0.36;
+            let b = p + self.screen_direction(angle + step * 0.5) * radius;
+            let c = p + self.screen_direction(angle + step) * radius * 0.36;
             self.ink.quad(p, a, b, c, tint);
         }
     }
@@ -52,9 +60,9 @@ impl Painter<'_> {
     // A low-poly puff with a lit crown rather than an opaque rectangular sprite.
     fn puff(&mut self, p: Vec3, radius: f32, tint: Vec3, seed: f32) {
         for i in 0..7 {
-            let a = direction(seed + i as f32 / 7.);
-            let b = direction(seed + (i + 1) as f32 / 7.);
-            let light = 0.85 + 0.48 * a.dot(UP);
+            let a = self.screen_direction(seed + i as f32 / 7.);
+            let b = self.screen_direction(seed + (i + 1) as f32 / 7.);
+            let light = 0.85 + 0.48 * a.dot(self.rotation * UP);
             let lit = self.glow(tint * light);
             self.ink.tri(p, p + a * radius, p + b * radius, lit);
         }
@@ -68,7 +76,7 @@ impl Painter<'_> {
         });
         let p = self.ground(Vec2::from(pos) * self.g.scale())
             + Vec3::Y * height * self.g.scale()
-            + OVERLAY * 1.02;
+            + self.eye * 1.02;
         (p, (size * self.g.scale()).max(2. * self.pixel))
     }
 
@@ -84,27 +92,35 @@ impl Painter<'_> {
         let overview = self.g.metres_per_pixel() > 50.;
         let scale = self.g.scale();
         let bounds = self.visible;
+        let depth = (self.rotation * Vec3::Z).xz();
         let projected = |pos: Point, unit: Option<CombatUnit>| {
             let mut p = Vec2::from(pos);
             // The camera projects vertical lift onto the map at 0.6 / 0.8.
             // An aircraft can still be in shot after the ground below leaves it.
             if let Some(u) = unit.filter(|u| u.airborne) {
-                p.y -= 0.75 * models::classify(&catalog().units[u.kind]).altitude();
+                p -= depth * (0.75 * models::classify(&catalog().units[u.kind]).altitude());
             }
             p * scale
         };
         for effect in &self.g.feedback.active {
             let e = effect.event;
             let age = effect.age;
-            let seed = (e.id as f32 * 0.618_034).fract();
+            let seed = shot_seed(e.id);
             let source = e.source.map(|s| projected(s.unit.pos, Some(s.unit)));
-            let target = e.impact.map(|i| projected(i.pos, i.unit));
+            let impact = effect.visual_impact();
+            let target = impact.map(|i| projected(i.pos, i.unit));
             let source_visible = source.is_some_and(|p| bounds.contains(p));
-            let hit_visible = target.is_some_and(|p| bounds.contains(p));
+            // The projectile may land just inside the view when its target
+            // is beyond an edge. Allow for the largest aircraft miss offset.
+            let hit_visible = target.is_some_and(|p| bounds.inflate(42. * scale).contains(p));
             let travelling = !overview
                 && match effect.flight {
-                    Flight::Missile(_) => effect.impact_age() < projectiles::SMOKE_FADE,
-                    Flight::Burst(n) => n > 0 && age < 0.26,
+                    Flight::Missile { .. } | Flight::Shell(_) => {
+                        effect.impact_age() < crate::feedback::SMOKE_FADE
+                    }
+                    Flight::Burst { tracers, .. } => {
+                        tracers > 0 && effect.impact_age() < 0.1 + (tracers - 1) as f32 * 0.042
+                    }
                     Flight::Instant => false,
                 };
             // Both contacts may be off camera while a round crosses the view.
@@ -112,33 +128,33 @@ impl Painter<'_> {
                 || hit_visible
                 || travelling
                     && source.zip(target).is_some_and(|(a, b)| {
-                        clip(bounds.inflate(80. * scale + 36. * self.pixel), a, b).is_some()
+                        let rise = match effect.flight {
+                            Flight::Shell(_) => 260.,
+                            // A missed AA shot can turn outside the line between
+                            // the launcher and the eventual impact on the ground.
+                            Flight::Missile { flyby: Some(_), .. } => 180.,
+                            _ => 80.,
+                        };
+                        clip(bounds.inflate(rise * scale + 36. * self.pixel), a, b).is_some()
                     }))
             {
                 continue;
             }
-            let strike = e.impact.map(|hit| self.contact(hit.pos, hit.unit));
             let shot = e.source.map(|launch| Shot {
                 launch,
+                tick: e.tick,
                 flight: effect.flight,
-                kind: audio::family(&catalog().units[launch.unit.kind].weapons[launch.slot].id)
-                    .unwrap_or(Sound::Rifle),
+                kind: effect.weapon().unwrap_or(Sound::Rifle),
                 age,
                 seed,
             });
+            let strike = impact.map(|hit| Strike::new(self, hit, shot.as_ref(), seed));
             if let Some(s) = &shot
                 && (travelling || age < 0.115 && (s.kind.heavy() || !overview))
             {
                 let end = strike
                     .filter(|_| !overview && (travelling || hit_visible))
-                    .map(|(p, k)| {
-                        if e.impact.is_some_and(|hit| hit.outcome == Outcome::Miss) {
-                            let (from, _) = self.contact(s.launch.unit.pos, Some(s.launch.unit));
-                            p + (from - p).clamp_length_max(k * 3.)
-                        } else {
-                            p
-                        }
-                    });
+                    .map(|point| point.pos);
                 if travelling && let Some(end) = end {
                     self.projectile(s, end, air);
                 }
@@ -146,7 +162,7 @@ impl Painter<'_> {
                     self.fire(s, end, source_visible, air);
                 }
             }
-            if let (Some(hit), Some((p, k))) = (e.impact, strike) {
+            if let (Some(hit), Some(point)) = (impact, strike) {
                 if !hit_visible || overview && hit.outcome != Outcome::Destroyed {
                     continue;
                 }
@@ -154,6 +170,19 @@ impl Painter<'_> {
                 if !(0.0..1.0).contains(&t) {
                     continue;
                 }
+                match hit.outcome {
+                    Outcome::Miss => {
+                        point.miss(self, air, t);
+                        continue;
+                    }
+                    Outcome::Glance => {
+                        point.glance(self, air, t);
+                        continue;
+                    }
+                    Outcome::Unaffected => continue,
+                    _ => {}
+                }
+                let (p, k) = (point.pos, point.size);
                 let tint = shot.as_ref().map_or(FIRE, Shot::tint);
                 if hit.outcome >= Outcome::Penetration && !hit.unit.is_some_and(|u| u.airborne) {
                     let power = if hit.outcome == Outcome::Destroyed {
@@ -202,7 +231,11 @@ impl Painter<'_> {
             .filter(|_| src.slot == 0)
             .unwrap_or(origin);
         let tint = self.glow(shot.tint());
-        let radius = k * if heavy { 2.8 } else { 1.4 } * fade;
+        // Limit close-up muzzle bloom so the barrel and first few metres of
+        // the round remain visible even on the narrowest inspection camera.
+        let radius = (k * if heavy { 2.8 } else { 1.4 })
+            .min(self.pixel * if heavy { 29. } else { 14. })
+            * fade;
         if let Some(end) = end {
             let dir = (end - origin).normalize_or_zero();
             if muzzle == origin {
@@ -210,7 +243,7 @@ impl Painter<'_> {
             }
             let span = end - muzzle;
             let axis = span.normalize_or_zero();
-            let side = axis.cross(OVERLAY).normalize_or_zero();
+            let side = axis.cross(self.eye).normalize_or_zero();
             let width = self.pixel * if heavy { 2.2 } else { 1.25 } * fade.sqrt();
             let distance = span.length();
             let rise = match shot.kind {
@@ -226,7 +259,11 @@ impl Painter<'_> {
                 Cannon => 58.,
                 _ => 27.,
             };
-            let length = distance.min(reach * self.pixel) * fade;
+            let length = if energy {
+                distance
+            } else {
+                distance.min(reach * self.pixel) * fade
+            };
             let tail = end - axis * length;
             if shot.kind == Flamer {
                 for i in 0..8 {
@@ -236,18 +273,18 @@ impl Painter<'_> {
                     let heat = vec3(3.6, 1.28 - t, 0.08) * fade;
                     self.puff(p, width * (1.4 + t * 3.4), heat, drift);
                 }
-            } else if rise > 0. {
+            } else if rise > 0. && matches!(shot.flight, Flight::Instant) {
                 // Only the visible end of the arc. The trajectory remains
                 // an afterimage and never changes the simulation timing.
-                let tangent = (axis - UP * rise).normalize_or_zero();
-                let normal = tangent.cross(OVERLAY).normalize_or_zero() * width;
+                let tangent = (axis - (self.rotation * UP) * rise).normalize_or_zero();
+                let normal = tangent.cross(self.eye).normalize_or_zero() * width;
                 self.ink
                     .tri(end - tangent * length, end + normal, end - normal, tint);
             } else if energy && matches!(shot.flight, Flight::Instant) {
                 self.ink.line(tail, end, 1.75 * width, tint);
                 self.ink.line(
-                    tail + OVERLAY * 0.002,
-                    end + OVERLAY * 0.002,
+                    tail + self.eye * 0.002,
+                    end + self.eye * 0.002,
                     width * 0.65,
                     self.glow(WHITE),
                 );
@@ -257,7 +294,7 @@ impl Painter<'_> {
             }
             if source_visible && heavy {
                 // Flash from the moving barrel, flaring along its bore.
-                let bore = (axis + UP * rise).normalize_or_zero();
+                let bore = (axis + (self.rotation * UP) * rise).normalize_or_zero();
                 let nose =
                     muzzle + bore * (radius * if energy { 4. } else { 2.5 }).min(distance * 0.4);
                 self.ink.tri(
@@ -277,13 +314,13 @@ impl Painter<'_> {
         }
         if source_visible {
             if heavy && !src.unit.airborne && !energy {
-                let ground = self.ground((muzzle - OVERLAY * 1.02).xz());
+                let ground = self.ground((muzzle - self.eye * 1.02).xz());
                 air.flash(ground, k * 6., shot.tint(), fade * 0.48);
             }
             self.burst(muzzle, radius, tint, if energy { 4 } else { 6 }, shot.seed);
             if heavy {
                 self.burst(
-                    muzzle + OVERLAY * 0.003,
+                    muzzle + self.eye * 0.003,
                     radius * 0.62,
                     self.glow(WHITE),
                     5,
@@ -297,99 +334,60 @@ impl Painter<'_> {
         let detail = self.g.metres_per_pixel() < 12.;
         let w = (k * 0.14).max(self.pixel);
         let airborne = hit.unit.is_some_and(|u| u.airborne);
-        match hit.outcome {
-            Outcome::Unaffected => (),
-            Outcome::Miss if airborne => (),
-            Outcome::Miss => {
-                // The rules give no miss bearing. Leave the hull clear and
-                // raise a loose ring of dust at ground level around it.
-                let ground = self.ground(Vec2::from(hit.pos) * self.g.scale()) + OVERLAY * 1.015;
+        let lost = hit.outcome == Outcome::Destroyed;
+        let scale = if lost { 4.2 } else { 2.3 } * k;
+        let flash = (1. - t * if lost { 4. } else { 2.5 }).max(0.);
+        if detail {
+            // Broken, rising smoke silhouette behind the hot core.
+            for i in 0..3 {
+                let drift =
+                    self.screen_direction(seed + i as f32 / 3.) * 0.42 + (self.rotation * UP);
+                let centre = p - self.eye * 0.01 + drift * scale * (0.35 + 1.7 * t);
+                let radius = (0.44 + t) * (1. - t) * scale;
+                let tint = Vec3::splat(0.044 + 0.028 * i as f32 + 0.07 * t);
+                self.puff(centre, radius, tint, seed);
+            }
+            if !airborne && lost {
+                let floor = self.ground(Vec2::from(hit.pos) * self.g.scale()) + self.eye * 1.015;
+                if t < 0.42 {
+                    self.blast_dust(floor, scale, t / 0.42, seed);
+                }
+                if hit
+                    .unit
+                    .is_some_and(|u| !catalog().units[u.kind].can_be_transported)
+                {
+                    self.fragments(floor, scale, t, seed);
+                }
+            }
+            if lost && t < 0.5 {
                 for i in 0..5 {
-                    let dir = direction(seed + 0.2 * i as f32);
-                    let a = ground + (dir * Vec3::new(1., 0.55, 0.55)) * k * (2.2 + t);
-                    let b = a + (UP + dir * 0.4) * k * (0.4 + t);
-                    let ochre = vec3(0.51, 0.39, 0.24);
-                    self.ink.line(a, b, w * 1.6 * (1. - t), ochre);
-                    if detail {
-                        self.puff(b, k * (0.45 + t) * (1. - t), ochre, seed);
-                    }
+                    let ray = self.screen_direction(seed + i as f32 / 5.);
+                    let centre = p + (ray * (0.36 + 0.6 * t) + (self.rotation * UP) * t) * scale;
+                    let tint = self.glow(vec3(3., 0.64, 0.06) * (1. - 2. * t));
+                    self.puff(centre, scale * (0.54 - 1.08 * t), tint * 0.72, seed);
                 }
             }
-            Outcome::Glance => {
-                // Glancing sparks skim past the silhouette without revealing
-                // a hidden gun's location. The angle is purely cosmetic.
-                let side = if seed > 0.5 { 1. } else { -1. };
-                for i in 0..3 {
-                    let ray = direction(
-                        side * (0.08 + i as f32 * 0.032) + if side < 0. { 0.5 } else { 0. },
-                    );
-                    let offset = (0.6 + 3.6 * t) * k;
-                    let length = (2.4 - i as f32 * 0.5) * k * (1. - t);
-                    self.ink.line(
-                        p + ray * offset,
-                        p + ray * (offset + length),
-                        w * (1. - t),
-                        self.glow(WHITE),
-                    );
-                }
-            }
-            Outcome::Penetration | Outcome::StructureHit | Outcome::Destroyed => {
-                let lost = hit.outcome == Outcome::Destroyed;
-                let scale = if lost { 4.2 } else { 2.3 } * k;
-                let flash = (1. - t * if lost { 4. } else { 2.5 }).max(0.);
-                if detail {
-                    // Broken, rising smoke silhouette behind the hot core.
-                    for i in 0..3 {
-                        let drift = direction(seed + i as f32 / 3.) * 0.42 + UP;
-                        let centre = p - OVERLAY * 0.01 + drift * scale * (0.35 + 1.7 * t);
-                        let radius = (0.44 + t) * (1. - t) * scale;
-                        let tint = Vec3::splat(0.044 + 0.028 * i as f32 + 0.07 * t);
-                        self.puff(centre, radius, tint, seed);
-                    }
-                    if !airborne && lost {
-                        let floor =
-                            self.ground(Vec2::from(hit.pos) * self.g.scale()) + OVERLAY * 1.015;
-                        if t < 0.42 {
-                            self.blast_dust(floor, scale, t / 0.42, seed);
-                        }
-                        if hit
-                            .unit
-                            .is_some_and(|u| !catalog().units[u.kind].can_be_transported)
-                        {
-                            self.fragments(floor, scale, t, seed);
-                        }
-                    }
-                    if lost && t < 0.5 {
-                        for i in 0..5 {
-                            let ray = direction(seed + i as f32 / 5.);
-                            let centre = p + (ray * (0.36 + 0.6 * t) + UP * t) * scale;
-                            let tint = self.glow(vec3(3., 0.64, 0.06) * (1. - 2. * t));
-                            self.puff(centre, scale * (0.54 - 1.08 * t), tint * 0.72, seed);
-                        }
-                    }
-                }
-                if flash > 0. {
-                    self.burst(p, scale * flash, self.glow(tint), 7, seed);
-                    self.burst(
-                        p + OVERLAY * 0.005,
-                        scale * 0.58 * flash,
-                        self.glow(WHITE),
-                        5,
-                        seed,
-                    );
-                }
-                if lost && t < 0.65 {
-                    for i in 0..if detail { 9 } else { 5 } {
-                        let ray = direction(seed + i as f32 * 0.382);
-                        let centre = p + (ray * (0.52 + t * 2.4) - UP * t * t) * scale;
-                        self.ink.line(
-                            centre,
-                            centre + ray * scale * 0.35,
-                            w * (1. - t),
-                            self.glow(FIRE * (0.65 - t)),
-                        );
-                    }
-                }
+        }
+        if flash > 0. {
+            self.burst(p, scale * flash, self.glow(tint), 7, seed);
+            self.burst(
+                p + self.eye * 0.005,
+                scale * 0.58 * flash,
+                self.glow(WHITE),
+                5,
+                seed,
+            );
+        }
+        if lost && t < 0.65 {
+            for i in 0..if detail { 9 } else { 5 } {
+                let ray = self.screen_direction(seed + i as f32 * 0.382);
+                let centre = p + (ray * (0.52 + t * 2.4) - (self.rotation * UP) * t * t) * scale;
+                self.ink.line(
+                    centre,
+                    centre + ray * scale * 0.35,
+                    w * (1. - t),
+                    self.glow(FIRE * (0.65 - t)),
+                );
             }
         }
     }
@@ -423,8 +421,8 @@ impl Painter<'_> {
             let rise = 4. * phase * (1. - phase) * (0.92 + speed * 0.91);
             let p = floor + (out + Vec3::Y * rise) * scale;
             let r = scale * (0.1 + 0.055 * speed) * ((1. - phase) * 5.).min(1.);
-            let edge = direction(speed + phase * 1.6) * r * 1.4;
-            let corner = edge.cross(OVERLAY) * 0.65;
+            let edge = self.screen_direction(speed + phase * 1.6) * r * 1.4;
+            let corner = edge.cross(self.eye) * 0.65;
             let heat = self.glow(vec3(6., 1.35, 0.14) * (1. - phase * 1.7).max(0.));
             self.ink.tri(p - edge, p + corner, p + edge, INK);
             self.ink.tri(
@@ -530,6 +528,69 @@ mod tests {
     }
 
     #[test]
+    fn missed_aa_missile_flies_past_then_turns_back_and_crashes_clear_of_the_aircraft() {
+        let mut g = Game::default();
+        g.launch(Room::Practice);
+        g.view.state.phase = Phase::Playing;
+        g.zoom = g.zoom_for_width(380.);
+        g.focus_point([-3480., 812.]);
+        let unit = |id: u32, kind: &str, x: f32| CombatUnit {
+            id,
+            owner: (id - 1) as usize,
+            airborne: id == 2,
+            kind: catalog().units.iter().position(|u| u.id == kind).unwrap(),
+            pos: [-3480. + x, 812.],
+        };
+        let target = unit(2, "vanguard_raven_hunter", 10.);
+        let e = CombatEvent {
+            id: 313,
+            tick: 1,
+            source: Some(Launch {
+                unit: unit(1, "sdf_cloudguard", -80.),
+                slot: 0,
+            }),
+            impact: Some(Impact {
+                unit: Some(target),
+                pos: target.pos,
+                outcome: Outcome::Miss,
+            }),
+        };
+        g.feedback.playback(&[e], 0., true);
+        let Flight::Missile {
+            seconds,
+            flyby: Some(flyby),
+        } = g.feedback.active[0].flight
+        else {
+            panic!()
+        };
+        let mut sample = |after_pass: f32| {
+            g.feedback.active[0].age = seconds * (flyby.pass + (1. - flyby.pass) * after_pass);
+            let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all());
+            let mut painter = Painter::begin(&g, &mut mesh);
+            let (pos, _) = painter.contact(target.pos, Some(target));
+            painter.combat(&mut default());
+            painter.ink.finish(&mut mesh);
+            let vertices = mesh
+                .attribute(Mesh::ATTRIBUTE_POSITION)
+                .unwrap()
+                .as_float3()
+                .unwrap();
+            assert!(!vertices.is_empty());
+            (vertices.iter().map(|&p| Vec3::from(p)).sum::<Vec3>() / vertices.len() as f32 - pos)
+                / g.scale()
+        };
+        let pass = sample(0.);
+        let turn = sample(0.45);
+        let dive = sample(0.86);
+        assert!(pass.z.abs() > 10. && pass.y.abs() < 9., "pass {pass:?}");
+        assert!(turn.x > 30. && turn.y > -10., "turn {turn:?}");
+        assert!(
+            dive.x < turn.x - 12. && dive.z * pass.z < 0. && dive.y < -15.,
+            "dive {dive:?}"
+        );
+    }
+
+    #[test]
     fn missile_is_visible_in_flight_after_the_muzzle_flash() {
         let mesh = volley(2, Some(Outcome::Unaffected), 0.2, false);
         assert!(
@@ -557,7 +618,7 @@ mod tests {
         let tracer = extent("sdf_centurion_mk3", 1, 0.13);
         assert!(tracer > 0.);
         let flame = extent("sdf_engineer", 1, 0.01);
-        let shell = extent("sdf_mortar_team", 0, 0.01);
+        let shell = extent("sdf_mortar_team", 0, 0.48);
         assert!(flame > tracer * 2.);
         assert!(shell > flame);
     }
@@ -582,7 +643,7 @@ mod tests {
     }
 
     #[test]
-    fn a_hidden_target_never_gets_a_path_and_only_missiles_delay_the_contact() {
+    fn a_hidden_target_never_gets_a_path_and_travelling_rounds_delay_the_contact() {
         let points = |slot, outcome, age| {
             let mesh = volley(slot, outcome, age, false);
             mesh.attribute(Mesh::ATTRIBUTE_POSITION)
@@ -596,7 +657,8 @@ mod tests {
             assert!(points(slot, None, 0.12).is_empty());
         }
         let hit = Some(Outcome::StructureHit);
-        assert!(points(1, hit, 0.).iter().any(|p| p[0] > 0.));
+        assert!(points(1, hit, 0.).iter().all(|p| p[0] < 0.));
+        assert!(points(1, hit, 0.18).iter().any(|p| p[0] > 0.));
         assert!(points(2, hit, 0.).iter().all(|p| p[0] < 0.));
         assert!(points(2, hit, 0.6).iter().any(|p| p[0] > 0.));
     }
@@ -616,6 +678,86 @@ mod tests {
                 assert!(points.iter().all(|p| p[0] * side > 0.));
             }
         }
+    }
+
+    #[test]
+    fn a_laser_miss_on_a_unit_renders_the_same_beam_and_sparks_as_a_glance() {
+        let render = |id, outcome, age| {
+            let mut g = Game::default();
+            g.launch(Room::Practice);
+            g.view.state.phase = Phase::Playing;
+            g.zoom = g.zoom_for_width(220.);
+            g.focus_point([0., 0.]);
+            let gun = CombatUnit {
+                id: 1,
+                owner: 0,
+                airborne: false,
+                pos: [-38., 0.],
+                kind: catalog()
+                    .units
+                    .iter()
+                    .position(|u| u.id == "vanguard_hunter_tank_laser")
+                    .unwrap(),
+            };
+            let target = CombatUnit {
+                id: 2,
+                owner: 1,
+                pos: [38., 0.],
+                ..gun
+            };
+            let event = CombatEvent {
+                id,
+                tick: 1,
+                source: Some(Launch { unit: gun, slot: 0 }),
+                impact: Some(Impact {
+                    pos: target.pos,
+                    unit: Some(target),
+                    outcome,
+                }),
+            };
+            g.feedback.playback(&[event], 0., true);
+            let fx = &mut g.feedback.active[0];
+            assert_eq!(fx.event, event);
+            fx.age = age;
+            let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all());
+            let mut painter = Painter::begin(&g, &mut mesh);
+            painter.combat(&mut default());
+            painter.ink.finish(&mut mesh);
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+                .unwrap()
+                .as_float3()
+                .unwrap()
+                .iter()
+                .map(|p| (Vec3::from(*p) - OVERLAY * 1.02) / g.scale())
+                .collect::<Vec<_>>()
+        };
+        for id in [133, 163] {
+            for age in [0., 0.16, 0.38] {
+                let glance = render(id, Outcome::Glance, age);
+                assert!(!glance.is_empty());
+                assert!(render(id, Outcome::Miss, age) == glance);
+            }
+        }
+        let sky = render(133, Outcome::Miss, 0.);
+        assert!(
+            sky.iter().any(|v| v.x > 70. && v.y > 50.),
+            "beam stopped at the hull"
+        );
+        let ground = render(163, Outcome::Miss, 0.);
+        let g = Game::default();
+        assert!(
+            ground
+                .iter()
+                .any(|v| v.x > 48. && (v.y - g.map().height(v.xz().to_array())).abs() < 0.1)
+        );
+    }
+
+    #[test]
+    fn missile_dust_outlasts_small_arms_and_clears_without_a_wreck() {
+        let at = |slot, age| volley(slot, Some(Outcome::Miss), age, false).count_vertices();
+        assert_eq!(at(1, 0.68), 0);
+        assert!(at(2, 1.08) > 0);
+        assert_eq!(at(2, 1.45), 0);
     }
 
     #[test]
@@ -685,7 +827,7 @@ mod tests {
             .unwrap();
         assert!(positions.iter().flatten().all(|x| x.is_finite()));
         if hidden {
-            assert!(positions.iter().all(|v| v[0].abs() < 0.07));
+            assert!(positions.iter().all(|v| v[0].abs() < 32. * g.scale()));
         }
         let bevy::mesh::VertexAttributeValues::Float32x4(colors) =
             mesh.attribute(Mesh::ATTRIBUTE_COLOR).unwrap()
@@ -713,7 +855,7 @@ mod tests {
         assert!(miss.0 > 0 && miss.1 <= 1.);
         let hit = paint(Outcome::Penetration, true, false, 0.);
         assert!(hit.1 > 1.);
-        assert!(paint(Outcome::Penetration, false, false, 0.).0 > hit.0);
+        assert!(paint(Outcome::Penetration, false, false, 0.14).1 > 1.);
         assert!(paint(Outcome::Penetration, false, true, 0.).1 <= 1.);
         assert_ne!(paint(Outcome::Glance, true, false, 0.).0, hit.0);
         assert!(paint(Outcome::Destroyed, true, false, 0.6).0 > 0);

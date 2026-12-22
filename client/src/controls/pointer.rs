@@ -180,10 +180,33 @@ impl Game {
         (self.gestures.dragging_box || a.distance(b) > 5.).then(|| Rect::from_corners(a, b))
     }
 
+    fn draws_formation(&self) -> bool {
+        matches!(
+            self.mode,
+            Mode::Move | Mode::Fast | Mode::Reverse | Mode::Attack
+        ) && self
+            .gestures
+            .stroke
+            .as_ref()
+            .is_some_and(|s| s.length() >= 5.)
+    }
+
+    pub(crate) fn wall_direction(&self) -> Option<Vec2> {
+        if !self.draws_formation()
+            || !self
+                .controlled_selection()
+                .any(|u| u.orders.first() == Some(&Command::DigIn))
+        {
+            return None;
+        }
+        let start = self.gestures.stroke.as_ref()?.path[0];
+        (Vec2::from(self.ground(self.cursor?)) - start).try_normalize()
+    }
+
     pub(crate) fn order_preview(&self) -> Option<(Vec2, bool)> {
         let stroke = self.gestures.stroke.as_ref()?;
         let p = self.cursor?;
-        if stroke.length() >= 5. && self.mode != Mode::Garrison {
+        if self.draws_formation() && self.wall_direction().is_none() {
             return None;
         }
         let point = match stroke.intent {
@@ -212,7 +235,13 @@ impl Game {
     }
 
     pub(crate) fn order_caption(&self) -> (&'static str, bool) {
+        if self.wall_direction().is_some() {
+            return ("Face wall", true);
+        }
         let label = match self.held_intent() {
+            Ok(Command::AttackGround(_)) => "Fire on ground",
+            Ok(Command::UnloadAt(_)) => "Fast move and unload",
+            Ok(Command::Reposition(_)) => "Reposition",
             Ok(Command::Attack(_)) => "Attack",
             Ok(Command::AttackBuilding(_)) => "Attack building",
             Ok(Command::Mount(_)) => "Board",
@@ -243,7 +272,7 @@ impl Game {
         let Some(stroke) = &self.gestures.stroke else {
             return Vec::new();
         };
-        if self.mode == Mode::Garrison || stroke.length() < 5. {
+        if !self.draws_formation() || self.wall_direction().is_some() {
             return Vec::new();
         }
         // Ineligible units must not reserve gaps along the drawn line.
@@ -422,6 +451,13 @@ impl Game {
             }
             if right || buttons.just_released(Left) || !buttons.pressed(Left) {
                 self.gestures.ui_press = None;
+                if !right
+                    && buttons.just_released(Left)
+                    && let Action::Armoury(Edit::Choice(i)) = pressed.action
+                    && hud::armoury::deck_drop(self, p)
+                {
+                    return Some(Action::Armoury(Edit::DropCard(i)));
+                }
                 if !right && buttons.just_released(Left) && hud::target_at(self, p) == Some(pressed)
                 {
                     return Some(pressed.action);
@@ -463,8 +499,20 @@ impl Game {
             let stroke = self.gestures.stroke.as_mut().unwrap();
             stroke.queued |= shift;
             stroke.sample(p, pos.into());
-            let formation = self.mode != Mode::Garrison && stroke.length() >= 5.;
             let queued = stroke.queued;
+            let formation = self.draws_formation();
+            if buttons.just_released(Right)
+                && let Some(dir) = self.wall_direction()
+            {
+                self.cancel_pointer();
+                self.issue_selection(Order::Command {
+                    ids: self.selected.clone(),
+                    action: Command::FaceDefense(dir.to_angle()),
+                    queue: false,
+                });
+                return None;
+            }
+            let stroke = self.gestures.stroke.as_ref().unwrap();
             // Shift-drag and occupy still aim at the new endpoint. A click
             // stays locked even if another unit passes under the pointer.
             if !formation && stroke.start.distance(p) > 5. {
@@ -711,13 +759,13 @@ fn right_click_transport_shows_both_sides_of_pickup_and_reports_boarding() {
     g.perform(Action::Select(truck));
     g.perform(Action::Command(Command::Unload));
     let sim = g.sim.as_mut().unwrap();
-    for (id, x) in [(truck, -5000.), (squad, -4910.)] {
+    for (id, x) in [(truck, -2200.), (squad, -2110.)] {
         sim.units.iter_mut().find(|u| u.id == id).unwrap().pos = [x, 0.];
     }
     g.sync();
     assert_eq!(g.selected, [squad]);
     g.zoom = g.zoom_for_width(480.);
-    g.focus_point([-4955., 0.]);
+    g.focus_point([-2155., 0.]);
     g.cursor = Some(g.project(g.unit(truck).unwrap().pos));
     let mut mouse = ButtonInput::default();
     mouse.press(MouseButton::Right);
@@ -734,18 +782,16 @@ fn right_click_transport_shows_both_sides_of_pickup_and_reports_boarding() {
     assert_eq!(g.unit(truck).unwrap().orders, [Command::Pickup(squad)]);
     assert!(shows(&g, "Picking up infantry"));
     g.selected = vec![truck, squad];
-    g.perform(Action::Advance);
     for _ in 0..3 * HZ {
         g.sim.as_mut().unwrap().step();
         g.sync_frame();
-        if !g.advancing {
+        if g.unit(squad).unwrap().mounted == Some(truck) {
             break;
         }
     }
-    assert!(g.notice.contains("Boarded transport"), "{}", g.notice);
     assert_eq!(g.unit(squad).unwrap().mounted, Some(truck));
     let pickup = g.unit(truck).unwrap().pos[0];
-    assert!(pickup > -5000. && pickup < -4910.);
+    assert!(pickup > -2200. && pickup < -2110.);
     assert_eq!(g.selected, [truck]);
     assert!(!shows(&g, "Picking up infantry"));
 }
@@ -762,14 +808,14 @@ fn shift_click_on_a_transport_badge_queues_boarding_even_when_it_moves() {
     g.perform(Action::Select(carrier));
     g.perform(Action::Command(Command::Unload));
     let sim = g.sim.as_mut().unwrap();
-    sim.units.iter_mut().find(|u| u.id == carrier).unwrap().pos = [-11800., 0.];
-    sim.units.iter_mut().find(|u| u.id == id).unwrap().pos = [-11890., 0.];
+    sim.units.iter_mut().find(|u| u.id == carrier).unwrap().pos = [-2300., 0.];
+    sim.units.iter_mut().find(|u| u.id == id).unwrap().pos = [-2390., 0.];
     g.sync();
     g.perform(Action::Select(id));
-    let goal = [-11865., 0.];
+    let goal = [-2365., 0.];
     g.target(goal, false, None);
     g.zoom = g.zoom_for_width(480.);
-    g.focus_point([-11800., 0.]);
+    g.focus_point([-2300., 0.]);
     let badge = hud::layout(&g)
         .into_iter()
         .find(|i| i.action == Some(Action::Select(carrier)))
@@ -806,18 +852,11 @@ fn show_banner_cannot_redirect_a_terrain_order() {
         assert!(g.order_in_progress());
 
         // The Show shortcut appears over the destination while the button is held.
-        let mut far = g.map().entries[1][1];
-        g.message("Weapons fire");
-        g.advance_focus = Some(far);
+        g.feedback.update(&g.view.state, g.team(), 0.);
+        g.view.state.zones[5].owner = Some(g.team());
+        g.feedback.update(&g.view.state, g.team(), 0.);
+        let far = g.map().zones[5].pos;
         assert!(hud::hit(&g, p) == Some(Action::Focus(far)));
-        if queued {
-            // A new flag report takes precedence over the 8× notice.
-            g.feedback.update(&g.view.state, g.team(), 0.);
-            g.view.state.zones[5].owner = Some(g.team());
-            g.feedback.update(&g.view.state, g.team(), 0.);
-            far = g.map().zones[5].pos;
-            assert!(hud::hit(&g, p) == Some(Action::Focus(far)));
-        }
         mouse.clear();
         mouse.release(Right);
         g.pointer(&mouse, queued);
@@ -832,7 +871,6 @@ fn show_banner_cannot_redirect_a_terrain_order() {
         mouse.press(Right);
         g.pointer(&mouse, queued);
         assert!(!g.order_in_progress());
-        g.advance_focus = None;
         g.feedback.flag = None;
         assert!(hud::hit(&g, p).is_none());
         mouse.clear();
@@ -926,19 +964,19 @@ fn clicking_a_visible_enemy_shows_its_stats_until_contact_is_lost() {
     let actor = g.selected[0];
     let sim = g.sim.as_mut().unwrap();
     let tank = sim.units.iter_mut().find(|u| u.id == actor).unwrap();
-    tank.pos = [-11860., 0.];
+    tank.pos = [-2360., 0.];
     let mut enemy = tank.clone();
     let id = sim.next_id;
     sim.next_id += 1;
     enemy.id = id;
     enemy.team = 1;
     enemy.owner = 1;
-    enemy.pos = [-11800., 0.];
+    enemy.pos = [-2300., 0.];
     enemy.hp = 7.;
     sim.units.push(enemy);
     g.sync();
     g.zoom = g.zoom_for_width(480.);
-    g.focus_point([-11800., 0.]);
+    g.focus_point([-2300., 0.]);
     let target = g.unit(id).unwrap();
     assert!(target.ammo.is_empty());
     let point = field::unit_anchor(&g, target, target.pos);
@@ -964,7 +1002,7 @@ fn clicking_a_visible_enemy_shows_its_stats_until_contact_is_lost() {
     g.sync();
     assert!(g.unit(id).is_none());
     assert!(!shows(&g, "ENEMY"));
-    g.sim.as_mut().unwrap().units.last_mut().unwrap().pos = [-11800., 0.];
+    g.sim.as_mut().unwrap().units.last_mut().unwrap().pos = [-2300., 0.];
     g.sync();
     assert!(g.unit(id).is_some());
     assert!(!shows(&g, "ENEMY"));

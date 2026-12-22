@@ -14,8 +14,8 @@ impl Layout {
         let x = (g.size.x * 0.05).min(94.);
         self.block([0., 0., x + 620., g.size.y], MENU_SHADE);
         match g.room {
-            Room::Home => self.home(g, x, (g.size.y - 488.) * 0.5),
-            Room::Setup => self.battle_setup(g, x, (g.size.y - 520.) * 0.5),
+            Room::Home => self.home(g, x, (g.size.y - 374.) * 0.5),
+            _ if g.in_lobby() => self.battle_setup(g, x, (g.size.y - 520.) * 0.5),
             _ => self.connection(g, x, (g.size.y - 372.) * 0.5),
         }
     }
@@ -35,7 +35,7 @@ impl Layout {
 
         self.button(
             [x, y + 163., width, 42.],
-            "Skirmish     [Enter]",
+            "Play     [Enter]",
             Action::Setup,
             true,
         );
@@ -48,50 +48,32 @@ impl Layout {
         );
         summary.action = Some(Action::Setup);
 
-        self.home_link(x, y + 244., "Armoury", Action::Editor, "›");
-        self.label([x, y + 297., 106., 20.], "MULTIPLAYER", 12., GOLD);
-        self.block([x + 105., y + 306., width - 105., 1.], RULE);
-        self.home_link(x, y + 323., "Host game", Action::Launch(Room::Online), "›");
-        self.home_link(x, y + 361., "Host on LAN", Action::Launch(Room::Lan), "›");
-        self.home_link(x, y + 399., "Paste invite & join", Action::Join, "Ctrl+V");
-
-        self.block([x, y + 445., width, 1.], RULE);
+        self.text([x, y + 244., 310., 36.], "Armoury", 17., IVORY, CLEAR)
+            .action = Some(Action::Editor);
+        self.block([x, y + 304., width, 1.], RULE);
         for (offset, w, title, action) in [
             (0., 92., "Settings", Action::Settings),
             (96., 134., "F2   Guide", Action::Guide(Some(0))),
             (234., 76., "Quit", Action::Exit),
         ] {
-            self.text([x + offset, y + 454., w, 34.], title, 14., MUTED, CLEAR)
+            self.text([x + offset, y + 318., w, 34.], title, 14., MUTED, CLEAR)
                 .action = Some(action);
         }
     }
 
-    fn home_link(&mut self, x: f32, y: f32, title: &str, action: Action, hint: &str) {
-        let link = self.text([x, y, 310., 36.], title, 17., IVORY, CLEAR);
-        link.left = true;
-        link.action = Some(action);
-        let shortcut = action == Action::Join;
-        let w = if shortcut { 62. } else { 24. };
-        self.text(
-            [x + 310. - w, y, w, 36.],
-            hint,
-            if shortcut { 13. } else { 21. },
-            MUTED,
-            CLEAR,
-        );
-    }
-
     fn battle_setup(&mut self, g: &Game, x: f32, y: f32) {
-        let hosting = g.with_friends();
+        let setup = g.room == Room::Setup;
+        let host = g.view.host_lobby;
+        let side = g.lobby_team();
         let width = 328.;
         self.banner(x, y, "STELLAR SIEGE    /    CONQUEST");
-        self.label([x - 1., y + 29., width, 42.], "Battle setup", 30., IVORY);
+        self.label([x - 1., y + 29., width, 42.], "Game lobby", 30., IVORY);
         self.label([x, y + 83., 120., 20.], "BATTLEFIELD", 12., MUTED);
         self.block([x + 103., y + 93., width - 103., 1.], RULE);
         for i in 0..maps::COUNT {
             let map = maps::get(i);
             let top = y + 108. + i as f32 * 33.;
-            let selected = g.board == i;
+            let selected = g.map_id() == i;
             let row = self.text(
                 [x, top, width, 32.],
                 format!("   {}", map.name),
@@ -100,7 +82,7 @@ impl Layout {
                 if selected { SELECTED } else { CLEAR },
             );
             row.left = true;
-            row.action = Some(Action::Board(i));
+            row.action = (setup || host).then_some(Action::Board(i));
             self.text(
                 [x + width - 74., top, 74., 32.],
                 format!("{} flags", map.zones.len()),
@@ -112,13 +94,21 @@ impl Layout {
                 self.block([x, top + 3., 3., 26.], GOLD);
             }
         }
-        for (i, title, deck) in [
-            (0, "AZURE    /    YOUR DECK", g.chosen()),
-            (1, "EMBER    /    CPU DECK", g.cpu_deck(g.opponent)),
-        ] {
+        for (i, deck) in [g.chosen(), g.cpu_deck(g.opponent)].into_iter().enumerate() {
             let top = y + 285. + i as f32 * 62.;
-            if i == 1 && hosting {
-                self.label([x, top, width, 20.], "EMBER    /    FRIEND", 12., TEAM[i]);
+            if i == 1 && !setup {
+                self.label([x, top, width, 20.], "ROOM STATUS", 12., MUTED);
+                self.label([x, top + 20., width, 32.], &g.view.status, 15., GREEN);
+                continue;
+            }
+            let team = if i == 0 { side } else { 1 };
+            if i == 1 && g.primary_friend {
+                self.label(
+                    [x, top, width, 20.],
+                    format!("{}    /    FRIEND", SIDE[team]),
+                    12.,
+                    TEAM[team],
+                );
                 self.label(
                     [x, top + 20., width, 32.],
                     "Your guest chooses their deck",
@@ -127,7 +117,15 @@ impl Layout {
                 );
                 continue;
             }
-            self.label([x, top, width, 20.], title, 12., TEAM[i]);
+            let title = if i == 0 { "YOUR DECK" } else { "CPU DECK" };
+            self.label(
+                [x, top, width - 92., 20.],
+                format!("{}    /    {title}", SIDE[team]),
+                12.,
+                TEAM[team],
+            );
+            let (faction, tint) = faction_style(deck.division);
+            self.text([x + width - 92., top, 92., 20.], faction, 13., tint, NAVY);
             let action = |d| {
                 if i == 0 {
                     Action::Deck(d)
@@ -138,11 +136,12 @@ impl Layout {
             self.small([x, top + 22., 32., 32.], "‹", action(-1), false);
             self.text(
                 [x + 34., top + 22., width - 68., 32.],
-                short(&deck.name, 30),
+                format!("{}  ▾", short(&deck.name, 28)),
                 14.,
                 IVORY,
                 NAVY,
-            );
+            )
+            .action = Some(Action::DeckMenu(i));
             self.small(
                 [x + width - 32., top + 22., 32., 32.],
                 "›",
@@ -150,94 +149,186 @@ impl Layout {
                 false,
             );
         }
-        if !hosting {
-            let difficulty = ["Easy", "Medium", "Hard"][g.difficulty];
+        if setup {
+            if !g.primary_friend {
+                let difficulty = ["Easy", "Medium", "Hard"][g.difficulty];
+                self.small(
+                    [x, y + 416., 160., 34.],
+                    format!("CPU    /    {difficulty}"),
+                    Action::Difficulty,
+                    false,
+                );
+            }
+            let inset = if g.primary_friend { 0. } else { 168. };
             self.small(
-                [x, y + 416., 160., 34.],
-                format!("CPU    /    {difficulty}"),
-                Action::Difficulty,
+                [x + inset, y + 416., width - inset, 34.],
+                "Armoury",
+                Action::Editor,
                 false,
             );
+        } else {
+            let hint = if host {
+                if g.view.local_only {
+                    "Local network only. Share invites privately."
+                } else {
+                    "Share each invite privately. Invites last five minutes."
+                }
+            } else {
+                "Choose your deck while the host sets up the game."
+            };
+            self.label([x, y + 410., width, 44.], hint, 14., MUTED);
         }
-        let inset = if hosting { 0. } else { 168. };
+        self.block([x, y + 464., width, 1.], RULE);
         self.small(
-            [x + inset, y + 416., width - inset, 34.],
-            "Armoury",
-            Action::Editor,
+            [x, y + 478., 85., 42.],
+            if setup { "Back" } else { "Leave" },
+            if setup { Action::Back } else { Action::Leave },
             false,
         );
-        self.block([x, y + 464., width, 1.], RULE);
-        self.small([x, y + 478., 85., 42.], "Back", Action::Back, false);
-        let (title, room) = if hosting {
-            ("Host online    [Enter]", Room::Online)
+        let rect = [x + 93., y + 478., width - 93., 42.];
+        if setup {
+            let title = if g.with_friends() {
+                "Create invites   [Enter]"
+            } else {
+                "Deploy   [Enter]"
+            };
+            if g.with_friends() || g.teams_filled() {
+                self.button(rect, title, Action::Launch(g.setup_room()), true);
+            } else {
+                self.disabled(rect, "Fill both teams");
+            }
+        } else if g.view.can_deploy {
+            self.button(
+                rect,
+                "Open deployment  [Enter]",
+                Action::OpenDeployment,
+                true,
+            );
         } else {
-            ("Deploy vs CPU    [Enter]", Room::Practice)
-        };
-        self.button(
-            [x + 93., y + 478., width - 93., 42.],
-            title,
-            Action::Launch(room),
-            true,
-        );
+            self.disabled(
+                rect,
+                if !g.teams_filled() {
+                    "Fill both teams"
+                } else if host {
+                    "Waiting for guests"
+                } else {
+                    "Waiting for host"
+                },
+            );
+        }
 
         // Keep the top controls and briefing close to the square map when
         // the window is tall enough that its width limits the projection.
         let field = g.field_rect();
-        let preview =
-            Rect::from_center_size(field.center(), vec2(756., field.size().min_element()));
-        self.team_setup(g, preview);
+        let preview = Rect::from_center_size(
+            field.center(),
+            vec2(field.width().min(756.), field.size().min_element()),
+        );
+        self.team_setup(g, x + 356., y);
         let right = preview.max.x;
         let toolbar = preview.min.y - 43.;
-        if !hosting {
+        if setup {
             self.small(
-                [right - 255., toolbar, 123., 34.],
-                "Host online",
-                Action::Launch(Room::Online),
+                [right - 225., toolbar, 225., 34.],
+                "Paste invite & join   [Ctrl+V]",
+                Action::Join,
                 false,
             );
         }
-        self.small(
-            [right - 124., toolbar, 124., 34.],
-            "Host on LAN",
-            Action::Launch(Room::Lan),
-            false,
-        );
         self.briefing(g, preview);
+        if let Some(side) = g.deck_menu {
+            self.suspend_controls();
+            let decks = g.armoury.decks();
+            self.block([x, y + 16., width, 422.], INK);
+            self.label([x + 8., y + 18., 220., 32.], "Choose deck", 16., GOLD);
+            self.small(
+                [x + 244., y + 18., 80., 32.],
+                "Close",
+                Action::DeckPage(0),
+                false,
+            );
+            for (i, d) in decks.iter().enumerate().skip(10 * g.deck_page).take(10) {
+                self.small(
+                    [x, y + 55. + (i % 10) as f32 * 34., width, 32.],
+                    format!(
+                        "{}   /   {}",
+                        faction_style(d.division).0,
+                        short(&d.name, 30)
+                    ),
+                    Action::DeckPick(side, i),
+                    i == if side == 0 {
+                        g.armoury.selected
+                    } else {
+                        g.opponent
+                    },
+                );
+            }
+            if decks.len() > 10 {
+                self.small(
+                    [x, y + 398., 150., 32.],
+                    "Previous",
+                    Action::DeckPage(-1),
+                    false,
+                );
+                self.small(
+                    [x + 162., y + 398., 150., 32.],
+                    "Next",
+                    Action::DeckPage(1),
+                    false,
+                );
+            }
+        }
     }
 
     fn briefing(&mut self, g: &Game, preview: Rect) {
         let map = g.map();
-        if !g.teams {
-            for z in &map.zones {
-                let [x, y] = g.project(z.pos).to_array();
-                let width = 39. + 6. * z.name.len() as f32;
+        let mut occupied = Vec::new();
+        for (team, entries) in map.entries.iter().enumerate() {
+            for (i, gate) in entries.iter().enumerate() {
+                let p = g.project(*gate);
+                let rect = Rect::from_center_size(p, vec2(20., 22.));
+                occupied.push(rect);
                 self.text(
-                    [x - width / 2., y - 12., width, 24.],
-                    format!("{}  +{}", z.name, z.points),
-                    12.,
-                    IVORY,
+                    [rect.min.x, rect.min.y, 20., 22.],
+                    (i + 1).to_string(),
+                    13.,
                     INK,
+                    TEAM[team],
                 );
             }
-            for (team, entries) in map.entries.iter().enumerate() {
-                for (i, gate) in entries.iter().enumerate() {
-                    let [x, y] = g.project(*gate).to_array();
-                    self.text(
-                        [x - 10., y - 11., 20., 22.],
-                        (i + 1).to_string(),
-                        13.,
-                        INK,
-                        TEAM[team],
-                    );
-                }
-            }
+        }
+        // Keep the flag inside its label, even on a small setup preview.
+        // The two central objectives on Iron Basin need opposite offsets.
+        for z in &map.zones {
+            let p = g.project(z.pos);
+            let size = vec2(36. + 6. * z.name.len() as f32, 22.);
+            let rect = [0., 0.2, -0.2, 0.35, -0.35, 0.47, -0.47]
+                .into_iter()
+                .flat_map(|dx| [0., 0.4, -0.4].map(move |dy| vec2(dx, dy)))
+                .map(|offset| Rect::from_center_size(p + offset * size, size))
+                .find(|r| {
+                    r.min.x >= preview.min.x - 10.
+                        && r.max.x <= preview.max.x + 10.
+                        && occupied
+                            .iter()
+                            .all(|o| o.inflate(1.).intersect(*r).area() == 0.)
+                })
+                .unwrap_or_else(|| Rect::from_center_size(p, size));
+            occupied.push(rect);
+            self.text(
+                [rect.min.x, rect.min.y, size.x, size.y],
+                format!("{}  +{}", z.name, z.points),
+                12.,
+                IVORY,
+                INK,
+            );
         }
         let x = preview.min.x;
-        let y = preview.max.y + 16.;
+        let y = preview.max.y + 11.;
         self.block([x, y, preview.width(), 1.], RULE);
         self.block([x, y, 40., 2.], GOLD);
         self.label(
-            [x, y + 6., 720., 26.],
+            [x, y + 6., preview.width(), 26.],
             format!(
                 "{}    /    {} km    /    {} flags    /    {} min",
                 map.name,
@@ -245,16 +336,19 @@ impl Layout {
                 map.zones.len(),
                 isle_rules::REGULATION_MINUTES
             ),
-            17.,
+            16.,
             GOLD,
         );
-        self.label([x, y + 34., 756., 22.], map.description, 14., IVORY);
+        self.label(
+            [x, y + 34., preview.width(), 36.],
+            map.description,
+            13.,
+            IVORY,
+        );
         let interval = isle_rules::SCORE_TICKS / HZ;
         self.label(
-            [x, y + 56., 756., 22.],
-            format!(
-                "Commanders capture flags. Each flag scores its marked points every {interval}s."
-            ),
+            [x, y + 72., preview.width(), 27.],
+            format!("Commanders capture flags. Each scores every {interval}s."),
             14.,
             MUTED,
         );
@@ -264,46 +358,25 @@ impl Layout {
         let (status, color) = link(g);
         let width = 328.;
         self.banner(x, y, "STELLAR SIEGE    /    CONQUEST");
-        self.label(
-            [x - 1., y + 30., width, 44.],
-            match g.room {
-                Room::Guest => "Join game",
-                Room::Lan => "LAN lobby",
-                _ => "Host game",
-            },
-            30.,
-            IVORY,
-        );
+        self.label([x - 1., y + 30., width, 44.], "Game lobby", 30., IVORY);
         self.label([x, y + 79., width, 48.], status, 15., color);
         self.block([x, y + 134., width, 1.], RULE);
-        self.label([x, y + 146., width, 21.], "YOUR DECK", 12., MUTED);
+        self.label([x, y + 146., width - 92., 21.], "YOUR DECK", 12., MUTED);
+        let (faction, tint) = faction_style(g.chosen().division);
+        self.text(
+            [x + width - 92., y + 146., 92., 21.],
+            faction,
+            13.,
+            tint,
+            NAVY,
+        );
         self.label(
             [x, y + 167., width, 27.],
             short(&g.chosen().name, 31),
             16.,
             IVORY,
         );
-        if matches!(g.room, Room::Online | Room::Lan) && !g.view.invites.is_empty() {
-            if g.with_friends() {
-                self.lobby(g);
-                self.label([x, y + 205., width, 92.],
-                    "Send each guest a private invite. Invites expire in five minutes. Deployment opens when everyone joins.",
-                    15., MUTED);
-            } else {
-                self.label(
-                    [x, y + 205., width, 54.],
-                    "Share this one-use invite privately. It expires in five minutes.",
-                    15.,
-                    MUTED,
-                );
-                self.button(
-                    [x, y + 271., width, 42.],
-                    "Copy invite",
-                    Action::Copy(1),
-                    true,
-                );
-            }
-        }
+        // Match setup and the map reappear as soon as Iroh confirms the room.
         self.small(
             [x, y + 332., width, 38.],
             "Back to menu",

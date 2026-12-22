@@ -726,7 +726,7 @@ fn park_trailheads_have_dense_mixed_woodland_and_open_visitor_paths() {
 }
 
 #[test]
-fn rendered_trunks_are_solid_and_block_sight_on_the_ground() {
+fn rendered_trunks_stop_movement_but_a_single_tree_allows_sight() {
     let b = Board::new(0);
     let mut mesh = Batch::default();
     let tile = (Vec2::from(b.map.groves[0].pos) / (2. * b.scale))
@@ -734,12 +734,30 @@ fn rendered_trunks_are_solid_and_block_sight_on_the_ground() {
         .as_ivec2();
     b.trees(&mut mesh, tile, false);
     assert!(mesh.points.len() > 90);
+    let mut isolated = 0;
+    let mut screened = 0;
     for triangle in mesh.points.as_chunks::<3>().0 {
         let [x, _, z] = triangle[2];
         let [x, z] = b.pos(vec2(x, z));
         assert!(!b.map.walkable([x, z]), "tree at {x} {z}");
-        assert!(!b.map.clear_sight([x - 10., z], [x + 10., z]));
+        let (left, right) = ([x - 10., z], [x + 10., z]);
+        assert!(!b.map.segment_open(left, right));
+        let mut trees = 0;
+        b.map.visit_trees(
+            vec2(x - 15., z - 5.),
+            vec2(x + 15., z + 5.),
+            true,
+            |_, _, _| trees += 1,
+        );
+        if trees == 1 {
+            assert!(b.map.clear_sight(left, right), "isolated tree at {x} {z}");
+            isolated += 1;
+        }
+        if !b.map.clear_sight([x - 120., z], [x + 120., z]) {
+            screened += 1;
+        }
     }
+    assert!(isolated > 0 && screened > 0);
 }
 
 #[test]

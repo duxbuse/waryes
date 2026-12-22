@@ -26,7 +26,7 @@ struct Eye {
     id: u32,
     pos: Point,
     range: f32,
-    airborne: bool,
+    lookout: maps::Lookout,
 }
 
 fn observers(s: &State, team: usize) -> impl Iterator<Item = Eye> + '_ {
@@ -38,7 +38,7 @@ fn observers(s: &State, team: usize) -> impl Iterator<Item = Eye> + '_ {
                 id: u.id,
                 pos: u.pos,
                 range: catalog().units[u.kind].ground_sight()?,
-                airborne: u.airborne(),
+                lookout: u.lookout(),
             })
         })
 }
@@ -71,6 +71,7 @@ impl Raster {
         self.coverage.fill(0);
         let size = map.size;
         let metres = size / SIDE as f32;
+        let standing = |id| intact[id];
         for eye in eyes {
             let own = cell(eye.pos, size);
             let centre = Vec2::from(eye.pos);
@@ -91,8 +92,13 @@ impl Raster {
                     let weight = ((outer - d2.sqrt()) * (127.5 / metres)).round() as u8;
                     if weight > self.coverage[i]
                         && (i == own
-                            || eye.airborne
-                            || map.clear_sight_with(eye.pos, p.into(), |id| intact[id]))
+                            || map.ground_visible_from(
+                                eye.lookout,
+                                eye.pos,
+                                p.into(),
+                                eye.range,
+                                standing,
+                            ))
                     {
                         self.coverage[i] = weight;
                     }
@@ -144,6 +150,10 @@ impl Raster {
                     SHADE - ((u32::from(value) * u32::from(SHADE) + 2040) / 4080) as u8
                 };
             }
+        }
+        // Smoothing a nearby wall must never shade the observer’s own position.
+        for eye in eyes {
+            self.shade[cell(eye.pos, map.size)] = 0;
         }
     }
 }
@@ -401,7 +411,7 @@ pub(super) fn draw(
     if let Some(snap) = refresh {
         overlay.mask.accept(pixels, snap);
     }
-    let speed = if game.advancing { 8 } else { game.speed };
+    let speed = game.speed;
     let ticks = time.map_or(REFRESH as f32, |t| t.delta_secs() * (HZ * speed) as f32);
     overlay.mask.advance(pixels, ticks);
 }
@@ -409,6 +419,10 @@ pub(super) fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn kind(id: &str) -> usize {
+        catalog().units.iter().position(|k| k.id == id).unwrap()
+    }
 
     fn overlay() -> Overlay {
         Overlay {
@@ -504,23 +518,55 @@ mod tests {
     }
 
     #[test]
-    fn ground_sight_respects_obstructions_while_helicopters_see_over_them() {
+    fn overhead_observers_reveal_woods_and_roofs_only_within_a_hundred_metres() {
+        let mut s = State::default();
+        let map = s.map();
+        let mut raster = Raster::default();
+        let mut intact = vec![true; map.site_count()];
+        s.units.push(Unit {
+            hp: 10.,
+            ..default()
+        });
+        // Two Black Isle texel centres near Abbey with a clear approach
+        // from the west. Check the samples before the soft edge filter.
+        for ([x, z], wooded) in [([103, 99], true), ([101, 103], false)] {
+            let target =
+                [x, z].map(|i| (i as f32 + 0.5) * (map.size / SIDE as f32) - map.size * 0.5);
+            let roof = map.structure_at(target);
+            assert_eq!(roof.is_none(), wooded);
+            assert_eq!(map.cover(target) > maps::WOODLAND_THRESHOLD, wooded);
+            let mut coverage = |id, distance, landed, intact: &[bool]| {
+                let u = &mut s.units[0];
+                u.pos = [target[0] - distance, target[1]];
+                u.kind = kind(id);
+                u.landing_ticks = if landed { isle_rules::LANDING_TICKS } else { 0 };
+                let eye = observers(&s, 0).next().unwrap();
+                raster.sample(map, intact, &[eye]);
+                raster.coverage[z * SIDE + x]
+            };
+            for id in ["sdf_nova_aa", "sdf_command_lift", "vanguard_scout_skimmer"] {
+                assert_eq!(coverage(id, 100., false, &intact), 255, "{id}");
+                assert_eq!(coverage(id, 101., false, &intact), 0, "{id}");
+            }
+            assert_eq!(coverage("sdf_command_lift", 101., true, &intact), 255);
+            if let Some(id) = roof {
+                intact[id] = false;
+                assert_eq!(coverage("sdf_nova_aa", 101., false, &intact), 255);
+            }
+        }
+    }
+
+    #[test]
+    fn helicopters_see_open_ground_behind_obstructions_while_skimmers_cannot() {
         let mut s = State {
             phase: Phase::Playing,
             ..default()
         };
         let abbey = -4. * s.map().size / 100.;
         let pos = [abbey - 70., abbey];
-        let ground = catalog()
-            .units
-            .iter()
-            .position(|u| u.category == "INF")
-            .unwrap();
-        let air = catalog()
-            .units
-            .iter()
-            .position(|u| u.category == "HEL")
-            .unwrap();
+        let ground = kind("sdf_trooper_mech");
+        let skimmer = kind("vanguard_scout_skimmer");
+        let air = kind("sdf_falcon_gunship_rotary");
         s.units.push(Unit {
             kind: ground,
             hp: 10.,
@@ -530,23 +576,29 @@ mod tests {
         let mut fog = Mask::default();
         let mut pixels = vec![0; SIDE * SIDE * 4];
         let width = s.map().size;
-        let range = catalog().units[ground]
-            .sight
-            .min(catalog().units[air].sight);
+        let range = [ground, skimmer, air]
+            .map(|k| catalog().units[k].sight)
+            .into_iter()
+            .fold(f32::INFINITY, f32::min);
         let blocked = (0..SIDE * SIDE)
             .find(|&i| {
                 let p = (vec2((i % SIDE) as f32, (i / SIDE) as f32) + 0.5) * (width / SIDE as f32)
                     - width * 0.5;
                 i != cell(pos, width)
                     && p.distance(pos.into()) < range
+                    && !s.map().sheltered_from_above(p.into(), |_| true)
                     && !s.clear_sight(pos, p.into())
             })
             .expect("blocked ground on Black Isle");
         fog.current(&s, 0, &mut pixels);
         assert_eq!(fog.raster.coverage[blocked], 0);
         let shadow = pixels[blocked * 4 + 3];
+        s.units[0].kind = skimmer;
+        fog.current(&s, 0, &mut pixels);
+        assert_eq!(fog.raster.coverage[blocked], 0);
         s.units[0].kind = air;
         fog.current(&s, 0, &mut pixels);
+        assert!(fog.raster.coverage[blocked] > 0);
         assert!(pixels[blocked * 4 + 3] < shadow);
         assert_eq!(pixels[3], SHADE);
     }
@@ -621,7 +673,7 @@ mod tests {
     }
 
     #[test]
-    fn moving_sight_has_gradual_edges_and_skips_planes() {
+    fn moving_sight_has_gradual_edges_and_includes_planes() {
         let mut s = State {
             phase: Phase::Playing,
             ..default()
@@ -630,7 +682,6 @@ mod tests {
         let mut fog = Mask::default();
         let mut pixels = vec![0; SIDE * SIDE * 4];
         let index = cell(point, s.map().size);
-        let kind = |id: &str| catalog().units.iter().position(|k| k.id == id).unwrap();
         s.units.push(Unit {
             kind: kind("sdf_falcon_gunship_rotary"),
             pos: point,
@@ -659,7 +710,7 @@ mod tests {
         assert!((1..=12).contains(&change), "{change}");
         s.units[0].kind = kind("sdf_nova_aa");
         fog.current(&s, 0, &mut pixels);
-        assert!(pixels.as_chunks::<4>().0.iter().all(|p| p[3] == SHADE));
+        assert!(pixels.as_chunks::<4>().0.iter().any(|p| p[3] < SHADE));
     }
 }
 
@@ -677,7 +728,7 @@ fn a_moving_edge_blends_over_six_ticks_and_matches_a_fresh_mask_at_the_end() {
     state.units.push(Unit {
         kind,
         hp: 5.,
-        pos: [-12000., 3000.],
+        pos: [-6000., 3000.],
         ..default()
     });
     let mut mask = Mask::default();
@@ -699,17 +750,16 @@ fn a_moving_edge_blends_over_six_ticks_and_matches_a_fresh_mask_at_the_end() {
         .max_by_key(|c| c.from.abs_diff(c.to))
         .unwrap()
         .alpha;
-    let mut sequence = vec![pixels[index]];
-    for _ in 0..REFRESH {
+    let start = u32::from(pixels[index]);
+    let end = u32::from(reference[index]);
+    assert_ne!(start, end);
+    // Crossing a canopy can change more shade than crossing the outer
+    // sight radius. Both must interpolate evenly over the same six ticks.
+    for tick in 1..=REFRESH {
         mask.advance(&mut pixels, 1.);
-        sequence.push(pixels[index]);
+        let expected = (start * (REFRESH - tick) + end * tick + REFRESH / 2) / REFRESH;
+        assert_eq!(u32::from(pixels[index]), expected, "tick {tick}");
     }
-    eprintln!("Moving boundary over {REFRESH} ticks {sequence:?}");
-    assert!(
-        sequence
-            .windows(2)
-            .all(|w| (1..=9).contains(&w[0].abs_diff(w[1])))
-    );
     assert!(mask.changes.is_empty());
     assert!(pixels == reference);
 }

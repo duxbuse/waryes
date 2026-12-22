@@ -56,37 +56,6 @@ fn every_board_projects_and_picks_objectives() {
 }
 
 #[test]
-fn plan_is_paid_only_once_and_only_when_funded() {
-    let mut g = Game::default();
-    g.launch(Room::Practice);
-    g.perform(Action::Starter);
-    g.perform(Action::Vote);
-    let s = g.sim.as_mut().unwrap();
-    s.credits[0] = 0;
-    g.sync();
-    let point = g.map().zones[0].pos;
-    let card = g.state().remaining[0].iter().position(|&n| n > 0).unwrap();
-    g.perform(Action::Plan);
-    g.perform(Action::Card(card));
-    assert!(
-        g.mode == Mode::Fast,
-        "reinforcements should start on Fast Move"
-    );
-    g.target(point, false, None);
-    g.perform(Action::ConfirmWave);
-    assert!(g.wave.confirmed);
-    g.sim.as_mut().unwrap().credits[0] = 1000;
-    g.sync();
-    g.flush_wave();
-    assert!(g.wave.items.is_empty());
-    assert_eq!(g.state().deliveries[0].movement, Travel::Fast);
-    let credits = g.state().credits[0];
-    assert!(credits < 1000);
-    g.flush_wave();
-    assert_eq!(g.state().credits[0], credits);
-}
-
-#[test]
 fn first_wave_matches_the_original_heavy_armour_budget() {
     use isle_rules::INCOME_TICKS;
     let mut g = Game::default();
@@ -119,47 +88,22 @@ fn first_wave_matches_the_original_heavy_armour_budget() {
     }
     assert_eq!(g.state().credits[0], 30);
     g.perform(Action::Vote);
-    g.perform(Action::Plan);
     let pos = g.map().zones[0].pos;
-    for _ in 0..2 {
-        g.perform(Action::Card(infantry));
-        g.target(pos, false, None);
-    }
-    assert_eq!(g.wave_cost(), 80);
-    assert_eq!(g.wave_budget(), Some((1, 150)));
-    g.perform(Action::ConfirmWave);
-    assert!(g.wave.confirmed);
+    g.perform(Action::Card(infantry));
+    assert!(!g.placing());
     let s = g.sim.as_mut().unwrap();
     s.tick = INCOME_TICKS - 1;
     s.step();
     g.sync();
-    g.flush_wave();
+    for _ in 0..2 {
+        g.perform(Action::Card(infantry));
+        g.target(pos, false, None);
+    }
     assert_eq!(g.state().credits[0], 150);
     g.perform(Action::Card(infantry));
     g.target(pos, false, None);
     assert_eq!(g.available(infantry), 6);
     assert_eq!(g.state().credits[0], 110);
-}
-
-#[test]
-fn wave_past_last_payout_cannot_be_confirmed() {
-    let mut g = Game::default();
-    g.launch(Room::Practice);
-    g.perform(Action::Vote);
-    let s = g.sim.as_mut().unwrap();
-    s.credits[0] = 0;
-    s.tick = s.regulation() - 1;
-    g.sync();
-    g.wave.editing = true;
-    g.wave.items.push(Reinforcement {
-        card: 0,
-        pos: g.map().zones[0].pos,
-        gate: None,
-        movement: Travel::Normal,
-    });
-    g.perform(Action::ConfirmWave);
-    assert!(!g.wave.confirmed);
-    assert!(g.wave.editing);
 }
 
 #[test]
@@ -287,9 +231,9 @@ fn team_invites_follow_real_human_slots_across_mixed_rosters() {
     g.perform(Action::ToggleCpu(0, 0));
     g.perform(Action::ToggleFriend(0, 3));
     g.perform(Action::ToggleFriend(1, 2));
-    assert_eq!(g.invited_seats(), vec![(1, 1, 1), (3, 0, 5), (4, 1, 4)]);
+    assert_eq!(g.invited_seats(), vec![(3, 0, 5), (4, 1, 4)]);
     g.perform(Action::ToggleFriend(1, 2));
-    assert_eq!(g.invited_seats(), vec![(1, 1, 1), (3, 0, 5)]);
+    assert_eq!(g.invited_seats(), vec![(3, 0, 5)]);
     g.perform(Action::Launch(Room::Practice));
     assert!(
         g.room == Room::Setup,
@@ -312,6 +256,11 @@ fn infantry_defenses_remain_targetable_and_replays_never_show_future_buildings()
         heavy: false,
     });
     s.buildings.push(85.);
+    s.units
+        .iter_mut()
+        .find(|u| u.owner == 0 && u.present())
+        .unwrap()
+        .pos = p;
     s.tick = 2 * HZ;
     g.sync();
     assert_eq!(
@@ -402,7 +351,7 @@ fn tall_view_keeps_the_cards_and_commands_below_the_terrain() {
         match stage {
             1 => g.perform(Action::Starter),
             2 => g.perform(Action::Vote),
-            3 => g.perform(Action::Plan),
+            3 => g.perform(Action::Roster),
             _ => {}
         }
         let items = hud::layout(&g);
@@ -420,7 +369,7 @@ fn tall_view_keeps_the_cards_and_commands_below_the_terrain() {
         );
         for (n, button) in buttons.iter().enumerate() {
             assert!(
-                button.rect.min.y >= g.size.y - 412. || button.rect.max.y <= 72.,
+                button.rect.min.y >= g.map_viewport().max.y || button.rect.max.y <= 72.,
                 "{:?}",
                 button.rect
             );
@@ -527,13 +476,13 @@ fn deployment_starts_locally_and_zoom_reaches_a_single_street() {
             };
             g.launch(Room::Practice);
             let width = |g: &Game| g.span() / g.size.x / g.scale() * g.field_rect().width();
-            assert!((width(&g) - 16000.).abs() < 2., "{} m across", width(&g));
+            assert!((width(&g) - 7111.).abs() < 2., "{} m across", width(&g));
             let gate = g.project(g.map().entries[g.team()][1]);
             assert!(g.map_viewport().contains(gate) && !hud::panel_at(&g, gate));
             let grid = g.grid_metres() / g.metres_per_pixel();
             assert!((47.9..=120.1).contains(&grid));
             g.perform(Action::Zoom(1000.));
-            assert!((width(&g) - 240.).abs() < 1.);
+            assert!((width(&g) - 120.).abs() < 1.);
             g.perform(Action::ResetView);
             assert!(width(&g) > g.map().size);
         }
@@ -609,4 +558,64 @@ fn exposed_map_margins_include_ground_units_and_destination_feedback() {
         let pos = Vec2::from(g.ground(p)) * g.scale();
         assert!(g.visible_world().inflate(0.01).contains(pos), "missing {p}");
     }
+}
+
+#[test]
+fn host_setup_adding_one_friend_does_not_reserve_a_second_seat() {
+    let mut g = Game::default();
+    g.perform(Action::Setup);
+    assert!(g.room == Room::Setup);
+    g.perform(Action::ToggleFriend(0, 2));
+    assert_eq!(g.invited_seats(), [(2, 0, 4)]);
+    g.perform(Action::PrimaryFriend);
+    assert_eq!(g.invited_seats(), [(1, 1, 1), (2, 0, 4)]);
+}
+
+#[test]
+fn live_frame_arms_the_horn_during_deployment_and_rings_once_each_round() {
+    let mut app = App::new();
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    app.insert_resource(g)
+        .init_resource::<Time<Real>>()
+        .add_systems(Update, present_combat);
+    for _ in 0..2 {
+        app.update();
+        app.world_mut().resource_mut::<Game>().perform(Action::Vote);
+        app.update();
+        let g = app.world().resource::<Game>();
+        assert_eq!(g.state().phase, Phase::Playing);
+        assert!(g.feedback.horn && g.feedback.start_banner > 0.);
+        app.update();
+        assert!(!app.world().resource::<Game>().feedback.horn);
+        let mut g = app.world_mut().resource_mut::<Game>();
+        g.perform(Action::Forfeit);
+        g.perform(Action::Vote);
+    }
+}
+
+#[test]
+fn switching_team_keeps_the_azure_bot_and_original_ember_bot_in_place() {
+    let mut g = Game::default();
+    g.perform(Action::Setup);
+    g.perform(Action::ToggleCpu(0, 0));
+    let azure = g.cpu_deck(g.extra[0][0].deck).clone();
+    let ember = g.cpu_deck(g.opponent).clone();
+    g.perform(Action::SwitchTeam);
+    let deck = g.chosen().clone();
+    g.perform(Action::Launch(Room::Practice));
+    assert_eq!(g.team(), 1);
+    assert_eq!(g.view.state.cpu[0].team, 1);
+    assert_eq!(g.sim.as_ref().unwrap().decks[1], deck);
+    assert_eq!(g.sim.as_ref().unwrap().decks[0], azure);
+    assert_eq!(g.sim.as_ref().unwrap().cpu[0].deck, ember);
+    assert_eq!(g.view.state.round, 1);
+    g.perform(Action::Starter);
+    assert!(
+        g.view
+            .state
+            .units
+            .iter()
+            .any(|u| u.owner == 1 && u.team == 1)
+    );
 }

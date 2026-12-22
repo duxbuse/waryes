@@ -178,7 +178,7 @@ fn validate_map(id: usize) -> Value {
     }
     json!({
         "map":id, "name":map.name, "width":map.size,
-        "zones":map.zones.len(), "buildings":map.buildings.len(),
+        "zones":map.zones.len(), "buildings":map.buildings.len(), "garrisons":map.site_count(),
         "routesChecked":routes, "landSamples":survey.land, "waterSamples":survey.water, "obstacleSamples":survey.solid,
         "detachedLandSamples":survey.detached_land, "issues":issues
     })

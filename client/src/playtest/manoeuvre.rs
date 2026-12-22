@@ -75,7 +75,7 @@ fn stage(g: &mut Game) -> Drill {
         id
     });
     g.sync();
-    g.zoom = g.max_zoom();
+    g.zoom = g.zoom_for_width(240.);
     g.focus_point([ROAD_X, 0.]);
     g.selected = ids.to_vec();
     g.paused = true;

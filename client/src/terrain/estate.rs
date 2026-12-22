@@ -44,14 +44,11 @@ impl Board {
             slab(&mut geo.land, 32., 114., 755., 441., 0x514e51);
             for row in 0..3 {
                 let z = row as f32 * 124. + 159.;
-                for (x, w) in [
-                    (99., 56.),
-                    (229., 64.),
-                    (365., 42.),
-                    (512., 52.),
-                    (675., 60.),
-                ] {
+                for (x, w) in maps::GATE_SHEDS {
                     let p = at(x, z * dir);
+                    if self.draw_ruin(&mut geo.land, p) {
+                        continue;
+                    }
                     let base = point(p, self.surface(p));
                     let roof = Vec3::Y * (18. * u);
                     geo.land.block(base, vec3(w, 35., 54.) * u, 0x43434a);

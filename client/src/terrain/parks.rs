@@ -96,8 +96,12 @@ impl Board {
             } else {
                 14.
             };
-            self.lookout(geo, at(-38., -3.), height, roof);
-            self.lodge(geo, at(32., -14.), roof);
+            if !self.draw_ruin(&mut geo.land, at(-38., -3.)) {
+                self.lookout(geo, at(-38., -3.), height, roof);
+            }
+            if !self.draw_ruin(&mut geo.land, at(32., -14.)) {
+                self.lodge(geo, at(32., -14.), roof);
+            }
 
             // Painted trail board, wooden benches and sheltered fire circle.
             for k in [-1., 1.] {

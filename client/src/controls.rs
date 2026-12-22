@@ -22,7 +22,7 @@ pub(super) struct Gestures {
     now: f64,
     group: Option<(usize, f64)>,
     click: Option<(u32, f64)>,
-    cycle: Vec<Vec<u32>>,
+    pub(super) cycle: Vec<Vec<u32>>,
     travel_key: Option<TravelKey>,
     stroke: Option<pointer::Stroke>,
     before_drag: Vec<u32>,
@@ -35,7 +35,7 @@ pub(super) struct Gestures {
 
 impl Game {
     pub(super) fn max_zoom(&self) -> f32 {
-        self.zoom_for_width(240.)
+        self.zoom_for_width(120.)
     }
     pub(super) fn waypoint(&self, p: Vec2) -> Option<u32> {
         self.state()
@@ -57,10 +57,14 @@ impl Game {
     }
 
     pub(super) fn placing(&self) -> bool {
-        self.relaunch.is_some() || self.buying.is_some() || !self.pending_group.is_empty()
+        self.relaunch.is_some() || self.buying.is_some()
     }
 
-    fn cycle_type(&mut self) -> bool {
+    pub(super) fn cycle_type(&mut self) -> bool {
+        self.select_type(None)
+    }
+
+    pub(super) fn select_type(&mut self, kind: Option<usize>) -> bool {
         let mut cycle = std::mem::take(&mut self.gestures.cycle);
         for group in &mut cycle {
             group.retain(|&id| {
@@ -88,7 +92,20 @@ impl Game {
         if cycle.len() < 2 {
             return false;
         }
-        cycle.rotate_left(1);
+        let at = match kind {
+            None => 1,
+            Some(kind) => {
+                let Some(i) = cycle
+                    .iter()
+                    .position(|ids| self.unit(ids[0]).is_some_and(|u| u.kind == kind))
+                else {
+                    self.gestures.cycle = cycle;
+                    return false;
+                };
+                i
+            }
+        };
+        cycle.rotate_left(at);
         self.clear_task();
         self.manual_selection();
         self.selected.clone_from(&cycle[0]);
@@ -157,9 +174,7 @@ impl Game {
     pub(super) fn reset_travel(&mut self) {
         self.gestures.travel_key = None;
         // A one-shot modifier can expire while Shift keeps the card armed.
-        self.mode = if self.state().phase == Phase::Playing
-            && (self.buying.is_some() || !self.pending_group.is_empty())
-        {
+        self.mode = if self.state().phase == Phase::Playing && self.buying.is_some() {
             Mode::Fast
         } else {
             Mode::Move
@@ -277,6 +292,9 @@ impl Game {
         if self.room == Room::Editor && self.armoury.input(keys) {
             return None;
         }
+        if self.in_lobby() && self.deck_menu.is_some() {
+            return key(Escape).then_some(Action::DeckPage(0));
+        }
         if key(Escape) {
             return Some(if self.confirm {
                 Action::Resume
@@ -302,6 +320,9 @@ impl Game {
         if self.confirm {
             return (key(F1) || key(Enter)).then_some(Action::Resume);
         }
+        if self.view.can_deploy && key(Enter) {
+            return Some(Action::OpenDeployment);
+        }
         if !self.in_match() {
             if key(KeyV) && ctrl && self.room != Room::Editor {
                 return Some(Action::Join);
@@ -309,11 +330,7 @@ impl Game {
             if key(Enter) {
                 return match self.room {
                     Room::Home => Some(Action::Setup),
-                    Room::Setup => Some(Action::Launch(if self.with_friends() {
-                        Room::Online
-                    } else {
-                        Room::Practice
-                    })),
+                    Room::Setup => Some(Action::Launch(self.setup_room())),
                     _ => None,
                 };
             }
@@ -367,7 +384,7 @@ impl Game {
                     if self.inspected.is_none() {
                         self.groups[n] = self.selected.clone();
                     }
-                } else {
+                } else if !keys.any_pressed([AltLeft, AltRight]) {
                     self.recall(n);
                 }
                 return None;
@@ -413,10 +430,16 @@ impl Game {
             });
             return Some(action);
         }
-        if key(KeyN) && self.state().phase == Phase::Playing {
-            return Some(Action::Plan);
-        }
         if self.selected_orders() {
+            if key(KeyJ) && self.state().phase == Phase::Lobby {
+                return Some(Action::Mode(Mode::Reposition));
+            }
+            if key(KeyI) {
+                return self.shortcut(Action::Mode(Mode::AttackGround));
+            }
+            if key(KeyO) {
+                return self.shortcut(Action::Mode(Mode::UnloadAt));
+            }
             if key(KeyQ) {
                 return self.shortcut(Action::Command(Command::Stop));
             }
@@ -483,7 +506,18 @@ impl Game {
             self.wheel_zoom(cursor, wheel, dt);
         }
         if grabbing {
-            self.pan_pixels(-c.motion.delta / c.scale.0);
+            let delta = c.motion.delta / c.scale.0;
+            if c.keys
+                .any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])
+            {
+                self.pan_pixels(-delta);
+            } else if delta.x != 0. {
+                let center = self.ground(self.field_rect().center());
+                let width = self.metres_per_pixel() * self.field_rect().width();
+                self.yaw = (self.yaw + delta.x * 0.008).rem_euclid(std::f32::consts::TAU);
+                self.zoom = self.zoom_for_width(width);
+                self.focus_point(center);
+            }
             self.clamp_focus();
             return;
         }
@@ -532,6 +566,9 @@ pub(super) fn input(
 ) {
     let shift = c.keys.pressed(KeyCode::ShiftLeft) || c.keys.pressed(KeyCode::ShiftRight);
     g.gestures.now = time.elapsed_secs_f64();
+    if g.room == Room::Editor {
+        hud::armoury::preview_transport(&mut g);
+    }
     g.camera(&c, time.delta_secs());
     let action = g.keyboard_action(&c.keys);
     // A button edge lasts one update. Finish picking against the current
@@ -552,7 +589,11 @@ pub(super) fn input(
         return;
     };
     match a {
-        Action::Armoury(edit) => g.armoury.edit(edit, &mut clipboard),
+        Action::Armoury(edit) => {
+            let now = g.gestures.now;
+            let edit = g.armoury.click(edit, now);
+            g.armoury.edit(edit, &mut clipboard);
+        }
         Action::Exit => {
             exit.write(AppExit::Success);
         }
@@ -636,7 +677,6 @@ mod tests {
             assert!(g.focus.normalize_or_zero().dot(direction) > 0.999);
         }
         for (key, action) in [
-            (KeyN, Action::Plan),
             (KeyT, Action::Mode(Mode::Attack)),
             (KeyQ, Action::Command(Command::Stop)),
             (KeyY, Action::Command(Command::DigIn)),
@@ -664,7 +704,7 @@ mod tests {
             };
             g.view.connected = true;
             g.view.state = s.for_seat(seat);
-            g.zoom = g.zoom_for_width(16_000.);
+            g.zoom = g.zoom_for_width(7_111.);
             assert!(frame(&mut g, &[KeyA]).is_none());
             assert!(g.focus.x < 0.);
             g.perform(Action::All);

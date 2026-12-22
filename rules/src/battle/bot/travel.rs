@@ -195,6 +195,12 @@ mod tests {
         assert_eq!(s.units[0].path, quick, "bot tank ignored the faster road");
 
         let mut enemy = s.units[0].clone();
+        // A rotary tank cannot penetrate another rotary tank.
+        enemy.kind = catalog()
+            .units
+            .iter()
+            .position(|u| u.id == "sdf_bastion_mbt")
+            .unwrap();
         enemy.team = 1;
         enemy.owner = 1;
         enemy.id = 2;

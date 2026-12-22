@@ -32,9 +32,20 @@ fn connect(lan: bool) -> (Session, Session) {
             difficulty: 2
         }
     ));
-    let host = Session::host_match(lan, state);
-    let invite = wait(&host, 35, |v| v.invite.is_some()).invite.unwrap();
+    let host = if lan {
+        Session::host_match(true, state)
+    } else {
+        Session::host_auto(state)
+    };
+    let lobby = wait(&host, 35, |v| v.invite.is_some());
+    assert_eq!(
+        lobby.local_only, lan,
+        "Automatic room missed the public relay"
+    );
+    let invite = lobby.invite.unwrap();
     let guest = Session::join(invite);
+    wait(&host, 35, |v| v.can_deploy);
+    assert!(host.open_deployment());
     for player in [&host, &guest] {
         let view = wait(player, 35, |v| {
             v.connected && (!lan || v.path == Path::Direct)
@@ -85,7 +96,12 @@ fn only_the_sending_seat_receives_the_order_result() {
     let (host, guest) = connect(true);
     let start = Instant::now();
     let first = guest.try_order(Order::Starter).unwrap();
-    let rejected = guest.try_order(Order::Group(99)).unwrap();
+    let rejected = guest
+        .try_order(Order::Buy {
+            card: 999,
+            pos: [0.; 2],
+        })
+        .unwrap();
     let view = wait(&guest, 5, |v| v.receipts.result(rejected).is_some());
     assert_eq!(view.receipts.result(first), Some(true));
     assert_eq!(view.receipts.result(rejected), Some(false));
@@ -114,6 +130,7 @@ fn ten_private_seats_wait_for_the_last_invite_and_finish_together() {
     let host = Session::host_match(true, state);
     let room = wait(&host, 10, |v| v.invites.len() == 9);
     assert_eq!(room.present, [0]);
+    assert!(!host.switch_team());
     let unique = room
         .invites
         .iter()
@@ -138,6 +155,8 @@ fn ten_private_seats_wait_for_the_last_invite_and_finish_together() {
         }
         guests.push(guest);
     }
+    wait(&host, 15, |v| v.can_deploy);
+    assert!(host.open_deployment());
     for (i, player) in std::iter::once(&host).chain(&guests).enumerate() {
         let v = wait(player, 15, |v| v.connected);
         assert!(v.invite.is_none() && v.invites.is_empty());
@@ -270,7 +289,13 @@ fn sustained_ten_seat_battle_returns_each_groups_actual_count() {
             for u in &view.state.units {
                 if u.owner != team || u.team != team {
                     assert!(u.target.is_none() && u.timers.is_empty() && u.aim == 0);
-                } else if let Some(id) = u.target {
+                    assert!(u.weapons.is_empty());
+                }
+                for id in u
+                    .target
+                    .into_iter()
+                    .chain(u.weapons.iter().filter_map(|w| w.target))
+                {
                     assert!(
                         view.state
                             .units
@@ -340,5 +365,198 @@ fn sustained_ten_seat_battle_returns_each_groups_actual_count() {
                 .winner,
             Some(0)
         );
+    }
+}
+
+#[test]
+fn one_friend_can_team_with_the_host_against_bots_added_while_waiting() {
+    let mut s = State {
+        cpu_opponent: true,
+        ..State::default()
+    };
+    assert!(s.add_guest(0, catalog().starters[0].clone()));
+    assert_eq!(s.human_seats(), [0, 2]);
+    let host = Session::host_match(true, s);
+    let lobby = wait(&host, 10, |v| !v.invites.is_empty());
+    assert_eq!(lobby.invites.len(), 1);
+    assert_eq!(lobby.invites[0].0, 2);
+    host.try_order(Order::AddCpu {
+        team: 1,
+        deck: catalog().starters[5].clone(),
+        difficulty: 1,
+    })
+    .unwrap();
+    wait(&host, 5, |v| v.state.cpu.len() == 2);
+    let guest = Session::join(lobby.invites[0].1.clone());
+    let ready = wait(&host, 10, |v| v.present == [0, 2]);
+    assert!(!ready.connected, "The host must open deployment first");
+    assert!(ready.can_deploy && ready.invites.is_empty());
+    assert!(!guest.open_deployment());
+    let host_deck = ready.state.decks[0].clone();
+    host.try_order(Order::Setup {
+        map: maps::COUNT - 1,
+        difficulty: 1,
+    })
+    .unwrap();
+    assert!(host.switch_team());
+    let swapped = wait(&host, 5, |v| v.state.team(0) == 1);
+    assert_eq!(swapped.state.decks[1], host_deck);
+    assert_eq!(swapped.state.human_seats(), [0, 2]);
+    let waiting = wait(&guest, 5, |v| {
+        v.lobby.as_ref().is_some_and(|l| l.seats[0].team == 1)
+    });
+    let roster = waiting.lobby.unwrap();
+    assert!(!waiting.connected);
+    assert_eq!(roster.me, 2);
+    assert_eq!(roster.map, maps::COUNT - 1);
+    assert_eq!(roster.seats[0].team, 1);
+    assert_eq!(roster.seats[1].team, 1);
+    assert_eq!(roster.seats[2].team, 0);
+    assert!(roster.seats[1].cpu);
+    assert_eq!(roster.seats[3].team, 1);
+    assert!(guest.switch_team());
+    let empty = wait(&host, 5, |v| {
+        v.lobby
+            .as_ref()
+            .is_some_and(|l| l.seats.iter().all(|s| s.team == 1))
+    });
+    assert!(!empty.can_deploy && !host.open_deployment());
+    assert!(host.switch_team());
+    wait(&guest, 5, |v| {
+        v.lobby.as_ref().is_some_and(|l| l.seats[0].team == 0)
+    });
+    assert!(guest.switch_team());
+    wait(&host, 5, |v| {
+        v.lobby.as_ref().is_some_and(|l| l.seats[2].team == 0)
+    });
+    wait(&host, 5, |v| v.state.team(0) == 0);
+    assert!(host.try_order(Order::Starter).is_none());
+    host.try_order(Order::AddCpu {
+        team: 0,
+        deck: catalog().starters[2].clone(),
+        difficulty: 1,
+    })
+    .unwrap();
+    wait(&host, 5, |v| v.state.cpu.len() == 3);
+    assert!(host.open_deployment());
+    for player in [&host, &guest] {
+        let v = wait(player, 10, |v| {
+            v.connected
+                && v.receipts
+                    .peers
+                    .first()
+                    .is_some_and(|p| p.3.is_some_and(|up| up <= 1000))
+        });
+        assert_eq!(v.receipts.peers[0].0, 2);
+        assert!(v.receipts.peers[0].2 <= 1000);
+        player.order(Order::Starter);
+        player.order(Order::Ready);
+    }
+    for player in [&host, &guest] {
+        let v = wait(player, 10, |v| v.state.tick > 0);
+        assert_eq!(v.state.phase, Phase::Playing);
+        assert_eq!(v.state.cpu.len(), 3);
+        assert!(v.state.units.iter().any(|u| u.team == 0 && u.owner == 0));
+    }
+}
+
+#[test]
+fn primary_guest_can_join_host_fill_empty_team_with_cpu_and_rematch_as_allies() {
+    let host = Session::host(true);
+    let invite = wait(&host, 10, |v| v.invite.is_some()).invite.unwrap();
+    let guest = Session::join(invite);
+    wait(&guest, 5, |v| v.lobby.is_some());
+    assert!(guest.switch_team());
+    let empty = wait(&host, 5, |v| {
+        v.lobby.as_ref().is_some_and(|l| l.seats[1].team == 0)
+    });
+    assert!(!empty.can_deploy && !host.open_deployment());
+    assert_eq!(empty.present, [0, 1]);
+    host.order(Order::AddCpu {
+        team: 1,
+        deck: catalog().starters[4].clone(),
+        difficulty: 1,
+    });
+    wait(&host, 5, |v| v.can_deploy);
+    assert!(host.open_deployment());
+    for (seat, player) in [&host, &guest].into_iter().enumerate() {
+        let deployed = wait(player, 5, |v| v.connected);
+        assert_eq!(deployed.present, [0, 1]);
+        assert_eq!(deployed.state.team(seat), 0);
+        assert!(!player.switch_team());
+        player.order(Order::Deck(catalog().starters[seat].clone()));
+        player.order(Order::Starter);
+        player.order(Order::Ready);
+    }
+    for (seat, player) in [&host, &guest].into_iter().enumerate() {
+        let view = wait(player, 5, |v| v.state.tick > 0);
+        assert_eq!(view.state.decks[0], catalog().starters[seat]);
+        assert!(view.state.units.iter().any(|u| u.team == 0 && u.owner == 0));
+        assert!(view.state.units.iter().any(|u| u.team == 0 && u.owner == 2));
+    }
+    guest.order(Order::Forfeit);
+    for player in [&host, &guest] {
+        wait(player, 5, |v| v.state.winner == Some(1));
+        player.order(Order::Rematch);
+    }
+    for (seat, player) in [&host, &guest].into_iter().enumerate() {
+        let next = wait(player, 5, |v| v.state.round == 2);
+        assert_eq!(next.state.team(seat), 1);
+        assert_eq!(next.state.decks[1], catalog().starters[seat]);
+        assert_eq!(next.present, [0, 1]);
+    }
+}
+
+#[test]
+fn switching_host_keeps_both_guests_connected_to_their_own_commands() {
+    let mut state = State::default();
+    let decks = &catalog().starters;
+    assert!(state.add_guest(0, decks[2].clone()));
+    let host = Session::host_match(true, state);
+    let room = wait(&host, 5, |v| v.invites.len() == 2);
+    let first = Session::join(room.invites[0].1.clone());
+    let second = Session::join(room.invites[1].1.clone());
+    wait(&host, 5, |v| v.can_deploy);
+    assert!(host.switch_team());
+    for (id, player) in [&host, &first, &second].into_iter().enumerate() {
+        let lobby = wait(player, 5, |v| {
+            v.lobby.as_ref().is_some_and(|l| l.seats[0].team == 1)
+        })
+        .lobby
+        .unwrap();
+        assert_eq!(lobby.me, id);
+        assert_eq!([0, 1, 2].map(|n| lobby.seats[n].team), [1, 1, 0]);
+    }
+    assert!(host.open_deployment());
+    for (id, player) in [&host, &first, &second].into_iter().enumerate() {
+        wait(player, 5, |v| v.connected);
+        let ticket = player.try_order(Order::Deck(decks[id].clone())).unwrap();
+        let view = wait(player, 5, |v| v.receipts.result(ticket) == Some(true));
+        assert_eq!(view.state.decks[usize::from(id != 2)], decks[id]);
+        player.order(Order::Starter);
+    }
+    let first_view = wait(&first, 5, |v| v.state.units.iter().any(|u| u.owner == 1));
+    let teammate = first_view
+        .state
+        .units
+        .iter()
+        .find(|u| u.owner == 2)
+        .unwrap()
+        .id;
+    let foreign = first
+        .try_order(Order::Command {
+            ids: vec![teammate],
+            action: isle_rules::Action::Stop,
+            queue: false,
+        })
+        .unwrap();
+    wait(&first, 5, |v| v.receipts.result(foreign) == Some(false));
+    for player in [&host, &first, &second] {
+        player.order(Order::Ready);
+    }
+    wait(&host, 5, |v| v.state.tick > 0);
+    second.order(Order::Forfeit);
+    for player in [&host, &first, &second] {
+        wait(player, 5, |v| v.state.winner == Some(1));
     }
 }

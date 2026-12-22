@@ -91,6 +91,37 @@ impl Building {
 }
 
 impl Map {
+    /// Use only public terrain, so the survey never indicates an occupant.
+    pub fn sheltered_from_above(&self, point: Point, intact: impl Fn(usize) -> bool) -> bool {
+        self.cover(point) > WOODLAND_THRESHOLD || self.structure_at(point).is_some_and(intact)
+    }
+
+    /// Check a ground lane within the observer's normal detection range.
+    /// Low skimmers need both an exposed target and a clear ground lane.
+    pub fn ground_visible_from(
+        &self,
+        lookout: Lookout,
+        from: Point,
+        to: Point,
+        range: f32,
+        intact: impl Fn(usize) -> bool,
+    ) -> bool {
+        match lookout {
+            Lookout::Airborne => match self.air_sight(from, to, intact) {
+                AirSight::Clear => true,
+                AirSight::Partial => length(from, to) <= range * TREE_SIGHT_FACTOR,
+                AirSight::Blocked => false,
+            },
+            Lookout::Skimmer
+                if length(from, to) > OVERHEAD_COVER_RANGE
+                    && self.sheltered_from_above(to, &intact) =>
+            {
+                false
+            }
+            _ => self.clear_sight_with(from, to, intact),
+        }
+    }
+
     pub fn clear_sight(&self, from: Point, to: Point) -> bool {
         self.clear_sight_with(from, to, |_| true)
     }

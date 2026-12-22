@@ -176,6 +176,12 @@ impl Yard<'_> {
         [bottom, top]: [f32; 2],
         shade: u32,
     ) {
+        // All pieces of a damaged shed drop to its foundation.
+        let collapsed = self.board.ruined_at(self.pos(x, z)) && top > 2.;
+        if collapsed && bottom > 0. {
+            return;
+        }
+        let (top, shade) = if collapsed { (1.8, IRON) } else { (top, shade) };
         let u = self.board.scale.recip();
         let [a, b, c, d] = [(-0.5, -0.5), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5)].map(|(i, j)| {
             let p = self.pos(x + i * w, z + j * d);
@@ -265,7 +271,7 @@ impl Yard<'_> {
                 self.build(land, [x, z], [34., 43.], [24., 27.], roof);
                 self.build(land, [x, z], [13., 34.], [27., 29.], 0x5e717c);
             }
-            if passenger {
+            if passenger && !self.board.ruined_at(self.pos(x, z)) {
                 self.build(land, [x, z], [16., 16.], [28., 50.], STONE);
                 self.build(land, [x, z], [19., 19.], [47., 49.], IRON);
                 let p = self.pos(x, z);
@@ -443,6 +449,9 @@ impl Yard<'_> {
             if steel && i % 2 == 0 {
                 for j in -2..=2 {
                     let p = self.pos(x + j as f32 * 20., -87.);
+                    if self.board.draw_ruin(land, p) {
+                        continue;
+                    }
                     let u = self.board.scale.recip();
                     let base = point(p, self.board.surface(p));
                     land.taper(

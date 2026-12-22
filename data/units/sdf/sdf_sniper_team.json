@@ -20,7 +20,7 @@
   "autonomy": null,
   "optics": "Exceptional",
   "stealth": "Exceptional",
-  "forwardDeploy": 3000,
+  "forwardDeploy": 4500,
   "weapons": [
     {
       "weaponId": "sdf_sniper_rifle",

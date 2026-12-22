@@ -141,14 +141,15 @@ impl Tiles {
                 self.pending.entry(tile).or_insert_with(|| {
                     let map = b.id;
                     let destroyed = if fine {
-                        (0..b.map.buildings.len())
+                        (0..b.map.site_count())
                             .map(|i| g.destroyed(i))
                             .collect::<Vec<_>>()
                     } else {
                         vec![]
                     };
                     AsyncComputeTaskPool::get().spawn(async move {
-                        let b = Board::new(map);
+                        let mut b = Board::new(map);
+                        b.ruins = destroyed;
                         let mut geo = Geometry::default();
                         b.trees(&mut geo.land, tile, fine);
                         b.scrub(&mut geo.land, tile, fine);
@@ -157,7 +158,7 @@ impl Tiles {
                             b.sleepers(&mut geo.land, tile);
                             b.main_detail(&mut geo.land, tile);
                             b.meadow_hedges(&mut geo.land, tile);
-                            b.town_details(&mut geo, tile, |i| destroyed[i]);
+                            b.town_details(&mut geo, tile, |i| b.ruins[i]);
                         }
                         geo
                     })

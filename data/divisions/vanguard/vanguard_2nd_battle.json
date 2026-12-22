@@ -57,6 +57,11 @@
       1,
       2,
       3
+    ],
+    "LOG": [
+      1,
+      1,
+      2
     ]
   },
   "roster": [
@@ -549,6 +554,39 @@
         "trained": 2,
         "veteran": 2,
         "elite": 2,
+        "legend": 0
+      }
+    },
+    {
+      "unitId": "support_truck",
+      "maxCards": 1,
+      "availability": {
+        "rookie": 0,
+        "trained": 3,
+        "veteran": 0,
+        "elite": 0,
+        "legend": 0
+      }
+    },
+    {
+      "unitId": "support_heli",
+      "maxCards": 1,
+      "availability": {
+        "rookie": 0,
+        "trained": 2,
+        "veteran": 0,
+        "elite": 0,
+        "legend": 0
+      }
+    },
+    {
+      "unitId": "support_fob",
+      "maxCards": 1,
+      "availability": {
+        "rookie": 0,
+        "trained": 1,
+        "veteran": 0,
+        "elite": 0,
         "legend": 0
       }
     }

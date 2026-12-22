@@ -53,6 +53,7 @@ def generate():
             **({"damage_per_rank": w["damagePerRank"]} if "damagePerRank" in w else {}),
             damage=w["damage"], penetration=w["penetration"], suppression=w["suppression"],
             rate=w["rateOfFire"], reload=w["reloadTime"], aim=w["aimTime"],
+            salvo_length=w["salvoLength"],
             ammo=slot["maxAmmo"], count=slot["count"], turret=slot["turretMounted"],
             air=w["isAntiAir"], ground=w["canTargetGround"],
             smoke=smoke and dict(radius=smoke["radius"], duration=smoke["duration"],
@@ -97,10 +98,12 @@ def generate():
             playstyle=d["playstyle"], slots=d["slotCosts"], roster=[entry(r) for r in d["roster"]],
         )
 
+    builtins = starters(ids, division_ids)
     return dict(
         units=[unit(u) for u in rows.values()],
         divisions=[division(d) for d in divisions.values()],
-        starters=starters(ids, division_ids),
+        openings={deck["id"]: deck.pop("opening") for deck in builtins},
+        starters=builtins,
     )
 
 

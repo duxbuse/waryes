@@ -16,6 +16,7 @@ fn prepare(g: &mut Game) -> [u32; 3] {
     g.launch(Room::Practice);
     g.perform(Action::Starter);
     g.perform(Action::Vote);
+    g.launch_test_plane();
     g.perform(Action::Command(Command::Unload));
     g.sim = None;
     g.settings.edge = 0;

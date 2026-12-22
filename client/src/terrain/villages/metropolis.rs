@@ -1,5 +1,5 @@
 //! Dense office blocks and industrial plants. Each building has a level
-//! podium set into its own sloping parcel and shares the district's health.
+//! podium set into its own sloping parcel and independent health.
 use super::*;
 
 const BRONZE: u32 = 0xa47d52;
@@ -38,7 +38,10 @@ impl Board {
             if detail.is_some_and(|tile| (centre * 0.5).floor().as_ivec2() != tile) {
                 continue;
             }
-            if ruined {
+            if ruined || self.ruined_at(centre) {
+                if detail.is_some() {
+                    continue;
+                }
                 self.rubble(&mut geo.land, centre, half, variant);
                 continue;
             }
@@ -69,7 +72,13 @@ impl Board {
     }
     // A collapsed lot loses the level podium. Keep both the ash and the
     // three broken walls on the slope, including the downhill side.
-    fn rubble(&self, land: &mut Batch, centre: Vec2, half: Vec2, variant: usize) {
+    pub(in crate::terrain) fn rubble(
+        &self,
+        land: &mut Batch,
+        centre: Vec2,
+        half: Vec2,
+        variant: usize,
+    ) {
         let extent = half / self.scale;
         self.slab(land, centre, 2. * extent, 0x53484c);
         let at = |x, z, h| {

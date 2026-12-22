@@ -116,7 +116,7 @@ impl State {
             self.relay = self.relay_position(side).map(|pos| Relay {
                 pos,
                 opens: warning + 30 * HZ,
-                until: warning + 90 * HZ,
+                until: warning + 30 * HZ + RELAY_OPEN_TICKS,
                 ..Default::default()
             });
         }

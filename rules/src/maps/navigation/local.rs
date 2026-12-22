@@ -77,6 +77,7 @@ impl Map {
             return true;
         }
         let end = Vec2::from(to);
+        let step = (self.size / 45_000.).clamp(0.35, 1.);
         let mut nodes = vec![Node {
             pos: from.into(),
             via: 0,
@@ -96,7 +97,7 @@ impl Map {
             if nodes.len() > 4_000 {
                 return false;
             }
-            let hit = self.obstacles.collision(pos.into(), to, |_, _, _| true);
+            let hit = self.obstacles.collision(pos.into(), to);
             if hit.is_none() && self.ground_segment(pos.into(), to) {
                 let mut backwards = vec![to];
                 let mut at = id;
@@ -144,6 +145,7 @@ impl Map {
                 let axis = (end - Vec2::from(from)).normalize_or_zero();
                 let projected = (pos - Vec2::from(from)).dot(axis);
                 for advance in [90., 420., 1200.] {
+                    let advance = advance * step;
                     let q = Vec2::from(from) + axis * (projected + advance);
                     if (q - end).dot(axis) < 0. {
                         advanced |= try_step(q);
@@ -153,7 +155,7 @@ impl Map {
             if let Some((b, t)) = hit {
                 let gap = (end - pos).length() * t;
                 for dir in [vec2(-1., -1.), vec2(-1., 1.), vec2(1., -1.), vec2(1., 1.)] {
-                    let q = b.centre + dir * (b.half + 0.65);
+                    let q = b.centre + dir * (b.half + 0.65 * step);
                     if try_step(q) && q.distance(end) < pos.distance(end) - 2. {
                         advanced = true;
                     }
@@ -176,13 +178,13 @@ impl Map {
                     // Stay on the same lattice after moving around corners
                     // from different directions. Jump along the frontage of
                     // long buildings, including rows of adjacent warehouses.
-                    let base = (pos / 5.).round() * 5.;
-                    if !try_step(base + dir * 5.) && id == 0 {
-                        try_step(pos + dir * 2.);
+                    let base = (pos / (5. * step)).round() * (5. * step);
+                    if !try_step(base + dir * 5. * step) && id == 0 {
+                        try_step(pos + dir * 2. * step);
                     }
                     if dir.x == 0. || dir.y == 0. {
-                        try_step(base + dir * 35.);
-                        try_step(base + dir * 130.);
+                        try_step(base + dir * 35. * step);
+                        try_step(base + dir * 130. * step);
                     }
                 }
             }

@@ -25,7 +25,7 @@ pub(super) struct Air {
     visible: bool,
     staging: Option<Mesh>,
     wakes: Vec<(Transform, f32, f32, u32)>,
-    exhaust: Vec<(Vec3, f32, f32)>,
+    clouds: Vec<(Vec3, f32, Vec3, f32)>,
     flashes: Vec<(Vec3, f32, Vec3, f32)>,
     reduced: bool,
 }
@@ -36,13 +36,17 @@ impl Air {
         self.detail = detail(g);
         self.wakes.clear();
         self.flashes.clear();
-        self.exhaust.clear();
+        self.clouds.clear();
         self.reduced = g.settings.reduced_flashes;
     }
 
     pub fn exhaust(&mut self, p: Vec3, radius: f32, alpha: f32) {
-        if self.detail > 0. && self.exhaust.len() < 320 {
-            self.exhaust.push((p, radius, alpha * self.detail));
+        self.cloud(p, radius, vec3(0.66, 0.64, 0.60), alpha);
+    }
+
+    pub fn cloud(&mut self, p: Vec3, radius: f32, tint: Vec3, alpha: f32) {
+        if self.detail > 0. && alpha > 0. && self.clouds.len() < 320 {
+            self.clouds.push((p, radius, tint, alpha * self.detail));
         }
     }
 
@@ -75,7 +79,7 @@ impl Air {
         let title = g.room == Room::Home && g.settings.quality != settings::Quality::Low;
         let mut enabled = title
             || !self.flashes.is_empty()
-            || !self.exhaust.is_empty()
+            || !self.clouds.is_empty()
             || (self.detail > 0. && (!g.feedback.burns.is_empty() || !self.wakes.is_empty()));
         if enabled {
             // Reuse two sets of buffers. A frame with only offscreen burns or
@@ -103,12 +107,12 @@ impl Air {
                         );
                     }
                 }
-                for &(p, radius, alpha) in &self.exhaust {
+                for &(p, radius, tint, alpha) in &self.clouds {
                     ink.feather(
                         p,
-                        Vec3::X * radius,
-                        UP * radius,
-                        vec3(0.66, 0.64, 0.60),
+                        *camera.right() * radius,
+                        *camera.up() * radius,
+                        tint,
                         alpha,
                     );
                 }

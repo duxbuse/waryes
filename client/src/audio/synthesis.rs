@@ -4,6 +4,7 @@ use std::f32::consts::TAU;
 
 pub const RATE: usize = 48_000;
 pub const TAKES: usize = 3;
+pub const HORN_SECONDS: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sound {
@@ -24,6 +25,7 @@ pub enum Sound {
     Hit,
     Explosion,
     Intercept,
+    Horn,
     Warning,
     Loss,
     Accept,
@@ -32,9 +34,9 @@ pub enum Sound {
 
 use Sound::*;
 
-pub const SOUNDS: [Sound; 21] = [
+pub const SOUNDS: [Sound; 22] = [
     Rifle, Hull, Cannon, Energy, Lance, Launcher, Missile, Mortar, Artillery, Bomb, Flamer, Melee,
-    Miss, Glance, Hit, Explosion, Intercept, Warning, Loss, Accept, Reject,
+    Miss, Glance, Hit, Explosion, Intercept, Horn, Warning, Loss, Accept, Reject,
 ];
 
 // Map the actual firing weapon. Several tanks and aircraft use more than
@@ -115,7 +117,7 @@ impl Sound {
     }
 
     pub fn alert(self) -> bool {
-        matches!(self, Warning | Loss)
+        matches!(self, Horn | Warning | Loss)
     }
     pub fn heavy(self) -> bool {
         matches!(
@@ -132,6 +134,67 @@ struct Clip {
 }
 
 impl Clip {
+    // Stagger the attacks like players taking the same breath. Each horn
+    // lips up to pitch, opens into brighter harmonics and sags on release.
+    fn war_horn(&mut self) {
+        self.noise(0, 145., 85., 950., 0.38);
+        self.noise(35, 450., 35., 95., 0.42);
+        let ramp = |x: f32| {
+            let x = x.clamp(0., 1.);
+            x * x * (3. - 2. * x)
+        };
+        // A1, a slightly sharp unison and the fifth. Keeping a strong
+        // second and third harmonic carries the call on smaller speakers.
+        for (delay, hz, gain, flutter) in [
+            (0, 55., 1., 4.3),
+            (68, 55.62, 0.51, 3.7),
+            (235, 82.31, 0.43, 4.8),
+        ] {
+            let mut phase = 0_f32;
+            let mut breath = 0.;
+            let start = delay * RATE / 1000;
+            for (n, sample) in self.pcm[start..].iter_mut().take(RATE * 5 / 2).enumerate() {
+                let t = n as f32 / RATE as f32;
+                let rise = ramp(t / 0.18);
+                let fall = ramp((t - 1.86) / 0.64);
+                let swell = ramp((t - 0.8) / 0.86);
+                let vibrato = (TAU * flutter * t).sin();
+                self.seed = self.seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                breath += 0.08 * (self.seed as i32 as f32 / i32::MAX as f32 - breath);
+                let pitch = 1. - 0.103 * (1. - rise) - 0.078 * fall
+                    + 0.005 * vibrato
+                    + 0.009 * swell
+                    + 0.032 * breath;
+                phase = (phase + TAU * hz * pitch / RATE as f32) % TAU;
+                let pressure = ramp(t / 0.095)
+                    * (1. - fall)
+                    * (0.82 + 0.18 * swell + 0.045 * vibrato + 0.17 * breath);
+                let (fundamental, cosine) = phase.sin_cos();
+                // sin((k + 1)x) = 2 cos(x) sin(kx) - sin((k - 1)x).
+                let mut previous = 0.;
+                let mut current = fundamental;
+                let mut brass = 0.;
+                for weight in [0.73, 0.56, 0.39, 0.29, 0.18, 0.14, 0.085, 0.063, 0.04, 0.03] {
+                    (previous, current) = (current, 2. * cosine * current - previous);
+                    brass += weight * current;
+                }
+                *sample += gain * pressure * (fundamental + pressure * brass);
+            }
+        }
+        for sample in &mut self.pcm {
+            *sample = (0.85 * *sample).tanh();
+        }
+        // Distant, progressively darker returns after the brass cuts off.
+        for (delay, strength) in [(137, 0.21), (293, 0.14), (461, 0.09)] {
+            let offset = delay * RATE / 1000;
+            let mut reflection = 0.;
+            for i in offset..self.pcm.len() {
+                reflection += 0.09 * (self.pcm[i - offset] - reflection);
+                self.pcm[i] += strength * reflection;
+            }
+        }
+    }
+
     // Short fixed resonances for struck metal and the two UI signals.
     fn tone(&mut self, at: usize, decay: f32, hz: f32, gain: f32) {
         let mut phase: f32 = 0.;
@@ -209,8 +272,16 @@ impl Clip {
 }
 
 fn render(sound: Sound, take: usize) -> Vec<f32> {
+    let duration = match sound {
+        Horn => HORN_SECONDS * 1000,
+        Accept => 92,
+        Reject => 168,
+        Rifle | Hull | Energy | Melee | Hit | Miss => 360,
+        Cannon | Artillery | Explosion => 1000,
+        _ => 720,
+    };
     let mut c = Clip {
-        pcm: vec![0.; RATE],
+        pcm: vec![0.; duration * RATE / 1000],
         seed: 337 + take as u32 * 101 + sound as u32,
         pitch: if sound.alert() || sound.order() {
             1.
@@ -343,6 +414,7 @@ fn render(sound: Sound, take: usize) -> Vec<f32> {
                 c.tone(at, 14., 438., 0.11);
             }
         }
+        Horn => c.war_horn(),
         Warning | Loss => {
             let notes = if sound == Warning {
                 [554., 830.]
@@ -387,20 +459,13 @@ fn render(sound: Sound, take: usize) -> Vec<f32> {
             *x -= dc;
         }
     }
-    let duration = match sound {
-        Accept => 92,
-        Reject => 168,
-        Rifle | Hull | Energy | Melee | Hit | Miss => 360,
-        Cannon | Artillery | Explosion => 1000,
-        _ => 720,
-    };
-    c.pcm.truncate(duration * RATE / 1000);
     for (i, v) in c.pcm.iter_mut().rev().take(RATE / 25).enumerate() {
         *v *= i as f32 * 25. / RATE as f32;
     }
     // Preserve peaks and leave space for overlapping sources.
     let peak = c.pcm.iter().map(|x| x.abs()).fold(0., f32::max);
     let target = match sound {
+        Horn => 0.94,
         Accept => 0.25,
         Reject => 0.31,
         Warning | Loss => 0.38,
@@ -436,6 +501,32 @@ impl Bank {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn war_horn_sustains_bass_with_audible_upper_harmonics_and_a_fading_tail() {
+        let pcm = render(Horn, 0);
+        assert!(pcm.len() >= RATE * 3);
+        let energy = |s: &[f32]| s.iter().map(|x| x * x).sum::<f32>() / s.len() as f32;
+        let held = &pcm[RATE / 4..2 * RATE];
+        for block in held.as_chunks::<{ RATE / 4 }>().0 {
+            assert!(energy(block) > 0.015, "weak sustain");
+        }
+        let mut bass = 0.;
+        let mut treble = 0.;
+        let (mut low, mut band, mut mids) = (0., 0., 0.);
+        for &x in held {
+            let k = 1. - (-TAU * 105. / RATE as f32).exp();
+            low += k * (x - low);
+            band += k * (low - band);
+            mids += (1. - (-TAU * 350. / RATE as f32).exp()) * (x - mids);
+            bass += band * band;
+            treble += (x - mids).powi(2);
+        }
+        let total = energy(held) * held.len() as f32;
+        assert!(bass / total > 0.22, "lost bass");
+        assert!(treble / total > 0.09, "lost brass harmonics");
+        assert!(energy(&pcm[pcm.len() - RATE / 5..]) < energy(held) * 0.02);
+    }
+
     #[test]
     fn gunfire_has_low_body_and_a_short_distinct_crack() {
         // Measure the energy left after a pair of 240 Hz low passes.

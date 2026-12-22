@@ -195,6 +195,9 @@ impl Map {
                         let margin = Vec2::splat(112.);
                         let rail = self.railway().intersects(center, margin, 9.);
                         let lane = self.water_lane_intersects(center, margin);
+                        let court = self.reservoirs.iter().any(|lake| {
+                            (center - Vec2::from(lake.dam(scale))).abs().max_element() < 480.
+                        });
                         for (n, &(dx, dz)) in STAND.iter().enumerate() {
                             let key = pattern(ivec2(seed as i32, n as i32 + 1));
                             let p = center
@@ -216,6 +219,12 @@ impl Map {
                                 })
                                 || !self.trees_clear_of_roads(p)
                                 || self.park_clearing(pos)
+                                || (court
+                                    && self.reservoirs.iter().any(|lake| {
+                                        let local = (p - Vec2::from(lake.dam(scale))).abs();
+                                        local.y < 225.
+                                            && local.x < if lake.metropolitan { 330. } else { 215. }
+                                    }))
                                 || (lane && self.water_lane_intersects(p, Vec2::ZERO))
                                 || (rail && self.railway().intersects(p, Vec2::ZERO, 9.))
                             {

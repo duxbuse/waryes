@@ -72,13 +72,19 @@ impl Board {
                 }
             }
             // Central control room with lifting machinery over the gates.
-            land.block(at(0., 0., 21.), vec3(65., 14., 19.) * u, STONE);
-            land.block(at(0., 0., 28.5), vec3(70., 3., 23.) * u, COPPER);
-            for i in -4..=4 {
-                let x = i as f32 * 6.5;
-                for side in [-1., 1.] {
-                    geo.fire
-                        .block(at(x, 10. * side, 23.), vec3(2.6, 2.3, 1.2) * u, LAMP);
+            // Support the landward side of the control room on the dam.
+            land.block(at(0., 12., 6.), vec3(66., 18., 21.) * u, STONE);
+            if self.ruined_at(pos(0., 12.)) {
+                land.block(at(-15., 12., 17.), vec3(25., 4., 11.) * u, METAL);
+            } else {
+                land.block(at(0., 12., 21.), vec3(65., 14., 19.) * u, STONE);
+                land.block(at(0., 12., 28.5), vec3(70., 3., 23.) * u, COPPER);
+                for i in -4..=4 {
+                    let x = i as f32 * 6.5;
+                    for side in [-1., 1.] {
+                        geo.fire
+                            .block(at(x, 12. + 10. * side, 23.), vec3(2.6, 2.3, 1.2) * u, LAMP);
+                    }
                 }
             }
             // The metropolitan systems use twin draw-off towers. A narrow
@@ -155,9 +161,15 @@ impl Board {
                     land.taper(base(8.), 3. * u, 3. * u, 4. * u, 8, METAL);
                 }
             }
+            self.discharge(land, r, height);
+            if self.ruined_at(pos(0., 94.)) {
+                land.block(pad(0., 94., 2.5), vec3(111., 1., 57.) * u, METAL);
+                land.block(pad(-25., 91., 5.), vec3(39., 5., 23.) * u, STONE);
+                land.block(pad(32., 107., 4.), vec3(28., 3., 14.) * u, STONE);
+                continue;
+            }
             land.block(pad(0., 94., 12.), vec3(111., 20., 57.) * u, 0x654843);
             land.block(pad(0., 94., 23.), vec3(115., 2., 61.) * u, METAL);
-            self.discharge(land, r, height);
             for i in -3..=3 {
                 let x = i as f32 * 15.;
                 land.block(pad(x, 94., 25.), vec3(10., 3., 52.) * u, COPPER);

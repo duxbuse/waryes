@@ -59,7 +59,7 @@ struct Body {
 fn pace(u: &Unit) -> f32 {
     let data = u.data();
     data.road_mps()
-        * (1. + 0.2 * data.veterancy_bonus * u.veterancy as f32)
+        * data.speed_factor(u.veterancy)
         * if matches!(u.orders.first(), Some(Reverse(_))) {
             0.5
         } else {
@@ -463,7 +463,7 @@ mod tests {
     fn dismounts_reserve_space_around_a_parked_convoy() {
         let mut s = road(0);
         let mut carriers = vec![];
-        for x in [-5010., -5000., -4990.] {
+        for x in [-2210., -2200., -2190.] {
             let id = add(&mut s, "sdf_transport_truck", [x, 0.]);
             carriers.push(id);
             add(&mut s, "sdf_trooper", [x, 0.]);
@@ -503,14 +503,14 @@ mod tests {
     fn convoy_overtakes_and_keeps_assigned_formation_slots() {
         let mut s = road(0);
         let slots = vec![
-            (add(&mut s, "sdf_bastion_mbt", [-5000., 0.]), [-4680., 0.]),
+            (add(&mut s, "sdf_bastion_mbt", [-2200., 0.]), [-1880., 0.]),
             (
-                add(&mut s, "vanguard_scout_skimmer", [-5040., 0.]),
-                [-4620., 0.],
+                add(&mut s, "vanguard_scout_skimmer", [-2240., 0.]),
+                [-1820., 0.],
             ),
             (
-                add(&mut s, "sdf_transport_truck", [-5060., 0.]),
-                [-4650., 0.],
+                add(&mut s, "sdf_transport_truck", [-2260., 0.]),
+                [-1850., 0.],
             ),
         ];
         assert!(s.apply(
@@ -546,11 +546,11 @@ mod tests {
     #[test]
     fn faster_vehicle_passes_a_moving_ally_then_returns_to_its_route() {
         let mut s = road(0);
-        let runner = add(&mut s, "vanguard_scout_skimmer", [-5000., 0.]);
-        let lead = add(&mut s, "sdf_bastion_mbt", [-4950., 0.]);
-        let end = [-4700., 0.];
+        let runner = add(&mut s, "vanguard_scout_skimmer", [-2200., 0.]);
+        let lead = add(&mut s, "sdf_bastion_mbt", [-2150., 0.]);
+        let end = [-1900., 0.];
         assert!(s.command(0, &[runner], Move(end), false));
-        assert!(s.command(0, &[lead], Move([-4600., 0.]), false));
+        assert!(s.command(0, &[lead], Move([-800., 0.]), false));
         let mut clearance = f32::INFINITY;
         let mut lateral = 0_f32;
         for _ in 0..10 * HZ {
@@ -583,8 +583,8 @@ mod tests {
     #[test]
     fn traffic_crosses_a_bridge_in_both_directions_without_leaving_the_road() {
         for (board, start, end) in [
-            (0, [-5100., 0.], [-4700., 0.]),
-            (3, [-200., -1800.], [200., -1800.]),
+            (0, [-2300., 0.], [-1900., 0.]),
+            (3, [-200., -800.], [200., -800.]),
         ] {
             let mut s = road(board);
             let east = add(&mut s, "sdf_bastion_mbt", start);
@@ -619,11 +619,11 @@ mod tests {
     #[test]
     fn traffic_skirts_a_parked_ally_and_preserves_queued_orders() {
         let mut s = road(0);
-        let parked = [-4900., 0.];
+        let parked = [-2100., 0.];
         add(&mut s, "sdf_bastion_mbt", parked);
-        let mover = add(&mut s, "sdf_armored_transport", [-5000., 0.]);
-        let via = [-4830., 0.];
-        let end = [-4780., 0.];
+        let mover = add(&mut s, "sdf_armored_transport", [-2200., 0.]);
+        let via = [-2030., 0.];
+        let end = [-1980., 0.];
         assert!(s.command(0, &[mover], Fast(via), false));
         assert!(s.command(0, &[mover], Reverse(end), true));
         let mut gap = f32::INFINITY;
@@ -652,10 +652,10 @@ mod tests {
     #[test]
     fn traffic_splits_overlapping_starts_and_stops_short_of_occupied_ends() {
         let mut s = road(0);
-        let start = [-5000., 0.];
+        let start = [-2200., 0.];
         let a = add(&mut s, "sdf_armored_transport", start);
         let b = add(&mut s, "sdf_armored_transport", start);
-        let end = [-4700., 0.];
+        let end = [-1900., 0.];
         for id in [a, b] {
             assert!(s.command(0, &[id], Move(end), false));
         }
@@ -681,13 +681,13 @@ mod tests {
     #[test]
     fn traffic_ignores_opponents_and_non_ground_friends() {
         let mut s = road(0);
-        let mover = add(&mut s, "sdf_bastion_mbt", [-5000., 0.]);
-        assert!(s.command(0, &[mover], Move([-4800., 0.]), false));
+        let mover = add(&mut s, "sdf_bastion_mbt", [-2200., 0.]);
+        assert!(s.command(0, &[mover], Move([-2000., 0.]), false));
         let mut busy = s.clone();
         for _ in 0..3 {
-            add(&mut busy, "sdf_trooper", [-4900., 0.]);
+            add(&mut busy, "sdf_trooper", [-2100., 0.]);
         }
-        add(&mut busy, "sdf_grav_lander", [-4900., 0.]);
+        add(&mut busy, "sdf_grav_lander", [-2100., 0.]);
         busy.units[1].owner = 1;
         busy.units[1].team = 1;
         busy.units[2].mounted = Some(5);
@@ -697,7 +697,7 @@ mod tests {
             busy.advance_units();
             assert_eq!(s.units[0].pos, busy.units[0].pos);
         }
-        assert_eq!(s.units[0].pos, [-4800., 0.]);
+        assert_eq!(s.units[0].pos, [-2000., 0.]);
     }
 
     #[test]
@@ -715,8 +715,8 @@ mod tests {
                 for n in 0..8 {
                     let x = side * (85. + n as f32 * 32.);
                     let z = ((seat / 2) as f32 - 2.) * 26.;
-                    let pos = [-4900. + x, z];
-                    let end = [-4900. - x, z];
+                    let pos = [-2100. + x, z];
+                    let end = [-2100. - x, z];
                     let id = add(
                         &mut s,
                         if n % 2 == 0 {
@@ -801,12 +801,12 @@ mod tests {
     fn traffic_skips_an_unreachable_shared_road_node_only_with_a_clear_exit() {
         let mut s = road(1);
         for (pos, node) in [
-            ([-20546.75, 0.57452446], [-20548.656, 0.]),
-            ([-20555.297, 0.38358307], [-20551.344, 0.]),
+            ([-9146.75, 0.57452446], [-9148.656, 0.]),
+            ([-9155.297, 0.38358307], [-9151.344, 0.]),
         ] {
             add(&mut s, "sdf_transport_truck", pos);
             let u = s.units.last_mut().unwrap();
-            let goal = [-20200., 0.];
+            let goal = [-8800., 0.];
             u.path = vec![node, goal];
             u.orders = vec![Fast(goal)];
         }
@@ -819,18 +819,18 @@ mod tests {
             assert!(s.map().segment_open(a, c) && s.map().segment_open(b, d));
             assert!(swept(a, b, c, d) >= 8.);
         }
-        assert!(s.units.iter().all(|u| u.pos[0] > -20450.));
+        assert!(s.units.iter().all(|u| u.pos[0] > -9050.));
     }
 
     #[test]
     fn traffic_clears_the_gap_between_two_parked_tanks() {
         let mut s = road(0);
-        let parked = [[-1200., -11700.], [-1201.1262, -11709.943]];
+        let parked = [[-2200., 0.], [-2201.1262, -9.943]];
         for p in parked {
             add(&mut s, "sdf_bastion_mbt", p);
         }
-        let id = add(&mut s, "sdf_centurion_apc", [-1209.1033, -11704.896]);
-        let end = [0., -11700.];
+        let id = add(&mut s, "sdf_centurion_apc", [-2209.1033, -4.896]);
+        let end = [0., 0.];
         assert!(s.command(0, &[id], AttackMove(end), false));
         for _ in 0..6 * HZ {
             let p = s.units[2].pos;
@@ -842,21 +842,21 @@ mod tests {
             }
         }
         let pos = s.units[2].pos;
-        assert!(pos[0] > -1150., "Wedged at {pos:?}");
+        assert!(pos[0] > -2150., "Wedged at {pos:?}");
     }
 
     #[test]
     fn traffic_resumes_a_queue_at_the_edge_of_an_occupied_destination() {
         let mut s = road(0);
-        let center = [-4900., 0.];
+        let center = [-2100., 0.];
         for i in 0..6 {
             let angle = i as f32 * PI / 3.;
             let p = [center[0] + 10.1 * angle.cos(), 10.1 * angle.sin()];
             add(&mut s, "sdf_bastion_mbt", p);
         }
         add(&mut s, "sdf_bastion_mbt", center);
-        let id = add(&mut s, "sdf_centurion_apc", [-5000., 0.]);
-        let end = [-4950., 0.];
+        let id = add(&mut s, "sdf_centurion_apc", [-2200., 0.]);
+        let end = [-2150., 0.];
         assert!(s.command(0, &[id], Move(center), false));
         assert!(s.command(0, &[id], Move(end), true));
         let mut nearest = f32::MAX;
@@ -876,10 +876,10 @@ mod tests {
     #[test]
     fn traffic_safely_bypasses_a_parked_unit_on_a_bridge_waypoint() {
         let mut s = road(3);
-        let parked = [0., -1800.];
-        let finish = [120., -1800.];
+        let parked = [0., -800.];
+        let finish = [120., -800.];
         add(&mut s, "sdf_bastion_mbt", parked);
-        add(&mut s, "sdf_armored_transport", [-120., -1800.]);
+        add(&mut s, "sdf_armored_transport", [-120., -800.]);
         s.units[1].path = vec![parked, finish];
         s.units[1].orders = vec![Fast(finish)];
         let mut again = s.clone();
@@ -899,7 +899,7 @@ mod tests {
     #[test]
     fn traffic_convoy_keeps_its_lane_when_the_leader_is_not_slower() {
         let mut s = road(0);
-        for x in [-5000., -4980.] {
+        for x in [-2200., -2180.] {
             let id = add(&mut s, "sdf_transport_truck", [x, 0.]);
             assert!(s.command(0, &[id], Move([x + 200., 0.]), false));
         }

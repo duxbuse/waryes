@@ -224,7 +224,12 @@ impl Pose {
             Some(Command::Attack(id)) => Some(*id),
             _ => None,
         };
-        let target = explicit.or(self.target.filter(|_| self.hold > 0.));
+        let target = u
+            .weapons
+            .first()
+            .and_then(|mount| mount.target)
+            .or(explicit)
+            .or(self.target.filter(|_| self.hold > 0.));
         let aim = target
             .and_then(|id| g.displayed.get(&id))
             .map(|p| *p - self.pos)
@@ -588,6 +593,31 @@ mod tests {
         assert!(gap(pose.heading, fine.heading).abs() < 0.00001);
         assert!(gap(pose.heading, u.heading).abs() < 0.001);
         assert!(pose.speed.abs() < coarse.speed.abs());
+    }
+
+    #[test]
+    fn turret_tracks_its_own_visible_contact_before_the_first_shot() {
+        let mut g = match_view();
+        let mut gun = tank();
+        gun.weapons = vec![
+            isle_rules::WeaponState {
+                target: Some(2),
+                ..default()
+            },
+            isle_rules::WeaponState {
+                target: Some(3),
+                ..default()
+            },
+        ];
+        g.displayed.insert(2, Vec2::Y * 100.);
+        g.displayed.insert(3, -Vec2::Y * 80.);
+        let mut pose = Pose::at(&gun, Vec2::ZERO);
+        pose.aim(&g, &gun, 0.05);
+        assert!(pose.turret > 0.);
+        assert_eq!(pose.recoil, 0.);
+        g.displayed.remove(&2);
+        pose.aim(&g, &gun, 0.25);
+        assert!(pose.turret.abs() < 0.01);
     }
 
     #[test]

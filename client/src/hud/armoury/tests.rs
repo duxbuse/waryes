@@ -21,7 +21,7 @@ fn aircraft_show_cruise_speed_even_in_mixed_comparisons() {
         editor.choice.unit = selected;
         editor.pinned = pinned;
         let mut layout = Layout::default();
-        inspect::draw(&mut layout, &editor);
+        inspect::draw(&mut layout, &editor, &mut inspect::Hover::default());
         let cells = layout
             .0
             .iter()
@@ -71,26 +71,28 @@ fn carrier_speed_and_trial_length_match_the_battlefield() {
         draw(&mut layout, g);
         layout.0.into_iter().map(|i| i.content).collect::<Vec<_>>()
     };
+    assert!(g.armoury.inspecting);
+    g.armoury.change(Edit::Inspect).unwrap();
     let stats = contents(&g);
     let width = format!("{} KM", maps::PLAYABLE_SIZE / 1000);
     assert!(stats.iter().any(|s| s.contains(&width)));
-    assert!(stats.iter().any(|s| s.contains("Carrier 120 km/h")));
+    assert!(stats.iter().any(|s| s.contains("Carrier 122.4 km/h")));
     g.armoury.change(Edit::Inspect).unwrap();
     g.armoury.change(Edit::Carrier).unwrap();
     let stats = contents(&g);
     assert!(stats.iter().any(|s| s.contains("Road/field km/h")));
-    assert!(stats.iter().any(|s| s == "120 / 50"));
+    assert!(stats.iter().any(|s| s == "122.4 / 51"));
     g.launch(Room::Practice);
     g.buying = Some(index);
     assert!(
         super::super::layout(&g)
             .iter()
-            .any(|i| i.content.contains("Carrier 120 km/h"))
+            .any(|i| i.content.contains("Carrier 122.4 km/h"))
     );
 }
 
 #[test]
-fn editing_variants_and_removing_cards_keeps_groups_and_starters_consistent() {
+fn editing_variants_and_removing_cards_keeps_starters_consistent() {
     let mut a = empty();
     a.change(Edit::Clone).unwrap();
     let original = a.draft.cards[0];
@@ -99,18 +101,13 @@ fn editing_variants_and_removing_cards_keeps_groups_and_starters_consistent() {
     a.change(Edit::Replace).unwrap();
     assert_ne!(a.draft.cards[0], original);
     assert_eq!(a.decks()[0].cards[0], original);
-    assert_eq!(a.draft.groups[0].cards[1], 1);
     a.change(Edit::Remove).unwrap();
-    assert_eq!(a.draft.groups[0].cards[0], 0);
-    assert_eq!(
-        a.draft.groups[0].cards.len(),
-        a.decks()[0].groups[0].cards.len() - 1
-    );
+    assert_eq!(a.draft.cards, &a.decks()[0].cards[1..]);
     assert!(a.draft.validate().is_ok());
 }
 
 #[test]
-fn share_round_trip_preserves_transport_card_and_group_indices() {
+fn share_round_trip_preserves_transport_cards() {
     let a = empty();
     let mut shared = storage::import(&storage::share(&a.draft).unwrap()).unwrap();
     assert_ne!(a.draft.id, shared.id);
@@ -149,9 +146,9 @@ fn a_bad_local_file_is_never_overwritten_by_an_automatic_record() {
 #[test]
 fn selecting_the_active_tab_is_idempotent() {
     let mut a = empty();
-    a.change(Edit::Tab(true)).unwrap();
-    a.change(Edit::Tab(true)).unwrap();
-    assert!(a.groups);
+    a.change(Edit::Weapons).unwrap();
+    a.change(Edit::Weapons).unwrap();
+    assert!(a.weapons);
 }
 
 #[test]
@@ -203,7 +200,7 @@ fn compact_editor_keeps_a_clear_margin_and_full_clickable_rows() {
             armoury: empty(),
             ..default()
         };
-        for change in [Edit::Tab(false), Edit::Inspect, Edit::Tab(true)] {
+        for change in [Edit::Cards, Edit::Inspect, Edit::Cards] {
             g.armoury.change(change).unwrap();
             let mut layout = Layout::default();
             draw(&mut layout, &g);
@@ -253,7 +250,7 @@ fn every_starter_and_category_renders_non_overlapping_controls() {
             Edit::Analysis(true),
             Edit::Analysis(false),
             Edit::Inspect,
-            Edit::Tab(true),
+            Edit::Weapons,
             Edit::Rename,
         ]) {
             game.armoury.change(change).unwrap();
@@ -312,6 +309,7 @@ fn analysis_counts_dismounts_once_and_compare_can_pin_the_carrier() {
     assert_eq!(force.armed, card.quantity);
     editor.change(Edit::Inspect).unwrap();
     editor.change(Edit::Carrier).unwrap();
+    assert!(editor.weapons);
     editor.change(Edit::Pin).unwrap();
     editor.change(Edit::Card(1)).unwrap();
     assert_eq!(editor.pinned, Some(carrier));
@@ -369,10 +367,16 @@ fn aa_aim_times_match_in_the_armoury_and_deployment() {
             .unwrap();
         game.armoury.change(Edit::Card(card)).unwrap();
         let mut inspect = Layout::default();
-        inspect::draw(&mut inspect, &game.armoury);
-        for text in [aim, range, stock] {
+        weapons::draw(&mut inspect, &game.armoury, &mut inspect::Hover::default());
+        let weapon = &catalog().units[game.armoury.focus()].weapons[0];
+        for text in [
+            format!("HEL {} s", weapon.aim),
+            format!("AIR {} s", weapon.plane_aim.unwrap()),
+            range.into(),
+            stock.into(),
+        ] {
             assert!(
-                inspect.0.iter().any(|i| i.content.contains(text)),
+                inspect.0.iter().any(|i| i.content == text),
                 "{name}: {text}"
             );
         }
@@ -412,17 +416,541 @@ fn manpads_inspection_tracks_rank_and_disables_unavailable_ranks() {
     for (rank, accuracy, damage) in [(0, 30, 4), (1, 55, 5), (2, 80, 6)] {
         a.change(Edit::Rank(rank)).unwrap();
         let mut layout = Layout::default();
-        inspect::draw(&mut layout, &a);
+        weapons::draw(&mut layout, &a, &mut inspect::Hover::default());
         for text in [
             "HEL 2100 m".into(),
             "AIR 750 m".into(),
             format!("{accuracy}%"),
-            format!("{damage} damage"),
+            format!("{damage}"),
         ] {
             assert!(
                 layout.0.iter().any(|item| item.content.contains(&text)),
                 "{text}"
             );
         }
+    }
+}
+
+#[test]
+fn dragging_a_roster_card_adds_it_and_every_transport_is_selectable() {
+    let mut g = Game {
+        room: Room::Editor,
+        armoury: empty(),
+        ..default()
+    };
+    g.armoury.change(Edit::New).unwrap();
+    let index = g
+        .armoury
+        .division()
+        .roster
+        .iter()
+        .position(|entry| entry.transports.len() > 1)
+        .unwrap();
+    let choice = Edit::Choice(index);
+    g.armoury.change(choice).unwrap();
+    g.armoury.change(Edit::Transport).unwrap();
+    let opts = g.armoury.entry().transports.clone();
+    let mut ui = Layout::default();
+    draw(&mut ui, &g);
+    for &id in &opts {
+        let a = Action::Armoury(Edit::PickTransport(id));
+        let item = ui.0.iter().find(|i| i.action == Some(a)).unwrap();
+        assert!(crate::hud::hit(&g, item.rect.center()) == Some(a));
+    }
+    let carrier = *opts.last().unwrap();
+    g.armoury.change(Edit::PickTransport(carrier)).unwrap();
+    assert_eq!(g.armoury.preview().unwrap().0, carrier);
+    g.armoury.change(Edit::DropCard(index)).unwrap();
+    assert_eq!(g.armoury.draft.cards[0].transport, Some(carrier));
+}
+
+#[test]
+fn inspector_offers_weapons_instead_of_groups_and_names_the_faction() {
+    let mut game = Game {
+        armoury: empty(),
+        ..default()
+    };
+    for (index, faction) in [(0, "SDF"), (4, "Vanguard")] {
+        game.armoury.load(index);
+        game.armoury.change(Edit::Card(0)).unwrap();
+        let mut panel = Layout::default();
+        draw(&mut panel, &game);
+        assert!(
+            panel
+                .0
+                .iter()
+                .any(|item| item.content == "Weapons" && item.action.is_some())
+        );
+        assert!(!panel.0.iter().any(|item| item.content.contains("Group")));
+        assert!(panel.0.iter().any(|item| item.content.contains(faction)
+            && item.content.contains(&game.armoury.division().name)
+            && !TEAM.contains(&item.ink)));
+    }
+}
+
+#[test]
+fn deck_heading_double_click_edits_the_name_without_saving_the_starter() {
+    let mut game = Game {
+        armoury: empty(),
+        ..default()
+    };
+    let mut layout = Layout::default();
+    draw(&mut layout, &game);
+    let title = layout
+        .0
+        .iter()
+        .find(|item| {
+            item.content == game.armoury.draft.name
+                && item.action == Some(Action::Armoury(Edit::DeckTitle))
+        })
+        .unwrap();
+    assert!(interaction::pick(&layout.0, title.rect.center(), false).is_some());
+    let a = &mut game.armoury;
+    assert!(a.click(Edit::DeckTitle, 1.) == Edit::DeckTitle);
+    assert!(a.click(Edit::DeckTitle, 1.8) == Edit::DeckTitle);
+    let edit = a.click(Edit::DeckTitle, 2.);
+    a.change(edit).unwrap();
+    *a.typing.as_mut().unwrap() = "Front line".into();
+    a.change(Edit::Accept).unwrap();
+    assert_eq!(a.draft.name, "Front line");
+    assert_ne!(a.decks()[0].name, "Front line");
+    assert!(a.click(Edit::Choice(1), 3.) == Edit::Choice(1));
+    assert!(a.click(Edit::Choice(1), 3.1) == Edit::DropCard(1));
+}
+
+#[test]
+fn transport_selection_and_rank_show_the_current_unit_and_its_entire_loadout() {
+    let mut g = Game {
+        armoury: empty(),
+        ..default()
+    };
+    g.armoury.change(Edit::Card(0)).unwrap();
+    g.armoury.change(Edit::Transport).unwrap();
+    let options = g.armoury.entry().transports.clone();
+    assert_eq!(g.armoury.focus(), options[0]);
+    for choice in options
+        .into_iter()
+        .map(Edit::PickTransport)
+        .chain([Edit::Carrier])
+    {
+        g.armoury.change(choice).unwrap();
+        let u = &catalog().units[g.armoury.focus()];
+        for rank in [0, 1, 2] {
+            g.armoury.change(Edit::Rank(rank)).unwrap();
+            let mut layout = Layout::default();
+            draw(&mut layout, &g);
+            let has = |text: &str| layout.0.iter().any(|i| i.content.contains(text));
+            assert!(has(&u.name));
+            if u.capacity > 0 {
+                assert!(layout.0.iter().any(|i| i.content == "TRP"));
+            }
+            assert!(
+                layout
+                    .0
+                    .iter()
+                    .any(|i| i.content == u.name && i.rect.width() == 266.)
+            );
+            for w in &u.weapons {
+                assert!(has(&w.name));
+                assert!(has(&format!("{} m", w.range)));
+                assert!(
+                    layout
+                        .0
+                        .iter()
+                        .any(|i| i.content == w.damage_at(rank).to_string())
+                );
+                assert!(layout.0.iter().any(|i| i.content == format!("{} s", w.aim)));
+            }
+            let speed = format!(
+                "{} / {}",
+                kmh(u.road * u.speed_factor(rank)),
+                kmh(u.speed * u.speed_factor(rank))
+            );
+            if rank > 0 {
+                assert!(
+                    layout
+                        .0
+                        .iter()
+                        .any(|i| i.content == speed && i.ink == GREEN),
+                    "{speed}"
+                );
+                assert!(
+                    layout
+                        .0
+                        .iter()
+                        .any(|i| i.content.contains(&format!("+{}%", 10 * rank)) && i.ink == GREEN)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn hovering_each_candidate_previews_the_carrier_without_changing_the_card() {
+    let mut game = Game {
+        room: Room::Editor,
+        armoury: empty(),
+        ..default()
+    };
+    game.armoury.change(Edit::Card(0)).unwrap();
+    game.armoury.change(Edit::Transport).unwrap();
+    let original = game.armoury.choice;
+    let mut choices = Layout::default();
+    draw(&mut choices, &game);
+    for item in &choices.0 {
+        if let Some(Action::Armoury(Edit::PickTransport(id))) = item.action {
+            let icons = choices
+                .0
+                .iter()
+                .filter(|cell| item.rect.contains(cell.rect.center()))
+                .filter_map(|cell| cell.icon)
+                .collect::<Vec<_>>();
+            assert_eq!(
+                icons,
+                [
+                    Icon::Cost,
+                    Icon::Health,
+                    Icon::Speed,
+                    Icon::Capacity,
+                    Icon::Weapon
+                ]
+            );
+            game.cursor = Some(item.rect.center());
+            preview_transport(&mut game);
+            assert_eq!(game.armoury.preview().unwrap().0, id);
+            let mut preview = Layout::default();
+            draw(&mut preview, &game);
+            let carrier = &catalog().units[id];
+            for weapon in &carrier.weapons {
+                assert!(preview.0.iter().any(|i| i.content.contains(&weapon.name)));
+            }
+            assert_eq!(game.armoury.choice, original);
+        }
+    }
+    game.cursor = None;
+    preview_transport(&mut game);
+    assert_eq!(
+        game.armoury.preview().unwrap().0,
+        original.transport.unwrap()
+    );
+}
+
+#[test]
+fn all_weapon_profiles_fit_the_panel_and_highlight_trained_to_elite_gains() {
+    let mut game = Game {
+        size: vec2(1280., 720.),
+        armoury: empty(),
+        ..default()
+    };
+    for deck in 0..catalog().starters.len() {
+        game.armoury.load(deck);
+        for (id, entry) in game.armoury.division().roster.iter().enumerate() {
+            game.armoury.change(Edit::Choice(id)).unwrap();
+            game.armoury.change(Edit::Weapons).unwrap();
+            if entry.availability[2] > 0 {
+                game.armoury.change(Edit::Rank(2)).unwrap();
+            }
+            let mut panel = Layout::default();
+            draw(&mut panel, &game);
+            let unit = &catalog().units[entry.unit];
+            for w in &unit.weapons {
+                let heading = panel
+                    .0
+                    .iter()
+                    .find(|item| {
+                        item.content == format!("{} × {}", w.count, w.name)
+                            && item.rect.min.x > 340.
+                            && item.rect.max.x < 800.
+                    })
+                    .unwrap();
+                assert!(heading.rect.min.y > 200. && heading.rect.max.y < 610.);
+                if w.damage_per_rank > 0. && game.armoury.choice.veterancy == 2 {
+                    assert!(
+                        panel
+                            .0
+                            .iter()
+                            .any(|item| item.ink == GREEN && item.content == "6")
+                    );
+                    assert!(
+                        panel
+                            .0
+                            .iter()
+                            .any(|item| item.ink == GREEN && item.content == "80%")
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn carrier_count_is_one_vehicle_and_the_squad_counts_people() {
+    let mut game = Game {
+        room: Room::Editor,
+        armoury: empty(),
+        ..default()
+    };
+    game.armoury.change(Edit::Card(0)).unwrap();
+    for (change, label) in [(Edit::Carrier, "1 vehicle"), (Edit::Carrier, "8 troops")] {
+        game.armoury.change(change).unwrap();
+        let mut items = Layout::default();
+        draw(&mut items, &game);
+        assert!(items.0.iter().any(|i| i.content == label));
+        assert!(
+            items
+                .0
+                .iter()
+                .all(|i| i.content != "Models" && i.content != "HP / model")
+        );
+    }
+}
+
+#[test]
+fn enlarged_preview_keeps_the_roster_and_replaces_the_deck_until_escape() {
+    let mut game = Game {
+        room: Room::Editor,
+        size: vec2(1280., 720.),
+        armoury: empty(),
+        ..default()
+    };
+    game.armoury.change(Edit::Card(0)).unwrap();
+    let choice = game.armoury.choice;
+    let offset = (game.size * 0.5 - vec2(600., 340.)).round();
+    let mut keys = ButtonInput::default();
+    for enlarged in [false, true] {
+        let mut layout = Layout::default();
+        draw(&mut layout, &game);
+        let view = game.armoury.preview_area();
+        let screen = Rect::from_corners(view.min + offset, view.max + offset);
+        assert!(
+            layout
+                .0
+                .iter()
+                .all(|i| i.rect.intersect(screen).area() == 0.)
+        );
+        for action in [Edit::Enlarge, Edit::Carrier] {
+            let button = Action::Armoury(action);
+            let item = layout.0.iter().find(|i| i.action == Some(button)).unwrap();
+            assert!(crate::hud::hit(&game, item.rect.center()) == Some(button));
+        }
+        assert_eq!(deck_drop(&game, offset + vec2(463., 301.)), !enlarged);
+        if enlarged {
+            assert!(view.width() > 700. && view.height() > 420.);
+            game.armoury.change(Edit::Carrier).unwrap();
+            assert_eq!(game.armoury.preview().unwrap().0, choice.transport.unwrap());
+            assert!(game.armoury.enlarged);
+            keys.press(KeyCode::Escape);
+            assert!(game.armoury.input(&keys));
+            assert!(!game.armoury.enlarged);
+        } else {
+            assert!(view.width() > 250. && view.height() > 180.);
+            game.armoury.change(Edit::Enlarge).unwrap();
+        }
+        assert_eq!(game.armoury.choice, choice);
+    }
+}
+
+#[test]
+fn towed_guns_and_walkers_display_one_piece_even_with_multiple_damage_steps() {
+    let mut armoury = empty();
+    for (id, expected) in [("sdf_skywatch", "1 gun"), ("sdf_scout_walker", "1 walker")] {
+        armoury.choice.unit = catalog().units.iter().position(|u| u.id == id).unwrap();
+        let mut layout = Layout::default();
+        inspect::draw(&mut layout, &armoury, &mut inspect::Hover::default());
+        assert!(layout.0.iter().any(|item| item.content == expected));
+    }
+}
+
+#[test]
+fn inspector_explains_only_the_stat_under_the_pointer() {
+    let mut game = Game {
+        room: Room::Editor,
+        size: vec2(1280., 720.),
+        armoury: empty(),
+        ..default()
+    };
+    game.armoury.change(Edit::Card(0)).unwrap();
+    game.armoury.change(Edit::Weapons).unwrap();
+    let mut base = Layout::default();
+    draw(&mut base, &game);
+    for obsolete in [
+        "Stealth cuts sight range",
+        "Recovery",
+        "Aim time is the wait before the first shot.",
+        "Recovery improves suppression decay and rally speed.",
+    ] {
+        assert!(base.0.iter().all(|i| i.content != obsolete), "{obsolete}");
+    }
+    for (title, text) in [
+        ("Optics", "spot targets"),
+        ("Base stealth", "harder to detect"),
+        ("Morale recovery", "suppression fades"),
+        ("Aim time", "first shot"),
+        ("Accuracy", "cover reduce"),
+        ("Suppression", "cannot fire"),
+        ("Penetration", "armour"),
+        ("Veteran ×8", "Green values"),
+    ] {
+        assert!(!base.0.iter().any(|i| i.content.contains(text)), "{title}");
+        let field = base.0.iter().find(|i| i.content == title).unwrap();
+        game.cursor = Some(field.rect.center());
+        let mut hovered = Layout::default();
+        draw(&mut hovered, &game);
+        assert!(
+            hovered.0.iter().any(|i| i.content.contains(text)),
+            "{title}"
+        );
+        assert!(
+            hovered
+                .0
+                .iter()
+                .any(|i| i.edge == GOLD && i.rect.contains(game.cursor.unwrap()))
+        );
+        game.cursor = None;
+        let mut off = Layout::default();
+        draw(&mut off, &game);
+        assert!(base.0 == off.0);
+    }
+}
+
+#[test]
+fn each_weapon_including_carriers_has_the_same_eight_fields() {
+    let mut editor = empty();
+    for (id, u) in catalog().units.iter().enumerate() {
+        editor.choice.unit = id;
+        let mut layout = Layout::default();
+        weapons::draw(&mut layout, &editor, &mut inspect::Hover::default());
+        let images = layout
+            .0
+            .iter()
+            .filter_map(|item| item.weapon)
+            .collect::<Vec<_>>();
+        assert_eq!(images.len(), u.weapons.len());
+        for (image, weapon) in images.iter().zip(&u.weapons) {
+            assert_eq!(*image, art::WeaponArt::from_id(&weapon.id));
+        }
+        for label in [
+            "Range",
+            "Aim time",
+            "Fire rate",
+            "Ammo",
+            "Accuracy",
+            "Damage",
+            "Penetration",
+            "Suppression",
+        ] {
+            let count = layout.0.iter().filter(|i| i.content == label).count();
+            assert_eq!(count, u.weapons.len(), "{} {label}", u.id);
+        }
+    }
+}
+
+#[test]
+fn every_weapon_stat_gets_a_distinct_icon_inside_the_hover_cell() {
+    let mut editor = empty();
+    for (id, unit) in catalog().units.iter().enumerate() {
+        editor.choice.unit = id;
+        let mut layout = Layout::default();
+        weapons::draw(&mut layout, &editor, &mut inspect::Hover::default());
+        for (label, icon) in [
+            ("Range", Icon::Range),
+            ("Aim time", Icon::AimTime),
+            ("Fire rate", Icon::FireRate),
+            ("Ammo", Icon::Ammo),
+            ("Accuracy", Icon::Accuracy),
+            ("Damage", Icon::Damage),
+            ("Penetration", Icon::Penetration),
+            ("Suppression", Icon::Suppression),
+            ("Turret", Icon::Turret),
+            ("Direct", Icon::Direct),
+            ("Indirect", Icon::Indirect),
+            ("Ground", Icon::Ground),
+            ("Ground + air", Icon::GroundAir),
+            ("Air", Icon::Air),
+            ("Auto reload", Icon::Reload),
+            ("Resupply", Icon::Resupply),
+        ] {
+            for (index, item) in layout
+                .0
+                .iter()
+                .enumerate()
+                .filter(|(_, i)| i.content == label)
+            {
+                let symbol = &layout.0[index - 1];
+                assert_eq!(symbol.icon, Some(icon), "{} {label}", unit.id);
+                assert!(symbol.rect.width() >= 13.);
+                assert!(symbol.rect.max.x <= item.rect.min.x);
+                assert!((symbol.rect.center().y - item.rect.center().y).abs() < 1.);
+                let mut hover = inspect::Hover::new(Some(symbol.rect.center()));
+                let mut pointed = Layout::default();
+                weapons::draw(&mut pointed, &editor, &mut hover);
+                hover.paint(&mut pointed);
+                assert!(pointed.0.iter().any(|i| i.edge == GOLD
+                    && i.rect.contains(symbol.rect.center())
+                    && i.rect.contains(item.rect.center())));
+            }
+        }
+    }
+}
+
+#[test]
+fn every_unit_stat_has_a_symbol_and_full_row_hover_even_when_pinned() {
+    let mut editor = empty();
+    editor.change(Edit::Card(0)).unwrap();
+    for pinned in [None, Some(editor.choice.unit)] {
+        editor.pinned = pinned;
+        for (id, u) in catalog().units.iter().enumerate() {
+            editor.choice.unit = id;
+            let mut layout = Layout::default();
+            inspect::draw(&mut layout, &editor, &mut inspect::Hover::default());
+            let mut seen = Vec::new();
+            for i in 0..13 {
+                let y = 374.5 + 17. * i as f32;
+                let row = layout
+                    .0
+                    .iter()
+                    .filter(|item| (item.rect.center().y - y).abs() < 0.1);
+                let symbol = row
+                    .clone()
+                    .find(|item| item.icon.is_some())
+                    .unwrap_or_else(|| panic!("missing symbol for {} row {i}", u.id));
+                assert!(!seen.contains(&symbol.icon));
+                seen.push(symbol.icon);
+                let mut values = row.filter(|item| !item.content.is_empty());
+                let label = values.next().unwrap();
+                assert!(symbol.rect.max.x <= label.rect.min.x);
+                if label.content == "Morale recovery" {
+                    assert!(label.rect.width() >= 93., "label wraps into adjacent stats");
+                }
+                let mut last = label.rect;
+                let mut count = 0;
+                for value in values {
+                    assert!(value.rect.min.x >= last.max.x && value.rect.max.x <= 280.);
+                    last = value.rect;
+                    count += 1;
+                }
+                assert_eq!(count, 1 + usize::from(pinned.is_some()));
+            }
+        }
+    }
+}
+
+#[test]
+fn stat_icons_and_values_explain_the_same_unit_property() {
+    let mut a = empty();
+    a.change(Edit::Card(0)).unwrap();
+    let mut panel = Layout::default();
+    inspect::draw(&mut panel, &a, &mut inspect::Hover::default());
+    let row = panel
+        .0
+        .iter()
+        .find(|i| i.content == "Base stealth")
+        .unwrap();
+    for x in [23., 236.] {
+        let mut hover = inspect::Hover::new(Some(vec2(x, row.rect.center().y)));
+        inspect::draw(&mut Layout::default(), &a, &mut hover);
+        let mut tooltip = Layout::default();
+        hover.paint(&mut tooltip);
+        assert!(tooltip.0.iter().any(|i| i.content == "Base stealth"));
     }
 }

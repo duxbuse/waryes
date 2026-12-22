@@ -10,6 +10,8 @@ enum Kind {
     Structure(usize),
     Pine(u32, bool),
     Birch(u32),
+    // Planted by scenery features (streets, farms, trails and banks).
+    Tree,
     Fixture,
 }
 
@@ -18,10 +20,31 @@ pub(super) struct Solid {
     pub centre: Vec2,
     pub half: Vec2,
     roof: f32,
+    height: f32,
     kind: Kind,
 }
 
 impl Solid {
+    // Sight grazes foliage beyond the square used for pathfinding. A circle
+    // keeps the width independent of the viewing angle. Both the spatial
+    // index and the exact test scale with the same tree when a map resizes.
+    fn foliage_radius(&self) -> Option<f32> {
+        match self.kind {
+            Kind::Pine(..) | Kind::Birch(_) | Kind::Tree => Some(1.8 * self.half.x),
+            _ => None,
+        }
+    }
+
+    // A steep downward angle leaves half the building height in shadow.
+    // The narrower, porous crown of a tree casts a much shorter shadow.
+    fn shadow_length(self) -> f32 {
+        match self.kind {
+            Kind::Structure(_) => (0.5 * self.height).min(20.),
+            Kind::Fixture => 0.,
+            _ => 0.2 * self.height,
+        }
+    }
+
     fn contains(self, p: Vec2) -> bool {
         (self.centre - p).abs().cmple(self.half).all()
     }
@@ -41,18 +64,37 @@ impl Solid {
 pub(super) struct Obstacles {
     scale: f32,
     solids: Vec<Solid>,
+    roofs: Vec<(Point, Point, usize)>,
+    // The last roofs belong to standalone facilities outside the districts.
+    facilities: Vec<&'static str>,
     starts: Vec<u32>,
     ids: Vec<u32>,
 }
 
 impl Obstacles {
+    pub(super) fn resize(&mut self, factor: f32) {
+        self.scale /= factor;
+        for (p, size, _) in &mut self.roofs {
+            *p = p.map(|v| v * factor);
+            *size = size.map(|v| v * factor);
+        }
+        for s in &mut self.solids {
+            s.centre *= factor;
+            s.half *= factor;
+            s.roof *= factor;
+            s.height *= factor;
+        }
+    }
     fn cell(&self, p: Vec2) -> [usize; 2] {
         p.to_array()
             .map(|x| ((x * self.scale + SIDE_BINS as f32 * 0.5) as usize).min(SIDE_BINS - 1))
     }
     fn bins(&self, b: Solid) -> impl Iterator<Item = usize> + use<> {
-        let [x, z] = self.cell(b.centre - b.half);
-        let [u, v] = self.cell(b.centre + b.half);
+        // Include possible shadows in the broad phase only. Airborne
+        // queries then need just the destination cell, with no duplicate trees.
+        let half = b.foliage_radius().map_or(b.half, Vec2::splat) + b.shadow_length();
+        let [x, z] = self.cell(b.centre - half);
+        let [u, v] = self.cell(b.centre + half);
         (z..=v).flat_map(move |j| j * SIDE_BINS + x..=j * SIDE_BINS + u)
     }
     fn items(&self, x: usize, z: usize) -> impl Iterator<Item = &Solid> {
@@ -69,47 +111,43 @@ impl Obstacles {
                 centre,
                 half: size * 0.5 + CLEARANCE,
                 roof: map.height(centre.into()) + h,
+                height: h,
                 kind,
             });
         };
-        map.visit_structures(index, |id, p, size, h| {
+        // Preserve the landmark IDs used by the atlas. Each other roof gets
+        // an independent garrison and integrity slot, even within one town.
+        let mut roofs: Vec<_> = map
+            .buildings
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (b.pos, b.size, i))
+            .collect();
+        map.visit_structures(index, |town, p, size, h| {
+            let id = if map.buildings[town].pos == p {
+                roofs[town].1 = size;
+                town
+            } else {
+                roofs.push((p, size, town));
+                roofs.len() - 1
+            };
             building(Kind::Structure(id), p.into(), size.into(), h)
         });
         for park in map.parks {
             let p = Vec2::from(park.centre(scale));
             for (i, (x, z)) in TRAIL_TREES.into_iter().enumerate() {
                 building(
-                    Kind::Fixture,
+                    Kind::Tree,
                     p + vec2(x, z),
                     Vec2::splat(1.),
                     10. + (i * 3 % 7) as f32,
                 );
             }
-            building(Kind::Fixture, p + vec2(32., -14.), vec2(26., 16.), 9.);
-            building(
-                Kind::Fixture,
-                p + vec2(-38., -3.),
-                Vec2::splat(9.),
-                if park.is_national() {
-                    36.
-                } else if park.is_forest() {
-                    26.
-                } else {
-                    14.
-                },
-            );
         }
         for r in map.reservoirs {
-            map.visit_bank_trees(r, |p, h, _| building(Kind::Fixture, p, Vec2::splat(1.4), h));
+            map.visit_bank_trees(r, |p, h, _| building(Kind::Tree, p, Vec2::splat(1.4), h));
             let dam = Vec2::from(r.dam(scale));
             let y = 94. * (dam.y - r.centre(scale)[1]).signum();
-            building(Kind::Fixture, dam + vec2(0., y), vec2(111., 57.), 24.);
-            building(
-                Kind::Fixture,
-                dam + vec2(33.5, y.signum() * 206.),
-                vec2(24., 12.),
-                6.8,
-            );
             building(
                 Kind::Fixture,
                 dam,
@@ -127,44 +165,22 @@ impl Obstacles {
                 }
             }
         }
-        for stop in &map.railway().stops {
-            let b = &map.buildings[stop.id];
-            if b.settlement.is_city() {
-                continue;
-            }
-            let dz = 39. * (b.pos[1] - stop.at.y).signum();
-            for side in [-1., 1.] {
-                for i in 0..3 {
-                    let p = stop.at + vec2(side * (69. + i as f32 * 92.), dz);
-                    if !map.roads.iter().any(|&e| offset(p.into(), e) <= 55.)
-                        && !map
-                            .secondary_roads
-                            .iter()
-                            .any(|&e| offset(p.into(), e) <= 49.5)
-                    {
-                        building(Kind::Fixture, p, vec2(71., 22.), 12.);
-                    }
-                    if (side < 0. && i == 0) || (side > 0. && i == 2) {
-                        continue;
-                    }
-                    let p = stop.at + vec2(side * (75. + i as f32 * 95.), -86. * dz / 39.);
-                    if !map.roads.iter().any(|&e| offset(p.into(), e) <= 60.)
-                        && !map
-                            .secondary_roads
-                            .iter()
-                            .any(|&e| offset(p.into(), e) <= 54.5)
-                    {
-                        building(Kind::Fixture, p, vec2(78., 48.), 17.);
-                    }
-                }
-            }
-        }
-        map.visit_street_trees(index, |p, h| {
-            building(Kind::Fixture, p, Vec2::splat(1.2), h)
+        let mut facilities = Vec::new();
+        map.visit_facilities(|name, centre, size, h| {
+            let town = map
+                .buildings
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, b)| centre.distance_squared(b.pos.into()).to_bits())
+                .unwrap()
+                .0;
+            let id = roofs.len();
+            roofs.push((centre.into(), size.into(), town));
+            facilities.push(name);
+            building(Kind::Structure(id), centre, size, h);
         });
-        map.visit_farm_trees(index, |p, h| {
-            building(Kind::Fixture, p, Vec2::splat(1.2), h)
-        });
+        map.visit_street_trees(index, |p, h| building(Kind::Tree, p, Vec2::splat(1.2), h));
+        map.visit_farm_trees(index, |p, h| building(Kind::Tree, p, Vec2::splat(1.2), h));
         map.plant(|centre, key, far, birch| {
             let size = ((key >> 16) & 255) as f32 / 255.;
             let h = if birch {
@@ -181,33 +197,40 @@ impl Obstacles {
                 centre,
                 half: Vec2::splat(CLEARANCE + 0.62),
                 roof: map.height(centre.into()) + h,
+                height: h,
                 kind,
             });
         });
-        let mut out = Self {
+        Self {
             scale: SIDE_BINS as f32 / map.size,
             solids,
-            starts: vec![0; SIDE_BINS * SIDE_BINS + 1],
-            ids: vec![],
-        };
-        for &b in &out.solids {
-            for i in out.bins(b) {
-                out.starts[i] += 1;
+            roofs,
+            facilities,
+            ..Self::default()
+        }
+        .indexed()
+    }
+
+    fn indexed(mut self) -> Self {
+        self.starts = vec![0; SIDE_BINS * SIDE_BINS + 1];
+        for &b in &self.solids {
+            for i in self.bins(b) {
+                self.starts[i] += 1;
             }
         }
         let mut n = 0;
-        for end in &mut out.starts {
+        for end in &mut self.starts {
             n += *end;
             *end = n;
         }
-        out.ids.resize(n as usize, 0);
-        for (id, &b) in out.solids.iter().enumerate() {
-            for i in out.bins(b) {
-                out.starts[i] -= 1;
-                out.ids[out.starts[i] as usize] = id as u32;
+        self.ids.resize(n as usize, 0);
+        for (id, &b) in self.solids.iter().enumerate() {
+            for i in self.bins(b) {
+                self.starts[i] -= 1;
+                self.ids[self.starts[i] as usize] = id as u32;
             }
         }
-        out
+        self
     }
 
     pub(super) fn at(&self, p: Vec2) -> Option<Solid> {
@@ -218,12 +241,18 @@ impl Obstacles {
         self.items(x, z).copied().find(|b| b.contains(p))
     }
 
+    pub(super) fn collision(&self, from: Point, to: Point) -> Option<(Solid, f32)> {
+        self.trace(from, to, |solid, p, inv| {
+            solid.clip(p, inv).map(|(start, _)| start)
+        })
+    }
+
     /// Traverse only cells touched by the segment, in travel order.
-    pub(super) fn collision(
-        &self,
+    fn trace<'a>(
+        &'a self,
         from: Point,
         to: Point,
-        mut blocks: impl FnMut(Solid, f32, f32) -> bool,
+        mut contact: impl FnMut(&'a Solid, Vec2, Vec2) -> Option<f32>,
     ) -> Option<(Solid, f32)> {
         if self.starts.is_empty() {
             return None;
@@ -242,12 +271,11 @@ impl Obstacles {
         loop {
             let mut hit = None;
             let mut t = 2.;
-            for &b in self.items(x, z) {
-                if let Some((start, end)) = b.clip(p, inv)
+            for b in self.items(x, z) {
+                if let Some(start) = contact(b, p, inv)
                     && start < t
-                    && blocks(b, start, end)
                 {
-                    hit = Some((b, start));
+                    hit = Some((*b, start));
                     t = start;
                 }
             }
@@ -266,6 +294,100 @@ impl Obstacles {
 }
 
 impl Map {
+    fn visit_facilities(&self, mut emit: impl FnMut(&'static str, Vec2, Vec2, f32)) {
+        let scale = self.size / 100.;
+        for park in self.parks {
+            let p = Vec2::from(park.centre(scale));
+            let height = if park.is_national() {
+                36.
+            } else if park.is_forest() {
+                26.
+            } else {
+                14.
+            };
+            emit("Park lodge", p + vec2(32., -14.), vec2(26., 16.), 9.);
+            emit("Lookout", p + vec2(-38., -3.), Vec2::splat(9.), height);
+        }
+        for r in self.reservoirs {
+            let dam = Vec2::from(r.dam(scale));
+            let dir = (dam.y - r.centre(scale)[1]).signum();
+            emit(
+                "Dam control room",
+                dam + vec2(0., 12. * dir),
+                vec2(65., 19.),
+                29.,
+            );
+            emit(
+                "Pumping hall",
+                dam + vec2(0., 94. * dir),
+                vec2(111., 57.),
+                24.,
+            );
+            emit(
+                "Pump house",
+                dam + vec2(33.5, dir * 206.),
+                vec2(24., 12.),
+                6.8,
+            );
+        }
+        for stop in &self.railway().stops {
+            let b = &self.buildings[stop.id];
+            if b.settlement.is_city() {
+                continue;
+            }
+            let dz = 39. * (b.pos[1] - stop.at.y).signum();
+            for side in [-1., 1.] {
+                for i in 0..3 {
+                    let p = stop.at + vec2(side * (69. + i as f32 * 92.), dz);
+                    if !self.roads.iter().any(|&e| offset(p.into(), e) <= 55.)
+                        && !self
+                            .secondary_roads
+                            .iter()
+                            .any(|&e| offset(p.into(), e) <= 49.5)
+                    {
+                        emit("Goods shed", p, vec2(71., 22.), 12.);
+                    }
+                    if (side < 0. && i == 0) || (side > 0. && i == 2) {
+                        continue;
+                    }
+                    let p = stop.at + vec2(side * (75. + i as f32 * 95.), -86. * dz / 39.);
+                    if !self.roads.iter().any(|&e| offset(p.into(), e) <= 60.)
+                        && !self
+                            .secondary_roads
+                            .iter()
+                            .any(|&e| offset(p.into(), e) <= 54.5)
+                    {
+                        emit("Freight yard", p, vec2(78., 48.), 17.);
+                    }
+                }
+            }
+        }
+        for &gate in self.entries.iter().flatten() {
+            let origin = Vec2::from(gate);
+            let side = origin.x.signum();
+            for dir in [-1., 1.] {
+                emit(
+                    "Gatehouse",
+                    origin + vec2(side * 74., 23. * dir),
+                    vec2(13., 12.),
+                    22.,
+                );
+
+                for row in 0..3 {
+                    let z = dir * (row as f32 * 124. + 159.);
+                    for (x, width) in GATE_SHEDS {
+                        emit(
+                            "Supply warehouse",
+                            origin + vec2(x * side, z),
+                            vec2(width + 2., 56.),
+                            19.,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     pub fn visit_trees(
         &self,
         lo: Vec2,
@@ -296,6 +418,63 @@ impl Map {
         }
     }
 
+    /// Trace a short distance back towards the aircraft. Roofs cast a
+    /// rectangular shadow, crowns a rounded one. A single crown filters
+    /// vision. A second overlapping crown obscures the ground completely.
+    pub fn air_sight(&self, from: Point, to: Point, intact: impl Fn(usize) -> bool) -> AirSight {
+        let p = Vec2::from(to);
+        let ray = Vec2::from(from) - p;
+        let d2 = ray.length_squared();
+        let distant = d2 > OVERHEAD_COVER_RANGE.powi(2);
+        if distant && self.cover(to) > WOODLAND_THRESHOLD {
+            return AirSight::Blocked;
+        }
+        let grid = &self.obstacles;
+        if grid.starts.is_empty() {
+            return AirSight::Clear;
+        }
+        let [x, z] = grid.cell(p);
+        let mut result = AirSight::Clear;
+        for &b in grid.items(x, z) {
+            let reach = b.shadow_length();
+            let delta = b.centre - p;
+            if let Kind::Structure(id) = b.kind {
+                if delta.abs().cmpgt(b.half + reach).any() || !intact(id) {
+                    continue;
+                }
+                if b.contains(p) {
+                    if distant {
+                        return AirSight::Blocked;
+                    }
+                    continue;
+                }
+                let inv = Vec2::from(
+                    ray.to_array()
+                        .map(|x| if x == 0. { 1e20 } else { x.recip() }),
+                );
+                if let Some((enter, _)) = b.clip(p, inv)
+                    && enter * enter * d2 <= reach * reach
+                {
+                    return AirSight::Blocked;
+                }
+            } else if let Some(radius) = b.foliage_radius() {
+                if delta.length_squared() > (radius + reach).powi(2) {
+                    continue;
+                }
+                let length = d2.sqrt();
+                let axis = ray / length.max(f32::EPSILON);
+                let along = delta.dot(axis).clamp(0., reach.min(length));
+                if (delta - axis * along).length_squared() <= radius * radius {
+                    if result == AirSight::Partial {
+                        return AirSight::Blocked;
+                    }
+                    result = AirSight::Partial;
+                }
+            }
+        }
+        result
+    }
+
     pub(super) fn obstructed(
         &self,
         a: Point,
@@ -304,22 +483,76 @@ impl Map {
         rise: f32,
         intact: impl Fn(usize) -> bool,
     ) -> bool {
+        // The first trunk is transparent. From woodland, so is the second.
+        // A trunk spans multiple bins but always refers to the same solid.
+        let mut trees: [Option<&Solid>; 2] = [None; 2];
+        let ray = Vec2::from(b) - Vec2::from(a);
+        let length_sq = ray.length_squared();
+        if length_sq == 0. {
+            return false;
+        }
+        let inv_length_sq = length_sq.recip();
         self.obstacles
-            .collision(a, b, |s, start, end| {
-                if start <= 0. || end >= 1. {
-                    return false;
-                }
-                if let Kind::Structure(i) = s.kind {
-                    let centre = self.buildings[i].pos;
-                    if !intact(i) || a == centre || b == centre {
-                        return false;
+            .trace(a, b, |s, p, inv| {
+                let foliage = s.foliage_radius();
+                let (start, end) = if let Some(radius) = foliage {
+                    // Project onto the line and clip the chord to the segment.
+                    let offset = s.centre - p;
+                    let t = offset.dot(ray) * inv_length_sq;
+                    if !(0. ..1.).contains(&t) {
+                        return None;
                     }
+                    let chord_sq = radius * radius - (offset - t * ray).length_squared();
+                    if chord_sq < 0. {
+                        return None;
+                    }
+                    let half = (chord_sq * inv_length_sq).sqrt();
+                    (t - half, t + half)
+                } else {
+                    s.clip(p, inv)?
+                };
+                if start <= 0. || end >= 1. || eye + (rise * start).min(rise * end) >= s.roof {
+                    return None;
                 }
-                eye + (rise * start).min(rise * end) < s.roof
+                if let Kind::Structure(i) = s.kind
+                    && !intact(i)
+                {
+                    return None;
+                }
+                if foliage.is_some() {
+                    if trees.iter().flatten().any(|seen| std::ptr::eq(*seen, s)) {
+                        return None;
+                    }
+                    match &mut trees {
+                        [first @ None, _] => *first = Some(s),
+                        [_, second @ None] if self.cover(a) > WOODLAND_THRESHOLD => {
+                            *second = Some(s)
+                        }
+                        _ => return Some(start),
+                    }
+                    return None;
+                }
+                Some(start)
             })
             .is_some()
     }
-    /// A roof selects its parent garrison. Keep streets and garden trees
+    pub fn site_count(&self) -> usize {
+        self.obstacles.roofs.len().max(self.buildings.len())
+    }
+    pub fn facility_name(&self, id: usize) -> Option<&'static str> {
+        let grid = &self.obstacles;
+        let first = grid.roofs.len() - grid.facilities.len();
+        grid.facilities.get(id.checked_sub(first)?).copied()
+    }
+    pub fn roof(&self, id: usize) -> Option<(Point, Point, usize)> {
+        self.obstacles
+            .roofs
+            .get(id)
+            .copied()
+            .or_else(|| self.buildings.get(id).map(|b| (b.pos, b.size, id)))
+    }
+
+    /// A roof selects its own garrison. Keep streets and garden trees
     /// available for ordinary orders even inside a settlement.
     pub fn structure_at(&self, p: Point) -> Option<usize> {
         let b = self.obstacles.at(p.into())?;
@@ -360,5 +593,151 @@ impl Map {
             }
         }
         best
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A level strip with woodland to the east. The tree at x=0 spans
+    // two spatial bins, and neighbours can be stored in either order.
+    fn strip(items: &[(f32, Kind)]) -> Map {
+        let mut map = Map::read(
+            &atlas::Plate {
+                size: 20_000,
+                ..atlas::PLATES[0]
+            },
+            None,
+        );
+        for (i, sample) in map.samples.iter_mut().enumerate() {
+            *sample = Sample {
+                cover: if i % SIDE > SIDE / 2 { 1. } else { 0. },
+                ..Sample::default()
+            };
+        }
+        map.skyline = sight::Skyline::default();
+        let solids = items
+            .iter()
+            .map(|&(x, kind)| Solid {
+                centre: vec2(x, 10.),
+                half: Vec2::ONE,
+                roof: 8.,
+                height: 8.,
+                kind,
+            })
+            .collect();
+        map.obstacles = Obstacles {
+            scale: SIDE_BINS as f32 / map.size,
+            solids,
+            ..Obstacles::default()
+        }
+        .indexed();
+        map
+    }
+
+    #[test]
+    fn aerial_tree_shadows_are_short_and_one_crown_only_reduces_range() {
+        // In the next spatial cell, 2 m past a crown on flat grass.
+        let target = [-2., 10.];
+        let lone = strip(&[(0., Kind::Pine(1, true))]);
+        let pair = strip(&[(0., Kind::Pine(1, true)), (1., Kind::Birch(1))]);
+        let visible =
+            |m: &Map, from, to| m.ground_visible_from(Lookout::Airborne, from, to, 1000., |_| true);
+        assert!(visible(&lone, [648., 10.], target));
+        assert!(!visible(&lone, [649., 10.], target));
+        assert!(visible(&lone, [-900., 10.], target));
+        assert!(visible(&lone, [900., 10.], [-5., 10.]));
+        assert!(!visible(&pair, [50., 10.], target));
+        assert!(visible(&pair, [50., 10.], [-5., 10.]));
+    }
+
+    #[test]
+    fn a_roof_shadow_follows_the_observer_and_ends_just_past_the_far_wall() {
+        let m = get(0);
+        let ([x, z], [w, _], _) = m.roof(0).unwrap();
+        let east = [x + 255., z];
+        let west = [x - 255., z];
+        let near = [x - w / 2. - 2., z];
+        let far = [x - w / 2. - 28., z];
+        assert!(m.walkable(near) && m.walkable(far));
+        let seen = |from, to| m.ground_visible_from(Lookout::Airborne, from, to, 1000., |_| true);
+        assert!(!seen(east, near));
+        assert!(seen(east, far));
+        assert!(seen(west, near));
+        assert!(m.ground_visible_from(Lookout::Airborne, east, near, 1000., |id| id != 0));
+        assert!(!seen([x + 50., z], near));
+        assert!(seen([x + 50., z], [x, z]));
+    }
+
+    #[test]
+    fn two_trees_screen_the_squad_looking_out_of_the_woods() {
+        let map = strip(&[(0., Kind::Pine(1, true)), (10., Kind::Birch(2))]);
+        let field = [-100., 10.];
+        let woods = [100., 10.];
+        assert!(
+            map.clear_sight(field, [5., 10.]),
+            "one tree spanning multiple bins"
+        );
+        assert!(!map.clear_sight(field, woods));
+        assert!(map.clear_sight(woods, field));
+        assert!(map.obstacles.collision(field, woods).is_some());
+    }
+
+    #[test]
+    fn foliage_crosses_bin_edges_without_widening_the_trunk() {
+        // Just across the z=0 bin edge, out of reach of the trunk box.
+        let mut map = strip(&[(3., Kind::Pine(0, false)), (23., Kind::Tree)]);
+        for tree in &mut map.obstacles.solids {
+            tree.centre.y = 1.25;
+        }
+        map.obstacles = map.obstacles.indexed();
+        let from = [-50., -0.25];
+        let to = [50., -0.25];
+        assert!(
+            !map.clear_sight(from, to),
+            "both trees are 1.5 m off the sightline"
+        );
+        assert!(map.clear_sight(to, from), "the woodland side sees past two");
+        assert!(
+            map.clear_sight([-50., -0.75], [50., -0.75]),
+            "a 2 m gap stays clear"
+        );
+        assert!(map.obstacles.collision(from, to).is_none());
+    }
+
+    #[test]
+    fn a_third_intervening_tree_blocks_even_from_woodland() {
+        // A planted tree and two distinct pines with the same visual seed.
+        let map = strip(&[
+            (0., Kind::Tree),
+            (10., Kind::Pine(7, true)),
+            (20., Kind::Pine(7, true)),
+        ]);
+        let woods = [100., 10.];
+        let field = [-100., 10.];
+        assert!(!map.clear_sight(woods, field));
+        assert!(map.clear_sight(woods, [0., 10.]), "endpoint is exempt");
+        assert!(
+            !map.obstructed(woods, field, 9., 0., |_| true),
+            "clear above the canopy"
+        );
+        assert!(
+            !map.clear_sight(field, [15., 10.]),
+            "the planted tree counts"
+        );
+    }
+
+    #[test]
+    fn trees_do_not_relax_ordinary_obstructions() {
+        let map = strip(&[
+            (0., Kind::Fixture),
+            (30., Kind::Pine(5, false)),
+            (50., Kind::Structure(0)),
+        ]);
+        let woods = [100., 10.];
+        assert!(!map.clear_sight(woods, [5., 10.]));
+        assert!(map.clear_sight_with(woods, [5., 10.], |_| false));
+        assert!(!map.clear_sight_with(woods, [-100., 10.], |_| false));
     }
 }

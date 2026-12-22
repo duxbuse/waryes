@@ -6,7 +6,7 @@ pub(crate) use maps::Route;
 use maps::{Railway, Stop};
 
 pub(crate) fn railway(map: usize) -> &'static Railway {
-    maps::get(map).railway()
+    maps::scenery(map).railway()
 }
 
 impl Board {
@@ -18,8 +18,12 @@ impl Board {
         for stop in &rail.stops {
             if !self.map.buildings[stop.id].settlement.is_city() {
                 self.tracks(geo, &stop.span());
-                loading::loading(self, geo, stop);
             }
+        }
+    }
+    pub(super) fn freight_yards(&self, geo: &mut Geometry) {
+        for stop in &self.map.railway().stops {
+            loading::loading(self, geo, stop);
         }
     }
     pub(super) fn rail_intersects(&self, area: Rect, margin: f32) -> bool {

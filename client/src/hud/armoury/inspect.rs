@@ -1,8 +1,10 @@
 //! Comparisons and deck totals for the editable draft.
 use super::*;
+use crate::field::deployed;
+use icons::Icon;
 use isle_rules::catalog::UnitType;
 use std::collections::BTreeMap;
-use ui::{button, short};
+use ui::button;
 
 #[derive(Default)]
 pub(super) struct Strength {
@@ -32,7 +34,8 @@ impl Strength {
                     force.armed += quantity;
                 }
             }
-            if units[card.transport.unwrap_or(card.unit)].road >= 75. {
+            let mover = &units[card.transport.unwrap_or(card.unit)];
+            if mover.road * mover.speed_factor(card.veterancy) >= 75. {
                 force.fast += quantity;
             }
             if matches!(unit.category.as_str(), "ART" | "AIR" | "HEL") {
@@ -46,7 +49,7 @@ impl Strength {
     }
 }
 
-pub(super) fn draw(l: &mut Layout, a: &Armoury) {
+pub(super) fn draw(l: &mut Layout, a: &Armoury, hover: &mut Hover) {
     button(
         l,
         [14., 85., 130., 32.],
@@ -68,31 +71,18 @@ pub(super) fn draw(l: &mut Layout, a: &Armoury) {
     let units = &catalog().units;
     let unit = &units[a.focus()];
     let pinned = a.pinned.map(|id| &units[id]);
-    l.label([16., 126., 266., 25.], short(&unit.name, 30), 15., GOLD);
-    l.label(
-        [16., 153., 266., 24.],
-        pinned.map_or_else(
-            || "Pin this unit to compare cards.".into(),
-            |u| format!("Pin     {}", short(&u.name, 27)),
-        ),
-        13.,
-        MUTED,
-    );
+    l.text([14., 313., 266., 23.], &unit.name, 14., IVORY, CLEAR);
     button(
         l,
-        [14., 185., 130., 30.],
-        if pinned.is_some() {
-            "Unpin"
-        } else {
-            "Pin unit"
-        },
+        [14., 337., 69., 25.],
+        if pinned.is_some() { "Unpin" } else { "Pin" },
         Edit::Pin,
         false,
     );
     if a.choice.transport.is_some() {
         button(
             l,
-            [150., 185., 130., 30.],
+            [86., 337., 110., 25.],
             if a.carrier {
                 "View squad"
             } else {
@@ -102,20 +92,34 @@ pub(super) fn draw(l: &mut Layout, a: &Armoury) {
             false,
         );
     }
-    let speed_label = if pinned.is_some_and(|other| other.can_fly() != unit.can_fly()) {
-        "Speed km/h"
+    button(l, [199., 337., 81., 25.], "Enlarge", Edit::Enlarge, false);
+    let (speed_label, speed_hint) = if pinned.is_some_and(|other| other.can_fly() != unit.can_fly())
+    {
+        (
+            "Speed km/h",
+            "Road and field speeds for ground units, cruise speed for aircraft.",
+        )
     } else if unit.can_fly() {
-        "Cruise km/h"
+        (
+            "Cruise km/h",
+            "How fast this aircraft flies, in kilometres per hour.",
+        )
     } else {
-        "Road/field km/h"
+        (
+            "Road/field km/h",
+            "Road speed first, then speed across open ground.",
+        )
     };
-    let values = |u: &UnitType| {
+    let values = |u: &UnitType, rank| {
         let [front, side, back, top] = u.armor;
         [
             (
+                Icon::Category,
                 "Category",
-                if u.helicopter && u.commander {
-                    "LOG · Light HEL".into()
+                if u.capacity > 0 && u.category == "INF" {
+                    "TRP".into()
+                } else if u.helicopter && u.commander {
+                    "LOG · HEL".into()
                 } else if u.helicopter {
                     match u.hp {
                         4. => "Light HEL".into(),
@@ -126,135 +130,202 @@ pub(super) fn draw(l: &mut Layout, a: &Armoury) {
                 } else {
                     u.category.clone()
                 },
-            ),
-            ("Base cost", format!("{} cr", u.cost)),
-            ("Health", u.hp.to_string()),
-            ("Models", u.model_count.to_string()),
-            (
-                "HP / model",
-                format!("{:.1}", u.hp / u.model_count.max(1) as f32),
+                "The division roster groups units by their battlefield role.",
             ),
             (
+                Icon::Cost,
+                "Base cost",
+                format!("{} cr", u.cost),
+                "Credits for this unit alone. A transport costs extra.",
+            ),
+            (
+                Icon::Health,
+                "Health",
+                u.hp.to_string(),
+                "The unit is destroyed when its health reaches zero.",
+            ),
+            (
+                Icon::Deploys,
+                "Deploys",
+                deployed(u),
+                "How many troops or vehicles arrive in one purchase.",
+            ),
+            (
+                Icon::Command,
                 "Command",
                 if u.commander { "Yes" } else { "No" }.to_string(),
+                "Command units capture objectives and help allies rally.",
             ),
-            ("Optics", u.optics.clone()),
             (
+                Icon::Optics,
+                "Optics",
+                u.optics.clone(),
+                "Better optics help spot targets at greater distances.",
+            ),
+            (
+                Icon::Sight,
                 "Sight",
                 match u.ground_sight() {
                     None => format!("Air {} m", u.air_sight.max(u.sight)),
                     Some(range) => format!("{range} m"),
                 },
+                "Maximum spotting distance before stealth and cover.",
             ),
-            ("Base stealth", u.stealth_rating.clone()),
             (
-                speed_label,
-                if u.can_fly() {
-                    u.road.to_string()
-                } else {
-                    format!("{} / {}", u.road, u.speed)
-                },
+                Icon::Stealth,
+                "Base stealth",
+                u.stealth_rating.clone(),
+                "Stealth makes this unit harder to detect. Firing reduces it.",
             ),
-            ("Front / side", format!("{front}/{side}")),
-            ("Rear / top", format!("{back}/{top}")),
+            (Icon::Speed, speed_label, speed(u, rank), speed_hint),
+            (
+                Icon::Turn,
+                "Turn °/s",
+                format!("{:.1}", (u.rotation * u.turn_factor(rank)).to_degrees()),
+                "How many degrees the unit can turn in one second.",
+            ),
+            (
+                Icon::Morale,
+                "Morale recovery",
+                if u.recovery_factor(rank) > 1. {
+                    format!("+{:.0}%", (u.recovery_factor(rank) - 1.) * 100.)
+                } else {
+                    "Base".into()
+                },
+                "Higher ranks rally faster and suppression fades sooner.",
+            ),
+            (
+                Icon::Armour,
+                "Front / side",
+                format!("{front}/{side}"),
+                "Armour against attacks from the front and flanks.",
+            ),
+            (
+                Icon::RearArmour,
+                "Rear / top",
+                format!("{back}/{top}"),
+                "Armour against attacks from behind and above.",
+            ),
         ]
     };
-    let baseline = pinned.map(values);
-    for (i, (label, value)) in values(unit).into_iter().enumerate() {
-        let y = 226. + 21. * i as f32;
+    let rank = a.choice.veterancy;
+    let pinned_stats = pinned.map(|u| values(u, a.pinned_rank));
+    let trained = values(unit, 0);
+    for (i, (icon, label, value, hint)) in values(unit, rank).into_iter().enumerate() {
+        let y = 366. + 17. * i as f32;
         if i % 2 == 0 {
-            l.block([14., y, 266., 21.], NAVY);
+            l.block([14., y, 266., 17.], NAVY);
         }
+        hover.stat([14., y, 266., 17.], label, hint);
+        symbol(l, icon, 17., y + 8.5, 15., MUTED);
         let size = if label.len() > 12 { 11. } else { 13. };
-        l.label([20., y, 96., 21.], label, size, IVORY);
-        if let Some(ref stats) = baseline {
-            l.text([117., y, 81., 21.], stats[i].1.clone(), 12., MUTED, CLEAR);
+        l.label([35., y, 95., 17.], label, size, IVORY);
+        let stat_size = |text: &str| if text.chars().count() > 11 { 11. } else { 12. };
+        if let Some(ref stats) = pinned_stats {
+            let pinned = &stats[i].2;
+            l.text([130., y, 75., 17.], pinned, stat_size(pinned), MUTED, CLEAR);
         }
-        l.text([199., y, 81., 21.], value, 12., GOLD, CLEAR);
+        let ink = if value != trained[i].2 { GREEN } else { GOLD };
+        l.text([205., y, 75., 17.], &value, stat_size(&value), ink, CLEAR);
     }
-    l.label([16., 483., 262., 22.], "EQUIPMENT", 13., MUTED);
-    for (i, item) in unit.weapons.iter().enumerate() {
-        l.label(
-            [16., 505. + 20. * i as f32, 264., 20.],
-            format!("{} × {}", item.count, short(&item.name, 30)),
-            13.,
-            IVORY,
+    let count = unit.weapons.len();
+    let details = if unit.capacity > 0 {
+        Some((
+            Icon::Capacity,
+            format!(
+                "Carries {} squad{}",
+                unit.capacity,
+                if unit.capacity == 1 { "" } else { "s" }
+            ),
+            "Capacity",
+            "The maximum number of infantry squads aboard at once.",
+        ))
+    } else if unit.supply_radius() > 0. {
+        Some((
+            Icon::Resupply,
+            format!("Supplies allies at {} m", unit.supply_radius()),
+            "Supply radius",
+            "Allied units in range can repair and rearm when stopped.",
+        ))
+    } else if unit.category == "AIR" {
+        Some((
+            Icon::Fuel,
+            format!("Fuel   {} s", unit.fuel_ticks() / isle_rules::HZ),
+            "Fuel",
+            "Flight time includes the reserve needed to return home.",
+        ))
+    } else {
+        crate::sight::air_ring(unit).map(|(label, range)| {
+            (
+                Icon::Air,
+                format!("{label}   {range} m"),
+                "Air sight",
+                "The gold ring shows this range when you hold C on the battlefield.",
+            )
+        })
+    };
+    let button_rect = if let Some((icon, details, title, hint)) = details {
+        symbol(l, icon, 17., 603., 16., MUTED);
+        l.label([36., 589., 136., 28.], details, 12., MUTED);
+        hover.stat([14., 589., 157., 28.], title, hint);
+        [173., 589., 107., 28.]
+    } else {
+        [14., 589., 266., 28.]
+    };
+    let label = match count {
+        0 => "Unarmed".into(),
+        1 => "1 weapon ›".into(),
+        n => format!("{n} weapons ›"),
+    };
+    button(l, button_rect, label, Edit::Weapons, false);
+    if count > 0 {
+        symbol(
+            l,
+            Icon::Weapon,
+            button_rect[0] + (button_rect[2] - 104.) / 2.,
+            603.,
+            15.,
+            MUTED,
         );
     }
-    if let Some(w) = unit.weapons.first().filter(|_| unit.air_defence.is_some()) {
-        let stock = if unit.limited_ammo() {
-            format!("{} missiles", w.ammo)
-        } else {
-            "Auto reload".into()
-        };
-        if let Some(radius) = w.helicopter_range {
-            let rank = a.choice.veterancy;
-            l.label(
-                [16., 527., 264., 20.],
-                format!("HEL {radius} m  •  AIR {} m", w.range),
-                13.,
-                GOLD,
-            );
-            l.label(
-                [16., 548., 264., 20.],
-                format!(
-                    "{}  •  {:.0}% hit  •  {} damage",
-                    RANKS[rank as usize],
-                    100. * w.accuracy_at(rank),
-                    w.damage_at(rank)
-                ),
-                13.,
-                IVORY,
-            );
-            l.label(
-                [16., 569., 264., 20.],
-                format!("{}  •  {stock}", aa_aim(w)),
-                13.,
-                MUTED,
-            );
-            l.label(
-                [16., 590., 264., 20.],
-                "Firing reveals team to helis for 3s",
-                13.,
-                GOLD,
-            );
-            return;
-        }
-        let targets = if w.ground {
-            "Air and ground"
-        } else {
-            "Air only"
-        };
-        let mut range = format!("{} m  •  {}", w.range, aa_aim(w));
-        let mut damage = format!("{targets}  •  {} damage", w.damage);
-        if w.plane_aim.is_some() {
-            damage.push_str(&format!("  •  {stock}"));
-        } else {
-            range.push_str(&format!("  •  {stock}"));
-        }
-        l.label([16., 527., 264., 20.], range, 13., GOLD);
-        l.label([16., 548., 264., 20.], damage, 13., IVORY);
-        if let Some((label, radius)) = crate::sight::air_ring(unit) {
-            l.label(
-                [16., 569., 264., 20.],
-                format!("{label}  •  Detection {radius} m"),
-                13.,
-                GOLD,
-            );
-        }
-    }
-    if unit.category == "AIR" {
-        let seconds = unit.fuel_ticks() / isle_rules::HZ;
-        l.label(
-            [16., 590., 264., 20.],
-            format!("Full fuel  •  {}m {:02}s", seconds / 60, seconds % 60),
-            13.,
-            IVORY,
+}
+
+pub(super) fn enlarged(l: &mut Layout, a: &Armoury) {
+    let unit = &catalog().units[a.focus()];
+    l.label([18., 80., 424., 44.], &unit.name, 19., IVORY);
+    if a.choice.transport.is_some() {
+        button(
+            l,
+            [449., 86., 128., 32.],
+            if a.carrier {
+                "View squad"
+            } else {
+                "View carrier"
+            },
+            Edit::Carrier,
+            false,
         );
     }
-    if unit.weapons.is_empty() {
-        l.label([16., 505., 264., 20.], "Unarmed", 13., IVORY);
+    button(
+        l,
+        [583., 86., 153., 32.],
+        "Back to stats",
+        Edit::Enlarge,
+        false,
+    );
+    for (x, icon, value) in [
+        (18., Icon::Deploys, deployed(unit)),
+        (168., Icon::Health, format!("{} HP", unit.hp)),
+        (
+            294.,
+            Icon::Rank,
+            RANKS[a.choice.veterancy as usize].to_string(),
+        ),
+    ] {
+        symbol(l, icon, x, 594., 20., MUTED);
+        l.label([x + 26., 574., 100., 40.], value, 15., GOLD);
     }
+    button(l, [584., 576., 152., 32.], "Weapons", Edit::Weapons, false);
 }
 
 fn analysis(l: &mut Layout, deck: &Deck) {
@@ -285,7 +356,7 @@ fn analysis(l: &mut Layout, deck: &Deck) {
     for (i, (range, n)) in strength.forward.iter().enumerate() {
         l.label(
             [25., 366. + i as f32 * 22., 255., 22.],
-            format!("{n} deploy at +{} km", range / 1000),
+            format!("{n} deploy at +{} km", *range as f32 / 1000.),
             13.,
             MUTED,
         );
@@ -311,5 +382,68 @@ fn analysis(l: &mut Layout, deck: &Deck) {
             if missing { GOLD } else { GREEN },
             NAVY,
         );
+    }
+}
+
+fn speed(unit: &UnitType, rank: u32) -> String {
+    let factor = unit.speed_factor(rank);
+    if unit.can_fly() {
+        unit.road.to_string()
+    } else {
+        format!("{} / {}", kmh(unit.road * factor), kmh(unit.speed * factor))
+    }
+}
+
+/// Record the hovered cell in editor coordinates. Paint the explanation
+/// last so that neither the next card nor a comparison masks it.
+#[derive(Default)]
+pub(super) struct Hover {
+    cursor: Option<Vec2>,
+    active: Option<(Rect, &'static str, &'static str)>,
+}
+
+impl Hover {
+    pub(super) fn new(cursor: Option<Vec2>) -> Self {
+        Self {
+            cursor,
+            active: None,
+        }
+    }
+
+    pub(super) fn stat(&mut self, [x, y, w, h]: [f32; 4], name: &'static str, text: &'static str) {
+        let cell = Rect::new(x, y, x + w, y + h);
+        if self.cursor.is_some_and(|p| cell.contains(p)) {
+            self.active = Some((cell, name, text));
+        }
+    }
+
+    pub(super) fn paint(&self, l: &mut Layout) {
+        let Some((cell, name, text)) = self.active else {
+            return;
+        };
+        l.text(
+            [cell.min.x, cell.min.y, cell.width(), cell.height()],
+            "",
+            1.,
+            IVORY,
+            CLEAR,
+        )
+        .edge = GOLD;
+        let x = if cell.min.x < 300. {
+            14.
+        } else if cell.min.x < 750. {
+            308.
+        } else {
+            752.
+        };
+        let y = if cell.max.y < 545. {
+            cell.max.y + 5.
+        } else {
+            cell.min.y - 71.
+        };
+        l.block([x, y, 434., 66.], 0x0b1822);
+        l.block([x, y, 3., 66.], GOLD);
+        l.label([x + 14., y + 4., 410., 22.], name, 14., GOLD);
+        l.label([x + 14., y + 24., 410., 38.], text, 13., IVORY);
     }
 }

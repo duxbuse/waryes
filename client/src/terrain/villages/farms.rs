@@ -1,4 +1,4 @@
-//! The agricultural buildings and yards share their village's damage state.
+//! Agricultural buildings have separate integrity, including outlying yards.
 use super::*;
 
 impl Board {
@@ -210,7 +210,7 @@ impl Board {
             11.,
             if kind == Settlement::Orchard { 2 } else { 0 },
         );
-        if ruined {
+        if ruined || self.ruined_at(at(36., -30.)) {
             // Unlike the individual field bins, co-op storage occupies one
             // continuous footprint in Map::visit_structures.
             let (w, d, h) = match kind {
@@ -327,6 +327,12 @@ impl Board {
             let roof = height(a).max(height(b)) + 3. * unit;
             for i in 0..count {
                 let q = centres(i);
+                if self.ruined_at(q) {
+                    if !detail {
+                        self.rubble(&mut g.land, q, Vec2::splat(r), i);
+                    }
+                    continue;
+                }
                 let crest = point(q, roof);
                 if detail {
                     for y in [6., 10.] {
@@ -353,7 +359,7 @@ impl Board {
                     );
                 }
             }
-            if !detail && count > 2 {
+            if !detail && count > 2 && !(0..count).any(|i| self.ruined_at(centres(i))) {
                 let q = point((a + b) * 0.5, roof + radius * 0.6);
                 g.land.block(q, vec3(span + 4., 2., 3.) * unit, IRON);
                 g.land.block(

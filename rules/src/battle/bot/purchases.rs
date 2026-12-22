@@ -329,8 +329,8 @@ mod tests {
                 false,
             )
         };
-        // The truck can reach Abbey in twelve minutes only by taking the road.
-        s.tick = s.duration() - s.next_delivery_tick(0, 1) - 12 * 60 * HZ;
+        // The truck can reach Abbey in six minutes only by taking the road.
+        s.tick = s.duration() - s.next_delivery_tick(0, 1) - 6 * 60 * HZ;
         assert_eq!(pick(&s), Some(0));
         s.tick += 2 * 60 * HZ;
         assert_eq!(pick(&s), None);
@@ -340,7 +340,7 @@ mod tests {
     fn blocked_priority_keeps_the_plan_but_supports_a_reachable_flag() {
         let mut s = truck_only();
         s.phase = Phase::Playing;
-        s.tick = s.duration() - 8 * INCOME_TICKS;
+        s.tick = s.duration() - 4 * INCOME_TICKS;
         s.zones[5].contested = true;
         let mut plan = Plan::default();
         s.decide(0, &mut plan);
@@ -457,12 +457,12 @@ mod tests {
         assert_eq!(role(&s, &flag, PlayStyle::Mechanized), "TNK");
         flag.air = 1;
         flag.contacts = 1;
-        // The gunship can engage aircraft and reach the crisis first.
+        // Pick air cover that can reach the crisis.
         let urgent = s
             .support_card(0, 0, &flag, PlayStyle::Mechanized, false)
             .unwrap();
         let response = &catalog().units[s.decks[0].cards[urgent].unit];
-        assert_eq!(response.category, "HEL");
+        assert!(matches!(response.category.as_str(), "AA" | "HEL"));
         assert!(response.weapons.iter().any(|w| w.air));
         flag.helicopter_blocked = true;
         assert_eq!(role(&s, &flag, PlayStyle::Mechanized), "AA");
