@@ -1,4 +1,4 @@
-STELLAR SIEGE    /    CONQUEST    /    0.5.1
+STELLAR SIEGE    /    CONQUEST    /    0.6.0
 Windows and Linux x86-64   •   Ashfall
 
 Extract the x64 package into a folder you can write to.
