@@ -3556,7 +3556,7 @@ checksum = "a6cb138bb79a146c1bd460005623e142ef0181e3d0219cb493e02f7d08a35695"
 
 [[package]]
 name = "isle-net"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3569,7 +3569,7 @@ dependencies = [
 
 [[package]]
 name = "isle-rules"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "glam",
  "serde",
@@ -6014,7 +6014,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "stellar-siege"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "base64 0.22.1",
  "bevy",

@@ -1,4 +1,4 @@
-STELLAR SIEGE    /    CONQUEST    /    0.4.0
+STELLAR SIEGE    /    CONQUEST    /    0.5.0
 Windows and Linux x86-64   •   Ashfall
 
 Windows
@@ -14,21 +14,23 @@ Use an up-to-date graphics driver. Maps, units, music and fonts are
 included. Both players need the same game version for multiplayer.
 
 PLAY WITH A FRIEND
-1. Choose Host game on the main menu. Use Copy invite to send the
-   full SS3. code to your friend privately. It expires after five minutes.
-2. Your friend copies the code and chooses Paste invite & join at the
-   main menu. Pressing Ctrl+V there also works.
-3. Each player buys a starting force and presses Ready.
+1. Choose Play. Click + Friend on your team for co-op or beside the
+   opposing CPU for a duel. Choose Create invites.
+2. Use Copy invite to send the full SS3. code to your friend privately.
+   It expires after five minutes. Your friend can use Paste invite & join
+   in the game lobby or press Ctrl+V from the main menu.
+3. Once everyone joins, the host chooses Open deployment.
+4. Each player buys a starting force and presses Ready.
 
 YOUR FIRST MATCH
 Release on the same menu button to confirm. Drag off or press Esc to cancel.
-1. Select Skirmish. Start on Black Isle, a 45 km crossing fight. Choose
+1. Select Play. Start on Black Isle, a 20 km crossing fight. Choose
    a deck and CPU difficulty. Check flag values on the map, then select
-   Deploy vs CPU. The clock is stopped.
+   Deploy. The clock is stopped.
 2. Press P for a starter force or open Unit cards at the top left,
    pick a card and click deployment ground. Reset refunds the opening.
    You can change decks before your first purchase or after a reset.
-3. Deployment shows at least 16 km. Shift+Tab inspects a unit. Press
+3. Deployment shows at least 7.1 km. Shift+Tab inspects a unit. Press
    Home to see all your units. Send a commander (CMD) or its transport
    (CMD+) to a flag. Press Enter to begin. Use E to unload on arrival.
 4. Only commanders can capture or contest flags. Hold for three seconds
@@ -38,31 +40,45 @@ Release on the same menu button to confirm. Drag off or press Esc to cancel.
    Allow about 45 minutes for a match. An unbeatable lead ends it early.
    Close disputes can add 30 seconds.
 5. You have 1,500 credits at deployment and earn 200 each minute before
-   regulation ends. Click Plan wave. Choose cards or groups, pick
-   the gate and movement if needed and click destinations. Confirm sends
-   the whole wave when funded. Unspent credits carry over.
+   regulation ends. Choose Reinforce, pick a card and click a destination.
+   Unspent credits carry over.
 6. After a match, review the tactical replay or vote to swap sides and
    start a fresh deployment. Leaving the match clears the replay.
 
 In battle, click Reinforce at the top left to open the card list.
-Close cards folds it away, even during wave planning. Select a unit to see
+Close cards folds it away. Select a unit to see
 commands and their shortcuts. Adjust the size of the interface under
 Settings > Graphics > Interface size. Adaptive is the default.
 
 Watch the tip by the minimap for help with your first commander, flag and
 reinforcements. Click the cross to hide it for the rest of the session.
 
-Each map is 45 km across. A Transport Truck does 120 km/h on roads
+Each map is 20 km across. A Transport Truck does 120 km/h on roads
 and 50 km/h off-road. One clear road kilometre takes 30 game seconds.
 New reinforcements default to Fast Move so drivers can use quicker road
 routes. Choose another arrival order before clicking the destination.
 
-In solo play, choose 8× to next event to speed through travel. New orders,
-contacts, shots, arrivals and flag activity return you to normal speed.
-When a location is known, a gold frame briefly marks it on the minimap.
-Left-click Show to look there and keep your selection. Releasing a right
-click over Show cancels the order and leaves your queue intact.
+In solo play, choose Pause or click the speed multiplier to cycle through
+1×, 2×, 4× and 8×. Inbound units show an estimated arrival time.
 Near the finish the scoreboard shows the gap and points per four seconds.
+
+FIELD NOTES
+A low war horn and banner announce the start. Adjust the horn with
+the Sound effects slider. When selecting several types,
+click a type card or press Tab to focus that type. Gold marks the active
+cards. Check the health bar and ammunition before giving an order.
+
+Use Fire ground (I) or Unload at (O) on the bottom command bar.
+Select squads and carriers together and right-click one of the carriers.
+Each squad boards the nearest available transport. While digging with Y,
+right-drag to face the wall. Unit alerts can focus the camera on a fight.
+The recovery relay lasts five minutes. Hover for details. Hold it for
+15 uncontested seconds to recover up to 30 points toward a tie.
+
+In the Armoury, click a card to inspect it or open its carrier list.
+Double-click or drag a roster entry onto the deck to add it. Add LOG
+resupply trucks and helicopters for a 200 m radius, or place a fixed
+500 m supply base during deployment. Stop for 4s to repair and rearm.
 
 FLYING COMMANDERS
 The 101st Airborne and 8th Assault can fly command squads. Unload with E.
@@ -99,10 +115,11 @@ Only 101st Airborne and 8th Assault have Ace fighters and guided AA
 helicopters in HEL. Helicopters and ground AA resupply after four
 seconds stopped at a friendly gate.
 
-Planes spot aircraft. Ground AA that fires at a plane gives away its
-position for up to three seconds. Allies can spot other ground targets
+Planes see exposed ground units up to 1,000 m away. Firing AA in the
+open reveals its position for up to three seconds. Allies can spot other ground targets
 for your planes. Hold C with a plane selected to see its air sight range.
-Buy new planes in AIR. Open Airwing with B to see your nine slots.
+Opening planes wait in the Airwing. Press B for your nine slots.
+Refund planes here before launch. The horn and banner mark battle start.
 Choose Locate to select a plane and press V to evacuate. Planes also
 leave on low fuel, empty ammo or below 25% HP. They can be shot down
 on the way out. Airwing shows the longest service job and time left.
@@ -122,14 +139,24 @@ A suppressed unit cannot fire. Routing takes priority in the panel.
 Select AA to see lock progress and the reload countdown. Lock lost means
 the launcher lost its aim before firing.
 
+Watch the small rings above your units. The outside ring belongs to the
+weapon with the highest penetration. Blue fills while aiming. Gold marks
+show rounds left in a burst. Green fills as the gun reloads. A dashed
+ring means the gun cannot pierce the target. A tank can fire its cannon
+at armour and its hull gun at exposed infantry. See F2, then Weapons.
+
 Gate shows when your next delivery reaches the map. Goal estimates arrival
 at the destination. Select a single moving unit for its remaining travel
 time. Combat and traffic can delay it. Fuel limit warns that a plane will
 turn back early.
 
-Look for dust on a ground miss, sparks on a glancing hit and a flash
-with smoke on penetration. Stereo sound follows your view. A hidden
-attacker can hit your unit without giving away the firing position.
+Hull guns sweep dust across the target’s front. Cannon rounds can
+ricochet. Missed lasers glance skyward or down into the ground.
+Missiles that miss fly on until they crash. Anti-air missiles try to
+turn back before falling. Heavy ground impacts can leave craters for
+the rest of the match. Craters do not change cover or movement.
+Stereo sound follows your view. A hidden attacker can hit your unit
+without giving away the firing position.
 Click Commander hit or Commander lost to see where it happened. The
 minimap marks recent threats. Click a flag capture or loss to see the flag.
 Settings > Gameplay > Reduce flashes dims combat effects.
@@ -151,11 +178,10 @@ A double knock signals rejection. Green rings mark queued destinations.
 In multiplayer, Pending means an order is awaiting host confirmation.
 Accepted confirms the order. Rejected by host means it failed. If you
 see No confirmation, check your orders and arrivals before trying again.
-The game keeps a rejected wave for editing. It never resends it for you.
 Selecting another unit or clearing selection overrides delayed purchases.
 
-Each district has one health pool, including its outlying farmsteads.
-When the district falls, occupants leave. Rubble blocks movement but
+Each building has its own health and garrison.
+When a building falls, occupants leave. Rubble blocks movement but
 no longer blocks sight. Trees keep their cover. Field defences have
 their own health. Roads, rail lines and water works do not take damage.
 
@@ -174,13 +200,29 @@ from the treatment plants to the towns. Hover over a pipe for its source
 and destination or over a farming village for its house and field counts.
 Green areas mark national parks, protected forests and nature reserves.
 Look for the paths around the ranger stations. Woodland provides cover.
+From open ground the second tree blocks sight. From woodland the third
+does. A line that clips the foliage counts even if it misses the trunk.
+Stand behind two trees near the edge to see out while staying
+hidden from a ground unit in the open. Watch for flanking observers.
+Quiet infantry gain one stealth tier, up to Exceptional. Look for
+Concealed in green. A shot suspends the bonus for three seconds.
 
 Hold C over the map to preview ground visibility. Blue is visible.
 Red is blocked. With nothing selected, compare the five optics rings.
-With a selection, see the first unit's range. Stealth still affects spotting.
+With a selection, rings show spotting ranges by target stealth in the open.
+Zoom out to fit the outer rings. Over a roof, look for Garrison in the
+Ground line of sight key. Aircraft can see over trees and buildings.
+Skimmers, planes and flying helicopters must get within 100 m to spot
+ground units under trees or inside buildings, even after a shot.
+Just beyond the far wall, a roof blocks the aircraft’s view for a few
+metres. Teal shows a single tree cutting spotting range to 65%.
+Overlapping crowns block sight. Infantry can still see and shoot up
+from cover at normal ranges.
+Red ground on the preview can have a visible aircraft above it.
+Look for a blue lane out of the trees. Use H to limit firing.
 
 Ground units move around tree trunks, houses and sheds. Click the road to
-travel into town. Infantry can occupy the district at its central landmark.
+travel into town. Infantry can occupy individual houses.
 Rubble stays solid. Air units can fly over these obstacles.
 
 The brass line marks the map edge. Shaded water blocks ground travel
@@ -190,17 +232,20 @@ PLAY WITH FRIENDS
 Use this same build on all computers. The host runs the match. Keep the
 game open. You can play without an account or separate server.
 
-• For a duel use Host game. To choose a map or play up to 5v5, use
-  Skirmish → Edit teams. Hosting gives Ember seat 1 to a guest.
-  Add a CPU or a friend to extra seats on either side.
-• Choose Host online, or Host on LAN if everyone shares a local network.
-  Use Copy invite and send the complete SS3. code privately. Each friend
-  needs a different code. Unused codes expire after five minutes.
-• Guests copy their code and choose Paste invite & join or press Ctrl+V
-  at the menu. Everyone joins before deployment. Everyone presses Ready
-  to start. Pick your deck before buying any units.
-• Online sessions can start relayed, switch to Direct or stay relayed.
-  The host shows the slowest ping and reports Relay if any client uses it.
+• Choose Play to see the roster, map and decks. Add friends to your
+  team for co-op or replace the opposing CPU with a friend for a duel.
+  Choose Switch team on your own row to move with your deck. Other
+  players and bots stay in place. Each team has room for five players.
+• Choose Create invites. Use Copy invite to send each friend their own
+  code privately. Unused codes expire after five minutes. The game picks
+  a connection automatically and indicates when invites are local only.
+• Guests use Paste invite & join in the lobby or Ctrl+V at the main menu.
+  Both guests and hosts can switch teams before deployment. The host
+  can change maps and add bots. Fill both teams to open deployment.
+  Pick a deck before buying units. Everyone presses Ready to begin.
+• The top-right corner shows the worst connection. Hover for each
+  guest’s ping and packet loss. Down is traffic to the guest and Up
+  is traffic to the host. Match the P numbers to the invite roster.
   Keep both games open during brief interruptions. A connection loss
   pauses the room and allows 30 seconds for automatic reconnection.
   Exiting or missing the deadline ends the room. Forfeit concedes for
@@ -238,7 +283,9 @@ Z / H             Toggle return fire per unit / set the whole selection
 C                 Hold to see line of sight at the pointer, selection optional.
 L / Delete        Refund selected deployments before readying up.
 X                 Send an empty unarmed carrier back for a refund in battle.
-N                 Open or close the wave planner in battle, selection optional.
+J                 Reposition a deployment. Recon has a dotted gold limit.
+I                 Fire at ground. Keep allies clear. Q stops firing.
+O                 Fast move and unload. Shift-click to queue after boarding.
 Ctrl+F1–F8        Choose a stocked category in deck order.
 Shift+F1–F12      Pick an available card from this page onward. F4–F12
                   also work without Shift. Left-click places a card.
@@ -246,7 +293,8 @@ Shift+F1–F12      Pick an available card from this page onward. F4–F12
 Wheel / trackpad  Zoom towards the pointer, turn pages over the deck
 Home              Return to the whole battlefield
 WASD              Pan the map, even with units selected or during replay.
-Arrows            Pan with or without a selection. Middle drag also pans.
+Arrows            Pan with or without a selection. Shift + middle drag also pans.
+Middle drag       Rotate. Home resets. Zoom down to 120 m across.
 Minimap           Click to focus, right-click to send the selection.
 Space             Pause solo play or replay
 F1 / Esc          Match menu. Esc first cancels a drag, order or placement.
@@ -261,7 +309,20 @@ Replay            Drag the timeline or seek 10 seconds with Left or Right.
                   Click the speed multiplier to cycle speed. Esc shows results.
 
 THE ARMOURY
-Clone a starter to edit it. Choose its division, cards, transports, ranks
-and groups. Save to use it in your next battle. Simulate both sides tries
+Clone a starter to edit it. Double-click the title to rename the deck.
+Choose the division, cards, transports and ranks. The faction name shows
+in mint for SDF or gold for Vanguard. Blue and red mark the Azure and
+Ember teams. Either team can field either faction.
+
+Choose Enlarge to see a full rotation. Press Esc to return to the stats.
+Deploys shows how many troops or vehicles you buy. Carries shows how
+many squads can ride inside. Click Weapons or the weapon count for
+illustrated profiles. Hover over any unit or weapon stat icon, label
+or value for an explanation. Hover over Morale recovery to see how rank
+helps. Open the transport list and hover to inspect each option.
+Click to select one. View squad and View carrier switch the inspector.
+Green values show rank improvements. Carriers share the squad's rank.
+
+Save to use the deck in your next battle. Simulate both sides tries
 the deck from each side of the map. Copy code and Import share SS1. deck
 codes. Decks and records are local. A deck code is separate from an invite.
