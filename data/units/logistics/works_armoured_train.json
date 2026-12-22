@@ -1,0 +1,20 @@
+{
+  "id": "works_armoured_train",
+  "name": "Armoured train",
+  "category": "RAIL",
+  "tags": [],
+  "cost": 0,
+  "health": 32,
+  "speed": { "road": 200, "offRoad": 0, "rotation": 0 },
+  "armor": { "front": 20, "side": 14, "rear": 8, "top": 4 },
+  "optics": "Poor",
+  "stealth": "None",
+  "forwardDeploy": 0,
+  "weapons": [],
+  "isCommander": false,
+  "commanderAuraRadius": 0,
+  "transportCapacity": 0,
+  "canBeTransported": false,
+  "transportSize": 1,
+  "veterancyBonus": 0
+}

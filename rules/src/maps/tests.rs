@@ -163,6 +163,27 @@ fn abbey_has_a_fast_route_to_its_southern_hamlet() {
 }
 
 #[test]
+fn highways_run_clear_between_entries_and_junctions() {
+    let mut dead_ends = Vec::new();
+    for map in (0..COUNT).map(get) {
+        for &road @ [a, b] in &map.roads {
+            assert!(map.segment_open(a, b), "{} blocked {road:?}", map.name);
+            for end in road {
+                let joins = map
+                    .roads
+                    .iter()
+                    .chain(&map.secondary_roads)
+                    .any(|&other| other != road && offset(end, other) < 0.01);
+                if !joins && !map.entries.iter().flatten().any(|&p| p == end) {
+                    dead_ends.push((map.name, end));
+                }
+            }
+        }
+    }
+    assert!(dead_ends.is_empty(), "{dead_ends:?}");
+}
+
+#[test]
 fn secondary_roads_stay_on_land_and_stop_clear_of_buildings() {
     for m in (0..COUNT).map(get) {
         for (i, &edge) in m.secondary_roads.iter().enumerate() {

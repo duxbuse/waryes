@@ -47,7 +47,6 @@ fn first_step(g: &Game) -> Option<Tip> {
         || s.tick >= 12 * 60 * HZ
         || g.deploying()
         || g.placing()
-        || g.mode == Mode::Garrison
     {
         return None;
     }
@@ -82,7 +81,10 @@ fn first_step(g: &Game) -> Option<Tip> {
             if !g.docked() && !g.roster_open {
                 return Some(Tip::new("Choose units manually", Some(Action::Roster)));
             }
-            return Some(Tip::new("P · Deploy your starter", None));
+            return Some(Tip::new(
+                g.key_hint("{Starter} · Deploy your starter"),
+                None,
+            ));
         }
         if s.deliveries
             .iter()
@@ -120,7 +122,7 @@ fn first_step(g: &Game) -> Option<Tip> {
         return Some(Tip::new("Wait for CMD to rally", None));
     }
     if lobby && !unit.orders.is_empty() {
-        return Some(Tip::new("Route planned · Enter", None));
+        return Some(Tip::new(g.key_hint("Route planned · {Accept}"), None));
     }
     let destination = unit.orders.first().and_then(|command| match command {
         Command::Move(pos)
@@ -211,6 +213,7 @@ mod tests {
     fn offscreen_flag_can_be_found_without_sending_the_commander() {
         let mut g = Game::default();
         g.launch(Room::Practice);
+        g.perform(Action::Starter);
         g.perform(Action::Vote);
         g.perform(Action::Clear);
         let pick = layout(&g)
@@ -270,7 +273,7 @@ mod tests {
                 .into_iter()
                 .filter(|i| {
                     i.content.to_lowercase().contains("unload")
-                        && i.content != "Unload   E"
+                        && i.content != "Unload   Q"
                         && !i.content.starts_with("Unload at")
                 })
                 .collect::<Vec<_>>()

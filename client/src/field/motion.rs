@@ -4,37 +4,9 @@ use super::*;
 use models::Kind;
 use std::f32::consts::{PI, TAU};
 
-#[derive(Default)]
-pub(super) struct Poses {
-    current: HashMap<u32, Pose>,
-    previous: HashMap<u32, Pose>,
-    key: Option<(u32, u32)>,
-}
+pub(super) type Poses = Sightings<Pose>;
 
 impl Poses {
-    pub fn begin(&mut self, g: &Game, seconds: f32) -> f32 {
-        let state = g.state();
-        std::mem::swap(&mut self.previous, &mut self.current);
-        self.current.clear();
-        let live = g.field_open()
-            && g.view.connected
-            && g.history.cursor.is_none()
-            && state.phase == Phase::Playing;
-        if !live
-            || self
-                .key
-                .is_none_or(|(round, tick)| round != state.round || tick > state.tick)
-        {
-            self.previous.clear();
-        }
-        self.key = live.then_some((state.round, state.tick));
-        if !live || g.solo_paused() {
-            0.
-        } else {
-            seconds.min(0.1)
-        }
-    }
-
     pub fn update(&mut self, g: &Game, u: &Unit, p: Vec2, dt: f32) -> Pose {
         if g.history.cursor.is_some() {
             return Pose::replay(g, u, p);
@@ -80,9 +52,15 @@ fn gap(from: f32, to: f32) -> f32 {
     (to - from + PI).rem_euclid(TAU) - PI
 }
 
-#[derive(Clone, Copy)]
+// Roll one degree per degree/second of yaw, up to a 45° bank.
+fn jet_bank(turn_rate: f32) -> f32 {
+    turn_rate.clamp(-PI / 4., PI / 4.)
+}
+
+#[derive(Clone, Copy, Default)]
 pub(super) struct Pose {
     pos: Vec2,
+    age: f32,
     heading: f32,
     speed: f32,
     bank: f32,
@@ -100,39 +78,36 @@ pub(super) struct Pose {
 impl Pose {
     // Derive a pose from the recording alone. Seeking cannot inherit a live
     // turret bearing, impulse, or a pose from a previous sighting.
-    fn replay(g: &Game, u: &Unit, pos: Vec2) -> Self {
+    pub(super) fn replay(g: &Game, u: &Unit, pos: Vec2) -> Self {
         let mut pose = Self::at(u, pos);
         let kind = role(u);
         let seconds = g.history.seconds();
+        pose.age = seconds;
         pose.rotor = (seconds * rotor_rate(kind, u)).rem_euclid(TAU);
-        if matches!(kind, Kind::Squad | Kind::Walker)
-            && let Some((stride, speed)) = g.history.walk(u.id)
-        {
+        if let Some((stride, speed, turn_rate)) = g.history.model_motion(u.id) {
+            if kind == Kind::Jet {
+                pose.bank = jet_bank(turn_rate);
+            }
             pose.speed = speed;
             pose.stride = stride;
         }
         pose
     }
 
-    fn at(u: &Unit, pos: Vec2) -> Self {
+    pub(super) fn at(u: &Unit, pos: Vec2) -> Self {
         Self {
             pos,
             heading: u.heading,
-            speed: 0.,
-            bank: 0.,
-            pitch: 0.,
-            impact: 0.,
-            stride: 0.,
-            crouch: 0.,
-            rotor: 0.,
-            turret: u.heading,
-            target: None,
-            hold: 0.,
-            recoil: 0.,
+            turret: u
+                .weapons
+                .first()
+                .and_then(|w| w.bearing)
+                .unwrap_or(u.heading),
+            ..default()
         }
     }
 
-    fn advance(&mut self, u: &Unit, p: Vec2, dt: f32) {
+    pub(super) fn advance(&mut self, u: &Unit, p: Vec2, dt: f32) {
         if dt <= 0. {
             return;
         }
@@ -145,8 +120,17 @@ impl Pose {
             *self = Self::at(u, p);
             return;
         }
+        self.age += dt;
         let walking = matches!(kind, Kind::Squad | Kind::Walker);
+        let facing_target = u.aim > 0
+            && !u.plane()
+            && unit
+                .weapons
+                .iter()
+                .zip(&u.weapons)
+                .any(|(w, lock)| !w.turret && lock.aim > 0);
         let facing = if walking
+            && !facing_target
             && delta.length_squared() > 0.0001
             && !matches!(u.orders.first(), Some(Command::Reverse(_)))
         {
@@ -154,17 +138,22 @@ impl Pose {
         } else {
             u.heading
         };
-        let turning = gap(self.heading, facing) * (1. - (-22. * dt).exp());
+        let turning = gap(self.heading, facing)
+            * if facing_target {
+                1.
+            } else {
+                1. - (-22. * dt).exp()
+            };
         self.heading += turning;
         let turn = (turning / dt / 4.).clamp(-1., 1.);
         let bank = match kind {
-            Kind::Jet => 0.46,
-            Kind::Lift if u.airborne() => 0.21,
+            Kind::Jet => jet_bank(turning / dt),
+            Kind::Lift if u.airborne() => turn * 0.21,
             Kind::Walker | Kind::Squad => 0.,
-            _ => 0.038,
+            _ => turn * 0.038,
         };
         let response = 1. - (-10. * dt).exp();
-        self.bank += (turn * bank - self.bank) * response;
+        self.bank += (bank - self.bank) * response;
         let travel = delta.dot(Vec2::from_angle(self.heading));
         let speed = (travel / dt / unit.field_mps().max(1.)).clamp(-1., 1.);
         // A quick weight transfer onto the rear suspension when accelerating,
@@ -180,7 +169,7 @@ impl Pose {
         self.speed += (speed - self.speed) * response;
         if kind == Kind::Squad {
             let cover = if self.speed.abs() < 0.08 {
-                ((u.suppression - 25.) / 50.).clamp(0., 1.)
+                ((75. - u.morale) / 50.).clamp(0., 1.)
             } else {
                 0.
             };
@@ -207,9 +196,24 @@ impl Pose {
                     .then_some((effect, shot))
             })
             .max_by_key(|(effect, _)| effect.event.id);
-        if let Some((effect, shot)) = firing {
+        if let Some((effect, _)) = firing {
             let t = effect.age / 0.26;
             self.recoil = (1. - t).powi(2) * (t * 12.).min(1.);
+        }
+        // An observed impact can be older than the current gun orientation.
+        if let Some(angle) = u.weapons.first().and_then(|w| w.bearing) {
+            self.turret = angle;
+            return;
+        }
+        if catalog().units[u.kind]
+            .weapons
+            .first()
+            .is_some_and(|w| !w.turret)
+        {
+            self.turret = self.heading;
+            return;
+        }
+        if let Some((effect, shot)) = firing {
             if let Some(strike) = effect.event.impact {
                 let vector = Vec2::from(strike.pos) - Vec2::from(shot.unit.pos);
                 if vector.length_squared() > 0.01 {
@@ -235,19 +239,93 @@ impl Pose {
             .map(|p| *p - self.pos)
             .filter(|v| v.length_squared() > 0.01)
             .map(|v| v.to_angle())
-            .unwrap_or(if self.hold > 0. {
-                self.turret
-            } else {
-                self.heading
+            .unwrap_or_else(|| {
+                if self.hold > 0. {
+                    return self.turret;
+                }
+                if matches!(
+                    u.orders.first(),
+                    Some(
+                        Command::AttackGround(_)
+                            | Command::SmokeShell(_)
+                            | Command::AttackBuilding(_)
+                    )
+                ) {
+                    return self.heading;
+                }
+                // Slow sector checks only when the primary has no contact.
+                let (time, idle) = self.idle(u);
+                let sweep = match role(u) {
+                    Kind::TrackedAA | Kind::Towed => 0.31,
+                    Kind::Titan => 0.14,
+                    _ => 0.06,
+                };
+                self.heading + sweep * idle * (1.6 * (time * 0.73).sin()).tanh()
             });
         let error = gap(self.turret, aim);
-        self.turret += (error * (1. - (-14. * dt).exp())).clamp(-4. * dt, 4. * dt);
+        let limit = catalog().units[u.kind].turret_rate() * dt;
+        self.turret += (error * (1. - (-14. * dt).exp())).clamp(-limit, limit);
     }
 
     /// Signed velocity and hull direction are already smoothed for the
     /// suspension. The dust follows the same response, including reverse.
     pub(super) fn travel(&self) -> (f32, f32) {
         (self.speed, self.heading)
+    }
+
+    // The visual clock belongs to this sighting. A short fade lets motion
+    // estimates settle before a newly visible model appears to be parked.
+    pub(super) fn idle(&self, u: &Unit) -> (f32, f32) {
+        let time = self.age + (u.id % 256) as f32 * 2.4;
+        let fade = ((self.age - 0.1) * 2.).clamp(0., 1.);
+        (time, fade * (1. - self.speed.abs() * 4.).max(0.))
+    }
+
+    fn rest_pose(&self, u: &Unit, body: &mut Transform) {
+        let (t, idle) = self.idle(u);
+        if idle == 0. {
+            return;
+        }
+        let kind = role(u);
+        let (pitch, roll) = match kind {
+            Kind::Lift if u.airborne() => {
+                let height = 1. - u.landing_ticks as f32 / isle_rules::LANDING_TICKS as f32;
+                body.translation.y += body.scale.y * idle * height * 0.13 * (1.91 * t).sin();
+                (0.018 * (1.61 * t).sin(), 0.024 * (1.37 * t).cos())
+            }
+            Kind::Jet => (0.009 * (1.36 * t).sin(), 0.019 * (1.17 * t).cos()),
+            _ if kind == Kind::Scout || catalog().units[u.kind].skimmer() => {
+                let clearance = if kind == Kind::Scout { 0. } else { 0.1 };
+                body.translation.y += body.scale.y * idle * (clearance + 0.09 * (2.56 * t).sin());
+                (0.021 * (2.56 * t).cos(), 0.026 * (1.83 * t).sin())
+            }
+            // Pivot about the feet as weight transfers from leg to leg.
+            Kind::Walker => (0.011 * (1.71 * t).cos(), 0.022 * (1.22 * t).sin()),
+            Kind::Towed | Kind::Base | Kind::Squad => return,
+            Kind::Battery if dismounted_gun(u) => return,
+            // Low amplitude, two engine frequencies so the suspension beats
+            // gently without a whole column rocking in perfect unison.
+            _ => (0.003 * (36.7 * t).sin(), 0.004 * (41.2 * t).cos()),
+        };
+        body.rotation *= Quat::from_rotation_z(pitch * idle) * Quat::from_rotation_x(roll * idle);
+    }
+
+    pub(super) fn infantry(
+        &self,
+        u: &Unit,
+        body: Transform,
+        rig: &Rig,
+        phase: f32,
+        watch: f32,
+        crouch: f32,
+    ) -> (usize, Transform) {
+        let mut soldier = *self;
+        soldier.stride = (soldier.stride + phase).rem_euclid(TAU);
+        if soldier.speed.abs() <= 0.08 && u.aim == 0 {
+            soldier.heading += watch;
+        }
+        soldier.crouch = soldier.crouch.max(crouch.clamp(0., 1.));
+        soldier.body(u, body, rig)
     }
 
     pub fn body(&self, u: &Unit, mut body: Transform, rig: &Rig) -> (usize, Transform) {
@@ -268,6 +346,9 @@ impl Pose {
         } else {
             body.rotation *=
                 Quat::from_rotation_z(self.pitch) * Quat::from_rotation_x(self.bank + self.impact);
+        }
+        if role(u) != Kind::Squad {
+            self.rest_pose(u, &mut body);
         }
         (rig.body, body)
     }
@@ -291,6 +372,13 @@ impl Pose {
         let barrel = mount * Transform::from_translation(-axis * self.recoil);
         (mount, barrel, barrel.transform_point(tip))
     }
+}
+
+pub(super) fn dismounted_gun(u: &Unit) -> bool {
+    // Foot mortars, fixed weapons and guns that move at walking speed share
+    // the self-propelled battery mesh but have no engine to idle.
+    let gun = &catalog().units[u.kind];
+    gun.can_be_transported || gun.road <= 10.
 }
 
 // Bound cadence in accelerated games independently of travel distance.
@@ -349,6 +437,29 @@ mod tests {
         g.view.connected = true;
         g.view.state.phase = Phase::Playing;
         g
+    }
+
+    #[test]
+    fn jets_bank_into_a_sustained_turn_and_level_out_on_course() {
+        let mut u = tank();
+        u.kind = catalog()
+            .units
+            .iter()
+            .position(|u| u.id == "sdf_nova_aa")
+            .unwrap();
+        let dt = 1. / 60.;
+        let mut pose = Pose::at(&u, Vec2::ZERO);
+        for direction in [-1., 1.] {
+            for _ in 0..60 {
+                u.heading += direction * PI / 4. * dt;
+                pose.advance(&u, pose.pos + Vec2::from_angle(u.heading) * 7., dt);
+            }
+            assert!((pose.bank - direction * PI / 4.).abs() < 0.02);
+            for _ in 0..60 {
+                pose.advance(&u, pose.pos + Vec2::from_angle(u.heading) * 7., dt);
+            }
+            assert!(pose.bank.abs() < 0.01);
+        }
     }
 
     #[test]
@@ -472,12 +583,12 @@ mod tests {
             pose.advance(&u, p, dt);
         }
         assert!(pose.stride > 0. && pose.heading > 1.2);
-        u.suppression = 90.;
+        u.morale = 10.;
         for _ in 0..28 {
             pose.advance(&u, p, dt);
         }
         assert!(pose.body(&u, Transform::IDENTITY, &rig).0 > STEPS);
-        u.suppression = 0.;
+        u.morale = 100.;
         for _ in 0..28 {
             pose.advance(&u, p, dt);
         }
@@ -596,6 +707,32 @@ mod tests {
     }
 
     #[test]
+    fn live_and_replay_turrets_follow_the_simulated_bearing() {
+        let mut g = match_view();
+        let mut gun = tank();
+        gun.pos = [-8050., 0.];
+        gun.weapons.push(isle_rules::WeaponState {
+            bearing: Some(0.4),
+            turning: true,
+            ..default()
+        });
+        let mut pose = Pose::at(&gun, gun.pos.into());
+        pose.aim(&g, &gun, 0.1);
+        assert_eq!(pose.turret, 0.4);
+        g.view.state.units = vec![gun];
+        g.history(0.);
+        g.view.state.tick = HZ;
+        g.view.state.units[0].weapons[0].bearing = Some(1.4);
+        g.history(0.);
+        g.view.connected = false;
+        g.perform(Action::Replay);
+        g.speed = 1;
+        g.history(0.5);
+        let u = &g.state().units[0];
+        assert!((Pose::replay(&g, u, u.pos.into()).turret - 0.9).abs() < 0.001);
+    }
+
+    #[test]
     fn turret_tracks_its_own_visible_contact_before_the_first_shot() {
         let mut g = match_view();
         let mut gun = tank();
@@ -609,15 +746,35 @@ mod tests {
                 ..default()
             },
         ];
+        let mut pose = Pose::at(&gun, Vec2::ZERO);
+        let step = |pose: &mut Pose, g: &Game| {
+            pose.advance(&gun, Vec2::ZERO, 0.05);
+            pose.aim(g, &gun, 0.05);
+        };
+        // An unavailable target must have no bearing on the idle sweep.
+        let mut sweep = 0_f32;
+        for _ in 0..60 {
+            step(&mut pose, &g);
+            sweep = sweep.max(pose.turret.abs());
+        }
+        assert!((0.05..0.2).contains(&sweep));
         g.displayed.insert(2, Vec2::Y * 100.);
         g.displayed.insert(3, -Vec2::Y * 80.);
-        let mut pose = Pose::at(&gun, Vec2::ZERO);
-        pose.aim(&g, &gun, 0.05);
-        assert!(pose.turret > 0.);
+        let before = pose.turret;
+        for _ in 0..20 {
+            step(&mut pose, &g);
+        }
+        assert!(((pose.turret - before).to_degrees() - 30.).abs() < 0.001);
+        for _ in 0..60 {
+            step(&mut pose, &g);
+        }
+        assert!((pose.turret - PI * 0.5).abs() < 0.001);
         assert_eq!(pose.recoil, 0.);
         g.displayed.remove(&2);
-        pose.aim(&g, &gun, 0.25);
-        assert!(pose.turret.abs() < 0.01);
+        for _ in 0..80 {
+            step(&mut pose, &g);
+        }
+        assert!(pose.turret.abs() < 0.2);
     }
 
     #[test]

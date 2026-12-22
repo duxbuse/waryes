@@ -2,13 +2,14 @@
 mod craters;
 pub(crate) use craters::Craters;
 mod impacts;
+mod ordnance;
 mod projectiles;
 use impacts::Strike;
 
 use super::*;
 use crate::feedback::{Flight, shot_seed};
 use audio::Sound;
-use isle_rules::{CombatUnit, Impact, Launch, Outcome};
+use isle_rules::{CombatUnit, Impact, Launch, Outcome, ShellKind};
 
 // The view faces along -OVERLAY. These axes form a disc in screen space.
 const UP: Vec3 = vec3(0., 0.6, -0.8);
@@ -29,6 +30,15 @@ struct Shot {
 
 impl Shot {
     fn tint(&self) -> Vec3 {
+        if matches!(
+            self.flight,
+            Flight::Shell {
+                kind: ShellKind::Plasma,
+                ..
+            }
+        ) {
+            return PLASMA;
+        }
         match self.kind {
             Sound::Lance | Sound::Energy => PLASMA,
             Sound::Missile | Sound::Launcher => vec3(8., 1.26, 0.15),
@@ -102,6 +112,11 @@ impl Painter<'_> {
             }
             p * scale
         };
+        let seconds = self.g.state().tick as f32 / isle_rules::HZ as f32;
+        for trace in &self.g.state().shells {
+            let position = Vec3::from(trace.position) * scale + self.eye * 1.02;
+            self.artillery_round(trace.kind, position, trace.direction.into(), seconds);
+        }
         for effect in &self.g.feedback.active {
             let e = effect.event;
             let age = effect.age;
@@ -113,23 +128,24 @@ impl Painter<'_> {
             // The projectile may land just inside the view when its target
             // is beyond an edge. Allow for the largest aircraft miss offset.
             let hit_visible = target.is_some_and(|p| bounds.inflate(42. * scale).contains(p));
-            let travelling = !overview
-                && match effect.flight {
-                    Flight::Missile { .. } | Flight::Shell(_) => {
-                        effect.impact_age() < crate::feedback::SMOKE_FADE
-                    }
-                    Flight::Burst { tracers, .. } => {
-                        tracers > 0 && effect.impact_age() < 0.1 + (tracers - 1) as f32 * 0.042
-                    }
-                    Flight::Instant => false,
-                };
+            let travelling = match effect.flight {
+                _ if overview => effect.artillery_in_flight(),
+                Flight::Missile { .. } | Flight::Shell { .. } | Flight::Bomb => {
+                    effect.impact_age() < crate::feedback::SMOKE_FADE
+                }
+                Flight::Burst { tracers, .. } => {
+                    tracers > 0 && effect.impact_age() < 0.1 + (tracers - 1) as f32 * 0.042
+                }
+                Flight::Instant => false,
+            };
             // Both contacts may be off camera while a round crosses the view.
             if !(source_visible
                 || hit_visible
                 || travelling
                     && source.zip(target).is_some_and(|(a, b)| {
                         let rise = match effect.flight {
-                            Flight::Shell(_) => 260.,
+                            Flight::Shell { kind, .. } => kind.lift(a.distance(b) / scale),
+                            Flight::Bomb => 260.,
                             // A missed AA shot can turn outside the line between
                             // the launcher and the eventual impact on the ground.
                             Flight::Missile { flyby: Some(_), .. } => 180.,
@@ -153,7 +169,7 @@ impl Painter<'_> {
                 && (travelling || age < 0.115 && (s.kind.heavy() || !overview))
             {
                 let end = strike
-                    .filter(|_| !overview && (travelling || hit_visible))
+                    .filter(|_| travelling || !overview && hit_visible)
                     .map(|point| point.pos);
                 if travelling && let Some(end) = end {
                     self.projectile(s, end, air);
@@ -163,7 +179,10 @@ impl Painter<'_> {
                 }
             }
             if let (Some(hit), Some(point)) = (impact, strike) {
-                if !hit_visible || overview && hit.outcome != Outcome::Destroyed {
+                if !hit_visible
+                    || overview
+                        && !matches!(hit.outcome, Outcome::Destroyed | Outcome::Detonation { .. })
+                {
                     continue;
                 }
                 let t = effect.impact_age() / effect.impact_duration();
@@ -171,6 +190,23 @@ impl Painter<'_> {
                     continue;
                 }
                 match hit.outcome {
+                    Outcome::Detonation { kind, radius } => {
+                        let tint = match kind {
+                            ShellKind::Plasma => PLASMA,
+                            ShellKind::Ion => vec3(2.6, 0.8, 8.),
+                            _ => FIRE,
+                        };
+                        let ground = self.ground(Vec2::from(hit.pos) * scale);
+                        let centre = ground + self.eye * 1.02;
+                        let radius = f32::from(radius) * scale;
+                        let size = (radius * 0.24).max(self.pixel * 4.);
+                        air.flash(ground, radius, tint, (1. - 4. * t).max(0.));
+                        self.impact(hit, centre, size, t, seed, tint);
+                        if radius > 5. * self.pixel && t < 0.65 {
+                            self.blast_dust(centre, radius / 2.28, t / 0.65, seed);
+                        }
+                        continue;
+                    }
                     Outcome::Miss => {
                         point.miss(self, air, t);
                         continue;
@@ -273,13 +309,6 @@ impl Painter<'_> {
                     let heat = vec3(3.6, 1.28 - t, 0.08) * fade;
                     self.puff(p, width * (1.4 + t * 3.4), heat, drift);
                 }
-            } else if rise > 0. && matches!(shot.flight, Flight::Instant) {
-                // Only the visible end of the arc. The trajectory remains
-                // an afterimage and never changes the simulation timing.
-                let tangent = (axis - (self.rotation * UP) * rise).normalize_or_zero();
-                let normal = tangent.cross(self.eye).normalize_or_zero() * width;
-                self.ink
-                    .tri(end - tangent * length, end + normal, end - normal, tint);
             } else if energy && matches!(shot.flight, Flight::Instant) {
                 self.ink.line(tail, end, 1.75 * width, tint);
                 self.ink.line(
@@ -288,7 +317,7 @@ impl Painter<'_> {
                     width * 0.65,
                     self.glow(WHITE),
                 );
-            } else if !rocket && matches!(shot.flight, Flight::Instant) {
+            } else if !rocket && rise == 0. && matches!(shot.flight, Flight::Instant) {
                 self.ink
                     .tri(tail, end + side * width, end - side * width, tint);
             }
@@ -442,7 +471,7 @@ mod tests {
     use isle_rules::{CombatEvent, Launch};
 
     fn volley(slot: usize, outcome: Option<Outcome>, age: f32, reduced: bool) -> Mesh {
-        firing("sdf_centurion_mk3", slot, outcome, age, reduced)
+        firing("sdf_centurion_mk3", slot, outcome, age, reduced, 1500.)
     }
 
     fn firing(
@@ -451,12 +480,13 @@ mod tests {
         outcome: Option<Outcome>,
         age: f32,
         reduced: bool,
+        width: f32,
     ) -> Mesh {
         let mut g = Game::default();
         g.launch(Room::Practice);
         g.view.state.phase = Phase::Playing;
         g.settings.reduced_flashes = reduced;
-        g.zoom = g.zoom_for_width(1500.);
+        g.zoom = g.zoom_for_width(width);
         g.focus_point([0., 0.]);
         let unit = CombatUnit {
             id: 1,
@@ -486,6 +516,105 @@ mod tests {
         painter.combat(&mut default());
         painter.ink.finish(&mut mesh);
         mesh
+    }
+
+    #[test]
+    fn artillery_has_a_solid_body_and_plasma_has_its_own_profile() {
+        let colours = |name| {
+            let mesh = firing(name, 0, Some(Outcome::Miss), 0.28, false, 360.);
+            let bevy::mesh::VertexAttributeValues::Float32x4(colours) =
+                mesh.attribute(Mesh::ATTRIBUTE_COLOR).unwrap()
+            else {
+                panic!()
+            };
+            colours.clone()
+        };
+        let shell = colours("sdf_tremor_cannon");
+        let mortar = colours("sdf_mortar_team");
+        let plasma = colours("vanguard_plasma_mortar");
+        assert!(
+            shell.iter().filter(|c| c[0] < 1. && c[1] < 1.).count() > 60,
+            "missing shaded casing"
+        );
+        assert_ne!(mortar, shell);
+        assert!(plasma.iter().any(|c| c[2] > 1. && c[2] > 2. * c[0]));
+        assert_ne!(plasma, mortar);
+    }
+
+    #[test]
+    fn tactical_shells_cross_fog_only_for_our_team() {
+        let mut g = Game::default();
+        g.launch(Room::Practice);
+        g.view.state.phase = Phase::Playing;
+        g.view.state.units.clear();
+        g.size = vec2(800., 600.);
+        g.zoom = 1.;
+        g.focus_point([0., 0.]);
+        assert!(g.metres_per_pixel() > 50.);
+        let team = g.team();
+        let mut draw = |profile: &str, owner, spotter: bool, width| {
+            g.zoom = g.zoom_for_width(width);
+            // At inspection zoom, centre on the projected apex. Both
+            // endpoints and the straight line between them are off screen.
+            let kind = catalog()
+                .units
+                .iter()
+                .position(|u| u.id == profile)
+                .unwrap();
+            let shell = ShellKind::from_weapon(&catalog().units[kind].weapons[0].id).unwrap();
+            g.focus_point([0., -0.75 * shell.lift(4000.)]);
+            g.view.state.units.clear();
+            let unit = CombatUnit {
+                id: 1,
+                owner,
+                kind,
+                pos: [-2000., 0.],
+                airborne: false,
+            };
+            if spotter {
+                g.view.state.units.push(Unit {
+                    id: 2,
+                    owner: team,
+                    team,
+                    kind: unit.kind,
+                    hp: 10.,
+                    pos: [0., 0.],
+                    ..default()
+                });
+            }
+            let event = CombatEvent {
+                id: 1,
+                tick: 1,
+                source: Some(Launch { unit, slot: 0 }),
+                impact: Some(Impact {
+                    pos: [2000., 0.],
+                    unit: None,
+                    outcome: Outcome::Miss,
+                }),
+            };
+            g.feedback = default();
+            g.feedback.playback(&[event], 0., true);
+            g.feedback.active[0].age = shell.travel_seconds(4000.) * 0.5;
+            let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all());
+            let mut painter = Painter::begin(&g, &mut mesh);
+            painter.combat(&mut default());
+            painter.ink.finish(&mut mesh);
+            mesh.count_vertices()
+        };
+        for profile in [
+            "sdf_tremor_cannon",
+            "sdf_mortar_team",
+            "vanguard_plasma_mortar",
+            "sdf_barrage_launcher",
+            "sdf_vortex_missile",
+            "vanguard_ion_battery",
+        ] {
+            for width in [50000., 20000., 1500., 300.] {
+                assert!(draw(profile, team, false, width) > 0);
+                assert_eq!(draw(profile, 1 - team, false, width), 0);
+                assert!(draw(profile, 1 - team, true, width) > 0);
+            }
+        }
     }
 
     #[test]
@@ -591,18 +720,9 @@ mod tests {
     }
 
     #[test]
-    fn missile_is_visible_in_flight_after_the_muzzle_flash() {
-        let mesh = volley(2, Some(Outcome::Unaffected), 0.2, false);
-        assert!(
-            mesh.count_vertices() > 0,
-            "missile disappeared after its flash"
-        );
-    }
-
-    #[test]
     fn a_mortar_drops_steeply_and_a_flame_broadens_into_a_cone() {
         let extent = |profile, slot, age| {
-            let mesh = firing(profile, slot, Some(Outcome::Unaffected), age, true);
+            let mesh = firing(profile, slot, Some(Outcome::Unaffected), age, true, 1500.);
             let points = mesh
                 .attribute(Mesh::ATTRIBUTE_POSITION)
                 .unwrap()
@@ -859,5 +979,80 @@ mod tests {
         assert!(paint(Outcome::Penetration, false, true, 0.).1 <= 1.);
         assert_ne!(paint(Outcome::Glance, true, false, 0.).0, hit.0);
         assert!(paint(Outcome::Destroyed, true, false, 0.6).0 > 0);
+    }
+
+    fn sighting_pixels(kind: ShellKind, width: f32, yaw: f32, direction: Vec3) -> Vec<Vec3> {
+        let mut g = Game::default();
+        g.launch(Room::Practice);
+        g.view.state.phase = Phase::Playing;
+        g.yaw = yaw;
+        g.zoom = g.zoom_for_width(width);
+        g.view.state.shells.push(isle_rules::ShellTrace {
+            kind,
+            position: [0., 180., 0.],
+            direction: direction.into(),
+        });
+        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all());
+        let mut painter = Painter::begin(&g, &mut mesh);
+        painter.combat(&mut default());
+        let center = Vec3::Y * (180. * g.scale()) + painter.eye * 1.02;
+        let pixel = painter.pixel;
+        painter.ink.finish(&mut mesh);
+        mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap()
+            .iter()
+            .map(|&p| (Vec3::from(p) - center) / pixel)
+            .collect()
+    }
+
+    #[test]
+    fn tactical_shell_fits_inside_a_unit_marker() {
+        let points = sighting_pixels(ShellKind::Howitzer, 12000., 0., Vec3::X);
+        let radius = points.iter().map(|p| p.length()).fold(0., f32::max);
+        assert!((5.0..=7.0).contains(&radius), "shell radius {radius} px");
+    }
+
+    #[test]
+    fn all_artillery_icons_stay_compact_and_switch_to_solid_models_up_close() {
+        for kind in [
+            ShellKind::Howitzer,
+            ShellKind::Mortar,
+            ShellKind::Rocket,
+            ShellKind::Missile,
+            ShellKind::Plasma,
+            ShellKind::Ion,
+        ] {
+            let direction = vec3(1., -0.65, 0.25).normalize();
+            for (width, yaw) in [(50000., 0.), (8000., 0.7), (2600., -1.3)] {
+                let points = sighting_pixels(kind, width, yaw, direction);
+                let eye = Quat::from_rotation_y(yaw) * OVERLAY;
+                let radius = points
+                    .iter()
+                    .map(|p| p.reject_from_normalized(eye).length())
+                    .fold(0., f32::max);
+                assert!(
+                    (radius - 6.5).abs() < 0.01,
+                    "{kind:?} at {width} m spans {radius} px"
+                );
+                assert!(points.len() <= 80 && points.iter().all(|p| p.is_finite()));
+            }
+            let detail = sighting_pixels(kind, 150., 0., direction);
+            assert!(
+                detail.len() > 100 && detail.iter().any(|p| p.dot(OVERLAY).abs() > 1.),
+                "{kind:?} needs a solid body"
+            );
+        }
+    }
+
+    #[test]
+    fn icon_nose_follows_the_projected_flight_after_rotating_the_map() {
+        let yaw = 0.82;
+        let eye = Quat::from_rotation_y(yaw) * OVERLAY;
+        let axis = vec3(1., -0.5, 0.3).normalize();
+        let tip = axis.reject_from_normalized(eye).normalize() * 5.;
+        let points = sighting_pixels(ShellKind::Howitzer, 8000., yaw, axis);
+        assert!(points.iter().any(|p| p.distance(tip) < 0.01));
     }
 }

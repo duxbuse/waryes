@@ -7,6 +7,7 @@
   "suppression": 28,
   "rateOfFire": 15,
   "accuracy": 0.81,
+  "movingAccuracy": 0.45,
   "aimTime": 4.2,
   "planeAimTime": 3.8,
   "reloadTime": 4.0,

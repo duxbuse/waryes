@@ -237,7 +237,7 @@ impl Session {
         json!({"type":"snapshot","tick":state.tick,"phase":state.phase,"winner":state.winner.map(|i|SIDES[i]),
             "playerId":SIDES[seat],"credits":state.credits[seat],"remainingByCard":state.remaining[seat],
             "scores":{"player":state.scores[0],"enemy":state.scores[1]},"units":roster,"zones":state.zones,
-            "relay":state.relay,"hangar":state.hangar,"deliveries":state.deliveries,"buildings":state.buildings,"overtime":state.overtime})
+            "relay":state.relay,"hangar":state.hangar,"deliveries":state.deliveries,"trains":state.trains,"buildings":state.buildings,"overtime":state.overtime})
     }
 
     pub fn handle(&mut self, action: &str, mut input: Value) -> Reply {
@@ -324,12 +324,17 @@ impl Session {
         } else {
             parse(json!([c["targetX"], c["targetZ"]]))?
         };
-        Ok(Order::Reinforce(vec![Reinforcement {
+        let batch = vec![Reinforcement {
             card,
             pos,
             gate,
             movement,
-        }]))
+        }];
+        Ok(if c["rail"] == true {
+            Order::Rail(batch)
+        } else {
+            Order::Reinforce(batch)
+        })
     }
 
     fn command(&self, seat: usize, c: Value) -> Result<Order, String> {
@@ -358,6 +363,8 @@ impl Session {
             14 => return self.reinforcement(seat, &c),
             15 => Action::Sell,
             16 => Action::Evacuate,
+            18 => return Ok(Order::SendTrain),
+            19 => return Ok(Order::RefundTrain),
             17 => {
                 return Ok(Order::Relaunch {
                     id: number(&c["aircraftId"])?,

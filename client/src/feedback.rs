@@ -1,6 +1,6 @@
 use crate::audio::{self, Sound};
 use bevy::math::Vec2;
-use isle_rules::{CombatEvent, HZ, Outcome, Point, State, catalog::catalog};
+use isle_rules::{CombatEvent, HZ, Outcome, Point, ShellKind, State, catalog::catalog};
 
 use std::collections::{HashMap, VecDeque};
 
@@ -11,6 +11,7 @@ const MAX_WARNINGS: usize = 8;
 pub(super) const BURN_LIFETIME: f32 = 45.;
 
 pub(super) struct Burn {
+    pub train_owner: Option<usize>,
     pub id: u32,
     pub pos: Point,
     pub age: f32,
@@ -29,6 +30,8 @@ pub struct Feedback {
     /// Only the newly armed primary warning is sent to the mixer.
     pub alerts: Vec<Alert>,
     pub horn: bool,
+    pub whistle: Option<Point>,
+    last_train: Option<u32>,
     pub start_banner: f32,
     was_deploying: bool,
     pub banner: Option<Alert>,
@@ -70,7 +73,11 @@ pub enum Flight {
         seconds: f32,
         flyby: Option<Flyby>,
     },
-    Shell(f32),
+    Shell {
+        kind: ShellKind,
+        seconds: f32,
+    },
+    Bomb,
 }
 
 #[derive(Clone, Copy)]
@@ -87,6 +94,13 @@ impl Flight {
         let (launch, hit) = (event.source?, event.impact?);
         let delta = Vec2::from(hit.pos) - Vec2::from(launch.unit.pos);
         let metres = delta.length();
+        let weapon = &catalog().units[launch.unit.kind].weapons[launch.slot];
+        if let Some(kind) = ShellKind::from_weapon(&weapon.id) {
+            return Some(Self::Shell {
+                kind,
+                seconds: kind.travel_seconds(metres),
+            });
+        }
         Some(match kind {
             Sound::Missile | Sound::Launcher => {
                 let pass = (0.39 + metres * 0.00035).min(0.9);
@@ -128,8 +142,8 @@ impl Flight {
                     }
                 }
             }
-            Sound::Artillery | Sound::Mortar => Self::Shell((0.42 + metres * 0.00018).min(0.85)),
-            Sound::Bomb => Self::Shell(0.34),
+            Sound::Bomb => Self::Bomb,
+            Sound::Energy if weapon.rate < 120. && !laser(launch) => Self::burst(1, metres),
             Sound::Cannon => Self::burst(1, metres),
             _ => return None,
         })
@@ -157,9 +171,10 @@ impl Flight {
     /// impact audio, debris, hull reaction and scorch mark.
     pub fn travel(self) -> f32 {
         match self {
-            Self::Missile { seconds, .. } | Self::Shell(seconds) | Self::Burst { seconds, .. } => {
-                seconds
-            }
+            Self::Missile { seconds, .. }
+            | Self::Shell { seconds, .. }
+            | Self::Burst { seconds, .. } => seconds,
+            Self::Bomb => 0.34,
             Self::Instant => 0.,
         }
     }
@@ -172,6 +187,10 @@ pub(crate) fn laser(shot: isle_rules::Launch) -> bool {
 }
 
 impl Effect {
+    pub fn artillery_in_flight(&self) -> bool {
+        matches!(self.flight, Flight::Shell { .. }) && self.impact_age() < 0.
+    }
+
     fn destruction(&self) -> bool {
         self.event
             .impact
@@ -201,6 +220,7 @@ impl Effect {
 
     pub fn impact_duration(&self) -> f32 {
         match self.visual_impact().map(|hit| hit.outcome) {
+            Some(Outcome::Detonation { .. }) => 0.72,
             Some(Outcome::Destroyed) => 0.88,
             Some(Outcome::Miss) => match self.weapon() {
                 Some(
@@ -250,9 +270,23 @@ impl Feedback {
         }
     }
 
-    fn age_effects(&mut self, dt: f32) {
+    fn age_effects(&mut self, dt: f32, live_tick: Option<u32>) {
         self.active.retain_mut(|fx| {
             let flying = fx.impact_age() < 0.;
+            // A long flight must keep up with fast-forward and the crater
+            // clock. Between live snapshots, continue animating smoothly.
+            if let Some(tick) = live_tick
+                && fx.artillery_in_flight()
+            {
+                let elapsed = tick.saturating_sub(fx.event.tick) as f32 / HZ as f32;
+                let catch_up = (elapsed - fx.age - dt).max(0.);
+                fx.age += catch_up;
+                if fx.destruction()
+                    && let Some(burn) = self.burns.iter_mut().find(|b| b.id == fx.event.id)
+                {
+                    burn.age += catch_up;
+                }
+            }
             fx.age += dt;
             if flying && fx.impact_age() >= 0. {
                 self.new.push(CombatEvent {
@@ -261,7 +295,10 @@ impl Feedback {
                     ..fx.event
                 });
             }
-            let trail = matches!(fx.flight, Flight::Missile { .. } | Flight::Shell(_));
+            let trail = matches!(
+                fx.flight,
+                Flight::Missile { .. } | Flight::Shell { .. } | Flight::Bomb
+            );
             fx.impact_age() < fx.impact_duration() || trail && fx.impact_age() < SMOKE_FADE
         });
         self.burns.retain_mut(|burn| {
@@ -350,6 +387,7 @@ impl Feedback {
             self.burns.push_back(Burn {
                 id: event.id,
                 pos: hit.pos,
+                train_owner: (catalog().units[unit.kind].category == "RAIL").then_some(unit.owner),
                 age: fx.impact_age(),
             });
         }
@@ -359,7 +397,11 @@ impl Feedback {
                 .active
                 .iter()
                 .position(|old| !old.destruction() && old.impact_age() >= 0.)
-                .or_else(|| self.active.iter().position(|old| !old.destruction()))
+                .or_else(|| {
+                    self.active
+                        .iter()
+                        .position(|old| !old.destruction() && !old.artillery_in_flight())
+                })
             {
                 self.active.swap_remove(i);
             } else if fx.destruction() {
@@ -375,7 +417,7 @@ impl Feedback {
     /// Fast playback may cross several live packet windows at once.
     pub(super) fn playback(&mut self, events: &[CombatEvent], dt: f32, audible: bool) {
         self.new.clear();
-        self.age_effects(dt);
+        self.age_effects(dt, None);
         for &event in events {
             self.add_effect(event, audible);
         }
@@ -391,6 +433,17 @@ impl Feedback {
         }
         self.new.clear();
         self.alerts.clear();
+        self.whistle = None;
+        if let Some(train) = s.train_for(team)
+            && let Some(id) = train.engine
+            && self.last_train != Some(id)
+            && let Some(i) = train.station
+            && let Some(line) = isle_rules::freight_line(s.map_id, team)
+            && (line.stops[i].metres - train.metres).abs() < 250.
+        {
+            self.whistle = Some(line.stops[i].platform);
+            self.last_train = Some(id);
+        }
         self.horn = self.was_deploying && s.phase == isle_rules::Phase::Playing;
         self.was_deploying = s.phase == isle_rules::Phase::Lobby;
         self.start_banner = if self.horn {
@@ -398,7 +451,7 @@ impl Feedback {
         } else {
             (self.start_banner - dt).max(0.)
         };
-        self.age_effects(dt);
+        self.age_effects(dt, Some(s.tick));
         self.track_flags(s, team, dt);
         self.recent_locks
             .retain(|_, tick| s.tick.saturating_sub(*tick) < 2 * HZ);
@@ -588,6 +641,83 @@ mod tests {
             slot,
         });
         event
+    }
+
+    #[test]
+    fn a_high_mortar_arc_takes_longer_than_a_flat_howitzer_shot_at_equal_range() {
+        let travel = |profile| {
+            let mut shot = armed(profile, 0, 1);
+            shot.source.as_mut().unwrap().unit.pos = [-3950., 80.];
+            Feedback::default().flight(shot).travel()
+        };
+        let howitzer = travel("sdf_tremor_cannon");
+        let mortar = travel("sdf_mortar_team");
+        assert!(mortar > howitzer, "mortar {mortar}s, howitzer {howitzer}s");
+        assert_eq!(travel("vanguard_plasma_mortar"), mortar);
+        assert!(travel("sdf_barrage_launcher") < howitzer);
+    }
+
+    #[test]
+    fn impacts_follow_the_full_arc_at_a_kilometre_per_second() {
+        for profile in [
+            "sdf_tremor_cannon",
+            "sdf_mortar_team",
+            "vanguard_plasma_mortar",
+            "sdf_barrage_launcher",
+            "sdf_vortex_missile",
+            "vanguard_ion_battery",
+        ] {
+            let mut shot = armed(profile, 0, 1);
+            shot.source.as_mut().unwrap().unit.pos = [-3950., 80.];
+            let mut feedback = Feedback::default();
+            feedback.playback(&[shot], 0., true);
+            let Flight::Shell { kind, seconds } = feedback.active[0].flight else {
+                panic!("{profile}")
+            };
+            // Independently measure the path using short straight segments.
+            let height = |x: f32| kind.lift(4000.) * 4. * x * (1. - x);
+            let metres: f32 = (0..100)
+                .map(|i| {
+                    let x = i as f32 / 100.;
+                    40_f32.hypot(height(x + 0.01) - height(x))
+                })
+                .sum();
+            assert!((seconds * 1000. - metres).abs() < 0.5);
+            feedback.playback(&[], seconds - 0.01, true);
+            assert!(feedback.new.is_empty());
+            feedback.playback(&[], 0.02, true);
+            assert_eq!(feedback.new[0].impact, shot.impact);
+        }
+    }
+
+    #[test]
+    fn a_long_shell_survives_routine_bursts_and_tracks_the_fast_forward_clock() {
+        let mut f = Feedback::default();
+        let mut shot = armed("sdf_tremor_cannon", 0, 1);
+        shot.source.as_mut().unwrap().unit.pos = [-3950., 80.];
+        let mut s = State {
+            tick: 1,
+            combat: vec![shot],
+            ..Default::default()
+        };
+        for id in 2..=MAX_EFFECTS as u32 + 1 {
+            let mut round = armed("sdf_bastion_mbt", 0, id);
+            round.tick = 1;
+            s.combat.push(round);
+        }
+        f.update(&s, 0, 0.);
+        assert!(f.active.iter().any(Effect::artillery_in_flight));
+        s.combat.clear();
+        s.tick += HZ * 2;
+        f.update(&s, 0, 0.5);
+        assert_eq!(f.active.len(), 1);
+        assert_eq!(f.active[0].age, 2.);
+        s.tick += HZ * 2;
+        f.update(&s, 0, 0.5);
+        assert!(f.new.is_empty());
+        s.tick += HZ / 4;
+        f.update(&s, 0, 0.05);
+        assert_eq!(f.new[0].impact, shot.impact);
     }
 
     #[test]

@@ -242,6 +242,8 @@ fn home_setup_and_deployment_explain_enter() {
         let home = layout(&g);
         assert!(action(&home, Action::Setup).content.contains("Enter"));
         assert!(action(&home, Action::Setup).content.contains("Play"));
+        assert!(home.iter().all(|i| !i.content.contains(g.map().name)
+            && !i.content.contains(&g.chosen().name)));
         assert!(
             !home
                 .iter()
@@ -250,6 +252,16 @@ fn home_setup_and_deployment_explain_enter() {
         check_controls(&g, &home);
         g.perform(Action::Setup);
         let setup = layout(&g);
+        assert!(
+            action(&setup, Action::Board(g.map_id()))
+                .content
+                .contains(g.map().name)
+        );
+        assert!(
+            action(&setup, Action::DeckMenu(0))
+                .content
+                .contains(&g.chosen().name)
+        );
         assert!(
             action(&setup, Action::Launch(Room::Practice))
                 .content
@@ -262,7 +274,12 @@ fn home_setup_and_deployment_explain_enter() {
         check_controls(&g, &setup);
         g.launch(Room::Practice);
         let empty = layout(&g);
-        assert!(action(&empty, Action::Vote).content.contains("starter"));
+        assert!(action(&empty, Action::Vote).content.contains("Start empty"));
+        assert!(
+            action(&empty, Action::Starter)
+                .content
+                .contains("Deploy starter")
+        );
         g.perform(Action::Starter);
         let deployed = layout(&g);
         let start = action(&deployed, Action::Vote);
@@ -282,6 +299,12 @@ fn setup_previews_match_every_flag_alongside_the_permanent_roster() {
         for id in 0..maps::COUNT {
             g.perform(Action::Board(id));
             let items = layout(&g);
+            let toolbar = action(&items, Action::Join).rect;
+            let briefing = items
+                .iter()
+                .find(|i| i.content == g.map().description)
+                .unwrap()
+                .rect;
             let mut labels: Vec<Rect> = vec![];
             for zone in &g.map().zones {
                 let flag = items
@@ -291,7 +314,9 @@ fn setup_previews_match_every_flag_alongside_the_permanent_roster() {
                             && i.content.contains(&format!("+{}", zone.points))
                     })
                     .unwrap_or_else(|| panic!("missing {}", zone.name));
-                assert!(flag.rect.contains(g.project(zone.pos)));
+                let position = g.project(zone.pos);
+                assert!(g.field_rect().contains(position) && flag.rect.contains(position));
+                assert!(flag.rect.min.y >= toolbar.max.y && flag.rect.max.y <= briefing.min.y);
                 assert!(
                     labels.iter().all(|r| r.intersect(flag.rect).area() == 0.),
                     "{} overlaps",
@@ -319,7 +344,7 @@ fn setup_previews_match_every_flag_alongside_the_permanent_roster() {
     let host = layout(&g);
     assert!(
         host.iter()
-            .all(|i| !matches!(i.action, Some(Action::Opponent(_) | Action::Difficulty)))
+            .all(|i| !matches!(i.action, Some(Action::DeckMenu(1) | Action::Difficulty)))
     );
 }
 
@@ -429,6 +454,33 @@ fn replay_shows_recorded_duration_and_the_speed_control_separately() {
 }
 
 #[test]
+fn starting_with_only_aircraft_keeps_the_airwing_without_buying_ground_units() {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    let card = g
+        .deck()
+        .cards
+        .iter()
+        .position(|c| catalog().units[c.unit].category == "AIR")
+        .unwrap();
+    g.perform(Action::Card(card));
+    assert_eq!(g.state().hangar.len(), 1);
+    g.perform(Action::Airwing);
+    let items = layout(&g);
+    assert!(
+        action(&items, Action::Vote)
+            .content
+            .contains("Start battle")
+    );
+    let credits = g.state().credits[g.team()];
+    g.perform(Action::Vote);
+    assert_eq!(g.state().phase, Phase::Playing);
+    assert_eq!(g.state().hangar.len(), 1);
+    assert_eq!(g.state().credits[g.team()], credits);
+    assert!(g.state().units.iter().all(|u| u.owner != g.team()));
+}
+
+#[test]
 fn pending_deployment_can_reset_but_cannot_queue_a_second_starter() {
     let mut g = Game::default();
     g.launch(Room::Practice);
@@ -458,6 +510,15 @@ fn rematch_count_includes_guests_and_excludes_cpu_allies() {
 fn setup_dropdown_lists_the_player_and_opponent_decks_and_preserves_the_roster() {
     let mut g = Game::default();
     g.perform(Action::Setup);
+    let setup = layout(&g);
+    let row = action(&setup, Action::PrimaryFriend).rect;
+    for control in [Action::DeckMenu(1), Action::Difficulty] {
+        let rect = action(&setup, control).rect;
+        assert_eq!(rect.center().y, row.center().y);
+        assert!(rect.min.x >= action(&setup, Action::ToggleCpu(1, 0)).rect.min.x);
+        assert!(hit(&g, rect.center()) == Some(control));
+    }
+    g.perform(Action::Difficulty);
     for side in 0..2 {
         g.perform(Action::DeckMenu(side));
         let items = layout(&g);
@@ -477,6 +538,13 @@ fn setup_dropdown_lists_the_player_and_opponent_decks_and_preserves_the_roster()
         assert!(g.deck_menu.is_none());
         assert!(layout(&g).iter().any(|i| i.content == "Team roster"));
     }
+    // Cycling our deck back to the CPU's division must leave its selection alone.
+    g.perform(Action::Deck(1));
+    g.perform(Action::Deck(-1));
+    g.perform(Action::Launch(Room::Practice));
+    let state = g.sim.as_ref().unwrap();
+    assert_eq!(state.decks[1], g.armoury.decks()[3]);
+    assert_eq!(state.difficulty, 2);
 }
 
 #[test]

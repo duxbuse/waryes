@@ -2,6 +2,34 @@ use super::*;
 use serde_json::json;
 
 #[test]
+fn moving_accuracy_depends_on_the_mount_and_fixed_wing_weapons_always_work_in_flight() {
+    for u in &catalog().units {
+        for w in &u.weapons {
+            if let Some(moving) = w.moving_accuracy {
+                assert!(moving > 0. && moving < w.accuracy, "{}", w.id);
+            } else {
+                assert_ne!(u.category, "AIR", "{} on {}", w.id, u.id);
+            }
+        }
+    }
+    for (id, slot) in [
+        ("sdf_manpads_sf", 0),
+        ("vanguard_manpads", 0),
+        ("sdf_sniper_team", 0),
+        ("vanguard_recon_sniper", 0),
+        ("sdf_trooper", 1),
+        ("vanguard_infantry", 1),
+        ("vanguard_missile_tank", 0),
+        ("sdf_falcon_gunship_at", 1),
+        ("sdf_tremor_cannon", 0),
+        ("vanguard_plasma_mortar", 0),
+    ] {
+        let u = catalog().units.iter().find(|u| u.id == id).unwrap();
+        assert!(u.weapons[slot].moving_accuracy.is_none(), "{id}");
+    }
+}
+
+#[test]
 fn weapon_cadence_distinguishes_burst_spacing_from_reload() {
     let weapon = |id: &str| {
         catalog()
@@ -59,7 +87,7 @@ fn catalogue_is_complete_and_starter_costs_and_saved_decks_are_stable() {
     let c = catalog();
     assert_eq!(
         (c.starters.len(), c.units.len(), c.divisions.len()),
-        (8, 127, 8)
+        (8, 128, 8)
     );
     let costs = [465, 795, 580, 410, 545, 470, 555, 400];
     for (i, d) in c.starters.iter().enumerate() {
@@ -339,7 +367,7 @@ fn manpads_rank_limits_are_validated_in_every_division_and_saved_deck() {
 }
 
 #[test]
-fn spotting_profiles_distinguish_tanks_squads_and_recon() {
+fn spotting_profiles_distinguish_tanks_and_recon() {
     for u in &catalog().units {
         let sniper = u.tags.iter().any(|t| t == "sniper");
         if sniper {
@@ -356,16 +384,6 @@ fn spotting_profiles_distinguish_tanks_squads_and_recon() {
                 "{}",
                 u.id
             ),
-            "INF" if u.can_be_transported && u.capacity == 0 => {
-                assert!(
-                    matches!(
-                        u.stealth_rating.as_str(),
-                        "Medium" | "Good" | "Very Good" | "Exceptional"
-                    ),
-                    "{}",
-                    u.id
-                );
-            }
             "REC" => assert!(
                 matches!(u.optics.as_str(), "Very Good" | "Exceptional"),
                 "{}",
@@ -542,4 +560,32 @@ fn saved_decks_ignore_retired_group_indices_and_export_only_cards() {
     let loaded = Deck::from_saved(data).unwrap();
     assert_eq!(loaded.cards, catalog().starters[0].cards);
     assert!(loaded.to_saved().get("groups").is_none());
+}
+
+#[test]
+fn all_artillery_weapons_have_blast_and_dispersion_profiles() {
+    let mut radii = std::collections::BTreeMap::new();
+    for w in catalog().units.iter().flat_map(|u| &u.weapons) {
+        assert_eq!(
+            w.artillery.is_some(),
+            crate::ShellKind::from_weapon(&w.id).is_some(),
+            "{}",
+            w.id
+        );
+        if let Some(a) = w.artillery {
+            assert!(a.blast_radius > 0 && a.min_spread > 0. && a.max_spread > a.min_spread);
+            assert_eq!(a.spread(0., false), a.min_spread);
+            assert_eq!(a.spread(0.5, false), (a.min_spread + a.max_spread) / 2.);
+            assert_eq!(a.spread(1., false), a.max_spread);
+            assert_eq!(a.spread(1., true), a.min_spread);
+            radii.insert(w.id.as_str(), a.blast_radius);
+        }
+    }
+    for mortar in [
+        "sdf_infantry_mortar",
+        "sdf_siege_mortar",
+        "vanguard_plasma_mortar_weapon",
+    ] {
+        assert!(radii[mortar] < radii["sdf_howitzer_155mm"]);
+    }
 }

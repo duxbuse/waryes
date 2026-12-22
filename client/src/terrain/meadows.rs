@@ -85,7 +85,7 @@ impl Board {
     pub(super) fn meadows(&self, land: &mut Batch) {
         for &Meadow { plot, seed, paint } in self.paddocks() {
             let start = land.points.len();
-            self.drape(land, plot, 0.045, paint);
+            self.crop(land, plot, 0.045, paint);
             let offset = vec2(((seed >> 5) & 1) as f32, ((seed >> 6) & 1) as f32);
             land.uv.extend(
                 land.points[start..]
@@ -93,6 +93,21 @@ impl Board {
                     .map(|&p| ((offset + coordinates(plot, Vec3::from(p).xz())) * 0.5).to_array()),
             );
         }
+    }
+
+    // A parcel can straddle a crest. Carry the surrounding terrain's light
+    // and normals through the field without changing its furrows or edges.
+    pub(super) fn crop(&self, land: &mut Batch, plot: Parcel, lift: f32, paint: u32) {
+        let start = land.points.len();
+        self.drape_surface(plot, lift, |vertices| {
+            let colours = vertices.map(|v| self.hillshade(v.xz(), v.y - lift / self.scale, paint));
+            let normals = vertices.map(|v| {
+                let slope = self.gradient(v.xz());
+                vec3(-slope.x, 1., -slope.y).normalize()
+            });
+            land.shaded_tri(vertices, colours, normals);
+        });
+        land.crop(start);
     }
 
     fn survey_paddocks(&self) -> Vec<Meadow> {
@@ -201,8 +216,7 @@ impl Board {
         // Alpine pasture fades into heath as the slope climbs above the valley.
         let rough = blend((slope - 0.22) * 6.);
         let shade = mix(shade, self.paint.floor[1], rough * 0.55);
-        let light = self.exposure(mid, self.surface(mid));
-        let paint = tint(shade, light * (0.92 + byte(seed, 3) * 0.19));
+        let paint = tint(shade, 0.92 + byte(seed, 3) * 0.19);
         plots.push(Meadow { plot, paint, seed });
         true
     }
@@ -278,6 +292,41 @@ pub(super) fn texture() -> Image {
             + 0.2 * rough
             + 0.27 * pigment(p, 512, 512)
     })
+}
+
+#[test]
+fn field_shading_follows_the_relief_inside_a_single_plot() {
+    use bevy::mesh::VertexAttributeValues;
+
+    let mut fields = Batch::default();
+    Board::new(0).meadows(&mut fields);
+    let mesh = fields.mesh();
+    let vertices = mesh
+        .attribute(Mesh::ATTRIBUTE_POSITION)
+        .unwrap()
+        .as_float3()
+        .unwrap();
+    let Some(VertexAttributeValues::Float32x4(colours)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+    else {
+        panic!("Missing meadow colours")
+    };
+    // Each triangle belongs to a single crop. Changes in light within it
+    // reveal the slope independently of the colours of adjacent crops.
+    let mut slopes = 0;
+    let mut shaded = 0;
+    let (triangles, _) = vertices.as_chunks::<3>();
+    let (colours, _) = colours.as_chunks::<3>();
+    for (triangle, [first, second, third]) in triangles.iter().zip(colours) {
+        let [a, b, c] = triangle.map(|v| v[1]);
+        if a.max(b).max(c) - a.min(b).min(c) > 0.08 {
+            slopes += 1;
+            shaded += usize::from(first != second || first != third);
+        }
+    }
+    assert!(
+        slopes > 0 && shaded * 2 > slopes,
+        "{shaded} of {slopes} sloping triangles show relief"
+    );
 }
 
 #[test]

@@ -100,29 +100,6 @@ fn deck_shortcuts_stay_clear_of_menu_help_and_diagnostics() {
 }
 
 #[test]
-fn retired_deck_shortcuts_never_spend_stock_or_arm_a_purchase() {
-    let mut g = Game::default();
-    g.launch(Room::Practice);
-    g.perform(Action::Roster);
-    tap(&mut g, &[AltLeft, Digit2]);
-    assert!(g.state().units.is_empty());
-    g.perform(Action::Vote);
-    g.perform(Action::Roster);
-    tap(&mut g, &[AltRight, Digit1]);
-    assert!(!g.placing());
-}
-
-#[test]
-fn n_no_longer_opens_the_planner() {
-    let mut g = Game::default();
-    g.launch(Room::Practice);
-    g.perform(Action::Vote);
-    let before = g.roster_open;
-    tap(&mut g, &[KeyN]);
-    assert_eq!(before, g.roster_open);
-}
-
-#[test]
 fn double_tapping_a_group_centres_the_selection() {
     let mut g = opening();
     g.selected.truncate(1);
@@ -233,7 +210,7 @@ fn attack_modifier_distinguishes_a_building_from_ground() {
 }
 
 #[test]
-fn e_can_exit_a_building_and_unload_a_carrier_together() {
+fn q_can_exit_a_building_and_unload_a_carrier_together() {
     let mut g = opening();
     g.perform(Action::Vote);
     let mut carriers = g.state().units.iter().filter_map(|u| u.mounted);
@@ -251,10 +228,10 @@ fn e_can_exit_a_building_and_unload_a_carrier_together() {
     squad.building = Some(0);
     let id = squad.id;
     g.sync();
-    // A single E press covers an occupant, a loaded carrier and an
+    // A single Q press covers an occupant, a loaded carrier and an
     // empty carrier. Count both kinds of success in the same receipt.
     g.selected = vec![id, carrier, second];
-    tap(&mut g, &[KeyE]);
+    tap(&mut g, &[KeyQ]);
     assert_eq!(g.unit(id).unwrap().orders, [Command::Ungarrison]);
     assert!(!g.state().units.iter().any(|u| u.mounted == Some(carrier)));
     assert!(g.notice.contains("2 of 3 units"), "{}", g.notice);
@@ -296,6 +273,27 @@ fn mixed_tab_cycles_through_only_the_original_units() {
 }
 
 #[test]
+fn escape_clears_an_empty_building_selection_before_opening_the_menu() {
+    let mut g = opening();
+    g.perform(Action::Vote);
+    g.perform(Action::Clear);
+    let pos = g.map().buildings[0].pos;
+    g.perform(Action::Focus(pos));
+    g.zoom = g.zoom_for_width(300.);
+    let p = g.project(pos);
+    click(&mut g, p, MouseButton::Left, false);
+    g.cursor = None;
+    g.sync();
+    assert_eq!(g.selected_building, Some(0));
+    assert_eq!(g.eligible_count(Action::Clear), 1);
+    tap(&mut g, &[Escape]);
+    assert_eq!(g.selected_building, None);
+    assert!(!g.confirm);
+    tap(&mut g, &[Escape]);
+    assert!(g.confirm);
+}
+
+#[test]
 fn selecting_a_building_selects_all_its_occupants() {
     let mut g = opening();
     g.perform(Action::Vote);
@@ -325,45 +323,31 @@ fn selecting_a_building_selects_all_its_occupants() {
 }
 
 #[test]
-fn shift_drag_queues_one_order_at_release_and_hides_preview() {
-    let mut g = opening();
-    g.selected.truncate(3);
-    let center = g.field_rect().center();
-    click(&mut g, center, MouseButton::Right, false);
-    let mut input = ButtonInput::default();
-    input.press(MouseButton::Right);
-    g.cursor = Some(center + Vec2::Y * 70.);
-    g.pointer(&input, true);
-    input.clear();
-    g.cursor = Some(center - Vec2::Y * 80.);
-    g.pointer(&input, true);
-    assert!(g.formation_preview().is_empty());
-    input.release(MouseButton::Right);
-    g.pointer(&input, true);
-    for &id in &g.selected {
-        assert_eq!(g.unit(id).unwrap().orders.len(), 2);
-    }
-}
-
-#[test]
-fn reliability_shift_lift_during_long_right_drag_still_queues_one_point() {
-    let mut g = opening();
-    g.selected.truncate(3);
-    let center = g.field_rect().center();
-    click(&mut g, center, MouseButton::Right, false);
-    let mut input = ButtonInput::default();
-    input.press(MouseButton::Right);
-    g.cursor = Some(center + Vec2::Y * 70.);
-    g.pointer(&input, true);
-    input.clear();
-    g.cursor = Some(center - Vec2::Y * 80.);
-    g.pointer(&input, false);
-    assert!(g.formation_preview().is_empty());
-    assert_eq!(g.order_preview(), Some((g.cursor.unwrap(), true)));
-    input.release(MouseButton::Right);
-    g.pointer(&input, false);
-    for &id in &g.selected {
-        assert_eq!(g.unit(id).unwrap().orders.len(), 2);
+fn queued_drag_adds_one_waypoint_even_if_shift_is_released_first() {
+    for shift_held in [true, false] {
+        let mut g = opening();
+        g.selected.truncate(3);
+        let center = g.field_rect().center();
+        click(&mut g, center, MouseButton::Right, false);
+        let mut mouse = ButtonInput::default();
+        mouse.press(MouseButton::Right);
+        g.cursor = Some(center + Vec2::Y * 70.);
+        g.pointer(&mouse, true);
+        mouse.clear();
+        let target = center - Vec2::Y * 80.;
+        g.cursor = Some(target);
+        g.pointer(&mouse, shift_held);
+        assert!(g.formation_preview().is_empty());
+        assert_eq!(g.order_preview(), Some((target, true)));
+        mouse.release(MouseButton::Right);
+        g.pointer(&mouse, shift_held);
+        for &id in &g.selected {
+            assert_eq!(
+                g.unit(id).unwrap().orders.len(),
+                2,
+                "Shift held: {shift_held}"
+            );
+        }
     }
 }
 
@@ -397,7 +381,7 @@ fn airwing_locates_evacuates_and_calls_the_same_plane_back_for_free() {
             .rect
             .center()
     };
-    tap(&mut g, &[KeyB]);
+    tap(&mut g, &[KeyO]);
     assert!(g.airwing);
     let p = button(&g, Action::TrackPlane(id));
     click(&mut g, p, MouseButton::Left, false);
@@ -414,6 +398,7 @@ fn airwing_locates_evacuates_and_calls_the_same_plane_back_for_free() {
     let plane = s.units.iter_mut().find(|u| u.id == id).unwrap();
     assert!(plane.evacuating());
     plane.pos[0] = edge + 1.;
+    plane.heading = std::f32::consts::PI;
     s.step();
     g.sync();
     let p = button(&g, Action::Airwing);
@@ -577,7 +562,7 @@ fn input_app(g: Game) -> App {
 
 #[test]
 fn tapped_travel_keys_wait_for_one_destination() {
-    for key in [KeyF, KeyR, KeyT] {
+    for key in [KeyM, KeyF, KeyR, KeyT] {
         for button in [MouseButton::Left, MouseButton::Right] {
             let mut g = opening();
             g.perform(Action::Vote);
@@ -591,7 +576,8 @@ fn tapped_travel_keys_wait_for_one_destination() {
             assert!(
                 matches!(
                     (key, g.unit(id).unwrap().orders.as_slice()),
-                    (KeyF, [Command::Fast(_)])
+                    (KeyM, [Command::Move(_)])
+                        | (KeyF, [Command::Fast(_)])
                         | (KeyR, [Command::Reverse(_)])
                         | (KeyT, [Command::AttackMove(_)])
                 ),
@@ -737,7 +723,7 @@ fn reliability_pausing_on_right_release_keeps_the_pending_order() {
     mouse.release(MouseButton::Right);
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
-        .press(Space);
+        .press(KeyP);
     app.update();
     let g = app.world().resource::<Game>();
     assert!(g.paused);
@@ -760,10 +746,8 @@ fn contextual_empty_tank_disables_impossible_commands_on_keys_and_toolbar() {
     g.view.state.units.retain(|u| u.id == id);
     g.selected = vec![id];
     for (key, action) in [
-        (KeyE, Action::Command(Command::Unload)),
-        (KeyO, Action::Mode(Mode::UnloadAt)),
-        (KeyU, Action::Command(Command::Ungarrison)),
-        (KeyG, Action::Mode(Mode::Garrison)),
+        (KeyQ, Action::Command(Command::Unload)),
+        (KeyE, Action::Mode(Mode::UnloadAt)),
         (KeyY, Action::Command(Command::DigIn)),
         (KeyX, Action::Command(Command::Sell)),
         (KeyV, Action::Command(Command::Evacuate)),
@@ -786,7 +770,7 @@ fn ground_fire_and_unload_at_keys_follow_the_selected_units() {
     assert!(g.mode == Mode::Move);
     assert_eq!(g.notice, "Available in battle");
     g.perform(Action::Vote);
-    for (key, mode) in [(KeyI, Mode::AttackGround), (KeyO, Mode::UnloadAt)] {
+    for (key, mode) in [(KeyI, Mode::AttackGround), (KeyE, Mode::UnloadAt)] {
         let action = Action::Mode(mode);
         assert!(hud::layout(&g).iter().any(|i| i.action == Some(action)));
         tap(&mut g, &[key]);
@@ -864,7 +848,7 @@ fn contextual_hold_toggle_ignores_units_unable_to_change_fire_policy() {
     }
     let action = Action::Command(Command::ReturnFire(false));
     let mut keys = ButtonInput::default();
-    keys.press(KeyH);
+    keys.press(KeyZ);
     assert!(g.keyboard(&keys) == Some(action));
     assert!(hud::layout(&g).iter().any(|i| i.action == Some(action)));
 }
@@ -888,7 +872,7 @@ fn contextual_loaded_transports_and_evacuating_planes_explain_the_actual_block()
         .unwrap()
         .pos = water;
     g.selected = vec![loaded];
-    tap(&mut g, &[KeyE]);
+    tap(&mut g, &[KeyQ]);
     assert!(g.notice.contains("ground"), "{}", g.notice);
     let plane = g.view.state.units.iter_mut().find(|u| u.plane()).unwrap();
     plane.returning = true;
@@ -898,31 +882,46 @@ fn contextual_loaded_transports_and_evacuating_planes_explain_the_actual_block()
 }
 
 #[test]
-fn contextual_select_all_then_unload_releases_passengers_without_a_false_rejection() {
+fn select_all_then_unload_selects_passengers_and_reports_the_mixed_result() {
     let mut g = opening();
     g.perform(Action::Vote);
     g.perform(Action::Clear);
     tap(&mut g, &[ControlLeft, KeyA]);
-    let n = g.eligible_count(Action::Command(Command::Unload));
-    assert!(n > 0 && n < g.selected.len());
-    let passenger = g
+    let total = g.selected.len();
+    let passengers: Vec<_> = g
         .state()
         .units
         .iter()
-        .find(|u| {
-            u.mounted
-                .is_some_and(|id| g.eligible_command(id, Command::Unload))
+        .filter_map(|u| {
+            let carrier = u.mounted?;
+            g.selected.contains(&carrier).then_some((u.id, carrier))
         })
-        .unwrap()
-        .id;
-    tap(&mut g, &[KeyE]);
-    assert!(g.unit(passenger).unwrap().mounted.is_none());
-    assert!(g.selected.contains(&passenger));
-    assert!(!g.notice.contains("Rejected"));
+        .collect();
+    let loaded = passengers
+        .iter()
+        .map(|&(_, carrier)| carrier)
+        .collect::<HashSet<_>>()
+        .len();
+    assert!(loaded > 0 && loaded < total);
+
+    tap(&mut g, &[KeyQ]);
+    for (id, _) in passengers {
+        assert!(g.unit(id).unwrap().mounted.is_none());
+        assert!(g.selected.contains(&id));
+    }
+    assert!(
+        g.notice.contains(&format!("{loaded} of {total}")),
+        "{}",
+        g.notice
+    );
+    assert_eq!(
+        g.order_feedback.new,
+        Some(order_feedback::Response::Accepted)
+    );
 }
 
 #[test]
-fn reliability_space_and_pause_button_toggle_once() {
+fn reliability_p_and_pause_button_toggle_once() {
     let mut g = opening();
     g.perform(Action::Vote);
     g.cursor = Some(
@@ -936,7 +935,7 @@ fn reliability_space_and_pause_button_toggle_once() {
     let mut app = input_app(g);
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
-        .press(Space);
+        .press(KeyP);
     app.world_mut()
         .resource_mut::<ButtonInput<MouseButton>>()
         .press(MouseButton::Left);
@@ -946,12 +945,12 @@ fn reliability_space_and_pause_button_toggle_once() {
 
 #[test]
 fn responsive_local_press_preview_and_release_reach_the_same_update() {
-    use std::time::Instant;
-    let g = opening();
+    let mut g = opening();
     let id = g.selected[0];
-    let p = g.field_rect().center();
+    let target = g.field_rect().center();
     let unit = g.unit(id).unwrap();
     let unit_screen = field::unit_anchor(&g, unit, unit.pos);
+    g.perform(Action::Clear);
     let mut app = input_app(g);
     let update = |app: &mut App, cursor: Vec2, button, press| {
         app.world_mut().resource_mut::<Game>().cursor = Some(cursor);
@@ -962,50 +961,29 @@ fn responsive_local_press_preview_and_release_reach_the_same_update() {
         } else {
             buttons.release(button);
         }
-        let start = Instant::now();
         app.update();
-        let game = app.world().resource::<Game>();
-        let items = std::hint::black_box(hud::layout(game));
-        let elapsed = start.elapsed();
-        if button == MouseButton::Right && press {
-            for direction in [Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y] {
-                assert!(
-                    items.iter().any(|item| {
-                        item.action.is_none() && item.rect.center() == cursor + direction * 9.
-                    }),
-                    "missing order preview at {cursor}"
-                );
-            }
-        }
-        elapsed
     };
-    let mut timings = [Vec::new(), Vec::new(), Vec::new()];
-    for _ in 0..64 {
-        let mut game = app.world_mut().resource_mut::<Game>();
-        game.perform(Action::Clear);
-        game.gestures.click = None;
-        game.notice.clear();
-        timings[0].push(update(&mut app, unit_screen, MouseButton::Left, true));
-        assert_eq!(app.world().resource::<Game>().selected, [id]);
-        update(&mut app, unit_screen, MouseButton::Left, false);
-        timings[1].push(update(&mut app, p, MouseButton::Right, true));
-        let game = app.world().resource::<Game>();
-        assert_eq!(game.order_preview(), Some((p, false)));
-        let tick = game.state().tick;
-        timings[2].push(update(&mut app, p, MouseButton::Right, false));
-        let game = app.world().resource::<Game>();
-        assert_eq!(game.state().tick, tick);
-        assert!(game.order_preview().is_none());
-        assert!(game.notice.contains("Accepted"));
-        assert_eq!(game.unit(id).unwrap().orders.len(), 1);
-    }
-    for (step, mut samples) in ["Select", "Preview", "Commit"].into_iter().zip(timings) {
-        samples.sort();
-        eprintln!(
-            "{step}, 64 updates through HUD layout, p50 {:?}, p95 {:?}",
-            samples[31], samples[60]
-        );
-    }
+    update(&mut app, unit_screen, MouseButton::Left, true);
+    assert_eq!(app.world().resource::<Game>().selected, [id]);
+    update(&mut app, unit_screen, MouseButton::Left, false);
+    update(&mut app, target, MouseButton::Right, true);
+    let game = app.world().resource::<Game>();
+    assert_eq!(game.order_preview(), Some((target, false)));
+    assert!(game.unit(id).unwrap().orders.is_empty());
+    assert!(
+        hud::layout(game).iter().any(|item| item.action.is_none()
+            && item.caption().0 == game.order_caption().0
+            && game.field_rect().contains(item.rect.center())),
+        "missing order preview at {target}"
+    );
+
+    let tick = game.state().tick;
+    update(&mut app, target, MouseButton::Right, false);
+    let game = app.world().resource::<Game>();
+    assert_eq!(game.state().tick, tick);
+    assert!(game.order_preview().is_none());
+    assert!(game.notice.contains("Accepted"));
+    assert_eq!(game.unit(id).unwrap().orders.len(), 1);
 }
 
 #[test]
@@ -1023,7 +1001,7 @@ fn unload_selects_the_passenger_for_an_immediate_dig_in() {
         })
         .unwrap();
     g.perform(Action::Select(carrier));
-    tap(&mut g, &[KeyE]);
+    tap(&mut g, &[KeyQ]);
     assert_eq!(g.selected, [squad]);
     tap(&mut g, &[KeyY]);
     assert_eq!(g.unit(squad).unwrap().orders, [Command::DigIn]);
@@ -1052,6 +1030,14 @@ fn carrier_clicks_move_to_a_town_and_leave_occupying_to_infantry() {
     assert_eq!(g.selected, [infantry]);
     g.selected.push(carrier);
     assert_eq!(g.point_command(pos, None), Ok(Command::Garrison(0)));
+
+    g.selected = vec![infantry];
+    g.focus_point(pos);
+    tap(&mut g, &[KeyM]);
+    let roof = g.project(pos);
+    click(&mut g, roof, MouseButton::Left, false);
+    assert_eq!(g.unit(infantry).unwrap().orders, [Command::Garrison(0)]);
+    assert_eq!(g.selected, [infantry]);
 }
 
 #[test]
@@ -1239,4 +1225,121 @@ fn reinforcements_default_to_fast_and_keep_explicit_arrival_choices() {
     g.target(pos, false, None);
     assert_eq!(g.state().deliveries[3].movement, Travel::Normal);
     assert!(g.mode == Mode::Move && !g.placing());
+}
+
+#[test]
+fn smoke_controls_share_ammo_and_only_spend_the_requested_charge() {
+    let mut g = opening();
+    g.perform(Action::Vote);
+    let s = g.sim.as_mut().unwrap();
+    let p = [-2200., 0.];
+    s.units = [
+        "sdf_mortar_team",
+        "sdf_tremor_cannon",
+        "sdf_trooper",
+        "sdf_bastion_mbt",
+    ]
+    .iter()
+    .enumerate()
+    .map(|(i, name)| {
+        let kind = catalog().units.iter().position(|k| k.id == *name).unwrap();
+        let guns = &catalog().units[kind].weapons;
+        Unit {
+            id: i as u32 + 1,
+            kind,
+            pos: [p[0], p[1] + i as f32 * 20.],
+            hp: 5.,
+            morale: 100.,
+            ammo: guns.iter().map(|w| w.ammo).collect(),
+            timers: vec![0.; guns.len()],
+            ..default()
+        }
+    })
+    .collect();
+    g.sync();
+    g.zoom = g.zoom_for_width(300.);
+    g.focus_point(p);
+    g.selected = vec![1, 2];
+    for size in [vec2(1280., 720.), vec2(1280., 1563.)] {
+        g.size = size;
+        for action in [
+            Action::Mode(Mode::SmokeShell),
+            Action::Mode(Mode::SmokeGrenade),
+            Action::Command(Command::HullSmoke),
+        ] {
+            let items = hud::layout(&g);
+            let button = items
+                .iter()
+                .find(|item| item.action == Some(action))
+                .unwrap();
+            assert!(hud::hit(&g, button.rect.center()) == Some(action));
+        }
+    }
+    tap(&mut g, &[KeyB]);
+    assert!(g.mode == Mode::SmokeShell);
+    tap(&mut g, &[KeyB]);
+    assert!(g.mode == Mode::SmokeGrenade);
+    tap(&mut g, &[KeyB]);
+    assert_eq!(g.state().canisters.len(), 3);
+    assert!(!g.toolbar_enabled(Action::Command(Command::HullSmoke)));
+    tap(&mut g, &[KeyB]);
+    tap(&mut g, &[KeyB]);
+    assert!(g.mode == Mode::SmokeGrenade);
+    let point = g.project([-2175., 0.]);
+    click(&mut g, point, MouseButton::Left, false);
+    assert_eq!(g.state().canisters.len(), 4);
+    assert!(!g.toolbar_enabled(Action::Mode(Mode::SmokeGrenade)));
+    tap(&mut g, &[KeyB]);
+    assert!(g.mode == Mode::SmokeShell);
+    assert!(g.artillery_preview().is_some());
+    click(&mut g, point, MouseButton::Left, false);
+    assert!(
+        g.state()
+            .units
+            .iter()
+            .take(2)
+            .all(|u| matches!(u.orders.first(), Some(Command::SmokeShell(_))))
+    );
+
+    g.selected = vec![3];
+    tap(&mut g, &[KeyB]);
+    assert!(g.mode == Mode::SmokeGrenade);
+    let grenade = g.project([-2175., 40.]);
+    click(&mut g, grenade, MouseButton::Left, false);
+    assert!(g.unit(3).unwrap().smoke_spent);
+    g.selected = vec![4];
+    tap(&mut g, &[KeyB]);
+    assert!(g.unit(4).unwrap().smoke_spent);
+    assert_eq!(g.state().canisters.len(), 8);
+    tap(&mut g, &[KeyB]);
+    assert!(g.notice.contains("supply truck"));
+    assert_eq!(g.state().canisters.len(), 8);
+}
+
+#[test]
+fn space_halts_orders_in_solo_and_z_toggles_the_eligible_group_together() {
+    let mut g = opening();
+    g.perform(Action::Vote);
+    g.selected.truncate(2);
+    let id = g.selected[0];
+    g.perform(Action::Command(Command::Fast([-2200., 0.])));
+    assert!(!g.unit(id).unwrap().orders.is_empty());
+    tap(&mut g, &[Space]);
+    assert!(g.unit(id).unwrap().orders.is_empty());
+    assert!(!g.paused);
+
+    g.sim
+        .as_mut()
+        .unwrap()
+        .units
+        .iter_mut()
+        .find(|u| u.id == id)
+        .unwrap()
+        .return_fire = true;
+    g.sync();
+    assert!(!g.holding_fire());
+    tap(&mut g, &[KeyZ]);
+    assert!(g.holding_fire());
+    g.perform(Action::Command(Command::ReturnFire(false)));
+    assert!(g.controlled_selection().all(|u| !u.return_fire));
 }

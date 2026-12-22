@@ -23,6 +23,7 @@
   "weapons": [
     {
       "weaponId": "vanguard_heavy_auto_cannon",
+      "stationaryOnly": true,
       "count": 4,
       "maxAmmo": 10,
       "turretMounted": false

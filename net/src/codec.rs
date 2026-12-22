@@ -174,6 +174,31 @@ fn validate_combat(s: &State, point: impl Fn(&[f32; 2]) -> bool) -> Result<()> {
         s.combat.len() <= MAX_COMBAT_EVENTS,
         "Too many combat events"
     );
+    ensure!(
+        s.smoke.iter().all(|c| c.team < 2
+            && point(&c.pos)
+            && c.radius > 0.
+            && c.radius <= 100.
+            && c.start <= s.tick
+            && s.tick < c.end
+            && c.end - c.start <= 60 * HZ)
+            && s.canisters.iter().all(|c| c.team < 2
+                && point(&c.pos)
+                && point(&c.origin)
+                && c.launched <= s.tick
+                && s.tick < c.landing
+                && c.landing - c.launched <= HZ),
+        "Invalid smoke"
+    );
+    ensure!(
+        s.shells.len() <= MAX_COMBAT_EVENTS
+            && s.shells.iter().all(|shell| {
+                let [x, y, z] = shell.position;
+                let norm = shell.direction.iter().map(|v| v * v).sum::<f32>();
+                point(&[x, z]) && y.abs() <= s.map().size && (norm - 1.).abs() < 0.001
+            }),
+        "Invalid shell sighting"
+    );
     // A snapshot may legitimately no longer contain the victim or the gun.
     let valid = |u: CombatUnit| {
         u.id > 0
@@ -203,11 +228,18 @@ fn validate_combat(s: &State, point: impl Fn(&[f32; 2]) -> bool) -> Result<()> {
         if let Some(hit) = e.impact {
             ensure!(
                 point(&hit.pos)
-                    && match hit.unit {
-                        Some(u) =>
-                            valid(u) && hit.pos == u.pos && hit.outcome != Outcome::StructureHit,
-                        None => matches!(
-                            hit.outcome,
+                    && match (hit.outcome, hit.unit) {
+                        (Outcome::Detonation { kind, radius }, unit) =>
+                            e.source.is_none()
+                                && unit.is_none()
+                                && catalog().units.iter().flat_map(|u| &u.weapons).any(|w| {
+                                    w.artillery.is_some_and(|a| a.blast_radius == radius)
+                                        && isle_rules::ShellKind::from_weapon(&w.id) == Some(kind)
+                                }),
+                        (outcome, Some(u)) =>
+                            valid(u) && hit.pos == u.pos && outcome != Outcome::StructureHit,
+                        (outcome, None) => matches!(
+                            outcome,
                             Outcome::Miss | Outcome::StructureHit | Outcome::Destroyed
                         ),
                     },
@@ -246,6 +278,9 @@ fn validate_fire_control(s: &State, u: &Unit, team: usize) -> Result<()> {
             && u.weapons.len() <= slots.len()
             && u.weapons.iter().zip(slots).all(|(state, w)| {
                 state.target.is_none_or(contact)
+                    && state
+                        .bearing
+                        .is_none_or(|angle| w.turret && angle.is_finite())
                     && state.left <= state.total
                     && state.total <= w.burst_size()
                     && state.aim <= s.duration()
@@ -398,7 +433,6 @@ pub fn read_view(bytes: &[u8]) -> Result<(State, Receipts)> {
                 && u.alive()
                 && u.heading.is_finite()
                 && (0.0..=100.0).contains(&u.morale)
-                && (0.0..=100.0).contains(&u.suppression)
                 && point(&u.pos)
                 && u.path.iter().all(point)
                 && u.building.is_none_or(|b| b < s.buildings.len())
@@ -421,7 +455,20 @@ pub fn read_view(bytes: &[u8]) -> Result<(State, Receipts)> {
             );
             *count += 1;
         }
-        if side == team {
+        if u.train() {
+            ensure!(
+                isle_rules::freight_line(s.map_id, u.team).is_some_and(|line| {
+                    let [x, y] = line.pose(line.distance_along(u.pos)).0;
+                    (x - u.pos[0]).hypot(y - u.pos[1]) < 0.1
+                }) && u.mounted.is_none()
+                    && u.building.is_none()
+                    && u.orders.is_empty()
+                    && u.path.is_empty()
+                    && u.card == 0
+                    && u.hp <= catalog().units[u.kind].hp,
+                "Invalid locomotive"
+            );
+        } else if side == team {
             ensure!(
                 roster
                     .cards
@@ -443,6 +490,8 @@ pub fn read_view(bytes: &[u8]) -> Result<(State, Receipts)> {
                     Action::UnloadAt(p)
                     | Action::Reposition(p)
                     | Action::AttackGround(p)
+                    | Action::SmokeShell(p)
+                    | Action::SmokeGrenade(p)
                     | Action::Move(p)
                     | Action::Fast(p)
                     | Action::Reverse(p)
@@ -456,6 +505,48 @@ pub fn read_view(bytes: &[u8]) -> Result<(State, Receipts)> {
             "Invalid planned order"
         );
     }
+    ensure!(s.trains.len() <= 1, "Unexpected private rail manifest");
+    if let Some(t) = s.trains.first() {
+        let line = isle_rules::freight_line(s.map_id, team)
+            .ok_or_else(|| anyhow::anyhow!("Unknown rail line"))?;
+        ensure!(
+            t.team == team
+                && t.owner == team
+                && t.depart.is_none_or(|tick| tick <= s.tick)
+                && (t.depart.is_some()
+                    || (t.station.is_some()
+                        && t.metres == 0.
+                        && !t.cargo.is_empty()
+                        && t.unload_at.is_none()))
+                && t.metres.is_finite()
+                && (0.0..=line.stops.last().unwrap().metres).contains(&t.metres)
+                && t.station.is_none_or(|i| i < line.stops.len())
+                && t.wrecked_wagons <= isle_rules::TRAIN_CAPACITY
+                && (!t.derailed() || t.cargo.is_empty())
+                && t.unload_at
+                    .is_none_or(|until| until <= s.tick + isle_rules::TRAIN_UNLOAD)
+                && t.cargo.len() <= isle_rules::TRAIN_CAPACITY
+                && t.cargo.iter().all(|d| d.owner == team
+                    && d.team == team
+                    && d.crew.is_none()
+                    && d.gate < map.entries[team].len()
+                    && point(&d.pos)
+                    && deck.cards.get(d.card).is_some_and(|c| c.rail_eligible()))
+                && t.engine.is_some() == (t.depart.is_some() && !t.cargo.is_empty())
+                && t.engine.is_none_or(|id| s
+                    .units
+                    .iter()
+                    .any(|u| u.id == id && u.owner == team && u.train())),
+            "Invalid train manifest"
+        );
+    }
+    ensure!(
+        s.units
+            .iter()
+            .filter(|u| u.owner == team && u.train())
+            .all(|u| s.train_for(team).is_some_and(|t| t.engine == Some(u.id))),
+        "Missing train manifest"
+    );
     validate_airwing(&s, team)?;
     Ok((s, receipts))
 }
@@ -588,10 +679,84 @@ mod tests {
         s.for_seat(1)
     }
 
+    #[test]
+    fn rail_manifest_round_trips_only_for_its_owner_and_requires_a_valid_train() {
+        for map in 0..maps::COUNT {
+            let mut s = State::default();
+            assert!(s.apply(0, Order::Setup { map, difficulty: 1 }));
+            for seat in [0, 1] {
+                assert!(s.apply(seat, Order::Ready));
+            }
+            let stop = &isle_rules::freight_line(map, 1).unwrap().stops[0];
+            s.zones[stop.flag].owner = Some(1);
+            let item = isle_rules::Reinforcement {
+                card: 0,
+                pos: stop.exit,
+                gate: None,
+                movement: isle_rules::Travel::Fast,
+            };
+            let request = Order::RailTo {
+                station: 0,
+                batch: vec![item],
+            };
+            let bytes = order(1, 9, request.clone()).unwrap();
+            let (_, _, decoded) = read_order(&bytes[4..]).unwrap();
+            assert_eq!(decoded, request);
+            assert!(s.apply(1, decoded));
+            let loading = s.for_seat(1);
+            assert_eq!(
+                read_snapshot(&snapshot(&loading).unwrap()[4..]).unwrap(),
+                loading
+            );
+            rejects(&loading, |s| s.trains[0].cargo.clear());
+            rejects(&loading, |s| {
+                let item = s.trains[0].cargo[0].clone();
+                s.trains[0].cargo.resize(6, item);
+            });
+            let send = order(1, 10, Order::SendTrain).unwrap();
+            assert!(s.apply(1, read_order(&send[4..]).unwrap().2));
+            for _ in 0..HZ {
+                s.step();
+            }
+            let v = s.for_seat(1);
+            assert_eq!(read_snapshot(&snapshot(&v).unwrap()[4..]).unwrap(), v);
+            rejects(&v, |s| s.trains[0].cargo[0].card = usize::MAX);
+            rejects(&v, |s| s.trains[0].metres = f32::NAN);
+            rejects(&v, |s| s.trains[0].station = Some(42));
+            rejects(&v, |s| s.trains[0].owner = 0);
+            rejects(&v, |s| s.trains.clear());
+            rejects(&v, |s| s.units[0].pos = [0., 0.]);
+        }
+    }
+
     fn rejects(input: &State, change: impl FnOnce(&mut State)) {
         let mut invalid = input.clone();
         change(&mut invalid);
         assert!(read_snapshot(&snapshot(&invalid).unwrap()[4..]).is_err());
+    }
+
+    #[test]
+    fn smoke_screens_and_flying_canisters_round_trip() {
+        let mut s = State::default().for_seat(1);
+        s.smoke.push(isle_rules::SmokeScreen {
+            team: 1,
+            pos: [0.; 2],
+            radius: 15.,
+            start: 0,
+            end: 45 * HZ,
+        });
+        s.canisters.push(isle_rules::SmokeCanister {
+            team: 1,
+            origin: [0.; 2],
+            pos: [5.; 2],
+            launched: 0,
+            landing: HZ,
+            grenade: true,
+        });
+        assert_eq!(read_snapshot(&snapshot(&s).unwrap()[4..]).unwrap(), s);
+        rejects(&s, |s| s.smoke[0].radius = f32::NAN);
+        rejects(&s, |s| s.canisters[0].landing = 0);
+        rejects(&s, |s| s.canisters[0].pos = [f32::INFINITY; 2]);
     }
 
     #[test]
@@ -645,6 +810,8 @@ mod tests {
         let tank = &decoded.units[0];
         assert_eq!(tank.weapons[0].target, Some(carrier));
         assert_eq!(tank.weapons[1].target, Some(squad));
+        assert_eq!(tank.weapons[0].bearing, game.units[0].weapons[0].bearing);
+        assert!(tank.weapons[0].bearing.is_some());
         assert_eq!(tank.weapon_phase(0), WeaponPhase::Aiming(0.25));
         assert_eq!(
             tank.weapon_phase(1),
@@ -657,6 +824,7 @@ mod tests {
             assert!(other.units[0].weapons.is_empty());
         }
         rejects(&owner, |s| s.units[0].weapons.push(WeaponState::default()));
+        rejects(&owner, |s| s.units[0].weapons[0].bearing = Some(f32::NAN));
         rejects(&owner, |s| s.units[0].weapons[1].left = 11);
         rejects(&owner, |s| s.units[0].weapons[0].total = 10);
         rejects(&owner, |s| s.units[0].weapons[0].target = Some(s.next_id));
@@ -693,6 +861,45 @@ mod tests {
                 outcome: Outcome::Glance,
             }),
         };
+        let shell = isle_rules::ShellTrace {
+            kind: isle_rules::ShellKind::Plasma,
+            position: [0., 180., 0.],
+            direction: [1., 0., 0.],
+        };
+        s.shells.push(shell);
+        let blast_radius = catalog()
+            .units
+            .iter()
+            .flat_map(|unit| &unit.weapons)
+            .find(|w| isle_rules::ShellKind::from_weapon(&w.id) == Some(shell.kind))
+            .unwrap()
+            .artillery
+            .unwrap()
+            .blast_radius;
+        let mut landing = sample;
+        landing.source = None;
+        let hit = landing.impact.as_mut().unwrap();
+        hit.outcome = Outcome::Detonation {
+            kind: shell.kind,
+            radius: blast_radius,
+        };
+        hit.unit = None;
+        s.combat.push(landing);
+        assert_eq!(read_snapshot(&snapshot(&s).unwrap()[4..]).unwrap(), s);
+        rejects(&s, |s| {
+            s.combat[0].impact.as_mut().unwrap().outcome = Outcome::Detonation {
+                kind: shell.kind,
+                radius: u16::MAX,
+            }
+        });
+        rejects(&s, |s| s.combat[0].source = sample.source);
+        rejects(&s, |s| {
+            s.combat[0].impact.as_mut().unwrap().unit = Some(opponent)
+        });
+        s.combat.clear();
+        rejects(&s, |s| s.shells[0].position[1] = f32::NAN);
+        rejects(&s, |s| s.shells[0].direction[0] = f32::MAX);
+        rejects(&s, |s| s.shells.resize(MAX_COMBAT_EVENTS + 1, shell));
         let baseline_bytes = snapshot(&s).unwrap().len();
         for id in 1..=MAX_COMBAT_EVENTS as u32 {
             s.combat.push(CombatEvent { id, ..sample });
@@ -758,9 +965,11 @@ mod tests {
         for _ in 0..3 * HZ {
             s.step();
         }
-        check(&s);
+        s.units[0].points_destroyed = 385;
+        assert_eq!(check(&s).units[0].points_destroyed, 385);
         let id = s.units[0].id;
         s.units[0].pos[0] = -s.map().size * 0.5 + 1.;
+        s.units[0].heading = std::f32::consts::PI;
         assert!(s.apply(
             2,
             Order::Command {
@@ -771,6 +980,7 @@ mod tests {
         ));
         s.step();
         let view = check(&s);
+        assert_eq!(view.hangar[0].crew.points_destroyed, 385);
         rejects(&view, |v| v.hangar[0].owner = 2);
         rejects(&view, |v| v.hangar[0].crew.slot = AIRWING_LIMIT);
         rejects(&view, |v| v.hangar[0].card = usize::MAX);

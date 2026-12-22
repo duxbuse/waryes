@@ -6,6 +6,7 @@
   "suppression": 80,
   "rateOfFire": 10,
   "accuracy": 0.8,
+  "movingAccuracy": 0.5,
   "aimTime": 0,
   "reloadTime": 2,
   "salvoLength": 1,

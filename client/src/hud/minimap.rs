@@ -8,7 +8,6 @@ use bevy::{
 
 const SIDE: usize = 416;
 const LAKE: u32 = 0x51acce;
-const MAIN: u32 = 0x528e9c;
 const RAIL: u32 = 0xe19872;
 const WATER: u32 = 0x315777;
 const HIGHWAY: u32 = 0x899795;
@@ -60,28 +59,39 @@ pub(super) fn image(id: usize) -> Image {
             pixels[k + lo.x as usize..k + hi.x as usize].fill(rgb(paint));
         }
     };
-    // Water services form a fine dashed layer beneath the transport map.
-    for main in crate::terrain::water_mains(id) {
-        for &span in main.path.array_windows::<2>() {
-            let [a, b] = span.map(|p| project((p * map.size / maps::scenery(id).size).into()));
-            let count = a.distance(b).ceil().max(1.) as usize;
-            for i in 0..count {
-                if i % 5 < 3 {
-                    plot(a.lerp(b, i as f32 / count as f32), Vec2::splat(0.64), MAIN);
-                }
-            }
-        }
+    let towns = map.buildings.iter().map(|b| {
+        let (radius, paint) = if b.settlement.is_farm() {
+            (2., VILLAGE)
+        } else if b.settlement.is_city() {
+            (6., CITY)
+        } else {
+            (3.75, TOWN)
+        };
+        (project(b.pos), radius, paint)
+    });
+    // The dark town outline must sit under the roads or it cuts every approach.
+    for (center, radius, _) in towns.clone() {
+        plot(center, Vec2::splat(radius + 1.), NAVY);
     }
+    let mut stroke = |[a, b]: [Vec2; 2], radius, ink| {
+        let steps = (b - a).abs().max_element().ceil().max(1.) as usize;
+        for i in 0..=steps {
+            plot(a.lerp(b, i as f32 / steps as f32), Vec2::splat(radius), ink);
+        }
+    };
+    crate::terrain::chart_streets(map, |street| {
+        stroke(
+            street.map(|p| (p / 100. + Vec2::splat(0.5)) * size),
+            1.,
+            LOCAL,
+        );
+    });
     for (roads, radius, ink) in [
         (&map.secondary_roads, 1., LOCAL),
         (&map.roads, 1.65, HIGHWAY),
     ] {
         for &line in roads {
-            let [a, b] = line.map(project);
-            let steps = (b - a).abs().max_element().ceil().max(1.) as usize;
-            for i in 0..=steps {
-                plot(a.lerp(b, i as f32 / steps as f32), Vec2::splat(radius), ink);
-            }
+            stroke(line.map(project), radius, ink);
         }
     }
     let railway = map.railway();
@@ -95,16 +105,8 @@ pub(super) fn image(id: usize) -> Image {
             plot(a.lerp(b, i as f32 / count as f32), Vec2::splat(1.4), RAIL);
         }
     }
-    for b in &map.buildings {
-        let (radius, paint) = if b.settlement.is_farm() {
-            (2., VILLAGE)
-        } else if b.settlement.is_city() {
-            (6., CITY)
-        } else {
-            (3.75, TOWN)
-        };
-        plot(project(b.pos), Vec2::splat(radius + 1.), NAVY);
-        plot(project(b.pos), Vec2::splat(radius), paint);
+    for (center, radius, paint) in towns {
+        plot(center, Vec2::splat(radius), paint);
     }
     Image::new(
         Extent3d {
@@ -122,6 +124,52 @@ pub(super) fn image(id: usize) -> Image {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn roads_reach_the_town_markers_without_a_gap() {
+        let route = [LOCAL, HIGHWAY, RAIL, VILLAGE, TOWN, CITY].map(rgb);
+        for id in 0..maps::COUNT {
+            let map = maps::get(id);
+            let data = image(id).data.unwrap();
+            let pixels = data.as_chunks::<4>().0;
+            let project = |p: Vec2| (p / 100. + Vec2::splat(0.5)) * SIDE as f32;
+            for (town, plan) in map.buildings.iter().zip(&map.town_streets) {
+                let junction = project(plan.avenue[3]);
+                let gates = town
+                    .portals()
+                    .into_iter()
+                    .filter(|p| map.secondary_roads.iter().any(|road| road.contains(p)))
+                    .map(|p| Vec2::from(p) * (100. / map.size));
+                for gate in gates.chain(plan.extensions.iter().map(|line| line[1])) {
+                    let start = project(gate);
+                    let steps = (start.distance(junction) * 2.).ceil() as usize;
+                    for i in 0..=steps {
+                        let p = start.lerp(junction, i as f32 / steps as f32).as_uvec2();
+                        assert!(
+                            route.contains(&pixels[p.y as usize * SIDE + p.x as usize]),
+                            "{} gap at {p} approaching {} from {gate:?}",
+                            map.name,
+                            town.name
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_water_junction_south_of_stave_dam_is_unmarked() {
+        let map = maps::scenery(1);
+        let lake = map
+            .reservoirs
+            .iter()
+            .find(|r| r.name == "Stave Dam")
+            .unwrap();
+        let outlet = Vec2::from(lake.dam(map.size / 100.)) + vec2(28., 206.);
+        let pixel = ((outlet / map.size + Vec2::splat(0.5)) * SIDE as f32).as_uvec2();
+        let offset = (pixel.y as usize * SIDE + pixel.x as usize) * 4;
+        assert_eq!(&image(1).data.unwrap()[offset..offset + 4], rgb(NAVY));
+    }
 
     #[test]
     fn minimap_colours_the_fjord_and_keeps_the_crossing_clear() {

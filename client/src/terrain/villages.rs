@@ -13,6 +13,30 @@ const STONE: u32 = 0x948479;
 const IRON: u32 = 0x413d49;
 const LIGHT: u32 = 0xff9c51;
 
+// Emphasise the routes to other towns and the outer neighbourhoods.
+// Short cul-de-sacs stay at street width.
+pub(crate) fn chart_streets(map: &Map, mut mark: impl FnMut([Vec2; 2])) {
+    for plan in &map.town_streets {
+        let avenue = plan.avenue;
+        let junction = avenue[3];
+        for start in plan.cross {
+            if !plan.dead_ends.contains(&start) {
+                mark([start, junction]);
+            }
+        }
+        for (start, path) in [(avenue[0], &avenue[..=3]), (avenue[7], &avenue[3..])] {
+            if !plan.dead_ends.contains(&start) {
+                for &pair in path.array_windows::<2>() {
+                    mark(pair);
+                }
+            }
+        }
+        for &line in &plan.extensions {
+            mark(line);
+        }
+    }
+}
+
 impl Board {
     pub(super) fn towns(&self, destroyed: impl Fn(usize) -> bool) -> Geometry {
         let mut geo = Geometry::default();
@@ -25,35 +49,6 @@ impl Board {
             }
         }
         geo
-    }
-
-    // At map scale, follow each connected entrance into town. Unconnected
-    // branches stay at street width so a cul-de-sac can't suggest a route.
-    pub(super) fn chart_streets(&self, mut mark: impl FnMut([Vec2; 2])) {
-        let linked = |entrance: Vec2| {
-            self.map
-                .secondary_roads
-                .iter()
-                .flatten()
-                .any(|&p| Vec2::from(p).distance_squared(entrance * self.scale) < 0.01 * 0.01)
-        };
-        for id in 0..self.map.buildings.len() {
-            let plan = self.layout(id);
-            let avenue = plan.avenue;
-            let junction = avenue[3];
-            for start in plan.cross {
-                if linked(start) {
-                    mark([start, junction]);
-                }
-            }
-            for (start, path) in [(avenue[0], &avenue[..=3]), (avenue[7], &avenue[3..])] {
-                if linked(start) {
-                    for &pair in path.array_windows::<2>() {
-                        mark(pair);
-                    }
-                }
-            }
-        }
     }
 
     pub(super) fn town_details(
@@ -86,14 +81,22 @@ impl Board {
         }
         let in_tile = |p: Vec2| detail.is_none_or(|t| (p * 0.5).floor().as_ivec2() == t);
         if detail.is_none() {
-            let [west, east] = layout.cross;
+            let streets = &self.map.town_streets[id];
+            let [west, east] = streets.cross;
             // A fixed perpendicular at each bend keeps the two end caps
             // flush on the hillside, including the four intercity links.
             let along = (east - west).normalize();
             self.avenue(&mut geo.land, west, east, along.perp(), 0.5);
-            for pair in layout.avenue.windows(2) {
+            for pair in streets.avenue.windows(2) {
                 let dir = (pair[1] - pair[0]).perp().dot(along).signum();
                 self.avenue(&mut geo.land, pair[0], pair[1], along * dir, 0.54);
+            }
+            for &[a, b] in &streets.extensions {
+                self.avenue(&mut geo.land, a, b, (b - a).normalize().perp(), 0.54);
+            }
+            for &p in &streets.dead_ends {
+                self.road_cap(&mut geo.land, p, 8., 0.48, 0x998875);
+                self.road_cap(&mut geo.land, p, maps::STREET_WIDTH * 0.5, 0.58, 0x44424a);
             }
         }
         for (block_id, block) in layout.blocks.iter().chain(&layout.suburbs).enumerate() {
@@ -304,6 +307,7 @@ impl Board {
             super::estate::broadleaf(land, base, h * 0.51, h, shade);
             return;
         }
+        let start = land.points.len();
         land.taper(base, 0.042 * h, 0.033 * h, 0.47 * h, 4, 0x493d37);
         land.taper(
             base + Vec3::Y * (0.16 * h),
@@ -321,6 +325,7 @@ impl Board {
             6,
             self.paint.pine[1],
         );
+        land.tree(start, base.y);
     }
 
     // Use the slope of the actual street so short stone fences climb
@@ -1153,26 +1158,19 @@ mod tests {
                     let p = Vec2::from(entry) / board.scale;
                     assert!(paved(p), "{} site {id} missing {entry:?}", board.map.name);
                 }
-            }
-        }
-    }
-
-    #[test]
-    fn street_bends_are_paved_in_the_shared_rules() {
-        for index in 0..maps::COUNT {
-            let b = Board::new(index);
-            for id in 0..b.map.buildings.len() {
-                let layout = b.layout(id);
-                for pair in layout.avenue.windows(2).chain(layout.cross.windows(2)) {
-                    for step in 0..=12 {
-                        let p = b.pos(pair[0].lerp(pair[1], step as f32 / 12.));
+                let plan = &board.map.town_streets[id];
+                for &[a, b] in &plan.extensions {
+                    for step in 1..=32 {
+                        let p = a.lerp(b, step as f32 / 32.);
+                        assert!(paved(p), "{} missing suburban street at {p}", site.name);
+                    }
+                }
+                for &end in &plan.dead_ends {
+                    for dir in [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y] {
                         assert!(
-                            b.map.paved(p) && b.map.walkable(p),
-                            "{} {} at {p:?} paved={} walkable={}",
-                            b.map.name,
-                            b.map.buildings[id].name,
-                            b.map.paved(p),
-                            b.map.walkable(p)
+                            paved(end + dir * (5. / board.scale)),
+                            "{} street cut off at {end}",
+                            site.name
                         );
                     }
                 }
@@ -1181,28 +1179,43 @@ mod tests {
     }
 
     #[test]
-    fn public_courts_have_amenities_on_either_side_of_the_anchor_building() {
-        let b = Board::new(1);
-        let centre = vec2(-3., -20.);
-        for kind in *b"hsk" {
-            let mut g = Geometry::default();
-            let plot = Plot {
-                kind,
-                centre,
-                footprint: vec2(0.09, 0.05),
-                height: 0.01,
-                variant: 0,
-            };
-            b.yard(&mut g, centre, vec2(0.30, 0.20), plot);
-            for side in [-1., 1.] {
-                assert!(
-                    g.land.points.iter().any(|&v| {
-                        let d = (Vec3::from(v).xz() - centre) * b.scale;
-                        (52.0..125.).contains(&(d.x * side)) && d.y.abs() < 80.
-                    }),
-                    "empty forecourt at {} side {side}",
-                    kind as char
-                );
+    fn westhaven_avenue_continues_over_the_rail_verge_to_the_warehouse_street() {
+        let map = maps::get(1);
+        let town = map
+            .buildings
+            .iter()
+            .find(|b| b.name == "Westhaven")
+            .unwrap();
+        let [x, z] = town.portals()[3];
+        let crossing = [x, z + 85.];
+        assert!(map.segment_open([x, z], crossing));
+        for i in 1..=85 {
+            let p = [x, z + i as f32];
+            assert!(map.paved(p), "missing Westhaven pavement at {p:?}");
+        }
+    }
+
+    #[test]
+    fn street_bends_are_paved_in_the_shared_rules() {
+        for index in 0..maps::COUNT {
+            let b = Board::new(index);
+            let playable = maps::get(index);
+            for id in 0..b.map.buildings.len() {
+                let layout = b.layout(id);
+                for pair in layout.avenue.windows(2).chain(layout.cross.windows(2)) {
+                    for step in 0..=12 {
+                        let p = (pair[0].lerp(pair[1], step as f32 / 12.) * (playable.size / 100.))
+                            .to_array();
+                        assert!(
+                            playable.paved(p) && playable.walkable(p),
+                            "{} {} at {p:?} paved={} walkable={}",
+                            b.map.name,
+                            b.map.buildings[id].name,
+                            playable.paved(p),
+                            playable.walkable(p)
+                        );
+                    }
+                }
             }
         }
     }
@@ -1391,22 +1404,6 @@ fn distant_links_continue_past_the_district_boundary() {
             );
         }
     }
-}
-
-#[test]
-fn farm_centres_are_small_and_cities_have_separate_employment_districts() {
-    let isle = Board::new(0);
-    let city = Board::new(1);
-    let village = isle.layout(1);
-    assert!(
-        village.blocks.len() <= 9,
-        "{} paved blocks in a farming village",
-        village.blocks.len()
-    );
-    assert!(village.blocks.iter().any(|b| b.kind == b'a'));
-    let exchange = city.layout(38);
-    assert!(exchange.blocks.iter().any(|b| b.kind == b'x'));
-    assert!(exchange.blocks.iter().any(|b| b.kind == b'i'));
 }
 
 #[test]

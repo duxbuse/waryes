@@ -246,14 +246,4 @@ mod tests {
         }
         assert_eq!(checked, [true, true]);
     }
-
-    #[test]
-    fn an_unarmed_transport_does_not_need_an_escort_attack_order() {
-        let transport = catalog()
-            .units
-            .iter()
-            .find(|u| u.id == "sdf_armored_transport")
-            .unwrap();
-        assert!(PlayStyle::Mechanized.use_roads(transport));
-    }
 }

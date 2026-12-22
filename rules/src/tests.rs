@@ -2,7 +2,6 @@ use super::*;
 
 #[test]
 fn every_playable_map_is_twenty_kilometres_wide() {
-    assert_eq!(maps::COUNT, 5);
     for id in 0..maps::COUNT {
         let map = maps::get(id);
         assert!(
@@ -12,14 +11,6 @@ fn every_playable_map_is_twenty_kilometres_wide() {
             map.size
         );
     }
-}
-
-#[test]
-fn first_authored_board_uses_the_conquest_economy() {
-    let state = State::default();
-    assert_eq!(state.credits, [1500, 1500]);
-
-    assert_eq!(INCOME_TICKS, 60 * HZ);
 }
 
 #[test]

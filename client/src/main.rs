@@ -5,10 +5,13 @@
 mod audio;
 mod camera;
 mod controls;
+mod elevation;
 mod feedback;
 mod field;
 mod fog;
+mod hotkeys;
 mod hud;
+use hotkeys::Hotkey;
 mod order_feedback;
 mod orders;
 mod replay;
@@ -52,10 +55,40 @@ enum Mode {
     Fast,
     Reverse,
     Attack,
-    Garrison,
     AttackGround,
+    SmokeShell,
+    SmokeGrenade,
     UnloadAt,
     Reposition,
+}
+
+/// Auto compares both routes. Rail without a station chooses the quickest stop.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Entry {
+    #[default]
+    Auto,
+    Gate(usize),
+    Rail(Option<usize>),
+}
+impl Entry {
+    fn gate(self) -> Option<usize> {
+        if let Self::Gate(i) = self {
+            Some(i)
+        } else {
+            None
+        }
+    }
+
+    fn station(self) -> Option<usize> {
+        if let Self::Rail(stop) = self {
+            stop
+        } else {
+            None
+        }
+    }
+    fn rail(self) -> bool {
+        matches!(self, Self::Rail(_))
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -67,6 +100,7 @@ enum Action {
     Editor,
     Armoury(Edit),
     Settings,
+    Keys(hotkeys::Edit),
     Guide(Option<usize>),
     DismissGuidance,
     Airwing,
@@ -82,7 +116,6 @@ enum Action {
     Forfeit,
     Board(usize),
     Deck(i32),
-    Opponent(i32),
     Difficulty,
     OpenDeployment,
     PrimaryFriend,
@@ -112,6 +145,10 @@ enum Action {
     Starter,
     Reset,
     Gate(Option<usize>),
+    Rail,
+    Station(usize),
+    SendTrain,
+    RefundTrain,
     Mode(Mode),
     Command(Command),
     Zoom(f32),
@@ -153,6 +190,7 @@ struct Arrival {
 #[derive(Resource)]
 struct Game {
     room: Room,
+    editor_return: Room,
     updater: update::Updater,
     board: usize,
     opponent: usize,
@@ -166,6 +204,7 @@ struct Game {
     settings: Settings,
     playlist: audio::Playlist,
     options: bool,
+    key_editor: Option<hotkeys::Editor>,
     diagnostics: Option<String>,
     session: Option<Session>,
     sim: Option<State>,
@@ -173,12 +212,13 @@ struct Game {
     selected: Vec<u32>,
     /// A read-only contact in the filtered view, never an order recipient.
     inspected: Option<u32>,
+    selected_building: Option<usize>,
     groups: [Vec<u32>; 10],
     buying: Option<usize>,
     airwing: bool,
     relaunch: Option<u32>,
 
-    gate: Option<usize>,
+    entry: Entry,
     guide: Option<usize>,
     guidance_dismissed: bool,
     mode: Mode,
@@ -191,6 +231,7 @@ struct Game {
     opening_view: bool,
     cursor: Option<Vec2>,
     sight: Option<sight::Preview>,
+    contours: Option<elevation::Contours>,
     fog_texture: Option<Handle<Image>>,
     drag: Option<Vec2>,
     gestures: controls::Gestures,
@@ -216,6 +257,7 @@ impl Default for Game {
     fn default() -> Self {
         Self {
             room: Room::Home,
+            editor_return: Room::Home,
             updater: update::Updater::default(),
             board: 0,
             opponent: 4,
@@ -235,18 +277,20 @@ impl Default for Game {
             settings: Settings::load(),
             playlist: audio::Playlist::default(),
             options: false,
+            key_editor: None,
             diagnostics: None,
             session: None,
             sim: None,
             view: View::default(),
             selected: vec![],
             inspected: None,
+            selected_building: None,
             groups: Default::default(),
             buying: None,
             airwing: false,
             relaunch: None,
 
-            gate: None,
+            entry: Entry::Auto,
             guide: None,
             guidance_dismissed: false,
             mode: Mode::Move,
@@ -259,6 +303,7 @@ impl Default for Game {
             opening_view: false,
             cursor: None,
             sight: None,
+            contours: None,
             fog_texture: None,
             drag: None,
             gestures: Default::default(),
@@ -389,11 +434,12 @@ impl Game {
     }
     fn reset_round(&mut self) {
         self.selected.clear();
+        self.contours = None;
         self.groups = Default::default();
         self.gestures = Default::default();
         self.clear_task();
 
-        self.gate = None;
+        self.entry = Entry::Auto;
         self.guide = None;
         self.airwing = false;
         self.selecting = None;
@@ -407,6 +453,7 @@ impl Game {
         self.paused = false;
         self.speed = 1;
         self.options = false;
+        self.key_editor = None;
         self.page = 0;
         self.roster_open = false;
         self.category = 0;
@@ -633,6 +680,15 @@ impl Game {
         if self.inspected_unit().is_none() {
             self.inspected = None;
         }
+        if self.selected_building.is_some_and(|id| {
+            !self.view.connected
+                || self.history.cursor.is_some()
+                || !self.selected.is_empty()
+                || self.selecting.is_some()
+                || self.state().building(id).is_none_or(|site| site.hp <= 0.)
+        }) {
+            self.selected_building = None;
+        }
         if self.selected.is_empty() && self.selecting.is_none() {
             return;
         }
@@ -842,6 +898,7 @@ fn main() {
         }),
         ..default()
     }))
+    .add_plugins(terrain::install)
     .insert_resource(Game::default())
     .insert_resource(Time::<Fixed>::from_hz(HZ as f64))
     .add_systems(Startup, (field::setup, hud::setup))
@@ -854,6 +911,7 @@ fn main() {
             present_combat,
             fog::draw,
             sight::survey,
+            elevation::survey,
             terrain::draw,
             field::animate,
             settings::diagnose,

@@ -64,7 +64,7 @@ fn revision(map: usize, decks: &[Deck]) -> String {
         .collect();
     let bytes = serde_json::to_vec(&(
         env!("CARGO_PKG_VERSION"),
-        "independent-weapons-v21",
+        "single-morale-v23",
         map,
         maps::get(map).size,
         speeds,
@@ -226,17 +226,16 @@ fn round_robin_has_all_pairs_and_an_exact_floor() {
 }
 
 #[test]
-fn overhead_cover_changes_invalidate_unrestricted_aerial_spotting() {
-    assert_ne!(revision(0, &catalog().starters), "ae375e2cb6da3d49");
-}
-
-#[test]
-fn treeline_matches_cannot_resume_single_tree_blockers() {
-    assert_ne!(revision(0, &catalog().starters), "732ca69218ac5e97");
-}
-
-#[test]
-fn route_aware_purchases_do_not_resume_old_field_speed_results() {
-    // Black Isle, all eight starters, from the previous flyover rules.
-    assert_ne!(revision(0, &catalog().starters), "aa25ae1276028c56");
+fn resume_rejects_a_changed_deck_even_when_its_id_is_unchanged() {
+    let mut decks = catalog().starters[..2].to_vec();
+    decks[0].id = "custom".into();
+    let job = schedule(&[45], decks.len())[0];
+    let row = json!({
+        "type": "match_completed", "finished": true, "map": 0, "seed": job.seed,
+        "player": {"deck": decks[job.west].id}, "enemy": {"deck": decks[job.east].id},
+        "outcome": "player", "invalidPositionTicks": 0, "revision": revision(0, &decks)
+    });
+    check(&row, job, 0, &decks, &revision(0, &decks)).unwrap();
+    decks[0].cards.pop().unwrap();
+    assert!(check(&row, job, 0, &decks, &revision(0, &decks)).is_err());
 }

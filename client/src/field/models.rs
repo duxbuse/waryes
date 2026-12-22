@@ -56,6 +56,11 @@ impl Kind {
         }
     }
 
+    /// Use a tactical symbol when a typical hull spans less than eight pixels.
+    pub(super) fn uses_icon(self, metres_per_pixel: f32) -> bool {
+        self.metres() * 3.7 < 8. * metres_per_pixel
+    }
+
     pub(super) fn altitude(self) -> f32 {
         match self {
             Self::Lift => 42.,
@@ -197,42 +202,24 @@ impl Hull {
         );
     }
 
-    // A line of armoured wardens. Separate knee, foot and shoulder plates
-    // make their stance legible from the overhead camera.
-    fn squad(&mut self, paint: u32, light: u32, stride: Option<f32>, crouch: f32) {
-        self.soldiers(
-            paint,
-            light,
-            stride,
-            crouch,
-            [
-                (1.31, 0.),
-                (0.18, -0.79),
-                (0.09, 0.81),
-                (-1.21, -1.17),
-                (-1.15, 1.15),
-            ],
-        );
-    }
-
+    // The armoury groups bodies in one mesh. On the battlefield each
+    // member uses the same geometry at its own position and stride.
     fn soldiers(
         &mut self,
         paint: u32,
         light: u32,
         stride: Option<f32>,
         crouch: f32,
-        positions: impl IntoIterator<Item = (f32, f32)>,
+        positions: impl IntoIterator<Item = (f32, f32, bool)>,
     ) {
-        for (i, (x, z)) in positions.into_iter().enumerate() {
-            let advance = if i % 2 == 0 { -1. } else { 1. };
-            let phase = stride.map(|t| t + 0.31 * i as f32);
+        for (x, z, leader) in positions {
             // Plant both feet, bend the knees and bring the head down over
             // the forward foot. Preserve limb thickness and helmet size.
-            let bend = (crouch * 1.24 - i as f32 * 0.06).clamp(0., 1.);
-            let bob = phase.map_or(0., |t| t.sin().abs() * 0.045) - 0.36 * bend;
+            let bend = crouch.clamp(0., 1.);
+            let bob = stride.map_or(0., |t| t.sin().abs() * 0.045) - 0.36 * bend;
             let origin = vec3(x, bob, z);
             for side in [-1., 1.] {
-                let (forward, lift) = step(phase, side * advance);
+                let (forward, lift) = step(stride, -side);
                 let foot = vec3(x + forward * 0.28, lift * 0.14, z + side * 0.18);
                 self.panel(
                     (foot + vec3(0.06, 0.1, 0.)).into(),
@@ -255,7 +242,7 @@ impl Hull {
                 self.panel(
                     (arm + vec3(0.07, 0.18, 0.)).into(),
                     [0.09, 0.055, 0.24],
-                    if i == 0 { BONE } else { STEEL },
+                    if leader { BONE } else { STEEL },
                 );
                 self.plate(
                     arm + vec3(0.17, -0.25, 0.),
@@ -269,7 +256,7 @@ impl Hull {
             self.panel([x - 0.29, bob + 0.95, z], [0.22, 0.55, 0.58], DARK);
             self.panel([x - 0.3, bob + 1.24, z], [0.18, 0.075, 0.38], STEEL);
             let helm = origin + vec3(0.09 + 0.1 * bend, 1.38 - 0.08 * bend, 0.);
-            self.collar(helm, 0.26, 0.40, if i == 0 { BONE } else { paint });
+            self.collar(helm, 0.26, 0.40, if leader { BONE } else { paint });
             self.panel(
                 (helm + vec3(0.19, -0.02, 0.)).into(),
                 [0.16, 0.22, 0.41],
@@ -479,13 +466,14 @@ pub(super) struct Parts {
     pub barrel: Option<Mesh>,
 }
 
-pub(super) fn crouch(team: usize, amount: f32) -> Mesh {
+pub(super) fn soldier(team: usize, leader: bool, stride: Option<f32>, crouch: f32) -> Mesh {
     let mut hull = Hull::default();
-    hull.squad(
+    hull.soldiers(
         [0x269fff, 0xfa481d][team],
         [AZURE, EMBER][team],
-        None,
-        amount,
+        stride,
+        crouch,
+        [(0., 0., leader)],
     );
     hull.0.unwrap()
 }
@@ -511,7 +499,7 @@ pub(super) fn preview(faction: usize, kind: Kind, troops: u32) -> Mesh {
             let width = (troops - row * across).min(across);
             let x = -1.38 * row as f32;
             let z = (i % across) as f32 - (width - 1) as f32 / 2.;
-            (x, z * 1.32 + (row % 2) as f32 * 0.34)
+            (x, z * 1.32 + (row % 2) as f32 * 0.34, i == 0)
         });
         hull.soldiers(paint, light, None, 0., positions);
         hull.0.unwrap()
@@ -541,7 +529,7 @@ fn painted_parts(kind: Kind, stride: Option<f32>, paint: u32, light: u32) -> Par
             barrel.panel([2.58, 2.18, 0.], [0.39, 0.27, 0.27], DARK);
             barrel.panel([2.41, 2.18, 0.], [0.08, 0.28, 0.28], BONE);
         }
-        Kind::Squad => hull.squad(paint, light, stride, 0.),
+        Kind::Squad => hull.soldiers(paint, light, stride, 0., [(0., 0., true)]),
         Kind::Walker => hull.walker(paint, light, stride),
         Kind::Towed | Kind::TrackedAA => {
             let base = if kind == Kind::Towed {
@@ -868,7 +856,13 @@ fn chassis_and_infantry_dimensions_use_the_same_metre_as_the_map() {
         );
         assert!(size.is_finite());
         match kind {
-            Kind::Squad => assert!((1.7..=2.1).contains(&size.y)),
+            Kind::Squad => {
+                assert!((1.7..=2.1).contains(&size.y));
+                assert!(
+                    size.z < 1.4,
+                    "each independently placed soldier needs a single body"
+                );
+            }
             Kind::Walker => assert!((6.0..=10.).contains(&size.y)),
             Kind::Lift | Kind::Jet => assert!((15.0..=30.).contains(&size.max_element())),
             _ => assert!((6.0..=14.).contains(&size.max_element())),
@@ -918,7 +912,7 @@ fn tank_has_a_barrel_ahead_of_the_chassis() {
 fn suppression_poses_lower_the_helmets_and_keep_both_feet_planted() {
     let mut last = f32::INFINITY;
     for i in 0..=super::CROUCH_STEPS {
-        let m = crouch(0, i as f32 / super::CROUCH_STEPS as f32);
+        let m = soldier(0, false, None, i as f32 / super::CROUCH_STEPS as f32);
         let vertices = m
             .attribute(Mesh::ATTRIBUTE_POSITION)
             .unwrap()
@@ -955,4 +949,76 @@ fn gait_frames_alternate_grounded_feet_and_keep_the_original_height_range() {
         }
         assert_eq!(distinct.len(), super::STEPS);
     }
+}
+
+/// Engine, flatbed and enclosed troop car. Coordinates here are in metres.
+pub(super) fn rolling_stock(team: usize) -> [Mesh; 3] {
+    let (paint, light) = [(0x2673ae, AZURE), (0xb4452c, EMBER)][team];
+    std::array::from_fn(|part| {
+        let mut h = Hull::default();
+        h.panel([0., 1.32, 0.], [19.2, 0.65, 5.6], GUNMETAL);
+        h.panel([0., 1.1, 0.], [20.4, 0.4, 1.2], DARK);
+        for side in [-1., 1.] {
+            h.panel([0., 1.63, side * 2.8], [19., 0.36, 0.12], paint);
+            for axle in [-6.5, 6.5] {
+                h.panel([axle, 0.72, side * 1.9], [4.9, 0.63, 0.86], DARK);
+                for x in [axle - 1.35, axle + 1.35] {
+                    h.add(
+                        Cylinder::new(0.72, 0.46).mesh().resolution(10).build(),
+                        Transform::from_xyz(x, 0.72, side * 2.25)
+                            .with_rotation(Quat::from_rotation_x(FRAC_PI_2)),
+                        STEEL,
+                    );
+                }
+            }
+        }
+        match part {
+            0 => {
+                h.panel([-1., 2.94, 0.], [16., 2.8, 4.85], paint);
+                h.panel([-3., 4.39, 0.], [11.96, 0.46, 4.63], GUNMETAL);
+                h.panel([4.9, 4.31, 0.], [4.9, 2.86, 5.14], STEEL);
+                h.panel([4.9, 5.86, 0.], [5.36, 0.34, 5.5], paint);
+                h.panel([7.5, 2.46, 0.], [2.9, 1.7, 4.8], GUNMETAL);
+                h.panel([9., 2.4, 0.], [0.26, 0.54, 4.7], light);
+                for side in [-1., 1.] {
+                    h.panel([7.4, 4.65, side * 1.18], [0.18, 1.35, 2.1], GLASS);
+                    h.panel([5.64, 4.75, side * 2.59], [2.72, 1.12, 0.15], GLASS);
+                    h.panel([7.55, 5.59, side * 1.58], [0.3, 0.43, 0.86], BONE);
+                    h.panel([-3.2, 2.13, side * 2.45], [11.3, 0.28, 0.15], light);
+                    for n in 0..10 {
+                        h.panel(
+                            [-8. + n as f32 * 0.81, 3.56, side * 2.46],
+                            [0.47, 1.2, 0.16],
+                            DARK,
+                        );
+                    }
+                }
+                for x in [-6.3, -2.7] {
+                    h.collar(vec3(x, 4.69, 0.), 1.47, 0.22, STEEL);
+                    h.collar(vec3(x, 4.85, 0.), 1.18, 0.19, DARK);
+                }
+                h.panel([0.5, 4.87, 0.], [1.7, 0.8, 2.44], DARK);
+            }
+            1 => {
+                for x in [-9., 9.] {
+                    h.panel([x, 1.92, 0.], [0.46, 0.7, 5.33], STEEL);
+                }
+            }
+            _ => {
+                h.panel([0., 3.27, 0.], [18.6, 3.5, 5.], STEEL);
+                h.panel([0., 5.09, 0.], [18.8, 0.38, 5.18], GUNMETAL);
+                for side in [-1., 1.] {
+                    h.panel([0., 3.98, side * 2.53], [18.55, 1.25, 0.15], paint);
+                    for n in 0..8 {
+                        h.panel(
+                            [n as f32 * 2.25 - 7.88, 4., side * 2.65],
+                            [1.55, 0.74, 0.16],
+                            GLASS,
+                        );
+                    }
+                }
+            }
+        }
+        h.0.unwrap()
+    })
 }

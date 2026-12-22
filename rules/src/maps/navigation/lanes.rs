@@ -61,15 +61,17 @@ impl Network {
         for &line in &map.secondary_roads {
             add(line, Surface::Local);
         }
-        if let Some(index) = map.index {
-            let districts = map.districts(index);
-            let metres = |p: Vec2| (p * (map.size / 100.)).to_array();
-            for id in 0..map.buildings.len() {
-                let layout = districts.layout(id);
-                add(layout.cross.map(metres), Surface::Street);
-                for pair in layout.avenue.windows(2) {
-                    add([metres(pair[0]), metres(pair[1])], Surface::Street);
-                }
+        for lane in map.plant_lanes() {
+            for pair in lane.array_windows::<2>() {
+                add(pair.map(|p| p.to_array()), Surface::Local);
+            }
+        }
+        for plan in &map.town_streets {
+            for line in plan.segments() {
+                add(
+                    line.map(|p| (p * (map.size / 100.)).to_array()),
+                    Surface::Street,
+                );
             }
         }
         network.connect(map);
@@ -104,6 +106,72 @@ impl Map {
 struct Junction {
     pos: Point,
     links: Vec<usize>,
+}
+
+/// Check the paved network independently of the off-road shortcuts available
+/// to Fast Move. A successful trip alone can hide a broken road.
+pub struct RoadSurvey {
+    pub segments: usize,
+    pub components: usize,
+    pub blocked: Vec<[Point; 2]>,
+    pub unexpected_ends: Vec<Point>,
+}
+
+impl Map {
+    pub fn road_survey(&self) -> RoadSurvey {
+        let network = &self.graph.network;
+        let nodes = &network.nodes;
+        let mut seen = vec![false; nodes.len()];
+        let mut components = 0;
+        for start in 0..nodes.len() {
+            if seen[start] {
+                continue;
+            }
+            components += 1;
+            seen[start] = true;
+            let mut stack = vec![start];
+            while let Some(i) = stack.pop() {
+                for &j in &nodes[i].links {
+                    if !seen[j] {
+                        seen[j] = true;
+                        stack.push(j);
+                    }
+                }
+            }
+        }
+        let terminals = self
+            .entries
+            .iter()
+            .flatten()
+            .copied()
+            .chain(self.plant_lanes().iter().map(|lane| lane[0].to_array()))
+            .chain(
+                self.town_streets
+                    .iter()
+                    .flat_map(|s| &s.dead_ends)
+                    .map(|&p| (p * (self.size / 100.)).to_array()),
+            )
+            .collect::<Vec<_>>();
+        let unexpected_ends = nodes
+            .iter()
+            .filter(|n| {
+                n.links.len() <= 1 && !terminals.iter().any(|&p| length(p, n.pos) < JOIN_TOLERANCE)
+            })
+            .map(|n| n.pos)
+            .collect();
+        let blocked = network
+            .lanes
+            .iter()
+            .map(|lane| lane.line)
+            .filter(|&[a, b]| !self.segment_open(a, b))
+            .collect();
+        RoadSurvey {
+            segments: network.lanes.len(),
+            components,
+            blocked,
+            unexpected_ends,
+        }
+    }
 }
 
 impl Network {

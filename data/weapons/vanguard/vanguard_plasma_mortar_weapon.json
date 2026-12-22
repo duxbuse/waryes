@@ -1,11 +1,17 @@
 {
   "name": "Plasma Mortar",
   "range": 5000,
+  "artillery": {
+    "blastRadius": 24,
+    "minSpread": 5,
+    "maxSpread": 45
+  },
   "penetration": 40,
   "damage": 30,
   "suppression": 300,
   "rateOfFire": 3,
   "accuracy": 0.35,
+  "movingAccuracy": null,
   "aimTime": 2.5,
   "reloadTime": 8,
   "salvoLength": 1,
@@ -15,7 +21,7 @@
   "canTargetGround": true,
   "smokeEffect": {
     "radius": 30,
-    "duration": 15,
+    "duration": 45,
     "opacityReduction": 0.7
   }
 }

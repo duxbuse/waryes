@@ -102,6 +102,31 @@ fn across_cells(
     }
 }
 
+impl water::Bank {
+    // Keep roads on the original lattice. Restrict the road quadratic
+    // to each finer interval crossed by the line.
+    fn passable(&self, start: [f64; 2], delta: [f64; 2], road: Clearance, scale: f64) -> bool {
+        let fine = |v| v * BANK_STEPS as f64;
+        across_cells(
+            start.map(fine),
+            delta.map(fine),
+            BANK_STEPS,
+            |x, z, uv, step, t, dt| {
+                let corners = self.corners(x, z);
+                if corners.iter().all(|&d| d >= 0.) {
+                    return true;
+                }
+                let land = Clearance::along(corners.map(|d| f64::from(d) * scale), uv, step);
+                land.covered(Clearance {
+                    a: road.a * dt * dt,
+                    b: (2. * road.a * t + road.b) * dt,
+                    c: road.at(t),
+                })
+            },
+        )
+    }
+}
+
 impl Map {
     pub(crate) fn ground_segment(&self, from: Point, to: Point) -> bool {
         if !self.ground(from) || !self.ground(to) {
@@ -127,6 +152,11 @@ impl Map {
                     return true;
                 }
                 let road = Clearance::along(cell.map(|s| radius - f64::from(s.road)), start, delta);
+                if let Some(bank) = &self.banks[k]
+                    && bank.mixed
+                {
+                    return bank.passable(start, delta, road, f64::from(self.size / 100.));
+                }
                 cell.iter().all(|s| s.shore >= 0.)
                     || Clearance::along(cell.map(|s| f64::from(s.shore)), start, delta)
                         .covered(road)

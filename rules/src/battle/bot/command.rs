@@ -54,7 +54,7 @@ impl State {
         let map = self.map();
         let mut assigned = vec![None; map.zones.len()];
         let zone_at = |p| map.zones.iter().position(|z| inside(p, z.pos, z.size));
-        for d in &self.deliveries {
+        for d in self.inbound() {
             if d.team == team
                 && catalog().units[self.account(d.owner).0.cards[d.card].unit].commander
                 && let Some(j) = zone_at(d.pos)
@@ -228,7 +228,7 @@ impl State {
                         .is_some_and(|i| self.units[i].can_fly());
             }
         }
-        for d in self.deliveries.iter().filter(|d| d.owner == owner) {
+        for d in self.inbound().filter(|d| d.owner == owner) {
             let c = deck.cards[d.card];
             if catalog().units[c.unit].commander {
                 active += 1;

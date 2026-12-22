@@ -1,5 +1,6 @@
 use super::*;
 use crate::settings::{BARS, FOG, INTERFACE, QUALITY, REDUCED_FLASHES, RESET, SCORE};
+use hotkeys::Edit;
 
 pub(super) fn diagnostics_area(g: &Game) -> Rect {
     let mut x = g.size.x * 0.5 - 250.;
@@ -37,9 +38,13 @@ fn the_score_has_its_own_slider_and_keeps_old_ambience_values() {
 
 impl Layout {
     pub(super) fn preferences(&mut self, g: &Game) {
+        if let Some(editor) = &g.key_editor {
+            self.hotkey_editor(g, editor);
+            return;
+        }
         let x = (g.size.x - 836.) * 0.5;
         let y = (g.size.y - 582.) * 0.5;
-        let s = g.settings;
+        let s = &g.settings;
         self.block([x, y, 836., 582.], INK);
         self.block([x, y, 836., 2.], GOLD);
         for dx in [28., 438.] {
@@ -156,15 +161,15 @@ impl Layout {
             13.,
             MUTED,
         );
-        self.label(
-            [x + 438., y + 420., 370., 37.],
-            "WASD pans even with units selected.",
-            16.,
-            IVORY,
+        self.button(
+            [x + 438., y + 423., 370., 40.],
+            "Hotkeys",
+            Action::Keys(Edit::Page(default())),
+            false,
         );
         self.label(
-            [x + 438., y + 458., 370., 37.],
-            "T attack move  •  Q stop  •  Y dig in  •  I fire ground",
+            [x + 438., y + 467., 370., 30.],
+            "Edit commands, camera and keyboard shortcuts",
             14.,
             MUTED,
         );
@@ -191,7 +196,11 @@ impl Layout {
         self.block([x, y, area.width(), area.height()], INK);
         self.text(
             [x + 6., y + 3., 488., 24.],
-            format!("F3    /    {fps}    /    {}", g.settings.quality.name()),
+            format!(
+                "{}    /    {fps}    /    {}",
+                g.key_label(Hotkey::Diagnostics),
+                g.settings.quality.name()
+            ),
             14.,
             GREEN,
             CLEAR,
@@ -229,8 +238,182 @@ fn ambience_control_keeps_the_saved_background_volume() {
 }
 
 #[test]
-fn interface_size_is_configurable_in_graphics() {
+fn settings_offers_a_hotkey_editor() {
     let mut g = Game::default();
     g.perform(Action::Settings);
-    assert!(layout(&g).iter().any(|i| i.content == "Interface size"));
+    let items = layout(&g);
+    let button = items
+        .iter()
+        .find(|i| i.content == "Hotkeys")
+        .expect("Hotkeys button");
+    assert!(button.action.is_some());
+    assert!(hit(&g, button.rect.center()) == button.action);
+}
+
+impl Layout {
+    fn hotkey_editor(&mut self, g: &Game, editor: &hotkeys::Editor) {
+        let [x, y] = ((g.size - vec2(1060., 644.)) * 0.5).to_array();
+        let bindings = &g.settings.keys;
+        self.block([x, y, 1060., 644.], INK);
+        self.block([x, y, 1060., 2.], GOLD);
+        self.label([x + 26., y + 10., 310., 44.], "Hotkeys", 28., IVORY);
+        self.label(
+            [x + 466., y + 16., 564., 34.],
+            "Select a key to change it. Gold marks custom bindings.",
+            15.,
+            MUTED,
+        );
+        for (i, &(section, name)) in hotkeys::SECTIONS.iter().enumerate() {
+            let left = x + 26. + i as f32 * 169.;
+            let selected = editor.page == section;
+            self.text(
+                [left, y + 64., 163., 36.],
+                name,
+                15.,
+                if selected { GOLD } else { IVORY },
+                if selected { SELECTED } else { NAVY },
+            )
+            .action = Some(Action::Keys(Edit::Page(section)));
+            if selected {
+                self.block([left, y + 98., 163., 2.], GOLD);
+            }
+        }
+        let entries = Hotkey::ALL
+            .iter()
+            .copied()
+            .filter(|h| h.section() == editor.page);
+        let rows = entries.clone().count().div_ceil(2);
+        for col in 0..2 {
+            let left = x + 26. + col as f32 * 516.;
+            for (offset, label) in [(10., "ACTION"), (300., "KEY")] {
+                self.label([left + offset, y + 108., 150., 27.], label, 12., MUTED);
+            }
+        }
+        for (i, h) in entries.enumerate() {
+            let left = x + 26. + (i / rows) as f32 * 516.;
+            let top = y + 138. + (i % rows) as f32 * 39.;
+            let active = editor.listening == Some(h);
+            let changed = bindings.changed(h);
+            let ink = if changed { GOLD } else { IVORY };
+            self.block([left, top, 492., 36.], if active { SELECTED } else { NAVY });
+            self.label([left + 10., top, 275., 36.], h.title(), 15., IVORY);
+            let key = if active {
+                editor
+                    .conflict
+                    .map_or_else(|| "Press a key…".into(), hotkeys::Chord::label)
+            } else {
+                bindings.label(h)
+            };
+            let font = (271. / key.len().max(1) as f32).min(15.);
+            self.text(
+                [left + 292., top + 2., 198., 32.],
+                key,
+                font,
+                if active { INK } else { ink },
+                if active { GOLD } else { RAISED },
+            )
+            .action = Some(Action::Keys(Edit::Listen(h)));
+        }
+        self.block([x + 26., y + 534., 1008., 1.], RULE);
+        if let Some(h) = editor.listening {
+            if let Some(chord) = editor.conflict {
+                let others = bindings
+                    .conflicts(h, chord)
+                    .map(Hotkey::title)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                self.label(
+                    [x + 26., y + 540., 1008., 32.],
+                    format!(
+                        "{} is already assigned. Replacing it will unbind {}.",
+                        chord.label(),
+                        others
+                    ),
+                    15.,
+                    GOLD,
+                );
+                self.button(
+                    [x + 616., y + 580., 194., 42.],
+                    "Cancel",
+                    Action::Keys(Edit::Cancel),
+                    false,
+                );
+                self.button(
+                    [x + 820., y + 580., 214., 42.],
+                    "Replace binding",
+                    Action::Keys(Edit::Replace),
+                    true,
+                );
+            } else {
+                self.label(
+                    [x + 26., y + 540., 1008., 32.],
+                    format!(
+                        "{}   /   Press a key or combination with Ctrl, Shift or Alt. Esc cancels.",
+                        h.title()
+                    ),
+                    15.,
+                    GOLD,
+                );
+                self.button(
+                    [x + 26., y + 580., 215., 42.],
+                    "Unbind",
+                    Action::Keys(Edit::Clear),
+                    false,
+                );
+                self.button(
+                    [x + 251., y + 580., 270., 42.],
+                    &format!("Default   /   {}", h.default_key().label()),
+                    Action::Keys(Edit::DefaultKey),
+                    false,
+                );
+                self.button(
+                    [x + 531., y + 580., 240., 42.],
+                    "Use Esc",
+                    Action::Keys(Edit::UseEscape),
+                    false,
+                );
+                self.button(
+                    [x + 781., y + 580., 253., 42.],
+                    "Cancel",
+                    Action::Keys(Edit::Cancel),
+                    false,
+                );
+            }
+        } else {
+            let hint = match editor.page {
+                hotkeys::Section::Camera => {
+                    "Hold a pan or view key to use it. Replay and battle can share shortcuts."
+                }
+                hotkeys::Section::Groups => {
+                    "Save a selection, recall it with one press or double-tap to centre the camera."
+                }
+                hotkeys::Section::Cards => {
+                    "Cards count from the first available card on the current page. Alternate shortcuts are under Deck."
+                }
+                hotkeys::Section::Deck => {
+                    "Categories skip empty entries. Card shortcuts here work alongside the keys under Cards."
+                }
+                _ => "Choose a binding to set a new shortcut, clear it or restore its default.",
+            };
+            self.label([x + 26., y + 540., 1008., 32.], hint, 15., MUTED);
+            self.button(
+                [x + 26., y + 580., 244., 42.],
+                "Restore all hotkeys",
+                Action::Keys(Edit::Reset),
+                false,
+            );
+            self.button(
+                [x + 580., y + 580., 194., 42.],
+                "Back to settings",
+                Action::Keys(Edit::Back),
+                false,
+            );
+            self.button(
+                [x + 784., y + 580., 250., 42.],
+                "Save & return",
+                Action::Settings,
+                true,
+            );
+        }
+    }
 }

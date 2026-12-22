@@ -24,7 +24,19 @@ fn hint(icon: Icon, u: &Unit, allied: bool) -> (&'static str, String) {
     let d = &catalog().units[u.kind];
     match icon {
         Icon::Health => ("Health", format!("{:.1} of {} hit points", u.hp, d.hp)),
-        Icon::Morale => ("Morale", format!("{:.0} of 100", u.morale)),
+        Icon::Morale => {
+            let mut text = format!("Current morale  {:.0} / 100", u.morale.ceil());
+            if !d.weapons.is_empty() {
+                text.push_str(&format!(
+                    "\nSuppressed at {} or less.\nCannot fire while suppressed.",
+                    Unit::SUPPRESSED_MORALE
+                ));
+            }
+            if !u.train() && !u.evacuating() {
+                text.push_str("\nRetreats at 0 morale.");
+            }
+            ("Morale", text)
+        }
         Icon::Rank => (
             "Veterancy",
             format!(
@@ -33,10 +45,6 @@ fn hint(icon: Icon, u: &Unit, allied: bool) -> (&'static str, String) {
                 (d.turn_factor(u.veterancy) - 1.) * 100.,
                 (d.recovery_factor(u.veterancy) - 1.) * 100.
             ),
-        ),
-        Icon::Suppression => (
-            "Suppression",
-            format!("{:.0}  ·  Suppressed at 80", u.suppression.floor()),
         ),
         Icon::Ammo if !allied => ("Ammunition", "Hidden for enemy units".into()),
         Icon::Ammo if d.weapons.is_empty() => ("Ammunition", "Unarmed".into()),
@@ -48,7 +56,13 @@ fn hint(icon: Icon, u: &Unit, allied: bool) -> (&'static str, String) {
                 d.weapons.iter().map(|w| w.ammo).sum::<u32>()
             ),
         ),
-        Icon::Kills => ("Kills", format!("Units destroyed   {}", u.kills)),
+        Icon::Kills => (
+            "Points destroyed",
+            format!(
+                "Enemy value   {} pts\nUnits destroyed   {}",
+                u.points_destroyed, u.kills
+            ),
+        ),
         Icon::Speed if d.can_fly() => ("Cruise speed", format!("{} km/h in flight", d.road)),
         Icon::Speed => (
             "Road / field speed",
@@ -73,7 +87,7 @@ fn hint(icon: Icon, u: &Unit, allied: bool) -> (&'static str, String) {
             if let Some((label, m)) = crate::sight::air_ring(d) {
                 text.push_str(&format!("\n{label} {m} m"));
             }
-            text.push_str("\nStealth and cover cut range\nHold C on the map to preview");
+            text.push_str("\nStealth and cover cut range\nHold {Sight} on the map to preview");
             ("Sight range", text)
         }
         Icon::Range => {
@@ -129,14 +143,24 @@ impl Layout {
         self.label([left, 241., 194., 21.], &d.name, 15., IVORY);
         let health = (u.hp / d.hp).clamp(0., 1.);
         let health_tint = if health < 0.3 { TEAM[1] } else { GREEN };
+        let morale_tint = if suppressed(u) || u.routing {
+            GOLD
+        } else {
+            TEAM[u.team]
+        };
         for (offset, fraction, color) in [
             (0., health, health_tint),
-            (102., (u.morale / 100.).clamp(0., 1.), TEAM[u.team]),
+            (102., (u.morale / 100.).clamp(0., 1.), morale_tint),
         ] {
             self.block([left + offset, 283., 92., 2.], RULE);
             if fraction > 0. {
                 self.block([left + offset, 283., 92. * fraction, 2.], color);
             }
+        }
+
+        if !d.weapons.is_empty() {
+            let cutoff = left + 102. + 92. * Unit::SUPPRESSED_MORALE / 100.;
+            self.block([cutoff - 1., 281., 2., 6.], GOLD);
         }
 
         let allied = u.team == g.team();
@@ -184,24 +208,16 @@ impl Layout {
             102.,
             262.,
             95.,
-            format!("Morale  {:.0}", u.morale),
-            TEAM[u.team],
+            format!("Morale  {:.0}", u.morale.ceil()),
+            morale_tint,
         );
         stat(
             Icon::Rank,
             0.,
             288.,
-            44.,
+            48.,
             (u.veterancy + 1).to_string(),
             GOLD,
-        );
-        stat(
-            Icon::Suppression,
-            44.,
-            288.,
-            54.,
-            format!("{:.0}", u.suppression.floor()),
-            if u.suppressed() { TEAM[1] } else { MUTED },
         );
         // A filtered hostile snapshot has no ammunition count.
         let ammo = if allied {
@@ -209,8 +225,15 @@ impl Layout {
         } else {
             "—".into()
         };
-        stat(Icon::Ammo, 98., 288., 52., ammo, MUTED);
-        stat(Icon::Kills, 150., 288., 47., u.kills.to_string(), MUTED);
+        stat(Icon::Ammo, 48., 288., 68., ammo, MUTED);
+        stat(
+            Icon::Kills,
+            116.,
+            288.,
+            81.,
+            format!("{} pts", u.points_destroyed),
+            MUTED,
+        );
         let speed = if d.can_fly() {
             format!("{} km/h", d.road)
         } else {
@@ -244,6 +267,7 @@ impl Layout {
 
         if let Some((icon, y)) = hover {
             let (title, description) = hint(icon, u, allied);
+            let description = g.key_hint(&description);
             let height = 32. + 20. * description.lines().count() as f32;
             let top = y + 12. - height * 0.5;
             self.block([x - 228., top, 220., height], INK);
@@ -304,6 +328,39 @@ mod tests {
     }
 
     #[test]
+    fn one_morale_meter_explains_both_thresholds_without_rounding_down_to_them() {
+        let mut g = selected("sdf_bastion_mbt");
+        for (morale, display) in [
+            (100., "100"),
+            (20.1, "21"),
+            (20., "20"),
+            (0.1, "1"),
+            (0., "0"),
+        ] {
+            g.view.state.units[0].morale = morale;
+            let items = layout(&g);
+            assert!(!items.iter().any(|i| i.icon == Some(Icon::Suppression)));
+            assert!(
+                items
+                    .iter()
+                    .any(|i| i.content == format!("Morale  {display}"))
+            );
+            let text = hint(Icon::Morale, &g.view.state.units[0], true).1;
+            assert!(text.starts_with(&format!("Current morale  {display} / 100")));
+            assert!(text.contains("Suppressed at 20 or less"));
+            assert!(text.contains("Retreats at 0 morale"));
+        }
+    }
+
+    #[test]
+    fn train_tooltips_omit_retreat_and_firing_warnings() {
+        let g = selected("works_armoured_train");
+        let train = &g.view.state.units[0];
+        assert!(!hint(Icon::Morale, train, true).1.contains("Retreats"));
+        assert!(!hint(Icon::Morale, train, true).1.contains("Suppressed"));
+    }
+
+    #[test]
     fn anti_air_stats_pair_live_and_buying_values_with_their_icons() {
         let g = selected("sdf_manpads");
         let live = layout(&g);
@@ -327,6 +384,18 @@ mod tests {
                 assert!(stat_value(&items, icon).is_some(), "{unit} needs {icon:?}");
             }
         }
+    }
+
+    #[test]
+    fn tracker_shows_points_destroyed_with_the_count_on_hover() {
+        let mut g = selected("sdf_bastion_mbt");
+        let unit = &mut g.view.state.units[0];
+        unit.kills = 2;
+        unit.points_destroyed = 435;
+        let (title, text) = hint(Icon::Kills, unit, true);
+        assert_eq!(title, "Points destroyed");
+        assert!(text.contains("Units destroyed   2"));
+        assert_eq!(stat_value(&layout(&g), Icon::Kills), Some("435 pts"));
     }
 
     #[test]
@@ -377,9 +446,8 @@ mod tests {
             let plain = layout(&g);
             for (icon, label, value) in [
                 (Icon::Rank, "Veterancy", "1"),
-                (Icon::Suppression, "Suppression", "0"),
                 (Icon::Ammo, "Ammunition", "10"),
-                (Icon::Kills, "Kills", "0"),
+                (Icon::Kills, "Points destroyed", "0 pts"),
                 (Icon::Speed, "Cruise speed", "150 km/h"),
                 (Icon::Armour, "Armour", "3/3/2"),
                 (Icon::Optics, "Sight range", "1500 m"),

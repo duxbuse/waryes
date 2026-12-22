@@ -4,6 +4,16 @@ use super::*;
 
 // A float countdown can land a few microseconds above zero after a long reload.
 const READY: f32 = 0.0001;
+// Hundreds of small f32 steps can leave a nominal half-turn just short.
+// Allow less than 0.003° of rounding error at the end of the traverse.
+const ANGLE_EPSILON: f32 = 0.00005;
+
+/// Rotate along the shorter arc. A shot is legal on the tick that the
+/// remaining angle fits within the mount's travel budget.
+fn turn_towards(heading: &mut f32, gap: f32, limit: f32) -> bool {
+    *heading += gap.clamp(-limit, limit);
+    gap.abs() <= limit + ANGLE_EPSILON
+}
 
 impl Unit {
     /// Read only the local commander's filtered clocks. A cooldown between
@@ -17,6 +27,9 @@ impl Unit {
         };
         if self.ammo.get(slot).is_none_or(|&n| n == 0) {
             return WeaponPhase::Idle;
+        }
+        if lock.turning && lock.aim >= lock.required && !lock.held {
+            return WeaponPhase::Turning;
         }
         if lock.left > 0 && lock.aim > 0 {
             return WeaponPhase::Firing {
@@ -49,7 +62,11 @@ impl Unit {
             let w = &catalog().units[self.kind].weapons[slot];
             *timer += w.reload_interval() - w.shot_interval();
         }
-        *lock = WeaponState::default();
+        // Losing a contact or changing orders cannot teleport the turret.
+        *lock = WeaponState {
+            bearing: lock.bearing,
+            ..WeaponState::default()
+        };
     }
 
     pub(in crate::battle) fn clear_aim(&mut self) {
@@ -60,17 +77,104 @@ impl Unit {
         }
     }
 
-    pub(super) fn track(&mut self, slot: usize, target: Option<u32>, class: TargetClass) -> bool {
+    fn turn_needed(&self, pos: Point, heading: f32) -> f32 {
+        if self.pos == pos {
+            return 0.;
+        }
+        let angle = (pos[1] - self.pos[1]).atan2(pos[0] - self.pos[0]);
+        (angle - heading + PI).rem_euclid(2. * PI) - PI
+    }
+
+    pub(super) fn face_primary(&mut self, pos: Point, start_heading: f32) {
+        let gap = self.turn_needed(pos, start_heading);
+        let limit = self.data().turn_rate(self.veterancy) * STEP;
+        self.heading = start_heading;
+        turn_towards(&mut self.heading, gap, limit);
+    }
+
+    pub(super) fn fixed_gun_aligned(&self, pos: Point) -> bool {
+        if self.plane() {
+            return self.in_firing_arc(pos);
+        }
+        self.turn_needed(pos, self.heading).abs() < 1e-5
+            || self.data().tags.iter().any(|tag| tag == "off_map")
+    }
+
+    /// A stationary vehicle can bring its front armour around while the
+    /// main gun traverses. Keep turning through the side-on position.
+    fn pivot_hull(&mut self, pos: Point) {
+        let data = self.data();
+        let mut gap = self.turn_needed(pos, self.heading);
+        let behind = gap.abs() > PI / 2. + ANGLE_EPSILON;
+        if !behind && !self.weapons[0].pivoting {
+            return;
+        }
+        // Aircraft and guns pushed at walking speed have no vehicle hull.
+        if data.can_fly() || data.road <= 10. || self.building.is_some() {
+            return;
+        }
+        // A turret already partway around can approach from the other
+        // side. Help its turn instead of cancelling it with the hull.
+        let bearing = self.weapons[0].bearing.unwrap_or(self.heading);
+        let gun_gap = self.turn_needed(pos, bearing);
+        if behind && gun_gap.abs() > ANGLE_EPSILON {
+            gap = gap.copysign(gun_gap);
+        }
+        // Leave enough traverse to keep a lined-up gun on target as the
+        // hull finishes its turn. Use a slower pivot than route steering.
+        let rate = data
+            .turn_rate(self.veterancy)
+            .min(30_f32.to_radians())
+            .min(data.turret_rate());
+        let limit = rate * STEP;
+        let delta = gap.clamp(-limit, limit);
+        self.heading += delta;
+        self.weapons[0].pivoting = gap.abs() > limit + ANGLE_EPSILON;
+        // Bearings are world angles. Carry each mount with the hull once,
+        // before its own independent traverse and alignment check.
+        for mount in &mut self.weapons {
+            if let Some(angle) = &mut mount.bearing {
+                *angle += delta;
+            }
+        }
+    }
+
+    pub(super) fn track(
+        &mut self,
+        slot: usize,
+        target: Option<u32>,
+        class: TargetClass,
+        pos: Point,
+        can_pivot: bool,
+    ) -> bool {
         if self.weapons[slot].target != target {
             self.drop_lock(slot);
         }
         let w = &self.data().weapons[slot];
+        if slot == 0 && w.turret {
+            if can_pivot && target == self.target {
+                self.pivot_hull(pos);
+            } else {
+                self.weapons[0].pivoting = false;
+            }
+        }
+        let aligned = if w.turret {
+            let mut angle = self.weapons[slot].bearing.unwrap_or(self.heading);
+            let gap = self.turn_needed(pos, angle);
+            let ready = turn_towards(&mut angle, gap, self.data().turret_rate() * STEP);
+            self.weapons[slot].bearing = Some(angle);
+            ready
+        } else {
+            self.fixed_gun_aligned(pos)
+        };
         let lock = &mut self.weapons[slot];
         lock.target = target;
+        lock.turning = !aligned;
         lock.held = false;
         lock.required = w.aim_ticks(class).ceil() as u32;
         lock.aim = (lock.aim + 1).min(lock.required.max(1));
-        lock.aim >= lock.required
+        aligned
+            && lock.aim >= lock.required
             && !self.suppressed()
             && self.timers.get(slot).is_some_and(|&t| t <= READY)
     }
@@ -80,7 +184,7 @@ impl Unit {
         let w = &data.weapons[slot];
         let lock = &mut self.weapons[slot];
         if lock.left == 0 {
-            lock.total = if data.limited_ammo() {
+            lock.total = if w.needs_supply(data) {
                 w.burst_size().min(self.ammo[slot])
             } else {
                 w.burst_size()
@@ -96,7 +200,7 @@ impl Unit {
         // Carry sub-tick overshoot so non-integral rates stay on cadence.
         self.timers[slot] = self.timers[slot].min(0.) + delay;
         self.ammo[slot] -= 1;
-        if self.ammo[slot] == 0 && !data.limited_ammo() && delay < f32::MAX {
+        if self.ammo[slot] == 0 && !w.needs_supply(data) && delay < f32::MAX {
             self.ammo[slot] = w.ammo;
         }
     }
@@ -112,15 +216,19 @@ impl State {
         slot: usize,
         primary: Mark,
         clear: bool,
+        moving: bool,
     ) -> Option<Mark> {
         let u = &self.units[i];
         let w = &u.data().weapons[slot];
-        if u.ammo.get(slot).is_none_or(|&n| n == 0) || w.damage <= 0. {
+        if u.ammo.get(slot).is_none_or(|&n| n == 0)
+            || w.damage <= 0.
+            || moving && w.moving_accuracy.is_none()
+        {
             self.units[i].drop_lock(slot);
             return None;
         }
         let matches = (clear || slot == 0)
-            && w.matches(primary.class(self), distance(u.pos, primary.pos(self)));
+            && w.can_track(u, primary.class(self), distance(u.pos, primary.pos(self)));
         let Mark::Unit(j) = primary else {
             if !matches {
                 self.units[i].drop_lock(slot);
@@ -134,10 +242,12 @@ impl State {
         let lock = u.weapons[slot];
         let held = matches && enemy.present();
         let mut scan = lock.scan;
-        if !u.return_fire && u.data().weapons.len() > 1 {
+        if u.retaliate.is_none() && u.data().weapons.len() > 1 {
             if let Some(k) = lock.target.and_then(|id| self.index(id))
                 && k != j
-                && self.contact(i, k, f32::INFINITY, Some(slot)).is_some()
+                && self
+                    .contact(i, k, f32::INFINITY, Some(slot), moving)
+                    .is_some()
             {
                 return Some(Mark::Unit(k));
             }
@@ -146,7 +256,7 @@ impl State {
                 let mut found = None;
                 for k in 0..self.units.len() {
                     if k != j
-                        && let Some(d) = self.contact(i, k, nearest, Some(slot))
+                        && let Some(d) = self.contact(i, k, nearest, Some(slot), moving)
                     {
                         nearest = d;
                         found = Some(Mark::Unit(k));

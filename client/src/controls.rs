@@ -12,13 +12,21 @@ mod pointer;
 // has used the press, releasing the key ends the repeat instead.
 #[derive(Clone, Copy)]
 enum TravelKey {
-    Pressed(KeyCode),
+    Pressed(Hotkey),
     Tapped,
-    Repeating(KeyCode),
+    Repeating(Hotkey),
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct ArtilleryPreview {
+    pub center: Point,
+    pub radius: f32,
+    pub guided: bool,
 }
 
 #[derive(Default)]
 pub(super) struct Gestures {
+    pub(super) artillery: Option<ArtilleryPreview>,
     now: f64,
     group: Option<(usize, f64)>,
     click: Option<(u32, f64)>,
@@ -146,8 +154,7 @@ impl Game {
         self.gestures.group = Some((n, self.gestures.now));
     }
 
-    /// Keep menu, guide and diagnostics on F1–3. Shift accesses those card
-    /// slots, and also works on F4–12. Ctrl skips empty categories.
+    /// Card slots count from the current page. Category slots skip empty categories.
     fn deck_key(&mut self, slot: usize, category: bool) -> Option<Action> {
         if category {
             return (1..orders::CATEGORIES.len())
@@ -169,6 +176,22 @@ impl Game {
             .nth(slot)?;
         self.page = row / orders::PAGE;
         Some(Action::Card(card))
+    }
+
+    pub(super) fn choosing_destination(&self) -> bool {
+        self.placing() || self.mode != Mode::Move || self.gestures.travel_key.is_some()
+    }
+
+    pub(super) fn choose_mode(&mut self, mode: Mode) {
+        // Default Move selects on left-click. Explicit Move takes a destination
+        // on either button. M during a pending order still cancels that order.
+        let move_once =
+            mode == Mode::Move && !self.choosing_destination() && self.selected_orders();
+        self.clear_task();
+        self.mode = mode;
+        if move_once {
+            self.gestures.travel_key = Some(TravelKey::Tapped);
+        }
     }
 
     pub(super) fn reset_travel(&mut self) {
@@ -205,7 +228,7 @@ impl Game {
             return;
         }
         match key {
-            TravelKey::Pressed(k) | TravelKey::Repeating(k) if !keys.pressed(k) => {
+            TravelKey::Pressed(k) | TravelKey::Repeating(k) if !self.held(k, keys) => {
                 // The current right-click or formation still needs its mode
                 // until mouse-up, even when it is one of several orders.
                 if matches!(key, TravelKey::Repeating(_)) && !self.order_in_progress() {
@@ -234,42 +257,56 @@ impl Game {
     }
 
     fn keyboard(&mut self, keys: &ButtonInput<KeyCode>) -> Option<Action> {
-        use KeyCode::*;
-        self.update_travel_key(keys);
-        let key = |k| keys.just_pressed(k);
-        let ctrl = keys.pressed(ControlLeft) || keys.pressed(ControlRight);
-        let shift = keys.any_pressed([ShiftLeft, ShiftRight]);
-        let help = shift && key(Slash);
-        if key(Escape) && self.gestures.ui_press.take().is_some() {
+        use Hotkey as H;
+        if self.options && self.key_editor.is_some() {
+            self.capture_key(keys);
             return None;
         }
-        if key(Escape) && self.drag.is_some() {
+        self.update_travel_key(keys);
+        let scope = self.key_scope();
+        let bindings = &self.settings.keys;
+        let key = |h| bindings.pressed(h, keys, scope);
+        let help = key(H::Help);
+        if key(H::Back) && self.gestures.ui_press.take().is_some() {
+            return None;
+        }
+        if key(H::Back) && self.drag.is_some() {
             let mut previous = std::mem::take(&mut self.gestures.before_drag);
             previous.retain(|&id| {
                 self.unit(id)
                     .is_some_and(|u| u.present() && u.owner == self.team())
             });
             self.inspected = None;
+            self.selected_building = None;
             self.selected = previous;
             self.gestures.click = None;
             self.cancel_pointer();
             return None;
         }
         if self.airwing {
-            return (key(Escape) || key(KeyB)).then_some(Action::Airwing);
+            return (key(H::Back) || key(H::Airwing)).then_some(Action::Airwing);
         }
-        if key(KeyB) && self.can_order() {
+        if key(H::Airwing) && self.can_order() {
             return Some(Action::Airwing);
         }
-        if self.can_order()
-            && let Some(slot) = [F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12]
-                .iter()
-                .position(|&k| key(k))
-            && (ctrl || shift || slot >= 3)
-        {
-            return self.deck_key(slot, ctrl);
+        if self.options {
+            return (key(H::Back) || key(H::Accept)).then_some(Action::Settings);
         }
-        if key(F3) {
+        if self.room == Room::Editor && self.armoury.input(keys, bindings) {
+            return None;
+        }
+        if self.can_order() {
+            for (first, count, offset, category) in [
+                (H::Category1, 8, 0, true),
+                (H::Card1, 12, 0, false),
+                (H::Quick4, 9, 3, false),
+            ] {
+                if let Some(i) = H::slots(first, count).iter().position(|&h| key(h)) {
+                    return self.deck_key(i + offset, category);
+                }
+            }
+        }
+        if key(H::Diagnostics) {
             self.diagnostics = if self.diagnostics.is_some() {
                 None
             } else {
@@ -278,32 +315,27 @@ impl Game {
             return None;
         }
         if self.guide.is_some() {
-            return (key(Escape) || key(F2) || key(Enter) || help).then_some(Action::Guide(None));
+            return (key(H::Back) || key(H::Guide) || key(H::Accept) || help)
+                .then_some(Action::Guide(None));
         }
         if help && self.field_open() && !self.options && !self.confirm {
             return Some(Action::Guide(Some(2)));
         }
-        if !self.options && self.room != Room::Editor && key(F2) {
+        if !self.options && self.room != Room::Editor && key(H::Guide) {
             return Some(Action::Guide(Some(0)));
         }
-        if self.options {
-            return (key(Escape) || key(Enter)).then_some(Action::Settings);
-        }
-        if self.room == Room::Editor && self.armoury.input(keys) {
-            return None;
-        }
         if self.in_lobby() && self.deck_menu.is_some() {
-            return key(Escape).then_some(Action::DeckPage(0));
+            return key(H::Back).then_some(Action::DeckPage(0));
         }
-        if key(Escape) {
+        if key(H::Back) {
             return Some(if self.confirm {
                 Action::Resume
             } else if self.history.cursor.is_some() {
                 Action::EndReplay
-            } else if self.placing() || self.mode != Mode::Move || self.order_in_progress() {
+            } else if self.choosing_destination() || self.order_in_progress() {
                 self.clear_task();
                 return None;
-            } else if self.inspected.is_some() {
+            } else if self.inspected.is_some() || self.selected_building.is_some() {
                 Action::Clear
             } else if self.can_order() && self.roster_open && !self.docked() {
                 Action::Roster
@@ -318,16 +350,16 @@ impl Game {
             });
         }
         if self.confirm {
-            return (key(F1) || key(Enter)).then_some(Action::Resume);
+            return (key(H::Menu) || key(H::Accept)).then_some(Action::Resume);
         }
-        if self.view.can_deploy && key(Enter) {
+        if self.view.can_deploy && key(H::Accept) {
             return Some(Action::OpenDeployment);
         }
         if !self.in_match() {
-            if key(KeyV) && ctrl && self.room != Room::Editor {
+            if key(H::Join) && self.room != Room::Editor {
                 return Some(Action::Join);
             }
-            if key(Enter) {
+            if key(H::Accept) {
                 return match self.room {
                     Room::Home => Some(Action::Setup),
                     Room::Setup => Some(Action::Launch(self.setup_room())),
@@ -336,94 +368,84 @@ impl Game {
             }
             return None;
         }
-        if key(F1) && self.field_open() {
+        if key(H::Menu) && self.field_open() {
             return Some(Action::Menu);
         }
         if self.field_open() {
-            if key(Home) {
+            if key(H::ResetView) {
                 return Some(Action::ResetView);
             }
-            if key(Tab) {
-                if !shift && self.can_order() && self.cycle_type() {
+            if key(H::Inspect) {
+                return Some(Action::Inspect);
+            }
+            if key(H::Cycle) {
+                if self.can_order() && self.cycle_type() {
                     return None;
                 }
                 return Some(Action::Inspect);
             }
         }
         if self.history.cursor.is_some() {
-            return if key(Space) {
+            return if key(H::ReplayPause) {
                 Some(Action::Pause)
-            } else if key(ArrowLeft) {
+            } else if key(H::Rewind) {
                 Some(Action::Seek(-10))
-            } else if key(ArrowRight) {
+            } else if key(H::Forward) {
                 Some(Action::Seek(10))
             } else {
                 None
             };
         }
-        if key(Enter) && self.view.connected && self.state().phase != Phase::Playing {
+        if key(H::Accept) && self.view.connected && self.state().phase != Phase::Playing {
             return Some(Action::Vote);
         }
-        if key(Space)
-            && (self.room == Room::Practice || self.history.cursor.is_some())
-            && self.state().phase == Phase::Playing
-        {
+        if key(H::Pause) && self.room == Room::Practice && self.state().phase == Phase::Playing {
             return Some(Action::Pause);
         }
         if !self.can_order() {
             return None;
         }
-        for (n, k) in [
-            Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            if key(k) {
-                if ctrl {
-                    if self.inspected.is_none() {
-                        self.groups[n] = self.selected.clone();
-                    }
-                } else if !keys.any_pressed([AltLeft, AltRight]) {
-                    self.recall(n);
-                }
-                return None;
+        if let Some(n) = H::slots(H::Save0, 10).iter().position(|&h| key(h)) {
+            if self.inspected.is_none() && self.selected_building.is_none() {
+                self.groups[n] = self.selected.clone();
             }
+            return None;
         }
-        let hold = (key(KeyH) || key(KeyZ)) && self.holding_fire();
-        if key(KeyA) && ctrl {
+        if let Some(n) = H::slots(H::Recall0, 10).iter().position(|&h| key(h)) {
+            self.recall(n);
+            return None;
+        }
+        if key(H::SelectAll) {
             return Some(Action::All);
         }
-        if key(KeyP) && self.state().phase == Phase::Lobby {
+        if key(H::Starter) && self.state().phase == Phase::Lobby {
             return Some(Action::Starter);
         }
-        if (self.state().phase == Phase::Lobby && (key(KeyL) || key(Delete)))
-            || (self.state().phase == Phase::Playing && key(KeyX))
+        if (self.state().phase == Phase::Lobby && (key(H::Refund) || key(H::RefundAlt)))
+            || (self.state().phase == Phase::Playing && key(H::Sell))
         {
             return self.shortcut(Action::Command(Command::Sell));
         }
-        if key(KeyV) && !ctrl && self.state().phase == Phase::Playing {
+        if key(H::Evac) && self.state().phase == Phase::Playing {
             return self.shortcut(Action::Command(Command::Evacuate));
         }
-        if key(KeyZ) && !self.selected.is_empty() {
-            self.shortcut(Action::Command(Command::ReturnFire(!hold)))?;
-            self.issue_selection(Order::ToggleFire(self.selected.clone()));
-            return None;
+        if key(H::Fire) && !self.selected.is_empty() {
+            return self.shortcut(Action::Command(Command::ReturnFire(!self.holding_fire())));
         }
         let travel =
             self.selected_orders() || self.state().phase == Phase::Playing && self.placing();
-        let movement = if travel && !ctrl && key(KeyT) {
-            Some((KeyT, Mode::Attack))
-        } else if travel && key(KeyR) {
-            Some((KeyR, Mode::Reverse))
-        } else if travel && key(KeyF) {
-            Some((KeyF, Mode::Fast))
+        let movement = if travel && key(H::Attack) {
+            Some((H::Attack, Mode::Attack))
+        } else if travel && key(H::Reverse) {
+            Some((H::Reverse, Mode::Reverse))
+        } else if travel && key(H::Fast) {
+            Some((H::Fast, Mode::Fast))
         } else {
             None
         };
         if let Some((code, mode)) = movement {
             let action = self.shortcut(Action::Mode(mode))?;
-            self.gestures.travel_key = Some(if keys.pressed(code) {
+            self.gestures.travel_key = Some(if self.held(code, keys) {
                 TravelKey::Pressed(code)
             } else {
                 TravelKey::Tapped
@@ -431,28 +453,37 @@ impl Game {
             return Some(action);
         }
         if self.selected_orders() {
-            if key(KeyJ) && self.state().phase == Phase::Lobby {
+            if key(H::Reposition) && self.state().phase == Phase::Lobby {
                 return Some(Action::Mode(Mode::Reposition));
             }
-            if key(KeyI) {
+            if key(H::Smoke) && self.state().phase == Phase::Playing {
+                if let Some(action) = self.smoke_shortcut() {
+                    return Some(action);
+                }
+                self.message(if self.controlled_selection().any(|u| u.smoke_spent) {
+                    "Rearm near a supply truck"
+                } else {
+                    "No smoke available"
+                });
+                self.order_feedback.reject(None);
+                return None;
+            }
+            if key(H::Ground) {
                 return self.shortcut(Action::Mode(Mode::AttackGround));
             }
-            if key(KeyO) {
+            if key(H::UnloadAt) {
                 return self.shortcut(Action::Mode(Mode::UnloadAt));
             }
-            if key(KeyQ) {
+            if key(H::Stop) {
                 return self.shortcut(Action::Command(Command::Stop));
             }
-            if key(KeyY) {
+            if key(H::Dig) {
                 return self.shortcut(Action::Command(Command::DigIn));
             }
         }
         [
-            (KeyM, Action::Mode(Mode::Move)),
-            (KeyE, Action::Command(Command::Unload)),
-            (KeyG, Action::Mode(Mode::Garrison)),
-            (KeyU, Action::Command(Command::Ungarrison)),
-            (KeyH, Action::Command(Command::ReturnFire(!hold))),
+            (H::Move, Action::Mode(Mode::Move)),
+            (H::Unload, Action::Command(Command::Unload)),
         ]
         .into_iter()
         .find(|(k, _)| key(*k))
@@ -507,9 +538,7 @@ impl Game {
         }
         if grabbing {
             let delta = c.motion.delta / c.scale.0;
-            if c.keys
-                .any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])
-            {
+            if self.held(Hotkey::Drag, &c.keys) {
                 self.pan_pixels(-delta);
             } else if delta.x != 0. {
                 let center = self.ground(self.field_rect().center());
@@ -521,21 +550,11 @@ impl Game {
             self.clamp_focus();
             return;
         }
-        use KeyCode::*;
-        // Replay owns the horizontal arrows for seeking. Ctrl+A selects
-        // the army, so leave the camera still during that chord.
-        let keys = &c.keys;
-        let ctrl = keys.any_pressed([ControlLeft, ControlRight]);
-        let pan = |arrow, letter| {
-            f32::from(
-                (keys.pressed(arrow)
-                    && (self.history.cursor.is_none() || !matches!(arrow, ArrowRight | ArrowLeft)))
-                    || (keys.pressed(letter) && !(ctrl && letter == KeyA)),
-            )
-        };
+        use Hotkey as H;
+        let pan = |main, alt| f32::from(self.held(main, &c.keys) || self.held(alt, &c.keys));
         let mut dir = vec2(
-            pan(ArrowRight, KeyD) - pan(ArrowLeft, KeyA),
-            pan(ArrowDown, KeyS) - pan(ArrowUp, KeyW),
+            pan(H::Right, H::RightAlt) - pan(H::Left, H::LeftAlt),
+            pan(H::Down, H::DownAlt) - pan(H::Up, H::UpAlt),
         )
         .normalize_or_zero();
         if dir == Vec2::ZERO && self.cursor.is_some() && !pointing && self.gestures.zoom.is_none() {
@@ -564,7 +583,7 @@ pub(super) fn input(
     mut clipboard: ResMut<Clipboard>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    let shift = c.keys.pressed(KeyCode::ShiftLeft) || c.keys.pressed(KeyCode::ShiftRight);
+    let shift = g.held(Hotkey::Queue, &c.keys);
     g.gestures.now = time.elapsed_secs_f64();
     if g.room == Room::Editor {
         hud::armoury::preview_transport(&mut g);
@@ -585,42 +604,43 @@ pub(super) fn input(
         Some(exclusive) => Some(exclusive),
         None => g.pointer(&c.buttons, shift),
     };
-    let Some(a) = action else {
-        return;
-    };
-    match a {
-        Action::Armoury(edit) => {
-            let now = g.gestures.now;
-            let edit = g.armoury.click(edit, now);
-            g.armoury.edit(edit, &mut clipboard);
-        }
-        Action::Update if g.room == Room::Home => {
-            if g.updater.click() {
+    if let Some(a) = action {
+        match a {
+            Action::Armoury(edit) => {
+                let now = g.gestures.now;
+                let edit = g.armoury.click(edit, now);
+                g.armoury.edit(edit, &mut clipboard);
+            }
+            Action::Update if g.room == Room::Home => {
+                if g.updater.click() {
+                    exit.write(AppExit::Success);
+                }
+            }
+            Action::CancelUpdate => g.updater.cancel(),
+            Action::Exit => {
                 exit.write(AppExit::Success);
             }
-        }
-        Action::CancelUpdate => g.updater.cancel(),
-        Action::Exit => {
-            exit.write(AppExit::Success);
-        }
-        Action::Copy(id) => {
-            if let Some((_, code)) = g.view.invites.iter().find(|(n, _)| *n == id).cloned() {
-                g.message(if clipboard.set_text(code).is_ok() {
-                    "Invite copied. Share it privately."
-                } else {
-                    "Clipboard unavailable."
-                });
+            Action::Copy(id) => {
+                if let Some((_, code)) = g.view.invites.iter().find(|(n, _)| *n == id).cloned() {
+                    g.message(if clipboard.set_text(code).is_ok() {
+                        "Invite copied. Share it privately."
+                    } else {
+                        "Clipboard unavailable."
+                    });
+                }
             }
+            Action::Join => match clipboard.fetch_text().poll_result() {
+                Some(Ok(code)) if code.trim().starts_with("SS3.") && code.len() <= 1024 => {
+                    g.launch(Room::Guest);
+                    g.session = Some(Session::join(code.trim().to_string()));
+                }
+                _ => g.message("Copy a new SS3 invite before joining."),
+            },
+            _ => g.perform(a),
         }
-        Action::Join => match clipboard.fetch_text().poll_result() {
-            Some(Ok(code)) if code.trim().starts_with("SS3.") && code.len() <= 1024 => {
-                g.launch(Room::Guest);
-                g.session = Some(Session::join(code.trim().to_string()));
-            }
-            _ => g.message("Copy a new SS3 invite before joining."),
-        },
-        _ => g.perform(a),
     }
+    // Resolve the pointer once for both the terrain ring and its HUD readout.
+    g.gestures.artillery = g.artillery_preview();
 }
 
 #[cfg(test)]
@@ -684,7 +704,7 @@ mod tests {
         }
         for (key, action) in [
             (KeyT, Action::Mode(Mode::Attack)),
-            (KeyQ, Action::Command(Command::Stop)),
+            (Space, Action::Command(Command::Stop)),
             (KeyY, Action::Command(Command::DigIn)),
             (KeyF, Action::Mode(Mode::Fast)),
             (KeyR, Action::Mode(Mode::Reverse)),
@@ -833,3 +853,6 @@ mod camera_tests;
 
 #[cfg(test)]
 mod ui_tests;
+
+#[cfg(test)]
+mod hotkey_tests;

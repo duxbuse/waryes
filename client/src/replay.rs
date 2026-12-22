@@ -12,6 +12,8 @@ pub(super) struct Frame {
     zones: Vec<Control>,
     buildings: Vec<f32>,
     defenses: Vec<isle_rules::Defense>,
+    smoke: Vec<isle_rules::SmokeScreen>,
+    canisters: Vec<isle_rules::SmokeCanister>,
     relay: Option<Relay>,
     overtime: bool,
     models: Vec<Model>,
@@ -26,8 +28,11 @@ struct Model {
     kind: u16,
     pos: Point,
     heading: f32,
+    turret: Option<f32>,
     hp: f32,
-    suppression: f32,
+    kills: u32,
+    points_destroyed: u32,
+    morale: f32,
     building: Option<u16>,
     routing: bool,
     dug_in: bool,
@@ -61,8 +66,20 @@ impl Frame {
                 kind: u.kind as u16,
                 pos: u.pos,
                 heading: u.heading,
+                turret: u
+                    .weapons
+                    .first()
+                    .filter(|_| {
+                        catalog().units[u.kind]
+                            .weapons
+                            .first()
+                            .is_some_and(|w| w.turret)
+                    })
+                    .map(|w| w.bearing.unwrap_or(u.heading)),
                 hp: u.hp,
-                suppression: if u.owner == owner { u.suppression } else { 0. },
+                kills: u.kills,
+                points_destroyed: u.points_destroyed,
+                morale: if u.owner == owner { u.morale } else { 100. },
                 building: u.building.map(|i| i as u16),
                 routing: u.routing,
                 dug_in: u.dug_in,
@@ -80,6 +97,8 @@ impl Frame {
             zones: s.zones.clone(),
             buildings: s.buildings.clone(),
             defenses: s.defenses.clone(),
+            smoke: s.smoke.clone(),
+            canisters: s.canisters.clone(),
             relay: s.relay.clone(),
             overtime: s.overtime,
             models,
@@ -113,6 +132,8 @@ impl Frame {
         s.zones.clone_from(&self.zones);
         s.buildings.clone_from(&self.buildings);
         s.defenses.clone_from(&self.defenses);
+        s.smoke.clone_from(&self.smoke);
+        s.canisters.clone_from(&self.canisters);
         s.relay.clone_from(&self.relay);
         s.overtime = self.overtime;
     }
@@ -153,6 +174,9 @@ impl Frame {
             out.push(Motion {
                 delta,
                 turn: (b.heading - a.heading + PI).rem_euclid(TAU) - PI,
+                turret_turn: (b.turret.unwrap_or(b.heading) - a.turret.unwrap_or(a.heading) + PI)
+                    .rem_euclid(TAU)
+                    - PI,
                 landing: b.landing as f32 - a.landing as f32,
                 stride_rate: field::replay_stride(
                     a.kind as usize,
@@ -170,6 +194,15 @@ impl Frame {
                 continue;
             }
             let step = motion.get(i).copied().unwrap_or_default();
+            // Only the displayed bearing is recorded, never a lock or target ID.
+            let weapons = m
+                .turret
+                .map(|angle| isle_rules::WeaponState {
+                    bearing: Some(angle + step.turret_turn * fraction),
+                    ..default()
+                })
+                .into_iter()
+                .collect();
             s.units.push(Unit {
                 id: m.id,
                 team: m.team as usize,
@@ -177,9 +210,12 @@ impl Frame {
                 kind: m.kind as usize,
                 pos: (Vec2::from(m.pos) + step.delta * fraction).into(),
                 heading: m.heading + step.turn * fraction,
+                weapons,
                 landing_ticks: (m.landing as f32 + step.landing * fraction).round() as u32,
                 hp: m.hp,
-                suppression: m.suppression,
+                kills: m.kills,
+                points_destroyed: m.points_destroyed,
+                morale: m.morale,
                 building: m.building.map(usize::from),
                 routing: m.routing,
                 dug_in: m.dug_in,
@@ -193,6 +229,7 @@ impl Frame {
 struct Motion {
     delta: Vec2,
     turn: f32,
+    turret_turn: f32,
     landing: f32,
     stride_rate: f32,
 }
@@ -227,6 +264,8 @@ pub(super) struct History {
     observed_tick: Option<u32>,
     motion: Vec<Motion>,
     reports: Vec<CombatEvent>,
+    // Only store intervals with sightings and the first clear sample after each.
+    shell_samples: Vec<(u32, Vec<isle_rules::ShellTrace>)>,
     pub craters: field::Craters,
     last_report: u32,
     pub flags: Vec<Moment>,
@@ -241,6 +280,14 @@ impl History {
     fn observe_reports(&mut self, s: &State, resumed: bool) {
         // Snapshots overlap. Rejoining starts at the live edge and cannot
         // reconstruct the missing portion of a disconnected guest's tape.
+        if !s.shells.is_empty()
+            || self
+                .shell_samples
+                .last()
+                .is_some_and(|(_, traces)| !traces.is_empty())
+        {
+            self.shell_samples.push((s.tick, s.shells.clone()));
+        }
         let start = self.frames.first().map_or(s.tick, |f| f.tick);
         for &report in &s.combat {
             if report.id <= self.last_report || report.tick > s.tick {
@@ -330,8 +377,8 @@ impl History {
         Some(self.motion.get(index)?.delta)
     }
     /// The same visible, traversable segment used for the displayed model.
-    /// A sighting with no eligible successor has no walking animation.
-    pub(super) fn walk(&self, id: u32) -> Option<(f32, f32)> {
+    /// Returns stride phase, speed fraction and yaw in radians per second.
+    pub(super) fn model_motion(&self, id: u32) -> Option<(f32, f32, f32)> {
         let i = self.cursor?;
         let frame = &self.frames[i];
         let j = frame.models.binary_search_by_key(&id, |m| m.id).ok()?;
@@ -340,10 +387,12 @@ impl History {
         let elapsed = (self.playhead - frame.tick as f64) as f32 / HZ as f32;
         let stride = (model.stride + step.stride_rate * elapsed).rem_euclid(std::f32::consts::TAU);
         let ticks = self.frames[i + 1].tick - frame.tick;
-        let speed = step.delta.length() * HZ as f32 / ticks as f32;
+        let seconds = ticks as f32 / HZ as f32;
+        let speed = step.delta.length() / seconds;
         Some((
             stride,
             speed / catalog().units[model.kind as usize].field_mps().max(1.),
+            step.turn / seconds,
         ))
     }
     pub(super) fn fraction(&self, tick: u32) -> f32 {
@@ -415,6 +464,16 @@ impl History {
         }
         active.tick = self.playhead as u32;
         active.combat.clear();
+        active.shells.clear();
+        // Never interpolate through fog or across a lost connection.
+        let end = self
+            .shell_samples
+            .partition_point(|(tick, _)| *tick <= active.tick);
+        if let Some((tick, traces)) = self.shell_samples[..end].last()
+            && active.tick - tick < isle_rules::COMBAT_WINDOW
+        {
+            active.shells.extend_from_slice(traces);
+        }
         let fraction = next.map_or(0., |f| {
             ((self.playhead - frame.tick as f64) / f.tick.saturating_sub(frame.tick).max(1) as f64)
                 as f32
@@ -632,6 +691,29 @@ mod tests {
     }
 
     #[test]
+    fn replay_only_shows_the_recorded_interval_of_a_passing_shell() {
+        let mut g = crossing();
+        let sighting = isle_rules::ShellTrace {
+            kind: isle_rules::ShellKind::Rocket,
+            position: [0., 180., 0.],
+            direction: [1., 0., 0.],
+        };
+        g.view.state.tick += HZ / 4;
+        g.view.state.shells.push(sighting);
+        g.history(0.);
+        g.view.state.tick += 3;
+        g.view.state.shells.clear();
+        g.history(0.);
+        last_sample(&mut g, 2 * HZ, -8040.);
+        assert!(g.state().shells.is_empty());
+        g.history(0.25);
+        assert_eq!(g.state().shells, [sighting]);
+        g.history(0.05);
+        assert!(g.state().shells.is_empty());
+        assert!(g.feedback.new.is_empty());
+    }
+
+    #[test]
     fn replay_presents_filtered_hits_once_and_seeks_silently() {
         use isle_rules::{CombatEvent, CombatUnit, Impact, Outcome};
         let mut g = crossing();
@@ -738,6 +820,8 @@ mod tests {
         s.units[0].heading = -PI + 0.1;
         s.zones[0].owner = Some(1);
         s.kills = [1, 2];
+        s.units[0].kills = 2;
+        s.units[0].points_destroyed = 290;
         g.history(0.);
         g.view.connected = false;
         g.perform(Action::Replay);
@@ -755,7 +839,7 @@ mod tests {
             kind: catalog().units.iter().position(|k| k.id == name).unwrap(),
             hp: 8.,
             pos: [-8040. + 4. * id as f32, 0.],
-            suppression: 90.,
+            morale: 10.,
             orders: vec![Command::Move([-9000., 0.])],
             mounted,
             ..default()
@@ -789,7 +873,7 @@ mod tests {
         let unit = &g.view.state.units[0];
         let speed = catalog().units[unit.kind].speed / 3.6;
         last_sample(&mut g, HZ, -8040. - speed * 0.5);
-        let (_, fraction) = g.history.walk(9).unwrap();
+        let (_, fraction, _) = g.history.model_motion(9).unwrap();
         assert!((fraction - 0.5).abs() < 0.001, "{fraction}");
 
         let mut g = crossing();
@@ -830,11 +914,14 @@ mod tests {
         assert!(unit.orders.is_empty() && unit.path.is_empty());
         assert!(g.state().zones[0].owner.is_none());
         assert_eq!(g.state().kills, [0; 2]);
+        assert_eq!((unit.kills, unit.points_destroyed), (0, 0));
         assert_eq!(g.history.elapsed_ticks(), HZ / 2);
         g.history(0.5);
         assert_eq!(g.state().zones[0].owner, Some(1));
         assert_eq!(g.state().units[0].hp, 5.);
         assert!(g.paused && g.history.at_end());
+        let unit = &g.state().units[0];
+        assert_eq!((unit.kills, unit.points_destroyed), (2, 290));
         g.perform(Action::Pause);
         assert_eq!(g.state().tick, 2 * HZ);
         assert!(!g.paused);

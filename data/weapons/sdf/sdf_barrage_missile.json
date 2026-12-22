@@ -1,11 +1,17 @@
 {
   "name": "Storm Eagle Rocket",
   "range": 25000,
+  "artillery": {
+    "blastRadius": 45,
+    "minSpread": 14,
+    "maxSpread": 135
+  },
   "penetration": 80,
   "damage": 200,
   "suppression": 500,
   "rateOfFire": 4,
   "accuracy": 0.35,
+  "movingAccuracy": null,
   "aimTime": 6,
   "reloadTime": 10,
   "salvoLength": 4,

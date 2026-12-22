@@ -83,6 +83,9 @@ pub(super) fn highlight(
         return NotAllowed;
     }
     if let Some(item) = hovered {
+        if item.disabled {
+            return NotAllowed;
+        }
         let Some(control) = target(item) else {
             return NotAllowed;
         };
@@ -109,7 +112,7 @@ pub(super) fn highlight(
         };
         return Pointer;
     }
-    if field && (g.placing() || g.mode != Mode::Move) || active && mini(g).contains(p) {
+    if field && g.choosing_destination() || active && mini(g).contains(p) {
         return Crosshair;
     }
     if replay && mini(g).contains(p) {

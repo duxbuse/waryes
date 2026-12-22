@@ -1,13 +1,17 @@
 //! Shared low-poly meshes. A small render pool retains the high-water mark
 //! across snapshots. Game IDs never double as indices into render storage.
 mod atmosphere;
+mod buildings;
 mod crater;
 mod effects;
+mod freight;
 pub(crate) use effects::Craters;
 mod marks;
 mod models;
 mod motion;
 mod preview;
+mod smoke;
+mod squads;
 use super::*;
 use bevy::{
     asset::RenderAssetUsages,
@@ -26,7 +30,9 @@ pub(super) use motion::replay_stride;
 pub(super) struct Art {
     chassis: Vec<Handle<Mesh>>,
     rigs: Vec<Rig>,
+    riflemen: [Rig; 2],
     previews: preview::Gallery,
+    freight: [[usize; 3]; 2],
     earthworks: usize,
     paint: Handle<StandardMaterial>,
     markings: Handle<Mesh>,
@@ -43,6 +49,31 @@ struct Rig {
     barrel: Option<usize>,
     strides: Option<usize>,
     crouches: Option<usize>,
+}
+
+impl Rig {
+    fn infantry(team: usize, leader: bool, store: &mut impl FnMut(Mesh) -> usize) -> Self {
+        let body = store(models::soldier(team, leader, None, 0.));
+        for i in 0..STEPS {
+            let phase = std::f32::consts::TAU * i as f32 / STEPS as f32;
+            store(models::soldier(team, leader, Some(phase), 0.));
+        }
+        for i in 1..=CROUCH_STEPS {
+            store(models::soldier(
+                team,
+                leader,
+                None,
+                i as f32 / CROUCH_STEPS as f32,
+            ));
+        }
+        Self {
+            body,
+            mount: None,
+            barrel: None,
+            strides: Some(body + 1),
+            crouches: Some(body + 1 + STEPS),
+        }
+    }
 }
 
 pub(super) fn setup(
@@ -101,11 +132,15 @@ pub(super) fn setup(
     };
     for team in 0..2 {
         for kind in models::KINDS {
+            if kind == models::Kind::Squad {
+                rigs.push(Rig::infantry(team, true, &mut store));
+                continue;
+            }
             let parts = models::parts(team, kind, None);
             let body = store(parts.body);
             let mount = parts.mount.map(&mut store);
             let barrel = parts.barrel.map(&mut store);
-            let strides = matches!(kind, models::Kind::Squad | models::Kind::Walker).then(|| {
+            let strides = (kind == models::Kind::Walker).then(|| {
                 let mut last = 0;
                 for i in 0..STEPS {
                     let phase = std::f32::consts::TAU * i as f32 / STEPS as f32;
@@ -113,23 +148,18 @@ pub(super) fn setup(
                 }
                 last + 1 - STEPS
             });
-            let crouches = (kind == models::Kind::Squad).then(|| {
-                let mut last = 0;
-                for i in 1..=CROUCH_STEPS {
-                    last = store(models::crouch(team, i as f32 / CROUCH_STEPS as f32));
-                }
-                last + 1 - CROUCH_STEPS
-            });
             rigs.push(Rig {
                 body,
                 mount,
                 barrel,
                 strides,
-                crouches,
+                crouches: None,
             });
         }
     }
+    let riflemen = std::array::from_fn(|team| Rig::infantry(team, false, &mut store));
     let previews = preview::Gallery::new(&mut store);
+    let freight = std::array::from_fn(|team| models::rolling_stock(team).map(&mut store));
     let earthworks = chassis.len();
     for heavy in [false, true] {
         for ruined in [false, true] {
@@ -176,7 +206,9 @@ pub(super) fn setup(
     commands.insert_resource(Art {
         chassis,
         rigs,
+        riflemen,
         previews,
+        freight,
         earthworks,
         paint: mats.add(StandardMaterial {
             perceptual_roughness: 0.61,
@@ -187,6 +219,40 @@ pub(super) fn setup(
         haze_entity,
         overlay,
     });
+}
+
+// Models inherit motion only from an uninterrupted, visible sighting.
+// Discard both vehicle and squad histories on seeks, round changes or fog.
+#[derive(Default)]
+pub(crate) struct Sightings<T> {
+    current: HashMap<u32, T>,
+    previous: HashMap<u32, T>,
+    key: Option<(u32, u32)>,
+}
+
+impl<T> Sightings<T> {
+    fn begin(&mut self, g: &Game, seconds: f32) -> f32 {
+        let state = g.state();
+        std::mem::swap(&mut self.previous, &mut self.current);
+        self.current.clear();
+        let live = g.field_open()
+            && g.view.connected
+            && g.history.cursor.is_none()
+            && state.phase == Phase::Playing;
+        if !live
+            || self
+                .key
+                .is_none_or(|(round, tick)| round != state.round || tick > state.tick)
+        {
+            self.previous.clear();
+        }
+        self.key = live.then_some((state.round, state.tick));
+        if !live || g.solo_paused() {
+            0.
+        } else {
+            seconds.min(0.1)
+        }
+    }
 }
 
 #[derive(Default)]
@@ -302,6 +368,7 @@ struct Painter<'a> {
     rotation: Quat,
     ink: Marks,
     pixel: f32,
+    metres_per_pixel: f32,
     visible: Rect,
     muzzles: HashMap<u32, Vec3>,
 }
@@ -318,6 +385,7 @@ impl<'a> Painter<'a> {
             rotation,
             ink,
             pixel,
+            metres_per_pixel: pixel / g.scale(),
             muzzles: HashMap::new(),
             visible: g.visible_world().inflate(24. * pixel),
         }
@@ -444,6 +512,7 @@ impl<'a> Painter<'a> {
         let color = match order {
             Some(
                 Command::AttackMove(_)
+                | Command::SmokeShell(_)
                 | Command::AttackGround(_)
                 | Command::Attack(_)
                 | Command::AttackBuilding(_),
@@ -456,6 +525,7 @@ impl<'a> Painter<'a> {
             && let Some(
                 Command::Move(p)
                 | Command::Fast(p)
+                | Command::SmokeShell(p)
                 | Command::AttackGround(p)
                 | Command::UnloadAt(p)
                 | Command::AttackMove(p)
@@ -475,6 +545,7 @@ impl<'a> Painter<'a> {
                 Some(
                     Command::Move(_)
                         | Command::Fast(_)
+                        | Command::SmokeShell(_)
                         | Command::AttackGround(_)
                         | Command::UnloadAt(_)
                         | Command::AttackMove(_)
@@ -490,6 +561,7 @@ impl<'a> Painter<'a> {
                 Command::Move(pos)
                 | Command::Fast(pos)
                 | Command::UnloadAt(pos)
+                | Command::SmokeShell(pos)
                 | Command::AttackGround(pos)
                 | Command::Reverse(pos)
                 | Command::AttackMove(pos) => *pos,
@@ -510,6 +582,7 @@ impl<'a> Painter<'a> {
             };
             let color = match order {
                 Command::AttackMove(_)
+                | Command::SmokeShell(_)
                 | Command::AttackGround(_)
                 | Command::Attack(_)
                 | Command::AttackBuilding(_) => vec3(1.5, 0.26, 0.1),
@@ -563,7 +636,7 @@ impl<'a> Painter<'a> {
         };
         // The flat command symbol has a minimum pixel size. The 3D model
         // has fixed dimensions in metres, even inside a packed formation.
-        let distant = k * 3.7 < 8. * self.pixel || u.building.is_some();
+        let distant = class.uses_icon(self.metres_per_pixel) || u.building.is_some();
         let radius = if distant {
             pip
         } else {
@@ -648,7 +721,7 @@ pub(super) fn animate(
     (g, clock): (Res<Game>, Option<Res<Time<Real>>>),
     mut commands: Commands,
     art: Res<Art>,
-    mut pool: Local<Pool>,
+    (mut pool, mut squads): (Local<Pool>, Local<squads::Squads>),
     mut meshes: ResMut<Assets<Mesh>>,
     mut camera: Single<(Entity, &mut Transform, &mut Projection), With<Camera3d>>,
     mut sun: Single<(&mut DirectionalLight, &mut CascadeShadowConfig)>,
@@ -731,6 +804,7 @@ pub(super) fn animate(
     }
     let seconds = clock.map_or(0., |t| t.delta_secs());
     let dt = pool.poses.begin(&g, seconds);
+    squads.begin(&g, seconds);
     pool.air
         .begin(&g, if g.room == Room::Home { seconds } else { dt });
     if pool.field {
@@ -739,18 +813,22 @@ pub(super) fn animate(
         let pip = 4. * painter.pixel;
         painter.craters();
         painter.objectives();
+        painter.building_borders();
         painter.order_pulse();
+        painter.artillery_spread();
+        painter.smoke_launches();
         let mut group = Formation::default();
         let scale = g.scale();
         let mut visible = vec![];
-        let margin = 20. + 16. / g.metres_per_pixel();
-        for u in g
-            .state()
-            .units
-            .iter()
-            .filter(|u| u.alive() && u.mounted.is_none())
-        {
+        let margin = 20. + 16. / painter.metres_per_pixel;
+        for u in g.state().units.iter().filter(|u| u.alive()) {
             let p = g.displayed.get(&u.id).copied().unwrap_or(u.pos.into());
+            if u.mounted.is_some() {
+                if squads::Squads::near(&g, p) && role(u) == models::Kind::Squad {
+                    squads.inside(u);
+                }
+                continue;
+            }
             let selected = g.selected.contains(&u.id);
             if selected {
                 painter.orders(u, p * scale);
@@ -766,7 +844,25 @@ pub(super) fn animate(
         }
         for (u, p, selected) in visible {
             let (kind, t) = painter.unit(u, p, group.size(u.id, p, pip), selected);
-            if u.building.is_some() || t.scale.x * 3.7 < 8. * painter.pixel {
+            if u.train() {
+                continue;
+            }
+            let class = role(u);
+            if class.uses_icon(painter.metres_per_pixel) {
+                continue;
+            }
+            if u.building.is_some() {
+                if class == models::Kind::Squad {
+                    squads.inside(u);
+                }
+                continue;
+            }
+            if class == models::Kind::Squad {
+                let squad = squads.update(&g, u, p / scale, dt);
+                for (part, pose) in squad.figures(&painter, &art, u, kind) {
+                    pool.place(&mut commands, &art, count, part, pose);
+                    count += 1;
+                }
                 continue;
             }
             let rig = &art.rigs[kind];
@@ -776,18 +872,22 @@ pub(super) fn animate(
             pool.place(&mut commands, &art, count, body, t);
             count += 1;
             if let Some(mount) = rig.mount {
-                let (turret, barrel, muzzle) = motion.attachments(role(u), t);
+                let (turret, barrel, muzzle) = motion.attachments(class, t);
                 pool.place(&mut commands, &art, count, mount, turret);
                 count += 1;
                 if let Some(gun) = rig.barrel {
                     pool.place(&mut commands, &art, count, gun, barrel);
                     count += 1;
                 }
-                if rig.barrel.is_some() || role(u) == models::Kind::Battery {
+                if rig.barrel.is_some() || class == models::Kind::Battery {
                     painter.muzzles.insert(u.id, muzzle + painter.eye * 1.02);
                 }
             }
         }
+        painter.trains(&art, |part, transform| {
+            pool.place(&mut commands, &art, count, part, transform);
+            count += 1;
+        });
         // The footprint of an empty or ruined site still matches its hit box.
         let state = g.state();
         for id in g.map().site_count()..state.buildings.len() {

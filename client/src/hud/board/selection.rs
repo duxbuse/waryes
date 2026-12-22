@@ -54,7 +54,7 @@ fn bounds(g: &Game, n: usize) -> (Rect, usize, f32) {
     let stride = (width / cols as f32).min(191.);
     let x = left + (width - stride * cols as f32) / 2.;
     let h = ((field.height() - 96.) / rows as f32).clamp(31., 54.);
-    let bottom = field.max.y - 2.;
+    let bottom = field.max.y.min(smoke::area(g).min.y) - 2.;
     (
         Rect::new(
             x,

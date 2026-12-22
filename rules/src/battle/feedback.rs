@@ -1,9 +1,71 @@
-//! Record visibility at discharge, before the last observer or target can die.
+//! Capture visibility separately at launch and impact, before removing casualties.
 //! Two independent streams avoid leaking hidden activity via gaps or eviction.
 use super::*;
 
 pub const COMBAT_WINDOW: u32 = HZ / 4;
 pub const MAX_COMBAT_EVENTS: usize = 128;
+
+pub const SHELL_METRES_PER_SECOND: f32 = 1000.;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum ShellKind {
+    Mortar,
+    Howitzer,
+    Plasma,
+    Rocket,
+    Missile,
+    Ion,
+}
+
+impl ShellKind {
+    pub fn from_weapon(id: &str) -> Option<Self> {
+        match id {
+            "sdf_infantry_mortar" | "sdf_siege_mortar" => Some(Self::Mortar),
+            "sdf_bombast_cannon" | "sdf_howitzer_155mm" => Some(Self::Howitzer),
+            "vanguard_plasma_mortar_weapon" => Some(Self::Plasma),
+            "sdf_barrage_missile" => Some(Self::Rocket),
+            "sdf_vortex_missile_launcher" => Some(Self::Missile),
+            "vanguard_ion_cannon_heavy" => Some(Self::Ion),
+            _ => None,
+        }
+    }
+
+    /// Height above the line between launch and impact at half range.
+    /// Keep the launch angle consistent even on multi-kilometre shots.
+    pub fn lift(self, range: f32) -> f32 {
+        range
+            * match self {
+                Self::Mortar | Self::Plasma => 0.42,
+                Self::Howitzer => 0.14,
+                Self::Rocket => 0.065,
+                Self::Missile => 0.04,
+                Self::Ion => 0.025,
+            }
+    }
+
+    /// Mean speed along the parabolic path. Use the same level-ground arc
+    /// for both players, independent of local terrain and model offsets.
+    pub fn travel_seconds(self, range: f32) -> f32 {
+        // Integrate sqrt(1 + slope²) over the horizontal distance. The
+        // slope varies linearly from +m at launch to -m at impact.
+        let m = 4. * self.lift(1.);
+        let ratio = if m == 0. {
+            1.
+        } else {
+            0.5 * ((1. + m * m).sqrt() + m.asinh() / m)
+        };
+        range * ratio / SHELL_METRES_PER_SECOND
+    }
+}
+
+/// A momentary sighting in world metres. Neither the gun nor its aim
+/// point is needed to show a round passing through a patch of clear ground.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ShellTrace {
+    pub kind: ShellKind,
+    pub position: [f32; 3],
+    pub direction: [f32; 3],
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CombatUnit {
@@ -36,6 +98,7 @@ pub struct Launch {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Outcome {
     Unaffected,
+    Detonation { kind: ShellKind, radius: u16 },
     Miss,
     Glance,
     Penetration,
@@ -84,7 +147,7 @@ impl CombatHistory {
         self.events.drain(..expired);
     }
 
-    fn push(&mut self, mut report: CombatEvent) {
+    pub(super) fn push(&mut self, mut report: CombatEvent) {
         if self.events.len() == MAX_COMBAT_EVENTS {
             let priority = report.priority();
             // Prefer replacing an earlier burst from the same gun. An older
@@ -156,10 +219,10 @@ impl State {
             for (stream, mut report) in Arc::make_mut(history).iter_mut().zip(reports) {
                 if let Some(impact) = &mut report.impact {
                     impact.outcome = outcome;
-                } else if report.source.is_none() {
-                    continue;
                 }
-                stream.push(report);
+                if report.source.is_some() || report.impact.is_some() {
+                    stream.push(report);
+                }
             }
         }
     }

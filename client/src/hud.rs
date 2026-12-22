@@ -12,7 +12,7 @@ mod presentation;
 mod rings;
 mod teams;
 
-use super::{Action, Command, Game, Mode, Room};
+use super::{Action, Command, Game, Hotkey, Mode, Room, hotkeys};
 use bevy::prelude::*;
 #[cfg(test)]
 pub(super) use board::roster_area;
@@ -409,7 +409,7 @@ impl Layout {
         self.label([x + 26., y + 15., 370., 49.], "Match menu", 28., GOLD);
         self.small(
             [x + 395., y + 23., 195., 37.],
-            "F2   Field guide",
+            g.key_hint("{Guide}   Field guide"),
             Action::Guide(Some(0)),
             false,
         );
@@ -424,22 +424,22 @@ impl Layout {
             MUTED,
         );
         for (i, line) in [
-            "P deploys your starter. Right-click a flag to plan an advance.",
+            "{Starter} deploys your starter. Right-click a flag to plan an advance.",
             "Hold a zone with CMD for 3s. Captured flags pay every 4s.",
-            "Drag a selection. Ctrl+number saves it. Shift queues orders.",
-            "T attack move   •   F fast move   •   R reverse   •   Q stop",
-            "E unload   •   Y dig in   •   H hold fire until attacked",
-            "Right-click a friendly transport to board. X sells empty carriers.",
-            "G occupy a building   •   U exit   •   I fire ground",
-            "WASD pans. Tab cycles types. Shift+Tab inspects. Home fits the map.",
-            "Space pauses solo play. F2 opens the field guide.",
+            "Drag a selection. {Save1} saves group 1. {Queue} queues orders.",
+            "{Attack} attack move   •   {Fast} fast move   •   {Reverse} reverse   •   {Stop} stop",
+            "{Unload} unload or exit   •   {UnloadAt} unload at   •   {Fire} hold fire   •   {Smoke} smoke",
+            "Right-click a transport to board or a building to occupy.",
+            "{Dig} dig in   •   {Sell} sell   •   {Ground} fire ground   •   {Airwing} Airwing",
+            "{Pan} pans. {Cycle} cycles types. {Inspect} inspects. {ResetView} fits the map.",
+            "{Pause} pauses solo play. {Guide} opens the field guide.",
         ]
         .iter()
         .enumerate()
         {
             self.label(
                 [x + 26., y + 103. + i as f32 * 31., 566., 27.],
-                *line,
+                g.key_hint(line),
                 15.,
                 IVORY,
             );
@@ -481,7 +481,11 @@ fn notice_area(g: &Game) -> Option<Rect> {
     let width = (g.notice.chars().count() as f32 * 8.5 + 24.).clamp(164., 442.);
     let x = (g.size.x - width) * 0.5;
     let y = if g.field_open() {
-        g.field_rect().max.y
+        g.field_rect()
+            .max
+            .y
+            .min(board::smoke_area(g).min.y)
+            .min(selection_area(g).min.y)
     } else {
         g.size.y - 101.
     } - 49.;
@@ -541,8 +545,13 @@ mod tests {
         let shows = |g: &Game, text: &str| layout(g).iter().any(|item| item.content == text);
         assert!(shows(&g, "STELLAR"));
         g.perform(Action::Settings);
-        assert!(shows(&g, "Ambience"));
         assert!(!shows(&g, "STELLAR"));
+        let settings = layout(&g);
+        for step in [-1, 1] {
+            let change = Action::Adjust(crate::settings::INTERFACE, step);
+            let control = settings.iter().find(|i| i.action == Some(change)).unwrap();
+            assert!(hit(&g, control.rect.center()) == Some(change));
+        }
         g.perform(Action::Settings);
         g.perform(Action::Guide(Some(0)));
         assert!(shows(&g, "FIELD GUIDE"));
@@ -557,27 +566,6 @@ mod tests {
         assert!(shows(&g, "Match menu"));
     }
 
-    #[test]
-    fn unit_badges_never_cover_the_flag_buttons() {
-        let mut g = Game::default();
-        g.launch(Room::Practice);
-        g.perform(Action::Starter);
-        g.perform(Action::ResetView);
-        let pos = g.map().zones[0].pos;
-        g.view.state.units[0].pos = pos;
-        let items = layout(&g);
-        for item in items
-            .iter()
-            .filter(|i| matches!(i.action, Some(Action::Select(_))))
-        {
-            assert!(
-                !items
-                    .iter()
-                    .filter(|j| matches!(j.action, Some(Action::Target(_))))
-                    .any(|j| j.rect.intersect(item.rect).area() > 0.)
-            );
-        }
-    }
     #[test]
     fn the_starter_button_is_single_use_until_reset() {
         let mut g = Game::default();

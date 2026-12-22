@@ -530,24 +530,30 @@ pub(super) fn draw(l: &mut Layout, g: &Game) {
 }
 
 impl Armoury {
-    pub fn input(&mut self, keys: &ButtonInput<KeyCode>) -> bool {
+    pub fn input(&mut self, keys: &ButtonInput<KeyCode>, bindings: &hotkeys::Bindings) -> bool {
         use KeyCode::*;
+        let scope = if self.typing.is_some() {
+            hotkeys::DECK_NAME
+        } else {
+            hotkeys::EDITOR
+        };
+        let key = |h| bindings.pressed(h, keys, scope);
         if self.typing.is_none() {
-            if self.enlarged && keys.just_pressed(Escape) {
+            if self.enlarged && key(Hotkey::Back) {
                 self.enlarged = false;
                 return true;
             }
-            if keys.just_pressed(F2) {
+            if key(Hotkey::Rename) {
                 let _ = self.change(Edit::Rename);
                 return true;
             }
             return false;
         }
-        if keys.just_pressed(Escape) {
+        if key(Hotkey::CancelName) {
             self.typing = None;
             return true;
         }
-        if keys.just_pressed(Enter) {
+        if key(Hotkey::ApplyName) {
             if let Err(e) = self.change(Edit::Accept) {
                 self.status = e;
             }
@@ -555,11 +561,15 @@ impl Armoury {
         }
         let text = self.typing.as_mut().unwrap();
         let shift = keys.pressed(ShiftLeft) || keys.pressed(ShiftRight);
-        if keys.just_pressed(Backspace) {
+        if key(Hotkey::Erase) {
             text.pop();
+            return true;
         }
-        if (keys.pressed(ControlLeft) || keys.pressed(ControlRight)) && keys.just_pressed(KeyA) {
+        if key(Hotkey::ClearName) {
             text.clear();
+            return true;
+        }
+        if keys.any_pressed([ControlLeft, ControlRight, AltLeft, AltRight]) {
             return true;
         }
         let letters = [

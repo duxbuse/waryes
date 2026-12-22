@@ -3,6 +3,7 @@ mod animation;
 mod awareness;
 mod clarity;
 mod eligibility;
+mod freight;
 mod guidance;
 mod impacts;
 mod interaction;
@@ -36,6 +37,14 @@ pub fn install(app: &mut App) {
         return;
     };
     let folder = PathBuf::from(std::env::var_os("ISLE_SHOTS").expect("ISLE_SHOTS"));
+    if scene == "freight-lines" {
+        freight::lines(app, folder);
+        return;
+    }
+    if scene == "freight" {
+        freight::install(app, folder);
+        return;
+    }
     if scene == "weapon-rings" {
         weapon_rings::install(app, folder);
         return;
@@ -225,15 +234,6 @@ fn ambush_and_approach_show_the_same_ground_with_opposite_player_views() {
         assert_eq!(ambush.project(pos), approach.project(pos));
         assert!(ambush.field_rect().contains(ambush.project(pos)));
     }
-}
-
-#[test]
-fn turntable_records_a_single_carrier_in_the_expanded_inspector() {
-    let mut g = Game::default();
-    prepare_scene(&mut g, "turntable");
-    let (id, _) = g.armoury.preview().expect("visible model");
-    assert!(catalog().units[id].capacity > 0);
-    assert!(g.armoury.preview_area().width() >= 700.);
 }
 
 #[test]
@@ -612,6 +612,7 @@ fn prepare_scene(g: &mut Game, scene: &str) {
             }
             if scene == "teamplay" {
                 g.launch(Room::Practice);
+                g.perform(Action::Starter);
                 g.perform(Action::Vote);
             }
         }

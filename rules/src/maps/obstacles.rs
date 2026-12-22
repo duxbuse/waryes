@@ -60,11 +60,21 @@ impl Solid {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+struct Roof {
+    centre: Point,
+    size: Point,
+    town: usize,
+    base: f32,
+    top: f32,
+}
+
 #[derive(Debug, Default)]
 pub(super) struct Obstacles {
     scale: f32,
     solids: Vec<Solid>,
-    roofs: Vec<(Point, Point, usize)>,
+    roofs: Vec<Roof>,
+    ceiling: f32,
     // The last roofs belong to standalone facilities outside the districts.
     facilities: Vec<&'static str>,
     starts: Vec<u32>,
@@ -74,9 +84,12 @@ pub(super) struct Obstacles {
 impl Obstacles {
     pub(super) fn resize(&mut self, factor: f32) {
         self.scale /= factor;
-        for (p, size, _) in &mut self.roofs {
-            *p = p.map(|v| v * factor);
-            *size = size.map(|v| v * factor);
+        self.ceiling *= factor;
+        for roof in &mut self.roofs {
+            roof.centre = roof.centre.map(|v| v * factor);
+            roof.size = roof.size.map(|v| v * factor);
+            roof.base *= factor;
+            roof.top *= factor;
         }
         for s in &mut self.solids {
             s.centre *= factor;
@@ -117,18 +130,34 @@ impl Obstacles {
         };
         // Preserve the landmark IDs used by the atlas. Each other roof gets
         // an independent garrison and integrity slot, even within one town.
-        let mut roofs: Vec<_> = map
-            .buildings
-            .iter()
-            .enumerate()
-            .map(|(i, b)| (b.pos, b.size, i))
-            .collect();
+        let mut roofs = vec![Roof::default(); map.buildings.len()];
+        // Rendered walls span the lowest and highest corners on a slope.
+        // Keep this separate from movement clearance and combat sight.
+        let roof = |town, centre: Point, size: Point, height| {
+            let mut base = map.height(centre);
+            let mut top = base;
+            for x in [-0.5, 0.5] {
+                for z in [-0.5, 0.5] {
+                    let y = map.height([centre[0] + x * size[0], centre[1] + z * size[1]]);
+                    base = base.min(y);
+                    top = top.max(y);
+                }
+            }
+            Roof {
+                centre,
+                size,
+                town,
+                base,
+                top: top + height,
+            }
+        };
         map.visit_structures(index, |town, p, size, h| {
+            let site = roof(town, p, size, h);
             let id = if map.buildings[town].pos == p {
-                roofs[town].1 = size;
+                roofs[town] = site;
                 town
             } else {
-                roofs.push((p, size, town));
+                roofs.push(site);
                 roofs.len() - 1
             };
             building(Kind::Structure(id), p.into(), size.into(), h)
@@ -175,7 +204,7 @@ impl Obstacles {
                 .unwrap()
                 .0;
             let id = roofs.len();
-            roofs.push((centre.into(), size.into(), town));
+            roofs.push(roof(town, centre.into(), size.into(), h));
             facilities.push(name);
             building(Kind::Structure(id), centre, size, h);
         });
@@ -204,6 +233,7 @@ impl Obstacles {
         Self {
             scale: SIDE_BINS as f32 / map.size,
             solids,
+            ceiling: roofs.iter().map(|r| r.top).fold(0., f32::max),
             roofs,
             facilities,
             ..Self::default()
@@ -242,7 +272,7 @@ impl Obstacles {
     }
 
     pub(super) fn collision(&self, from: Point, to: Point) -> Option<(Solid, f32)> {
-        self.trace(from, to, |solid, p, inv| {
+        self.trace(from, to, |solid, p, inv, _| {
             solid.clip(p, inv).map(|(start, _)| start)
         })
     }
@@ -252,7 +282,7 @@ impl Obstacles {
         &'a self,
         from: Point,
         to: Point,
-        mut contact: impl FnMut(&'a Solid, Vec2, Vec2) -> Option<f32>,
+        mut contact: impl FnMut(&'a Solid, Vec2, Vec2, f32) -> Option<f32>,
     ) -> Option<(Solid, f32)> {
         if self.starts.is_empty() {
             return None;
@@ -269,20 +299,29 @@ impl Obstacles {
         let edge = |i: usize, d: f32| (i + usize::from(d > 0.)) as f32 - SIDE_BINS as f32 * 0.5;
         let mut next = (vec2(edge(x, v.x), edge(z, v.y)) / self.scale - p) * inv;
         loop {
+            let last = x == u && z == w;
+            let step_x = z == w || (x != u && next.x <= next.y);
+            let cell_exit = if last {
+                1.
+            } else if step_x {
+                next.x
+            } else {
+                next.y
+            };
             let mut hit = None;
             let mut t = 2.;
             for b in self.items(x, z) {
-                if let Some(start) = contact(b, p, inv)
+                if let Some(start) = contact(b, p, inv, cell_exit)
                     && start < t
                 {
                     hit = Some((*b, start));
                     t = start;
                 }
             }
-            if hit.is_some() || (x == u && z == w) {
+            if hit.is_some() || last {
                 return hit;
             }
-            if z == w || (x != u && next.x <= next.y) {
+            if step_x {
                 x = if x < u { x + 1 } else { x - 1 };
                 next.x += step.x;
             } else {
@@ -493,7 +532,7 @@ impl Map {
         }
         let inv_length_sq = length_sq.recip();
         self.obstacles
-            .trace(a, b, |s, p, inv| {
+            .trace(a, b, |s, p, inv, _| {
                 let foliage = s.foliage_radius();
                 let (start, end) = if let Some(radius) = foliage {
                     // Project onto the line and clip the chord to the segment.
@@ -548,8 +587,72 @@ impl Map {
         self.obstacles
             .roofs
             .get(id)
-            .copied()
+            .map(|r| (r.centre, r.size, r.town))
             .or_else(|| self.buildings.get(id).map(|b| (b.pos, b.size, id)))
+    }
+
+    /// World elevations at the base and top of the rendered structure.
+    pub fn roof_elevations(&self, id: usize) -> Option<[f32; 2]> {
+        self.obstacles.roofs.get(id).map(|r| [r.base, r.top])
+    }
+
+    /// Pick the wall or roof between the camera and a ground point. The
+    /// horizontal offset is measured towards the camera per metre of rise.
+    pub fn structure_above(
+        &self,
+        ground: Point,
+        offset: Point,
+        intact: impl Fn(usize) -> bool,
+    ) -> Option<usize> {
+        let grid = &self.obstacles;
+        let rise = grid.ceiling - self.height(ground);
+        if rise <= 0. {
+            return None;
+        }
+        let from = Vec2::from(ground) + Vec2::from(offset) * rise;
+        let (hit, _) = grid.trace(from.into(), ground, |s, p, inv, cell_exit| {
+            let Kind::Structure(id) = s.kind else {
+                return None;
+            };
+            let r = grid.roofs.get(id)?;
+            let walls = Solid {
+                half: Vec2::from(r.size) * 0.5,
+                ..*s
+            };
+            let (start, end) = walls.clip(p, inv)?;
+            let enter = start.max((grid.ceiling - r.top) / rise);
+            // A tall building can be indexed several cells early for its
+            // shadow. Only accept a hit once the ray reaches its cell.
+            let exit = end.min((grid.ceiling - r.base) / rise).min(cell_exit);
+            (enter <= exit && intact(id)).then_some(enter)
+        })?;
+        match hit.kind {
+            Kind::Structure(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// Broad phase for an impact. A large roof can occupy several cells.
+    pub(crate) fn structures_near(&self, p: Point, radius: f32) -> Vec<usize> {
+        let grid = &self.obstacles;
+        if grid.starts.is_empty() {
+            return (0..self.site_count()).collect();
+        }
+        let [left, top] = grid.cell(Vec2::from(p) - radius);
+        let [right, bottom] = grid.cell(Vec2::from(p) + radius);
+        let mut sites = Vec::new();
+        for z in top..=bottom {
+            for x in left..=right {
+                for b in grid.items(x, z) {
+                    if let Kind::Structure(id) = b.kind {
+                        sites.push(id);
+                    }
+                }
+            }
+        }
+        sites.sort_unstable();
+        sites.dedup();
+        sites
     }
 
     /// A roof selects its own garrison. Keep streets and garden trees
@@ -634,6 +737,39 @@ mod tests {
         }
         .indexed();
         map
+    }
+
+    #[test]
+    fn roof_picking_prefers_the_nearer_wall_even_in_a_tower_shadow() {
+        let mut m = strip(&[]);
+        let mut grid = Obstacles {
+            scale: SIDE_BINS as f32 / m.size,
+            ceiling: 80.,
+            ..Default::default()
+        };
+        for (x, top) in [(8., 80.), (11., 16.)] {
+            let centre = vec2(x, 10.);
+            grid.solids.push(Solid {
+                centre,
+                half: Vec2::ONE,
+                height: top,
+                roof: top,
+                kind: Kind::Structure(grid.roofs.len()),
+            });
+            grid.roofs.push(Roof {
+                centre: centre.into(),
+                size: [2.; 2],
+                town: 0,
+                base: 0.,
+                top,
+            });
+        }
+        m.obstacles = grid.indexed();
+        assert_eq!(m.structure_above([0., 10.], [0.75, 0.], |_| true), Some(1));
+        assert_eq!(
+            m.structure_above([0., 10.], [0.75, 0.], |i| i == 0),
+            Some(0)
+        );
     }
 
     #[test]

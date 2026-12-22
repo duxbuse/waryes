@@ -945,6 +945,7 @@ dependencies = [
  "bevy_reflect",
  "derive_more",
  "log",
+ "serde",
  "smol_str",
  "thiserror 2.0.21",
 ]
@@ -6041,6 +6042,7 @@ version = "0.5.1"
 dependencies = [
  "base64 0.22.1",
  "bevy",
+ "bevy_input",
  "flate2",
  "iroh-relay",
  "isle-net",

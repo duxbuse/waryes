@@ -81,13 +81,17 @@ impl Profile<'_> {
             (
                 Icon::Turret,
                 "Turret",
-                "The turret can aim without turning the hull.",
+                "The turret must line up to shoot. Stopped vehicles also turn the hull for rear targets.",
             )
         } else {
             (
                 Icon::Direct,
                 "Direct",
-                "The weapon fires directly at its target.",
+                if self.unit.category == "AIR" {
+                    "Planes fire within 45° either side of the nose."
+                } else {
+                    "The unit must face the target before firing this fixed weapon."
+                },
             )
         };
         let target = match (w.ground, w.air) {
@@ -106,7 +110,7 @@ impl Profile<'_> {
                 "Burst reload",
                 "Time from the last round of one burst to the first round of the next.",
             )
-        } else if self.unit.limited_ammo() {
+        } else if w.needs_supply(self.unit) {
             (
                 Icon::Resupply,
                 "Resupply",
@@ -133,6 +137,18 @@ impl Profile<'_> {
         )
         .weapon = Some(WeaponArt::from_id(&w.id));
         let title = format!("{} × {}", w.count, w.name);
+        let stats = w.artillery.map(|a| {
+            format!(
+                "Blast {} m   ·   Spread {}–{} m",
+                a.blast_radius, a.min_spread, a.max_spread
+            )
+        });
+        let extra_line = stats.is_some() && h >= 60.;
+        let title_end = if stats.is_some() && !extra_line {
+            558.
+        } else {
+            738.
+        };
         let tight = h < 42.;
         let line = if tight { 15. } else { 21. };
         let size = if tight {
@@ -142,12 +158,22 @@ impl Profile<'_> {
         } else {
             15.
         };
-        l.label([x, y + h / 2. - line, 738. - x, line], title, size, GOLD);
+        let mode_y = y + h / 2. - if extra_line { line * 0.5 } else { 0. };
+        l.label([x, mode_y - line, title_end - x, line], title, size, GOLD);
+        if let Some(stats) = stats {
+            let (area, font) = if extra_line {
+                ([x, mode_y + line, 738. - x, line], 13.)
+            } else {
+                ([title_end, mode_y - line, 738. - title_end, line], 11.)
+            };
+            l.label(area, stats, font, IVORY);
+            hover.stat(area, "Artillery", "Spread grows with range. Friendly recon covering the aim point keeps it at minimum. Blast is the damage radius.");
+        }
         let side = if tight { 13. } else { 16. };
         for (dx, span, (icon, label, hint)) in
             [(0., 75., mode), (75., 104., target), (179., 99., supply)]
         {
-            let top = y + h / 2.;
+            let top = mode_y;
             symbol(l, icon, x + dx, top + line / 2., side, MUTED);
             l.label(
                 [x + dx + side + 4., top, span - side - 4., line],
@@ -172,7 +198,7 @@ impl Profile<'_> {
             format!("{} / burst", w.burst_size())
         } else if missile {
             format!("{} missiles", w.ammo)
-        } else if self.unit.limited_ammo() {
+        } else if w.needs_supply(self.unit) {
             format!("{} shots", w.ammo)
         } else {
             format!("{} / clip", w.ammo)
@@ -183,6 +209,10 @@ impl Profile<'_> {
             format!("{} s reload", w.reload)
         };
         let accuracy = w.accuracy_at(self.rank);
+        let moving = w.moving_accuracy.map_or_else(
+            || "-".to_string(),
+            |chance| format!("{:.0}%", chance * 100.),
+        );
         let damage = w.damage_at(self.rank);
         let values = [
             (
@@ -225,6 +255,8 @@ impl Profile<'_> {
                     "Rounds per burst. The weapon reloads automatically after each burst."
                 } else if fixed {
                     "Launching reveals the team to nearby helicopters for 3 seconds."
+                } else if w.smoke.is_some() {
+                    "Explosive and smoke shells share this ammunition. Both need resupply when empty."
                 } else if self.unit.limited_ammo() {
                     "Total shots available before this unit needs resupply."
                 } else {
@@ -234,12 +266,14 @@ impl Profile<'_> {
             (
                 Icon::Accuracy,
                 "Accuracy",
-                format!("{:.0}%", accuracy * 100.),
+                format!("{:.0}% / {moving}", accuracy * 100.),
                 accuracy > w.accuracy,
-                if fixed {
-                    "Hit chance stays the same across the whole range."
+                if w.moving_accuracy.is_none() {
+                    "Stationary / moving. A dash means the unit must stop to aim and fire."
+                } else if self.unit.category == "AIR" {
+                    "Stationary / moving. Planes always use moving accuracy, even while circling."
                 } else {
-                    "Distance and cover reduce the chance of a hit."
+                    "Stationary / moving. Distance and cover reduce hit chances."
                 },
             ),
             (
@@ -266,10 +300,10 @@ impl Profile<'_> {
             ),
             (
                 Icon::Suppression,
-                "Suppression",
-                w.suppression.to_string(),
+                "Morale loss",
+                w.morale_loss.to_string(),
                 false,
-                "Units at 80 suppression or higher cannot fire.",
+                "Base morale loss per hit. Units at 20 morale or less cannot fire.",
             ),
         ];
         let (label_size, size, line, side) = if row < 40. {
@@ -300,6 +334,10 @@ impl Profile<'_> {
                 3 if burst && self.unit.limited_ammo() => {
                     Some((value.clone(), format!("{} shots", w.ammo)))
                 }
+                4 if row >= 40. => Some((
+                    format!("Still {:.0}%", accuracy * 100.),
+                    format!("Moving {moving}"),
+                )),
                 _ => None,
             };
             let centre = y + row / 2.;
@@ -403,5 +441,23 @@ fn all_mount_counts_fit_the_weapon_pane_without_overlapping_their_labels() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn artillery_lists_blast_radius_and_spread_including_secondary_mortars() {
+    for id in ["sdf_tremor_cannon", "sdf_mortar_team", "sdf_behemoth"] {
+        let unit = catalog().units.iter().find(|u| u.id == id).unwrap();
+        let a = unit.weapons.iter().find_map(|w| w.artillery).unwrap();
+        let mut pane = Layout::default();
+        loadout(&mut pane, &mut Hover::default(), unit, 0);
+        let stats = format!(
+            "Blast {} m   ·   Spread {}–{} m",
+            a.blast_radius, a.min_spread, a.max_spread
+        );
+        assert!(
+            pane.0.iter().any(|item| item.content.contains(&stats)),
+            "{id} missing {stats}"
+        );
     }
 }

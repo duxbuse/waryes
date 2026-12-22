@@ -116,7 +116,7 @@ impl State {
             .map(|r| r.pos);
         for i in 0..self.units.len() {
             let u = &self.units[i];
-            if u.owner != owner || !u.present() || u.routing || u.returning {
+            if u.owner != owner || !u.present() || u.train() || u.routing || u.returning {
                 continue;
             }
             let id = u.id;
@@ -393,7 +393,22 @@ impl State {
             };
             let card = self.account(owner).0.cards[request.card];
             let unit = &catalog().units[card.unit];
-            if !self.reinforce(owner, &[request]) {
+            let rail = self
+                .rail_option(owner, request)
+                .filter(|r| r.arrival < r.road_arrival);
+            let purchased = if let Some(r) = rail {
+                self.buy_batch(
+                    owner,
+                    &[Reinforcement {
+                        gate: None,
+                        ..request
+                    }],
+                    Some(r.station),
+                )
+            } else {
+                self.reinforce(owner, &[request])
+            };
+            if !purchased {
                 break;
             }
             ordered += 1;
@@ -403,6 +418,8 @@ impl State {
             }
             flags[j].incoming += 1;
         }
+        // A CPU's purchase loop is its complete loading decision.
+        self.send_train(owner);
     }
 }
 

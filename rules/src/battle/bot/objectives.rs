@@ -133,7 +133,13 @@ impl State {
             .collect();
         let zone_at = |p| map.zones.iter().position(|z| inside(p, z.pos, z.size));
         for u in &self.units {
-            if u.team != team || !u.present() || u.routing || u.returning || u.data().commander {
+            if u.team != team
+                || !u.present()
+                || u.train()
+                || u.routing
+                || u.returning
+                || u.data().commander
+            {
                 continue;
             }
             let p = u.path.last().copied().unwrap_or(u.pos);
@@ -165,7 +171,7 @@ impl State {
                 flags[j].guards += usize::from(can_guard(u));
             }
         }
-        for d in &self.deliveries {
+        for d in self.inbound() {
             if d.team == team
                 && let Some(j) = zone_at(d.pos)
             {

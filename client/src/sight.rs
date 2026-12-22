@@ -62,8 +62,7 @@ impl Game {
             || self.guide.is_some()
             || self.history.cursor.is_some()
             || self.state().phase == Phase::Finished
-            || !keys.pressed(KeyCode::KeyC)
-            || keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight])
+            || !self.held(Hotkey::Sight, keys)
         {
             return None;
         }
@@ -204,12 +203,19 @@ impl Preview {
                     for (i, px) in row.iter_mut().enumerate() {
                         let sight = map.air_sight(self.origin, target(i), intact);
                         let distance = self.tile_radius * ((i as f32 + 0.5) / DEPTH as f32);
-                        *px = self.air_tint(sight, distance);
+                        *px = if isle_rules::smoke_blocks(&g.state().smoke, self.origin, target(i))
+                        {
+                            MASKED
+                        } else {
+                            self.air_tint(sight, distance)
+                        };
                     }
                     continue;
                 }
                 self.trace(row, |t| {
-                    map.clear_sight_with(self.origin, (origin + ray * t).into(), intact)
+                    let pos = (origin + ray * t).into();
+                    !isle_rules::smoke_blocks(&g.state().smoke, self.origin, pos)
+                        && map.clear_sight_with(self.origin, pos, intact)
                 });
                 // Skimmers need both an ordinary ground lane and, beyond
                 // close range, an exposed target.
@@ -296,6 +302,7 @@ pub(super) struct Overlay {
     surface: Handle<Mesh>,
     texture: Handle<Image>,
     key: (usize, Preview, usize),
+    smoke: Vec<isle_rules::SmokeScreen>,
     yaw: f32,
 }
 
@@ -325,10 +332,11 @@ pub(super) fn survey(
             commands.entity(data.entity).insert(transform());
             data.yaw = g.yaw;
         }
-        if data.key == key {
+        if data.key == key && data.smoke == g.state().smoke {
             return;
         }
         data.key = key;
+        data.smoke.clone_from(&g.state().smoke);
         *meshes.get_mut(&data.surface).unwrap() = preview.drape(&g);
         let mut image = images.get_mut(&data.texture).unwrap();
         if image.height() != preview.rays as u32 {
@@ -374,6 +382,7 @@ pub(super) fn survey(
         surface,
         texture,
         yaw: g.yaw,
+        smoke: g.state().smoke.clone(),
         key,
     });
 }

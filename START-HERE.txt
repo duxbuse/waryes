@@ -34,14 +34,15 @@ PLAY WITH A FRIEND
 YOUR FIRST MATCH
 Release on the same menu button to confirm. Drag off or press Esc to cancel.
 1. Select Play. Start on Black Isle, a 20 km crossing fight. Choose
-   a deck and CPU difficulty. Check flag values on the map, then select
-   Deploy. The clock is stopped.
+   your deck, then set the CPU's deck and difficulty in its roster row.
+   Check flag values on the map, then select Deploy. The clock is stopped.
 2. Press P for a starter force or open Unit cards at the top left,
    pick a card and click deployment ground. Reset refunds the opening.
+   Start empty keeps all your credits for reinforcements.
    You can change decks before your first purchase or after a reset.
 3. Deployment shows at least 7.1 km. Shift+Tab inspects a unit. Press
    Home to see all your units. Send a commander (CMD) or its transport
-   (CMD+) to a flag. Press Enter to begin. Use E to unload on arrival.
+   (CMD+) to a flag. Press Enter to begin. Use Q to unload on arrival.
 4. Only commanders can capture or contest flags. Hold for three seconds
    with a dismounted commander in good order. The flag stays yours until
    an opposing commander takes it. Flags pay every four seconds unless
@@ -77,7 +78,7 @@ the Sound effects slider. When selecting several types,
 click a type card or press Tab to focus that type. Gold marks the active
 cards. Check the health bar and ammunition before giving an order.
 
-Use Fire ground (I) or Unload at (O) on the bottom command bar.
+Use Fire ground (I) or Unload at (E) on the bottom command bar.
 Select squads and carriers together and right-click one of the carriers.
 Each squad boards the nearest available transport. While digging with Y,
 right-drag to face the wall. Unit alerts can focus the camera on a fight.
@@ -90,7 +91,7 @@ resupply trucks and helicopters for a 200 m radius, or place a fixed
 500 m supply base during deployment. Stop for 4s to repair and rearm.
 
 FLYING COMMANDERS
-The 101st Airborne and 8th Assault can fly command squads. Unload with E.
+The 101st Airborne and 8th Assault can fly command squads. Unload with Q.
 Those divisions, 10th Scout and 2nd Battle Motorised also have dedicated
 LOG command helicopters. Stop on clear ground inside a flag to land in
 two seconds. Only a landed helicopter can capture or contest. Issue a
@@ -102,8 +103,11 @@ Fog of war to hide the shading. Hidden enemies stay hidden.
 Regular infantry and command squads have Good stealth. Foot units gain
 one tier in cover, up to Exceptional. Firing suspends it for 3 seconds.
 
-The gold ruler shows horizontal distance. From a distance, coloured
-symbols mark unit positions. Up close, models and streets are visible.
+The ruler shows horizontal distance. The gold number beside it shows
+ground height at the pointer. Hold Alt for contours and slope. Closer
+lines mean steeper ground. Select a unit to compare ground heights.
+
+Coloured symbols mark units at a distance. Zoom in for models and streets.
 Fast Move takes highways, local roads and town streets when they save
 time. Ground units use road speed on pavement and field speed elsewhere.
 Faster units pass slower allies when there is room. The arrow shows the
@@ -113,7 +117,7 @@ span water. Hold C over a pass to check sight along the slopes.
 
 Find commanders under INF, TNK and LOG. Each starter includes four to
 six commander cards. Each gives three INF deployments, two LOG vehicles
-or one TNK commander. Unload towed AA and MANPADS with E. Select radar
+or one TNK commander. Unload towed AA and MANPADS with Q. Select radar
 AA and hold C for its gold plane ring. Select MANPADS and hold C
 for their 2,100 m helicopter ring. Plane range is 750 m. Cover helps
 conceal teams. Firing exposes them to nearby helicopters for 3 seconds.
@@ -127,7 +131,7 @@ seconds stopped at a friendly gate.
 Planes see exposed ground units up to 1,000 m away. Firing AA in the
 open reveals its position for up to three seconds. Allies can spot other ground targets
 for your planes. Hold C with a plane selected to see its air sight range.
-Opening planes wait in the Airwing. Press B for your nine slots.
+Opening planes wait in the Airwing. Press O for your nine slots.
 Refund planes here before launch. The horn and banner mark battle start.
 Choose Locate to select a plane and press V to evacuate. Planes also
 leave on low fuel, empty ammo or below 25% HP. They can be shot down
@@ -135,16 +139,17 @@ on the way out. Airwing shows the longest service job and time left.
 Choose Call in free and click a destination once a plane is ready.
 Only a loss frees a slot during battle. See Sorties in the F2 guide.
 
-Planes cruise at 600–1,800 km/h. Q cancels their orders and they circle
+Planes cruise at 600–1,800 km/h. Space cancels their orders and they circle
 at half speed. Helicopters cruise at 150–350 km/h and can hover.
 The Armoury lists cruise speed. The selection panel shows HP and morale.
-Glancing hits cost a little HP. Even misses can lower morale and cause
-a retreat.
+Glancing hits cost a little HP. Even misses can lower morale.
+At 20 morale or less, units are suppressed and cannot fire. At 0 they
+retreat. Retreating units rally at 30 morale.
 
 If a direct shot is blocked, the unit may sidestep for a better angle.
 After three seconds without a clear shot, the next order takes over.
 Watch the selection panel for Shot blocked, Repositioning or Suppressed.
-A suppressed unit cannot fire. Routing takes priority in the panel.
+Routing takes priority in the panel.
 Select AA to see lock progress and the reload countdown. Lock lost means
 the launcher lost its aim before firing.
 
@@ -181,7 +186,7 @@ You can still hear orders and commander alerts at any zoom.
 Hover over a dimmed command to see why it is unavailable. For a mixed
 group, hover to see how many units can act. A click confirms acceptance.
 If only part of a group takes the order, look for a count such as 1 of 2.
-E counts troops exiting buildings and vehicles unloading cargo together.
+Q counts troops exiting buildings and vehicles unloading cargo together.
 A double knock signals rejection. Green rings mark queued destinations.
 
 In multiplayer, Pending means an order is awaiting host confirmation.
@@ -198,15 +203,23 @@ Small green squares on the minimap mark farming villages. Tan squares
 mark regional towns and larger gold squares mark cities. With nothing
 selected, hover over a settlement on the map or minimap for its name
 and role. Click the minimap to travel there. Zoom in for the farm yards,
-shopping streets, industrial plants and rail terminals. Trains and
-farm equipment are scenery.
+shopping streets, industrial plants and rail terminals.
+
+All maps support reinforcement trains. Open Reinforce to see which flags
+you need. Secure the route, click a green station, pick a ground unit and
+click its destination. Load up to five units. A squad with a transport
+takes one slot. Even a full train waits until you click Send train.
+Hover over the count to see the load. Refund returns all credits and
+stock before departure. If the line is cut, retake the flag or refund.
+Each player has a five-minute cooldown from departure. If the locomotive
+is destroyed, the survivors disembark at half health.
 
 Press F2 and choose Map key. Copper lines connect city rail yards and
 country loading platforms. Two lines continue beyond each map.
-Hover over a line to see where it goes. Rail bridges carry no ground units.
-Bright blue lakes on the minimap are reservoirs. Follow teal water mains
-from the treatment plants to the towns. Hover over a pipe for its source
-and destination or over a farming village for its house and field counts.
+Hover over a line to see where it goes. Only trains use rail bridges.
+Bright blue lakes on the minimap are reservoirs. Hover over a reservoir
+to see how many settlements it supplies. Hover over a farming village
+for its house and field counts.
 Green areas mark national parks, protected forests and nature reserves.
 Look for the paths around the ranger stations. Woodland provides cover.
 From open ground the second tree blocks sight. From woodland the third
@@ -228,7 +241,7 @@ metres. Teal shows a single tree cutting spotting range to 65%.
 Overlapping crowns block sight. Infantry can still see and shoot up
 from cover at normal ranges.
 Red ground on the preview can have a visible aircraft above it.
-Look for a blue lane out of the trees. Use H to limit firing.
+Look for a blue lane out of the trees. Use Z to hold fire.
 
 Ground units move around tree trunks, houses and sheds. Click the road to
 travel into town. Infantry can occupy individual houses.
@@ -262,6 +275,10 @@ game open. You can play without an account or separate server.
 • Everyone joining a room must use the same version of Stellar Siege.
 
 CONTROLS
+Use Settings > Hotkeys to change the defaults below. Click a binding and
+press a key, optionally with Ctrl, Shift or Alt. Esc cancels. Choose Use Esc
+to bind Escape itself. Review conflicts and choose Save & return.
+
 Click or drag     Select on press. Drag to see the group as the box moves.
                   Shift-click toggles. Shift-drag adds even if Shift
                   comes up before the mouse button.
@@ -276,25 +293,32 @@ F / R / T         Fast move / reverse / attack move. Tap the key, then click
                   a destination, or hold the key for repeated orders.
                   Esc or M cancels a pending movement command.
                   T + right-click a building targets the structure.
-M / Q             Normal movement / stop
-E / U             E unloads or leaves a building. U leaves a building.
+M / Space         Normal movement / stop and hold position
+                  Press M then click a transport to board or a building to occupy.
+Q                 Unload passengers or leave a building.
                   With infantry selected, right-click your transport.
                   Both move to meet. The carrier resumes its route after
                   pickup. Boarding an ally's vehicle leaves its route alone.
                   Shift queues boarding or occupation after the route.
                   Boarding ends the queue. Unload before giving new orders.
-G / Y             Occupy a building / dig in. Infantry can also right-click
-                  a building. Click a building to select your occupants.
-                  E unloads and selects the troops. Dismounted INF build
+Y                 Dig in. Move infantry into a building to occupy it.
+                  Click a building to select your occupants.
+                  Q unloads and selects the troops. Dismounted INF build
                   cover in 30 game seconds. DIG shows progress and DUG
-                  marks completed cover. U exits the trench or bunker.
-Z / H             Toggle return fire per unit / set the whole selection
+                  marks completed cover. Q exits the trench or bunker.
+Z                 Toggle Hold fire. Units aim and only shoot back if attacked.
+B                 Aim a smoke shell or grenade, or fire hull smoke immediately.
+                  Press again while aiming for the next ready option.
+                  Smoke lasts 45 seconds. Rearm grenades and hull launchers
+                  at a supply truck. Artillery uses its regular ammunition.
+O                 Open or close the Airwing.
 C                 Hold to see line of sight at the pointer, selection optional.
+Alt               Hold to see elevation, slope and contour lines.
 L / Delete        Refund selected deployments before readying up.
 X                 Send an empty unarmed carrier back for a refund in battle.
 J                 Reposition a deployment. Recon has a dotted gold limit.
-I                 Fire at ground. Keep allies clear. Q stops firing.
-O                 Fast move and unload. Shift-click to queue after boarding.
+I                 Fire at ground. Keep allies clear. Space stops firing.
+E                 Fast move and unload. Shift-click to queue after boarding.
 Ctrl+F1–F8        Choose a stocked category in deck order.
 Shift+F1–F12      Pick an available card from this page onward. F4–F12
                   also work without Shift. Left-click places a card.
@@ -305,7 +329,7 @@ WASD              Pan the map, even with units selected or during replay.
 Arrows            Pan with or without a selection. Shift + middle drag also pans.
 Middle drag       Rotate. Home resets. Zoom down to 120 m across.
 Minimap           Click to focus, right-click to send the selection.
-Space             Pause solo play or replay
+P                 Pause solo play. Space pauses a replay.
 F1 / Esc          Match menu. Esc first cancels a drag, order or placement.
 F2 / ? / F3       Field guide / controls / FPS, p95 frame time and GPU
 Replay            Drag the timeline or seek 10 seconds with Left or Right.

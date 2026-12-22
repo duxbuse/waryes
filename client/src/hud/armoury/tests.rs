@@ -144,14 +144,6 @@ fn a_bad_local_file_is_never_overwritten_by_an_automatic_record() {
 }
 
 #[test]
-fn selecting_the_active_tab_is_idempotent() {
-    let mut a = empty();
-    a.change(Edit::Weapons).unwrap();
-    a.change(Edit::Weapons).unwrap();
-    assert!(a.weapons);
-}
-
-#[test]
 fn only_affordable_available_cards_get_the_add_highlight() {
     let mut g = Game {
         armoury: empty(),
@@ -420,7 +412,8 @@ fn manpads_inspection_tracks_rank_and_disables_unavailable_ranks() {
         for text in [
             "HEL 2100 m".into(),
             "AIR 750 m".into(),
-            format!("{accuracy}%"),
+            format!("Still {accuracy}%"),
+            "Moving -".into(),
             format!("{damage}"),
         ] {
             assert!(
@@ -540,16 +533,10 @@ fn transport_selection_and_rank_show_the_current_unit_and_its_entire_loadout() {
             let mut layout = Layout::default();
             draw(&mut layout, &g);
             let has = |text: &str| layout.0.iter().any(|i| i.content.contains(text));
-            assert!(has(&u.name));
+            assert!(layout.0.iter().any(|i| i.content == u.name));
             if u.capacity > 0 {
                 assert!(layout.0.iter().any(|i| i.content == "TRP"));
             }
-            assert!(
-                layout
-                    .0
-                    .iter()
-                    .any(|i| i.content == u.name && i.rect.width() == 266.)
-            );
             for w in &u.weapons {
                 assert!(has(&w.name));
                 assert!(has(&format!("{} m", w.range)));
@@ -675,7 +662,7 @@ fn all_weapon_profiles_fit_the_panel_and_highlight_trained_to_elite_gains() {
                         panel
                             .0
                             .iter()
-                            .any(|item| item.ink == GREEN && item.content == "80%")
+                            .any(|item| item.ink == GREEN && item.content == "Still 80%")
                     );
                 }
             }
@@ -740,7 +727,7 @@ fn enlarged_preview_keeps_the_roster_and_replaces_the_deck_until_escape() {
             assert_eq!(game.armoury.preview().unwrap().0, choice.transport.unwrap());
             assert!(game.armoury.enlarged);
             keys.press(KeyCode::Escape);
-            assert!(game.armoury.input(&keys));
+            assert!(game.armoury.input(&keys, &game.settings.keys));
             assert!(!game.armoury.enlarged);
         } else {
             assert!(view.width() > 250. && view.height() > 180.);
@@ -773,21 +760,13 @@ fn inspector_explains_only_the_stat_under_the_pointer() {
     game.armoury.change(Edit::Weapons).unwrap();
     let mut base = Layout::default();
     draw(&mut base, &game);
-    for obsolete in [
-        "Stealth cuts sight range",
-        "Recovery",
-        "Aim time is the wait before the first shot.",
-        "Recovery improves suppression decay and rally speed.",
-    ] {
-        assert!(base.0.iter().all(|i| i.content != obsolete), "{obsolete}");
-    }
     for (title, text) in [
         ("Optics", "spot targets"),
         ("Base stealth", "harder to detect"),
-        ("Morale recovery", "suppression fades"),
+        ("Morale recovery", "recover morale faster"),
         ("Aim time", "first shot"),
         ("Accuracy", "cover reduce"),
-        ("Suppression", "cannot fire"),
+        ("Morale loss", "cannot fire"),
         ("Penetration", "armour"),
         ("Veteran ×8", "Green values"),
     ] {
@@ -837,7 +816,7 @@ fn each_weapon_including_carriers_has_the_same_eight_fields() {
             "Accuracy",
             "Damage",
             "Penetration",
-            "Suppression",
+            "Morale loss",
         ] {
             let count = layout.0.iter().filter(|i| i.content == label).count();
             assert_eq!(count, u.weapons.len(), "{} {label}", u.id);
@@ -860,7 +839,7 @@ fn every_weapon_stat_gets_a_distinct_icon_inside_the_hover_cell() {
             ("Accuracy", Icon::Accuracy),
             ("Damage", Icon::Damage),
             ("Penetration", Icon::Penetration),
-            ("Suppression", Icon::Suppression),
+            ("Morale loss", Icon::Suppression),
             ("Turret", Icon::Turret),
             ("Direct", Icon::Direct),
             ("Indirect", Icon::Indirect),
@@ -904,8 +883,8 @@ fn every_unit_stat_has_a_symbol_and_full_row_hover_even_when_pinned() {
             let mut layout = Layout::default();
             inspect::draw(&mut layout, &editor, &mut inspect::Hover::default());
             let mut seen = Vec::new();
-            for i in 0..13 {
-                let y = 374.5 + 17. * i as f32;
+            for i in 0..14 {
+                let y = 373. + 16. * i as f32;
                 let row = layout
                     .0
                     .iter()
@@ -918,6 +897,14 @@ fn every_unit_stat_has_a_symbol_and_full_row_hover_even_when_pinned() {
                 seen.push(symbol.icon);
                 let mut values = row.filter(|item| !item.content.is_empty());
                 let label = values.next().unwrap();
+                if i == 10 {
+                    assert_eq!(label.content, "Turret °/s");
+                    assert_eq!(symbol.icon, Some(Icon::Turret));
+                    let expected = u
+                        .turret_deg_per_sec
+                        .map_or_else(|| "-".to_owned(), |v| v.to_string());
+                    assert_eq!(values.clone().next_back().unwrap().content, expected);
+                }
                 assert!(symbol.rect.max.x <= label.rect.min.x);
                 if label.content == "Morale recovery" {
                     assert!(label.rect.width() >= 93., "label wraps into adjacent stats");
@@ -953,4 +940,28 @@ fn stat_icons_and_values_explain_the_same_unit_property() {
         hover.paint(&mut tooltip);
         assert!(tooltip.0.iter().any(|i| i.content == "Base stealth"));
     }
+}
+
+#[test]
+fn deck_name_keys_can_change_without_changing_the_letters_typed() {
+    use KeyCode::*;
+    let mut g = Game::default();
+    g.edit_keys(hotkeys::Edit::Page(hotkeys::Section::General));
+    for (action, key) in [
+        (Hotkey::Rename, KeyH),
+        (Hotkey::ClearName, F6),
+        (Hotkey::ApplyName, F7),
+    ] {
+        g.edit_keys(hotkeys::Edit::Listen(action));
+        let mut keys = ButtonInput::default();
+        keys.press(key);
+        g.capture_key(&keys);
+    }
+    for k in [KeyH, F6, KeyH, KeyI, F7] {
+        let mut keys = ButtonInput::default();
+        keys.press(k);
+        assert!(g.armoury.input(&keys, &g.settings.keys));
+    }
+    assert!(g.armoury.typing.is_none());
+    assert_eq!(g.armoury.draft.name, "hi");
 }

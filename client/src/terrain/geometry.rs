@@ -4,10 +4,46 @@ use std::f32::consts::TAU;
 pub(super) struct Batch {
     pub(super) points: Vec<[f32; 3]>,
     pub(super) uv: Vec<[f32; 2]>,
+    pub(super) windy: bool,
     normals: Vec<[f32; 3]>,
     colors: Vec<[f32; 4]>,
 }
 impl Batch {
+    // Opaque batches have a spare f32 in vertex colour. Store the bend
+    // distance in scene units relative to the default alpha of one.
+    // Positive values are woody stems, negative ones are flexible blades.
+    pub(super) fn tree(&mut self, start: usize, ground: f32) {
+        self.windy = true;
+        for (p, colour) in self.points[start..].iter().zip(&mut self.colors[start..]) {
+            colour[3] = 1. + (p[1] - ground).max(0.);
+        }
+    }
+
+    pub(super) fn grass(&mut self, start: usize, height: f32) {
+        self.windy = true;
+        for tri in self.colors[start..].as_chunks_mut::<3>().0 {
+            tri[2][3] = 1. - height;
+        }
+    }
+
+    // A field has no individual stalks. Mark its fixed triangles for the
+    // shifting highlight of grain turning in the same wind as the trees.
+    pub(super) fn crop(&mut self, start: usize) {
+        self.windy = true;
+        for colour in &mut self.colors[start..] {
+            colour[3] = 0.;
+        }
+    }
+
+    // Negative alpha marks the turf below the separate tufts. Soil, rock
+    // and snow lack the grass pigment and are masked out in the shader.
+    pub(super) fn pasture(&mut self, start: usize) {
+        self.windy = true;
+        for colour in &mut self.colors[start..] {
+            colour[3] = -1.;
+        }
+    }
+
     pub(super) fn mesh(self) -> Mesh {
         debug_assert!(self.uv.is_empty() || self.uv.len() == self.points.len());
         let mut mesh = Mesh::new(

@@ -126,12 +126,14 @@ mod tests {
     #[test]
     fn the_controls_wrap_and_a_skip_wins_over_the_last_packet() {
         let list = Playlist::default();
+        let last = SONGS.len() - 1;
         list.skip(-1);
-        assert!(list.label().contains("No Sun Tomorrow"));
-        list.ended(4);
+        // A late packet from track zero would advance to track one, undoing the skip.
+        list.ended(0);
+        assert_eq!(list.index(), last);
+        list.ended(last);
         assert_eq!(list.index(), 0);
         list.skip(1);
-        list.ended(0);
         assert_eq!(list.index(), 1);
     }
 

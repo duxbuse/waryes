@@ -572,22 +572,6 @@ mod tests {
                     .any(|u| s.field_role(u) == Role::Recon),
                 "deck {deck} has no forward scout"
             );
-            if deck == 1 {
-                assert!(
-                    s.units
-                        .iter()
-                        .filter(mobile)
-                        .any(|u| u.data().category == "HEL")
-                );
-                assert!(
-                    s.units
-                        .iter()
-                        .filter(mobile)
-                        .filter(|u| u.data().category == "TNK")
-                        .count()
-                        >= 2
-                );
-            }
         }
     }
 

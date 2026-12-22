@@ -116,6 +116,9 @@ impl Layout {
     }
     pub(super) fn team_setup(&mut self, g: &Game, x: f32, y: f32) {
         self.block([x, y - 8., COLUMN + 32., 536.], INK);
+        if g.deck_menu == Some(1) {
+            return;
+        }
         let left = x + 16.;
         self.label([left, y, 210., 32.], "Team roster", 21., IVORY);
         self.text(
@@ -176,34 +179,44 @@ impl Layout {
                 row += 1;
                 if g.primary_friend {
                     self.text([left, y, 204., ROW], "Invite friend", 14., IVORY, NAVY);
+                    self.small(
+                        [left + 206., y, 138., ROW],
+                        "Use CPU",
+                        Action::PrimaryFriend,
+                        false,
+                    );
                 } else {
                     let deck = g.cpu_deck(g.opponent);
                     let (faction, tint) = faction_style(deck.division);
+                    self.small([left, y, 184., ROW], "", Action::DeckMenu(1), false);
                     self.text(
-                        [left, y, 204., 17.],
+                        [left, y, 168., 17.],
                         format!("CPU  /  {faction}"),
                         12.,
                         tint,
-                        NAVY,
+                        CLEAR,
                     );
                     self.text(
-                        [left, y + 17., 204., 18.],
-                        short(&deck.name, 27),
+                        [left, y + 17., 168., 18.],
+                        short(&deck.name, 23),
                         13.,
                         IVORY,
-                        NAVY,
+                        CLEAR,
+                    );
+                    self.text([left + 164., y, 20., ROW], "▾", 14., IVORY, CLEAR);
+                    self.small(
+                        [left + 188., y, 70., ROW],
+                        ["Easy", "Medium", "Hard"][g.difficulty],
+                        Action::Difficulty,
+                        false,
+                    );
+                    self.small(
+                        [left + 262., y, 82., ROW],
+                        "+ Friend",
+                        Action::PrimaryFriend,
+                        false,
                     );
                 }
-                self.small(
-                    [left + 206., y, 138., ROW],
-                    if g.primary_friend {
-                        "Use CPU"
-                    } else {
-                        "+ Friend"
-                    },
-                    Action::PrimaryFriend,
-                    false,
-                );
             }
             // Keep occupied slots visible when the host returns to a team
             // with an opening before its last occupied row.

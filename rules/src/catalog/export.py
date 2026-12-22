@@ -44,9 +44,15 @@ def generate():
     def resolve(slot, airborne):
         w = weapons[slot["weaponId"]]
         smoke = w.get("smokeEffect")
+        artillery = w.get("artillery")
+        if artillery is not None:
+            assert type(artillery["blastRadius"]) is int and 0 < artillery["blastRadius"] <= 65535, w["id"]
+            assert 0 <= artillery["minSpread"] <= artillery["maxSpread"] <= w["range"], w["id"]
         reach = w["range"] if airborne else w.get("groundMountRange", w["range"])
         return dict(
             id=w["id"], name=w["name"], range=reach, accuracy=w["accuracy"],
+            moving_accuracy=None if slot.get("stationaryOnly") else w["movingAccuracy"],
+            **({"artillery": artillery} if artillery is not None else {}),
             **({"helicopter_range": w["helicopterRange"]} if "helicopterRange" in w else {}),
             **({"plane_aim": w["planeAimTime"]} if "planeAimTime" in w else {}),
             **({"accuracy_per_rank": w["accuracyPerRank"]} if "accuracyPerRank" in w else {}),
@@ -63,11 +69,17 @@ def generate():
 
     def unit(u):
         helicopter = u["category"] == "HEL" or "helicopter" in u["tags"]
+        turret_speed = u["speed"].get("turretDegPerSec")
+        if any(slot["turretMounted"] for slot in u["weapons"]):
+            assert type(turret_speed) is int and turret_speed > 0, f"{u['id']} needs a positive turretDegPerSec"
+        else:
+            assert turret_speed is None, f"{u['id']} has no turret"
         next_tier = min(STEALTH_TIERS.index(u["stealth"]) + 1, len(STEALTH_TIERS) - 1)
         return dict(
             id=u["id"], name=u["name"], category=u["category"], tags=u["tags"],
             cost=u["cost"], forward=u["forwardDeploy"], hp=u["health"],
             road=u["speed"]["road"], speed=u["speed"]["offRoad"], rotation=u["speed"]["rotation"],
+            **({"turret_deg_per_sec": turret_speed} if turret_speed is not None else {}),
             armor=[u["armor"][face] for face in ("front", "side", "rear", "top")],
             optics=u["optics"], stealth_rating=u["stealth"],
             sight=SIGHT[u["optics"]], stealth=STEALTH[u["stealth"]], commander=u["isCommander"],

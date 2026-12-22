@@ -1,11 +1,22 @@
 {
   "name": "Demolisher Cannon",
   "range": 1500,
+  "smokeEffect": {
+    "radius": 35,
+    "duration": 45,
+    "opacityReduction": 1
+  },
+  "artillery": {
+    "blastRadius": 25,
+    "minSpread": 3,
+    "maxSpread": 22
+  },
   "penetration": 180,
   "damage": 100,
   "suppression": 500,
   "rateOfFire": 2,
   "accuracy": 0.4,
+  "movingAccuracy": null,
   "aimTime": 3,
   "reloadTime": 10,
   "salvoLength": 1,

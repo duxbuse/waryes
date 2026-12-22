@@ -286,7 +286,8 @@ impl Map {
                     + ray * (15. + ((i * 11 + j * 13) % 26) as f32)
                     + ray.perp() * ((j - 1) as f32 * 14.);
                 let margin = self.shore(p.into());
-                if !(7.0..50.).contains(&margin)
+                // Leave room for the whole crown on a sharply curving bank.
+                if !(11.0..44.).contains(&margin)
                     || p.distance(dam) < clear
                     || self.roads.iter().any(|&e| offset(p.into(), e) <= 29.)
                     || self
@@ -301,11 +302,12 @@ impl Map {
                 let q = p * u;
                 // The rendered shoreline is clipped on terrain triangles.
                 // Skip a tree if it would stand seaward of a diagonal edge.
-                let a = (q * 2.).floor() * 0.5;
-                let f = (q - a) * 2.;
-                let other = a + if f.x > f.y { Vec2::X } else { Vec2::Y } * 0.5;
+                let step = (STEP * BANK_STEPS) as f32;
+                let a = (q * step).floor() / step;
+                let f = (q - a) * step;
+                let other = a + if f.x > f.y { Vec2::X } else { Vec2::Y } / step;
                 let shore = self.shore((a * scale).into()) * (1. - f.max_element())
-                    + self.shore(((a + 0.5) * scale).into()) * f.min_element()
+                    + self.shore(((a + step.recip()) * scale).into()) * f.min_element()
                     + self.shore((other * scale).into()) * (f.x - f.y).abs();
                 if shore < 6. {
                     continue;

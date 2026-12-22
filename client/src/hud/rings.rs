@@ -20,6 +20,7 @@ fn ink(phase: WeaponPhase, angle: f32) -> u32 {
     use WeaponPhase::*;
     match phase {
         Ready => AIM,
+        Turning if (angle * 8.).fract() < 0.5 => AIM,
         Aiming(f) if angle < f => AIM,
         Reloading(f) if angle < f => RELOAD,
         Firing { left, total } => {

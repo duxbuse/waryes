@@ -239,6 +239,7 @@ impl InterfaceSize {
 #[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct Settings {
+    pub keys: hotkeys::Bindings,
     pub quality: Quality,
     pub interface: InterfaceSize,
     pub health_bars: HealthBars,
@@ -259,6 +260,7 @@ pub(super) struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            keys: default(),
             quality: Quality::High,
             interface: InterfaceSize::default(),
             health_bars: HealthBars::Always,
@@ -284,9 +286,18 @@ pub(super) enum UserFile {
 
 impl UserFile {
     pub(super) fn path(self) -> Option<PathBuf> {
-        self.path_with(cfg!(windows), |key| {
-            std::env::var_os(key).map(PathBuf::from)
-        })
+        #[cfg(not(test))]
+        let lookup = |key: &str| std::env::var_os(key).map(PathBuf::from);
+        // Closing the settings dialog saves immediately. Use a private profile
+        // for each test thread, including when the test opens a second game.
+        #[cfg(test)]
+        let lookup = |_: &str| {
+            thread_local! {
+                static PROFILE: tempfile::TempDir = tempfile::tempdir().unwrap();
+            }
+            PROFILE.with(|dir| Some(dir.path().to_owned()))
+        };
+        self.path_with(cfg!(windows), lookup)
     }
 
     fn path_with(self, windows: bool, lookup: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {

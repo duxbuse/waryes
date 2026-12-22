@@ -33,6 +33,7 @@
     },
     {
       "weaponId": "sdf_hellstrike_missile",
+      "stationaryOnly": true,
       "count": 2,
       "maxAmmo": 10,
       "turretMounted": false

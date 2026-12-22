@@ -14,7 +14,7 @@ impl Layout {
         let x = (g.size.x * 0.05).min(94.);
         self.block([0., 0., x + 620., g.size.y], MENU_SHADE);
         match g.room {
-            Room::Home => self.home(g, x, (g.size.y - 374.) * 0.5),
+            Room::Home => self.home(g, x, (g.size.y - 353.) * 0.5),
             _ if g.in_lobby() => self.battle_setup(g, x, (g.size.y - 520.) * 0.5),
             _ => self.connection(g, x, (g.size.y - 372.) * 0.5),
         }
@@ -35,29 +35,26 @@ impl Layout {
 
         self.button(
             [x, y + 163., width, 42.],
-            "Play     [Enter]",
+            &g.key_hint("Play     [{Accept}]"),
             Action::Setup,
             true,
         );
-        let summary = self.text(
-            [x, y + 206., width, 30.],
-            format!("{}   ·   {}", g.map().name, short(&g.chosen().name, 27)),
-            13.,
-            MUTED,
-            CLEAR,
-        );
-        summary.action = Some(Action::Setup);
-
-        self.button([x, y + 244., width, 36.], "Armoury", Action::Editor, false);
-        self.update_row([x, y + 286., width, 36.], g.updater.status());
-        self.block([x, y + 340., width, 1.], RULE);
+        self.button([x, y + 211., width, 36.], "Armoury", Action::Editor, false);
+        self.update_row([x, y + 253., width, 36.], g.updater.status());
+        self.block([x, y + 307., width, 1.], RULE);
         for (offset, w, title, action) in [
             (0., 92., "Settings", Action::Settings),
-            (96., 134., "F2   Guide", Action::Guide(Some(0))),
+            (96., 134., "{Guide}   Guide", Action::Guide(Some(0))),
             (234., 76., "Quit", Action::Exit),
         ] {
-            self.text([x + offset, y + 352., w, 34.], title, 14., MUTED, CLEAR)
-                .action = Some(action);
+            self.text(
+                [x + offset, y + 319., w, 34.],
+                g.key_hint(title),
+                14.,
+                MUTED,
+                CLEAR,
+            )
+            .action = Some(action);
         }
     }
 
@@ -110,12 +107,13 @@ impl Layout {
         self.label([x - 1., y + 29., width, 42.], "Game lobby", 30., IVORY);
         self.label([x, y + 83., 120., 20.], "BATTLEFIELD", 12., MUTED);
         self.block([x + 103., y + 93., width - 103., 1.], RULE);
+        let (map_step, height) = if setup { (39., 36.) } else { (33., 32.) };
         for i in 0..maps::COUNT {
             let map = maps::get(i);
-            let top = y + 108. + i as f32 * 33.;
+            let top = y + 108. + i as f32 * map_step;
             let selected = g.map_id() == i;
             let row = self.text(
-                [x, top, width, 32.],
+                [x, top, width, height],
                 format!("   {}", map.name),
                 15.,
                 if selected { GOLD } else { IVORY },
@@ -124,89 +122,46 @@ impl Layout {
             row.left = true;
             row.action = (setup || host).then_some(Action::Board(i));
             self.text(
-                [x + width - 74., top, 74., 32.],
+                [x + width - 74., top, 74., height],
                 format!("{} flags", map.zones.len()),
                 13.,
                 MUTED,
                 CLEAR,
             );
             if selected {
-                self.block([x, top + 3., 3., 26.], GOLD);
+                self.block([x, top + 3., 3., height - 6.], GOLD);
             }
         }
-        for (i, deck) in [g.chosen(), g.cpu_deck(g.opponent)].into_iter().enumerate() {
-            let top = y + 285. + i as f32 * 62.;
-            if i == 1 && !setup {
-                self.label([x, top, width, 20.], "ROOM STATUS", 12., MUTED);
-                self.label([x, top + 20., width, 32.], &g.view.status, 15., GREEN);
-                continue;
-            }
-            let team = if i == 0 { side } else { 1 };
-            if i == 1 && g.primary_friend {
-                self.label(
-                    [x, top, width, 20.],
-                    format!("{}    /    FRIEND", SIDE[team]),
-                    12.,
-                    TEAM[team],
-                );
-                self.label(
-                    [x, top + 20., width, 32.],
-                    "Your guest chooses their deck",
-                    14.,
-                    MUTED,
-                );
-                continue;
-            }
-            let title = if i == 0 { "YOUR DECK" } else { "CPU DECK" };
-            self.label(
-                [x, top, width - 92., 20.],
-                format!("{}    /    {title}", SIDE[team]),
-                12.,
-                TEAM[team],
-            );
-            let (faction, tint) = faction_style(deck.division);
-            self.text([x + width - 92., top, 92., 20.], faction, 13., tint, NAVY);
-            let action = |d| {
-                if i == 0 {
-                    Action::Deck(d)
-                } else {
-                    Action::Opponent(d)
-                }
-            };
-            self.small([x, top + 22., 32., 32.], "‹", action(-1), false);
-            self.text(
-                [x + 34., top + 22., width - 68., 32.],
-                format!("{}  ▾", short(&deck.name, 28)),
-                14.,
-                IVORY,
-                NAVY,
-            )
-            .action = Some(Action::DeckMenu(i));
-            self.small(
-                [x + width - 32., top + 22., 32., 32.],
-                "›",
-                action(1),
-                false,
-            );
-        }
+        let deck = g.chosen();
+        let top = y + if setup { 328. } else { 285. };
+        self.label(
+            [x, top, width - 92., 20.],
+            format!("{}    /    YOUR DECK", SIDE[side]),
+            12.,
+            TEAM[side],
+        );
+        let (faction, tint) = faction_style(deck.division);
+        self.text([x + width - 92., top, 92., 20.], faction, 13., tint, NAVY);
+        self.small([x, top + 22., 32., 32.], "‹", Action::Deck(-1), false);
+        self.text(
+            [x + 34., top + 22., width - 68., 32.],
+            format!("{}  ▾", short(&deck.name, 28)),
+            14.,
+            IVORY,
+            NAVY,
+        )
+        .action = Some(Action::DeckMenu(0));
+        self.small(
+            [x + width - 32., top + 22., 32., 32.],
+            "›",
+            Action::Deck(1),
+            false,
+        );
         if setup {
-            if !g.primary_friend {
-                let difficulty = ["Easy", "Medium", "Hard"][g.difficulty];
-                self.small(
-                    [x, y + 416., 160., 34.],
-                    format!("CPU    /    {difficulty}"),
-                    Action::Difficulty,
-                    false,
-                );
-            }
-            let inset = if g.primary_friend { 0. } else { 168. };
-            self.small(
-                [x + inset, y + 416., width - inset, 34.],
-                "Armoury",
-                Action::Editor,
-                false,
-            );
+            self.small([x, y + 398., width, 38.], "Armoury", Action::Editor, false);
         } else {
+            self.label([x, y + 347., width, 20.], "ROOM STATUS", 12., MUTED);
+            self.label([x, y + 367., width, 32.], &g.view.status, 15., GREEN);
             let hint = if host {
                 if g.view.local_only {
                     "Local network only. Share invites privately."
@@ -228,19 +183,24 @@ impl Layout {
         let rect = [x + 93., y + 478., width - 93., 42.];
         if setup {
             let title = if g.with_friends() {
-                "Create invites   [Enter]"
+                "Create invites   [{Accept}]"
             } else {
-                "Deploy   [Enter]"
+                "Deploy   [{Accept}]"
             };
             if g.with_friends() || g.teams_filled() {
-                self.button(rect, title, Action::Launch(g.setup_room()), true);
+                self.button(
+                    rect,
+                    &g.key_hint(title),
+                    Action::Launch(g.setup_room()),
+                    true,
+                );
             } else {
                 self.disabled(rect, "Fill both teams");
             }
         } else if g.view.can_deploy {
             self.button(
                 rect,
-                "Open deployment  [Enter]",
+                &g.key_hint("Open deployment  [{Accept}]"),
                 Action::OpenDeployment,
                 true,
             );
@@ -264,13 +224,14 @@ impl Layout {
             field.center(),
             vec2(field.width().min(756.), field.size().min_element()),
         );
-        self.team_setup(g, x + 356., y);
+        let roster_x = x + 356.;
+        self.team_setup(g, roster_x, y);
         let right = preview.max.x;
         let toolbar = preview.min.y - 43.;
         if setup {
             self.small(
                 [right - 225., toolbar, 225., 34.],
-                "Paste invite & join   [Ctrl+V]",
+                g.key_hint("Paste invite & join   [{Join}]"),
                 Action::Join,
                 false,
             );
@@ -279,8 +240,13 @@ impl Layout {
         if let Some(side) = g.deck_menu {
             self.suspend_controls();
             let decks = g.armoury.decks();
-            self.block([x, y + 16., width, 422.], INK);
-            self.label([x + 8., y + 18., 220., 32.], "Choose deck", 16., GOLD);
+            let (x, y, title, selected) = if side == 0 {
+                self.block([x, y + 16., width, 422.], INK);
+                (x, y, "Choose your deck", g.armoury.selected)
+            } else {
+                (roster_x + 24., y + 24., "Choose CPU deck", g.opponent)
+            };
+            self.label([x + 8., y + 18., 220., 32.], title, 16., GOLD);
             self.small(
                 [x + 244., y + 18., 80., 32.],
                 "Close",
@@ -296,11 +262,7 @@ impl Layout {
                         short(&d.name, 30)
                     ),
                     Action::DeckPick(side, i),
-                    i == if side == 0 {
-                        g.armoury.selected
-                    } else {
-                        g.opponent
-                    },
+                    i == selected,
                 );
             }
             if decks.len() > 10 {
@@ -519,7 +481,11 @@ impl Layout {
         } else {
             self.button(
                 vote,
-                &format!("Rematch as {}     [Enter]", SIDE[1 - g.team()]),
+                &format!(
+                    "Rematch as {}     [{}]",
+                    SIDE[1 - g.team()],
+                    g.key_label(Hotkey::Accept)
+                ),
                 Action::Vote,
                 true,
             );

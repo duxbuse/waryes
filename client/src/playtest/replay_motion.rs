@@ -24,6 +24,7 @@ fn recording(g: &mut Game) {
             pos: [x, z],
             heading,
             hp: catalog().units[kind].hp,
+            morale: 100.,
             ..default()
         }
     };

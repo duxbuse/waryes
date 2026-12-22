@@ -181,8 +181,15 @@ pub(super) fn draw(l: &mut Layout, a: &Armoury, hover: &mut Hover) {
             (
                 Icon::Turn,
                 "Turn °/s",
-                format!("{:.1}", (u.rotation * u.turn_factor(rank)).to_degrees()),
+                format!("{:.1}", u.turn_rate(rank).to_degrees()),
                 "How many degrees the unit can turn in one second.",
+            ),
+            (
+                Icon::Turret,
+                "Turret °/s",
+                u.turret_deg_per_sec
+                    .map_or_else(|| "-".into(), |v| v.to_string()),
+                "Degrees per second relative to the hull. A dash means this unit has no turret.",
             ),
             (
                 Icon::Morale,
@@ -192,7 +199,7 @@ pub(super) fn draw(l: &mut Layout, a: &Armoury, hover: &mut Hover) {
                 } else {
                     "Base".into()
                 },
-                "Higher ranks rally faster and suppression fades sooner.",
+                "Higher ranks recover morale faster and rally sooner.",
             ),
             (
                 Icon::Armour,
@@ -212,21 +219,21 @@ pub(super) fn draw(l: &mut Layout, a: &Armoury, hover: &mut Hover) {
     let pinned_stats = pinned.map(|u| values(u, a.pinned_rank));
     let trained = values(unit, 0);
     for (i, (icon, label, value, hint)) in values(unit, rank).into_iter().enumerate() {
-        let y = 366. + 17. * i as f32;
+        let y = 365. + 16. * i as f32;
         if i % 2 == 0 {
-            l.block([14., y, 266., 17.], NAVY);
+            l.block([14., y, 266., 16.], NAVY);
         }
-        hover.stat([14., y, 266., 17.], label, hint);
-        symbol(l, icon, 17., y + 8.5, 15., MUTED);
+        hover.stat([14., y, 266., 16.], label, hint);
+        symbol(l, icon, 17., y + 8., 15., MUTED);
         let size = if label.len() > 12 { 11. } else { 13. };
-        l.label([35., y, 95., 17.], label, size, IVORY);
+        l.label([35., y, 95., 16.], label, size, IVORY);
         let stat_size = |text: &str| if text.chars().count() > 11 { 11. } else { 12. };
         if let Some(ref stats) = pinned_stats {
             let pinned = &stats[i].2;
-            l.text([130., y, 75., 17.], pinned, stat_size(pinned), MUTED, CLEAR);
+            l.text([130., y, 75., 16.], pinned, stat_size(pinned), MUTED, CLEAR);
         }
         let ink = if value != trained[i].2 { GREEN } else { GOLD };
-        l.text([205., y, 75., 17.], &value, stat_size(&value), ink, CLEAR);
+        l.text([205., y, 75., 16.], &value, stat_size(&value), ink, CLEAR);
     }
     let count = unit.weapons.len();
     let details = if unit.capacity > 0 {

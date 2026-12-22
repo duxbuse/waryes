@@ -63,13 +63,16 @@ targetUnitId, buildingId, cardIndex, value and queue where applicable.
 1 Move, 2 FastMove, 3 Reverse, 4 Attack, 5 AttackMove, 6 Stop, 7 Garrison,
 8 Ungarrison, 10 Mount, 11 Unload, 12 DigIn, 13 SetReturnFireOnly,
 14 QueueReinforcement, 15 SellTransport, 16 Evacuate, 17 Relaunch (aircraftId from
-hangar, targetX, targetZ and optional gate). Alternatively supply a native order
+hangar, targetX, targetZ and optional gate), 18 SendTrain, 19 RefundTrain.
+Alternatively supply a native order
 in the order field, for example {"action":"command","order":"Forfeit"}.
 
 Type 14 takes cardIndex or unitType (first matching card in stock). Set gate
 or unitIds to a single zero-based entry index on your side. With targetX and
 targetZ the gate defaults to nearest. Without a target, the unit stays by the
-selected gate. The moveType options are normal (default), fast, attack and reverse.
+selected gate. With rail set to true, specify a destination and omit the gate.
+Book up to five units and use 18 to send them or 19 to refund the entire load.
+The moveType options are normal (default), fast, attack and reverse.
 
 A tournament runs every ordered pairing at Medium difficulty on a fixed map.
 Omit decks for all eight starters. Save stdout and use resume with that file
@@ -169,6 +172,16 @@ fn validate_map(id: usize) -> Value {
             }
         }
     }
+    let roads = map.road_survey();
+    if roads.components != 1 {
+        issues.push(format!("Found {} separate road networks", roads.components));
+    }
+    for line in roads.blocked {
+        issues.push(format!("Blocked road at {line:?}"));
+    }
+    for point in roads.unexpected_ends {
+        issues.push(format!("Unconnected road end at {point:?}"));
+    }
     let survey = map.ground_survey();
     if let Some(point) = survey.first_detached {
         issues.push(format!(
@@ -178,6 +191,7 @@ fn validate_map(id: usize) -> Value {
     }
     json!({
         "map":id, "name":map.name, "width":map.size,
+        "roadSegmentsChecked":roads.segments, "roadComponents":roads.components,
         "zones":map.zones.len(), "buildings":map.buildings.len(), "garrisons":map.site_count(),
         "routesChecked":routes, "landSamples":survey.land, "waterSamples":survey.water, "obstacleSamples":survey.solid,
         "detachedLandSamples":survey.detached_land, "issues":issues

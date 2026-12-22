@@ -156,7 +156,6 @@ impl Tiles {
                         if fine {
                             b.undergrowth(&mut geo.land, tile);
                             b.sleepers(&mut geo.land, tile);
-                            b.main_detail(&mut geo.land, tile);
                             b.meadow_hedges(&mut geo.land, tile);
                             b.town_details(&mut geo, tile, |i| b.ruins[i]);
                         }

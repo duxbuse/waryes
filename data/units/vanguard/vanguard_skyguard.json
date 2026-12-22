@@ -7,7 +7,8 @@
   "speed": {
     "road": 91,
     "offRoad": 48,
-    "rotation": 15
+    "rotation": 15,
+    "turretDegPerSec": 90
   },
   "armor": {
     "front": 15,
@@ -27,6 +28,7 @@
   "weapons": [
     {
       "weaponId": "vanguard_skyguard_missile",
+      "stationaryOnly": true,
       "count": 1,
       "maxAmmo": 6,
       "turretMounted": true

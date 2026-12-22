@@ -29,6 +29,8 @@ pub struct UnitType {
     /// Catalogue off-road speed in km/h.
     pub speed: f32,
     pub rotation: f32,
+    /// Traverse speed shared by this unit's independently aimed turrets.
+    pub turret_deg_per_sec: Option<u16>,
     pub armor: [f32; 4],
     pub optics: String,
     pub stealth_rating: String,
@@ -70,6 +72,11 @@ pub(crate) fn metres_per_second(kmh: f32) -> f32 {
 }
 
 impl UnitType {
+    /// Turret rotation in radians per second. Fixed guns turn with the unit.
+    pub fn turret_rate(&self) -> f32 {
+        f32::from(self.turret_deg_per_sec.unwrap_or_default()).to_radians()
+    }
+
     /// Paved road speed, or cruise speed for aircraft, in metres per second.
     pub fn road_mps(&self) -> f32 {
         metres_per_second(self.road)
@@ -81,11 +88,11 @@ impl UnitType {
 
     /// Fixed-wing aircraft have a short ground observation radius.
     pub fn ground_sight(&self) -> Option<f32> {
-        Some(if self.category == "AIR" {
-            1000.
-        } else {
-            self.sight
-        })
+        match self.category.as_str() {
+            "RAIL" => None,
+            "AIR" => Some(1000.),
+            _ => Some(self.sight),
+        }
     }
 
     pub fn supply_radius(&self) -> f32 {
@@ -132,6 +139,25 @@ impl UnitType {
     }
 }
 
+/// All distances are radii in metres. Spread bounds the random landing
+/// point. The blast is centred on that point, not on the requested aim.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Artillery {
+    pub blast_radius: u16,
+    pub min_spread: f32,
+    pub max_spread: f32,
+}
+
+impl Artillery {
+    pub fn spread(self, fraction: f32, guided: bool) -> f32 {
+        if guided {
+            return self.min_spread;
+        }
+        self.min_spread + (self.max_spread - self.min_spread) * fraction.clamp(0., 1.)
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct Weapon {
     pub id: String,
@@ -144,10 +170,15 @@ pub struct Weapon {
     pub accuracy_per_rank: f32,
     #[serde(default)]
     pub damage_per_rank: f32,
+    /// Base hit probabilities before range, cover, morale and matchup.
     pub accuracy: f32,
+    /// A missing moving figure means the mount must stop before aiming.
+    pub moving_accuracy: Option<f32>,
     pub damage: f32,
     pub penetration: f32,
-    pub suppression: f32,
+    /// Base morale loss before hit, armour and blast modifiers.
+    #[serde(rename = "suppression")]
+    pub morale_loss: f32,
     pub rate: f32,
     pub reload: f32,
     pub salvo_length: u32,
@@ -160,9 +191,16 @@ pub struct Weapon {
     pub air: bool,
     pub ground: bool,
     pub smoke: Option<Smoke>,
+    pub artillery: Option<Artillery>,
 }
 
 impl Weapon {
+    /// A smoke-capable tube shares its finite reserve across both loads.
+    /// Other weapons on the same chassis keep their own reload policy.
+    pub fn needs_supply(&self, carrier: &UnitType) -> bool {
+        self.smoke.is_some() || carrier.limited_ammo()
+    }
+
     /// Seconds between rounds. Some payloads specify only a reload time.
     pub fn shot_interval(&self) -> f32 {
         if self.rate > 0. {

@@ -23,6 +23,7 @@
   "weapons": [
     {
       "weaponId": "sdf_skysweeper_cannon",
+      "stationaryOnly": true,
       "count": 1,
       "maxAmmo": 60,
       "turretMounted": false

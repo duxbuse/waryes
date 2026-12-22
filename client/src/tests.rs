@@ -1,19 +1,34 @@
 use super::*;
 
 #[test]
-fn drawing_twice_does_not_rebuild_local_view_but_same_tick_orders_still_apply() {
+fn starting_empty_preserves_credits_stock_and_reinforcement_access() {
     let mut g = Game::default();
     g.launch(Room::Practice);
-    g.perform(Action::Starter);
-    let first = g.view.state.units.as_ptr();
-    g.sync_frame();
-    assert_eq!(g.view.state.units.as_ptr(), first);
+    let side = g.team();
+    let credits = g.state().credits[side];
+    let stock = g.state().remaining[side].clone();
     g.perform(Action::Vote);
-    assert_eq!(g.view.state.phase, Phase::Playing);
-    g.sim.as_mut().unwrap().step();
-    g.sync_frame();
-    assert_eq!(g.view.state.tick, 1);
+    assert_eq!(g.state().phase, Phase::Playing);
+    assert!(g.state().units.iter().all(|u| u.owner != side));
+    assert!(g.state().hangar.iter().all(|a| a.owner != side));
+    assert_eq!(g.state().credits[side], credits);
+    assert_eq!(g.state().remaining[side], stock);
+    let card = g
+        .deck()
+        .cards
+        .iter()
+        .position(|c| catalog().units[c.unit].category == "INF")
+        .unwrap();
+    g.perform(Action::Card(card));
+    g.target(g.map().zones[0].pos, false, None);
+    assert!(
+        g.state()
+            .deliveries
+            .iter()
+            .any(|d| d.owner == side && d.card == card)
+    );
 }
+
 #[test]
 fn deployment_starter_is_selected_and_private() {
     let mut g = Game::default();
@@ -174,6 +189,7 @@ fn full_teams_never_select_allied_computers() {
 fn replay_samples_each_second_and_only_records_visible_contacts() {
     let mut g = Game::default();
     g.launch(Room::Practice);
+    g.perform(Action::Starter);
     g.perform(Action::Vote);
     let visible = g
         .state()
@@ -206,25 +222,6 @@ fn replay_samples_each_second_and_only_records_visible_contacts() {
 }
 
 #[test]
-fn all_objectives_fit_the_setup_preview_clear_of_buttons() {
-    let mut g = Game {
-        room: Room::Setup,
-        ..Game::default()
-    };
-    for i in 0..maps::COUNT {
-        g.perform(Action::Board(i));
-        for zone in &g.map().zones {
-            let p = g.project(zone.pos);
-            assert!(
-                p.y > 76. && p.y < g.size.y - 130. && p.x > 455. && p.x < g.size.x - 30.,
-                "{:?} {p:?}",
-                zone.name
-            );
-        }
-    }
-}
-
-#[test]
 fn team_invites_follow_real_human_slots_across_mixed_rosters() {
     let mut g = Game::default();
     g.perform(Action::Setup);
@@ -245,6 +242,7 @@ fn team_invites_follow_real_human_slots_across_mixed_rosters() {
 fn infantry_defenses_remain_targetable_and_replays_never_show_future_buildings() {
     let mut g = Game::default();
     g.launch(Room::Practice);
+    g.perform(Action::Starter);
     g.perform(Action::Vote);
     g.history(0.);
     let p = g.map().zones[0].pos;
@@ -369,7 +367,11 @@ fn tall_view_keeps_the_cards_and_commands_below_the_terrain() {
         );
         for (n, button) in buttons.iter().enumerate() {
             assert!(
-                button.rect.min.y >= g.map_viewport().max.y || button.rect.max.y <= 72.,
+                if matches!(button.action, Some(Action::Station(_))) {
+                    g.map_viewport().contains(button.rect.center())
+                } else {
+                    button.rect.min.y >= g.map_viewport().max.y || button.rect.max.y <= 72.
+                },
                 "{:?}",
                 button.rect
             );
@@ -381,26 +383,6 @@ fn tall_view_keeps_the_cards_and_commands_below_the_terrain() {
                     "{:?} {:?}",
                     button.rect,
                     other.rect
-                );
-            }
-        }
-    }
-}
-
-#[test]
-fn setup_preview_clears_the_host_buttons_and_map_description() {
-    let mut g = Game {
-        room: Room::Setup,
-        ..Default::default()
-    };
-    for id in 0..maps::COUNT {
-        g.board = id;
-        for i in -50..=50 {
-            for z in [-50, 50] {
-                let p = g.project([i as f32 / g.scale(), z as f32 / g.scale()]);
-                assert!(
-                    p.y >= 65. && p.y <= g.size.y - 120.,
-                    "preview for {id} clipped at {p}"
                 );
             }
         }

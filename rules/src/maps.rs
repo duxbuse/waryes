@@ -12,10 +12,11 @@ mod parks;
 mod railways;
 mod relief;
 mod roads;
+pub use roads::TownStreets;
 mod water;
 pub use parks::Park;
 pub use railways::{Extension, Railway, Route, Stop};
-pub use water::Reservoir;
+pub use water::{BANK_STEPS, Reservoir};
 mod obstacles;
 mod sight;
 mod trees;
@@ -84,6 +85,24 @@ fn read_scenery(index: usize) -> Map {
 pub fn scenery(index: usize) -> &'static Map {
     static ART: [OnceLock<Map>; COUNT] = [const { OnceLock::new() }; COUNT];
     ART[index].get_or_init(|| read_scenery(index))
+}
+
+/// Water radii and centreline segments in atlas coordinates for map art.
+/// Orient a whole course north to south so bends retain their direction.
+pub fn watercourses(index: usize) -> impl Iterator<Item = (f32, [Point; 2])> {
+    atlas::PLATES[index]
+        .water
+        .iter()
+        .flat_map(|&(radius, path)| {
+            let reverse = path
+                .first()
+                .zip(path.last())
+                .is_some_and(|(a, b)| a.1 > b.1);
+            path.array_windows().map(move |&[a, b]| {
+                let edge = if reverse { [b, a] } else { [a, b] };
+                (radius, edge.map(|(x, z)| [x as f32, z as f32]))
+            })
+        })
 }
 
 #[derive(Debug)]
@@ -196,12 +215,15 @@ pub struct Map {
     pub roads: Vec<[Point; 2]>,
     /// Paved intercity roads and feeders, ending at the town portals.
     pub secondary_roads: Vec<[Point; 2]>,
+    /// Street plans in atlas coordinates, fixed before the map is scaled.
+    pub town_streets: Vec<TownStreets>,
     pub groves: Vec<Grove>,
     pub parks: &'static [Park],
     pub reservoirs: &'static [Reservoir],
     railway: Railway,
     plant_lanes: Vec<[glam::Vec2; 3]>,
     samples: Vec<Sample>,
+    banks: Vec<Option<Box<water::Bank>>>,
     obstacles: obstacles::Obstacles,
     graph: navigation::Graph,
     skyline: sight::Skyline,
@@ -261,6 +283,7 @@ impl Map {
             entries: plate.gates.map(|g| g.map(metres).into()),
             roads: plate.route.iter().flat_map(|c| lines(c)).collect(),
             secondary_roads: Vec::new(),
+            town_streets: Vec::new(),
             buildings: plate
                 .towns
                 .iter()
@@ -304,6 +327,7 @@ impl Map {
                 .collect(),
             railway: Railway::default(),
             plant_lanes: Vec::new(),
+            banks: Vec::new(),
             samples: Vec::with_capacity(SIDE * SIDE),
             obstacles: obstacles::Obstacles::default(),
             graph: navigation::Graph::default(),
@@ -322,6 +346,17 @@ impl Map {
 
         // Sample the fixed outlines once. The half-percent lattice supports
         // constant-time terrain queries by large groups of moving units.
+        let shore_at = |p: Point| {
+            let distance = water
+                .iter()
+                .map(|&(r, edge)| offset(p, edge) - r)
+                .fold(plate.size as f32, f32::min);
+            let Some(index) = map_index else {
+                return distance;
+            };
+            let bank = water::channel(index, p.map(|v| v / scale), distance / scale);
+            water::shore(map.reservoirs, p, scale).min(bank * scale)
+        };
         let heights = plate.relief.bake();
         for j in 0..SIDE {
             for i in 0..SIDE {
@@ -331,11 +366,7 @@ impl Map {
                     .iter()
                     .map(|&edge| offset(p, edge))
                     .fold(map.size, f32::min);
-                let shore = water
-                    .iter()
-                    .map(|&(r, edge)| offset(p, edge) - r)
-                    .fold(map.size, f32::min);
-                let shore = water::shore(map.reservoirs, p, scale).min(shore);
+                let shore = shore_at(p);
                 let peak = heights[j * SIDE + i] * scale;
                 let y = peak * smooth(shore / (7. * scale));
                 let mut cover = map
@@ -367,10 +398,12 @@ impl Map {
                 });
             }
         }
+        map.banks = map.bake_banks(shore_at);
         if let Some(index) = map_index {
             map.railway = Railway::read(&map, index);
             map.plant_lanes = map.plan_water_lanes();
             map.obstacles = obstacles::Obstacles::read(&map, index);
+            map.town_streets = map.plan_streets(index);
         } else {
             // Scaled prototypes have the original landmark footprints only.
             map.skyline = sight::Skyline::read(&map);
@@ -453,6 +486,10 @@ impl Map {
     }
     /// Negative in water, positive on land. Distances are in metres.
     pub fn shore(&self, p: Point) -> f32 {
+        let (k, uv) = self.cell(p);
+        if let Some(bank) = &self.banks[k] {
+            return bank.value(uv) * (self.size / 100.);
+        }
         self.value(p, |s| s.shore)
     }
     pub fn road_distance(&self, p: Point) -> f32 {

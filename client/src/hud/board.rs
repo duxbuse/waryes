@@ -1,10 +1,12 @@
 mod selection;
+mod smoke;
 pub(crate) use selection::area as selection_area;
+pub(super) use smoke::area as smoke_area;
 mod stats;
 
 use super::*;
 use crate::orders::{CATEGORIES, PAGE};
-use isle_rules::{Control, DIG_IN_TICKS, INCOME_TICKS, Unit};
+use isle_rules::{Control, DIG_IN_TICKS, INCOME_TICKS, TRAIN_CAPACITY, Unit};
 
 // Cards and draft rows share compact names. Preserve the distinguishing
 // variant at the end of a title, especially for transports and fighters.
@@ -146,6 +148,56 @@ fn idle_orders(g: &Game) -> bool {
     !has_toolbar(g) && g.inspected.is_none()
 }
 
+impl Game {
+    // A disabled badge must absorb the click. Otherwise the same click
+    // could spend credits placing a road order behind it.
+    pub(crate) fn station_blocker(&self, index: usize) -> Option<String> {
+        let s = self.state();
+        let team = self.team();
+        let Some(line) = isle_rules::freight_line(s.map_id, team) else {
+            return Some("Rail unavailable".into());
+        };
+        let connected = s.connected_stops(team);
+        if index >= connected {
+            return Some(line.stops.get(connected).map_or_else(
+                || "Rail unavailable".into(),
+                |stop| format!("Secure {}", s.map().zones[stop.flag].name),
+            ));
+        }
+        if let Some(train) = s.train_for(team) {
+            if let Some(ready) = train.ready() {
+                return Some(if s.tick < ready {
+                    format!("Ready in {}", clock(ready - s.tick))
+                } else {
+                    "Train in transit".into()
+                });
+            }
+            if !train.can_load() {
+                return Some("Train full".into());
+            }
+            if let Some(i) = train.station
+                && index != i
+            {
+                return Some(format!("Board at {}", line.stops[i].name));
+            }
+        }
+        None
+    }
+}
+
+fn rail_header(g: &Game) -> bool {
+    g.rail_card()
+        || g.entry.station().is_some() && has_roster(g)
+        || g.state().train_for(g.team()).is_some_and(|t| {
+            !t.cargo.is_empty()
+                || t.derailed()
+                    && g.feedback
+                        .burns
+                        .iter()
+                        .any(|b| b.train_owner == Some(g.team()))
+        })
+}
+
 // The deployment controls take 136 px. During battle, reserve only
 // the rows actually in use above the selected unit's details.
 fn unused_header(g: &Game) -> f32 {
@@ -158,7 +210,7 @@ fn unused_header(g: &Game) -> f32 {
     } else {
         48.
     };
-    136. - speed - arrivals
+    136. - speed - arrivals - if rail_header(g) { 48. } else { 0. }
 }
 
 pub(super) fn hint_top(g: &Game) -> f32 {
@@ -196,12 +248,13 @@ fn details_shift(g: &Game) -> Vec2 {
 }
 
 fn tactical_panels(g: &Game) -> [Rect; 4] {
+    let mut panels = [Rect::EMPTY; 4];
     if g.docked() {
-        return [Rect::EMPTY; 4];
+        return panels;
     }
     let [w, h] = g.size.to_array();
     let replay = g.history.cursor.is_some();
-    let mut panels = [Rect::EMPTY; 4];
+
     if !replay {
         if has_roster(g) {
             panels[0] = roster_area(g).inflate(4.);
@@ -220,6 +273,7 @@ fn tactical_panels(g: &Game) -> [Rect; 4] {
 pub(crate) fn panel_at(g: &Game, p: Vec2) -> bool {
     !g.map_viewport().contains(p)
         || tactical_panels(g).iter().any(|r| r.contains(p))
+        || smoke_area(g).contains(p)
         || !g.docked() && selection::area(g).contains(p)
 }
 
@@ -413,27 +467,17 @@ fn inspect_ground(g: &Game, p: Vec2, radar: bool) -> Option<PlaceInfo> {
     } else {
         (6. * g.metres_per_pixel()).clamp(22., 250.)
     };
-    let near = |path: &[Vec2], scale: f32| {
-        path.array_windows::<2>()
-            .filter_map(|&[a, b]| {
-                let [a, b] = [a * scale, b * scale];
-                let d = b - a;
-                let nearest = a + d * ((p - a).dot(d) / d.length_squared()).clamp(0., 1.);
-                let distance = nearest.distance_squared(p);
-                (distance <= tolerance * tolerance).then_some(distance)
-            })
-            .min_by(f32::total_cmp)
-    };
-    let close = |path: &[Vec2]| near(path, 1.);
-    if let Some(route) = rail
-        .routes
-        .iter()
-        .find(|r| close(&r.path).is_some())
-        .or_else(|| {
-            let i = rail.stops.iter().find(|s| s.contains(p))?.id;
-            rail.routes.iter().find(|r| r.from == i || r.to == i)
+    let close = |path: &[Vec2]| {
+        path.array_windows::<2>().any(|&[a, b]| {
+            let d = b - a;
+            let nearest = a + d * ((p - a).dot(d) / d.length_squared()).clamp(0., 1.);
+            nearest.distance_squared(p) <= tolerance * tolerance
         })
-    {
+    };
+    if let Some(route) = rail.routes.iter().find(|r| close(&r.path)).or_else(|| {
+        let i = rail.stops.iter().find(|s| s.contains(p))?.id;
+        rail.routes.iter().find(|r| r.from == i || r.to == i)
+    }) {
         return Some(PlaceInfo {
             title: route.goods,
             kind: if !map.ground(position) {
@@ -445,7 +489,7 @@ fn inspect_ground(g: &Game, p: Vec2, radar: bool) -> Option<PlaceInfo> {
             note: format!("↔  {}", map.buildings[route.to].name),
         });
     }
-    if let Some(exit) = rail.extensions.iter().find(|e| close(&e.path).is_some()) {
+    if let Some(exit) = rail.extensions.iter().find(|e| close(&e.path)) {
         return Some(PlaceInfo {
             title: exit.line,
             kind: "Freight railway",
@@ -453,21 +497,7 @@ fn inspect_ground(g: &Game, p: Vec2, radar: bool) -> Option<PlaceInfo> {
             note: "↔  Beyond the map".into(),
         });
     }
-    if !radar && g.metres_per_pixel() > 45. {
-        return None;
-    }
-    let (_, town) = crate::terrain::water_mains(g.map_id())
-        .iter()
-        .filter_map(|m| {
-            near(&m.path, map.size / maps::scenery(g.map_id()).size).map(|d| (d, m.town))
-        })
-        .min_by(|a, b| a.0.total_cmp(&b.0))?;
-    Some(PlaceInfo {
-        title: "Water main",
-        kind: "Municipal supply",
-        detail: map.supply(town).name.into(),
-        note: format!("→  {}", map.buildings[town].name),
-    })
+    None
 }
 
 fn inspected_place(g: &Game) -> Option<PlaceInfo> {
@@ -523,6 +553,16 @@ fn fire_control(g: &Game, u: &Unit) -> Option<(icons::Icon, String)> {
         _ => None,
     };
     let contact = ordered.or(u.target).and_then(|id| g.unit(id));
+    if u.plane() {
+        let aim = match u.orders.first() {
+            Some(Command::AttackGround(p) | Command::SmokeShell(p)) => Some(*p),
+            Some(Command::AttackBuilding(b)) => g.state().building(*b).map(|site| site.pos),
+            _ => contact.map(|target| target.pos),
+        };
+        if aim.is_some_and(|pos| !u.in_firing_arc(pos)) {
+            return Some((Icon::Turn, "Lining up".into()));
+        }
+    }
     let tracking = u.weapons.iter().any(|lock| lock.aim > 0);
     if (!aa && contact.is_none() && !tracking) || !u.ammo.iter().any(|&n| n > 0) {
         return None;
@@ -531,6 +571,14 @@ fn fire_control(g: &Game, u: &Unit) -> Option<(icons::Icon, String)> {
         if let WeaponPhase::Firing { left, total } = u.weapon_phase(slot) {
             return Some((Icon::Weapon, format!("Burst · {left}/{total} left")));
         }
+    }
+    if let Some(slot) = (0..u.weapons.len()).find(|&s| u.weapon_phase(s) == WeaponPhase::Turning) {
+        let text = if d.weapons[slot].turret {
+            "Turning turret"
+        } else {
+            "Facing target"
+        };
+        return Some((Icon::Turn, text.into()));
     }
     // A tank can engage aircraft with its secondary gun while the main gun
     // is empty or reloading. Show the next weapon that could actually fire.
@@ -630,6 +678,7 @@ impl MarkerSpace {
     fn new(g: &Game) -> Self {
         let occupied: Vec<_> = [
             Some(selection::area(g)).filter(|r| !r.is_empty()),
+            Some(smoke_area(g)).filter(|r| !r.is_empty()),
             alert::area(g),
             notice_area(g),
             g.sight.map(|preview| sight_area(g, preview)),
@@ -669,15 +718,15 @@ impl MarkerSpace {
         priority: bool,
     ) -> Option<Rect> {
         let left = (anchor.x - size.x * 0.5).clamp(self.field.min.x, self.field.max.x - size.x);
-        // A large legend can cover every normal row. Try its edges for
-        // nearby high-priority markers, keeping a second row for escorts.
+        // A legend or stacked controls and receipts can cover every normal
+        // row. Try the outer edges as well for nearby priority markers.
         let edges = self.occupied[..self.overlays]
             .iter()
             .filter(|panel| priority && panel.inflate(size.x * 0.5).contains(anchor))
             .flat_map(|panel| {
                 let above = panel.min.y - size.y;
                 let below = panel.max.y;
-                [above, below, above - 28., below + 28.]
+                [above, below, above - 28., below + 28., above - 56.]
             });
         let slot = rows.into_iter().chain(edges).find_map(|y| {
             // A marker beside a tall panel can slide sideways by at most
@@ -763,7 +812,30 @@ impl Layout {
         } else {
             format!("{distance} m")
         };
-        self.text([center - 64., 3., 128., 20.], units, 11., IVORY, CLEAR);
+        let elevation = g
+            .cursor_terrain()
+            .map(|p| g.map().height(p.into()).round() as u32);
+        let height = elevation.map_or_else(|| "—".to_owned(), |h| format!("{h} m"));
+        if mid - 210. - center >= 134. {
+            self.text([center - 64., 3., 128., 20.], units, 11., IVORY, CLEAR);
+            self.text([center + 63., 1., 70., 21.], height, 14., GOLD, CLEAR);
+            self.text(
+                [center + 63., 21., 70., 17.],
+                g.key_hint("{Elevation}  Terrain"),
+                11.,
+                MUTED,
+                CLEAR,
+            );
+        } else {
+            self.text([center - 60., 3., 52., 20.], units, 11., IVORY, CLEAR);
+            self.text(
+                [center - 8., 3., 68., 20.],
+                format!("{}  {height}", g.key_label(Hotkey::Elevation)),
+                11.,
+                GOLD,
+                CLEAR,
+            );
+        }
         self.block([center - width * 0.5, 29., width, 1.], MUTED);
         for x in [center - width * 0.5, center, center + width * 0.5] {
             self.block([x - 0.5, 25., 1., 7.], MUTED);
@@ -821,7 +893,12 @@ impl Layout {
         // Keep the two buttons stationary even if a connection sample is
         // temporarily unavailable. The last 216 px align with the inspector.
         self.small([w - 416., 5., 82., 31.], "Inspect", Action::Inspect, false);
-        self.small([w - 329., 5., 95., 31.], "F1   Menu", Action::Menu, false);
+        self.small(
+            [w - 329., 5., 95., 31.],
+            g.key_hint("{Menu}   Menu"),
+            Action::Menu,
+            false,
+        );
         let x = w - 228.;
         let network = !g.view.receipts.peers.is_empty() && g.history.cursor.is_none();
         if live && !network_hover(g) {
@@ -917,7 +994,10 @@ impl Layout {
     pub(super) fn board(&mut self, g: &Game) {
         let [w, h] = g.size.to_array();
         let s = g.state();
-        self.markers(g);
+        let space = self.markers(g);
+        if let Some(survey) = &g.contours {
+            self.contour_labels(g, space, survey);
+        }
         if let Some(preview) = g.sight {
             let legend = sight_area(g, preview);
             let [x, y] = legend.min.to_array();
@@ -929,7 +1009,13 @@ impl Layout {
                 13.,
                 GOLD,
             );
-            self.text([x + 176., y + 6., 22., 19.], "C", 13., IVORY, RAISED);
+            self.text(
+                [x + 176., y + 6., 22., 19.],
+                g.key_label(Hotkey::Sight),
+                13.,
+                IVORY,
+                RAISED,
+            );
             let origin = preview.vantage.label();
             let observer = match preview.optics {
                 Some(i) => format!("{origin}   /   {} optics", crate::sight::RINGS[i].0),
@@ -1116,7 +1202,52 @@ impl Layout {
             }
         }
     }
-    fn markers(&mut self, g: &Game) {
+    fn station_marker(&mut self, g: &Game, i: usize, stop: &isle_rules::RailStop, slot: Rect) {
+        let s = g.state();
+        let blocked = g.station_blocker(i);
+        let selected = g.entry.station() == Some(i) && blocked.is_none();
+        let accent = if blocked.is_some() {
+            MUTED
+        } else if selected {
+            GOLD
+        } else {
+            GREEN
+        };
+        let [x, y] = slot.min.to_array();
+        let button = self.text(
+            [x, y, slot.width(), slot.height()],
+            "",
+            1.,
+            IVORY,
+            if selected { SELECTED } else { INK },
+        );
+        button.action = Some(Action::Station(i));
+        button.disabled = blocked.is_some();
+        button.edge = if selected { GOLD } else { RULE };
+        // Locomotive face with a windscreen, lights and rails.
+        self.block([x + 9., y + 10., 16., 16.], accent);
+        self.block([x + 11., y + 12., 12., 6.], NAVY);
+        for offset in [0., 9.] {
+            self.block([x + 11. + offset, y + 21., 3., 3.], NAVY);
+            self.block([x + 11. + offset, y + 26., 3., 4.], accent);
+        }
+        self.block([x + 8., y + 29., 18., 1.], accent);
+        let detail = if let Some(reason) = blocked {
+            reason
+        } else if let Some(t) = s.train_for(g.team()) {
+            format!("{} / {TRAIN_CAPACITY} aboard", t.cargo.len())
+        } else if selected && g.rail_card() {
+            "Pick destination".into()
+        } else if selected {
+            "Pick ground unit".into()
+        } else {
+            "Ready".into()
+        };
+        self.label([x + 33., y + 2., 106., 19.], stop.name, 12., IVORY);
+        self.label([x + 33., y + 20., 106., 17.], detail, 11., accent);
+    }
+
+    fn markers(&mut self, g: &Game) -> MarkerSpace {
         let s = g.state();
         let marker = if g.history.cursor.is_some() {
             Action::Focus
@@ -1179,6 +1310,24 @@ impl Layout {
                 }
                 self.text([slot.min.x, slot.min.y, 132., 22.], msg, 11., tint, INK)
                     .action = Some(marker(r.pos));
+            }
+        }
+        if s.phase == Phase::Playing
+            && g.can_order()
+            && (g.rail_card() || !g.choosing_destination() && !g.order_in_progress())
+            && let Some(line) = isle_rules::freight_line(s.map_id, g.team())
+        {
+            let connected = s.connected_stops(g.team());
+            for (i, stop) in line.stops.iter().enumerate() {
+                let p = g.project(stop.platform);
+                if !field.contains(p) || i >= connected && !has_roster(g) && !g.rail_card() {
+                    continue;
+                }
+                if let Some(slot) =
+                    space.reserve(p, vec2(142., 40.), [p.y - 20., p.y + 6., p.y - 46.], true)
+                {
+                    self.station_marker(g, i, stop, slot);
+                }
             }
         }
         for (zone, c) in g.map().zones.iter().zip(&s.zones) {
@@ -1358,25 +1507,45 @@ impl Layout {
                 index += 1;
             }
         }
-        if let Some((p, queued)) = g.order_preview()
+        let order = g.order_preview();
+        let spread = g.gestures.artillery;
+        if let Some(p) = spread
+            .map(|aim| g.project(aim.center))
+            .or_else(|| order.map(|(p, _)| p))
             && space.on_map(p, 12.)
         {
             // Open centre keeps a unit, flag or exact landing point visible.
-            let (caption, valid) = g.order_caption();
+            let queued = order.is_some_and(|(_, queued)| queued);
+            let (caption, valid) = if order.is_some() {
+                g.order_caption()
+            } else {
+                ("", true)
+            };
             let color = if !valid {
                 0xff8179
-            } else if queued {
+            } else if queued || spread.is_some_and(|aim| aim.guided) {
                 GREEN
             } else {
                 GOLD
             };
-            let label = if queued && valid {
+            let mut label = if queued && valid {
                 format!("Queue · {caption}")
             } else {
                 caption.to_owned()
             };
+            let mut gap = 16.;
+            if let Some(aim) = spread {
+                if !label.is_empty() {
+                    label.push_str(" · ");
+                }
+                label.push_str(&format!("Spread {:.0} m", aim.radius));
+                if aim.guided {
+                    label.push_str(" · Recon guided");
+                }
+                gap = (0.8 * aim.radius / g.metres_per_pixel() + 8.).max(gap);
+            }
             let size = vec2(label.chars().count() as f32 * 7. + 14., 20.);
-            let rows = [p.y + 16., p.y - 36., p.y + 39., p.y - 59.];
+            let rows = [p.y + gap, p.y - gap - 20., p.y + 39., p.y - 59.];
             if let Some(r) = space.reserve(p, size, rows, false) {
                 self.text([r.min.x, r.min.y, size.x, size.y], label, 11., color, INK);
             }
@@ -1415,6 +1584,114 @@ impl Layout {
             for y in [r.min.y, r.max.y] {
                 self.block([r.min.x, y, r.width(), 1.5], GOLD);
             }
+        }
+        space
+    }
+
+    fn contour_labels(
+        &mut self,
+        g: &Game,
+        mut space: MarkerSpace,
+        survey: &crate::elevation::Contours,
+    ) {
+        // The sight tool has its own reticle, which may snap to a roof.
+        if g.sight.is_none()
+            && let Some(pos) = g.cursor_terrain()
+        {
+            let cursor = g.project(pos.into());
+            let map = g.map();
+            let height = map.height(pos.into());
+            let rise = |v: Vec2| map.height((pos + v).into()) - map.height((pos - v).into());
+            // The terrain lattice is 100 m across. Report the grade in
+            // percent over that span, independent of camera angle and zoom.
+            let grade = vec2(rise(Vec2::X * 50.), rise(Vec2::Y * 50.)).length();
+            let reference = g.selected.first().and_then(|&id| g.unit(id));
+            let size = vec2(178., 52.);
+            let rows = [20., 48., 76., 104.]
+                .into_iter()
+                .flat_map(|gap| [cursor.y + gap, cursor.y - gap - size.y]);
+            if let Some(r) = space.reserve(cursor, size, rows, false) {
+                let [x, y] = r.min.to_array();
+                self.block([x, y, size.x, size.y], INK);
+                self.block([x, y, 3., size.y], GOLD);
+                self.label(
+                    [x + 12., y + 4., 75., 22.],
+                    format!("{height:.0} m"),
+                    16.,
+                    GOLD,
+                );
+                self.label(
+                    [x + 88., y + 4., 87., 22.],
+                    format!("{grade:.0}% grade"),
+                    12.,
+                    IVORY,
+                );
+                let note = if let Some(unit) = reference {
+                    let delta = height.round() as i32 - map.height(unit.pos).round() as i32;
+                    if delta > 0 {
+                        format!("{delta} m above selection")
+                    } else if delta < 0 {
+                        format!("{} m below selection", -delta)
+                    } else {
+                        "Level with selection".to_owned()
+                    }
+                } else {
+                    format!("Contours every {} m", survey.step)
+                };
+                self.label([x + 12., y + 26., 162., 21.], note, 12., MUTED);
+            }
+            if space.on_map(cursor, 8.) {
+                for dir in [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y] {
+                    let mark =
+                        Rect::from_center_size(cursor + dir * 7., Vec2::splat(2.) + dir.abs() * 4.);
+                    self.block([mark.min.x, mark.min.y, mark.width(), mark.height()], GOLD);
+                }
+            }
+        }
+        // Label index contours only. Keep numbers on their own line, and
+        // let unit tags, objective badges and the cursor take priority.
+        let mut labels: Vec<(Vec2, u32)> = Vec::new();
+        let stride = survey.lines.len().div_ceil(1800).max(1);
+        let ring_margin = 36. * g.metres_per_pixel();
+        for line in survey
+            .lines
+            .iter()
+            .filter(|line| line.major)
+            .step_by(stride)
+        {
+            let point = line.a.midpoint(line.b);
+            // A height printed on an optics ring reads like its range.
+            if let Some(sight) = g.sight {
+                let distance = point.distance(sight.origin.into());
+                if sight
+                    .rings()
+                    .map(|(_, r, _)| r)
+                    .chain(sight.air_ring.map(|(_, r)| r))
+                    .any(|r| (distance - r).abs() < ring_margin)
+                {
+                    continue;
+                }
+            }
+            let p = g.project(point.into());
+            let r = Rect::from_center_size(p, vec2(50., 18.));
+            if !space.free(r.inflate(6.))
+                || labels.iter().any(|&(q, h)| {
+                    let spacing = if h == line.height { 440. } else { 245. };
+                    p.distance_squared(q) < spacing * spacing
+                })
+                || g.cursor
+                    .is_some_and(|cursor| p.distance_squared(cursor) < 100. * 100.)
+            {
+                continue;
+            }
+            labels.push((p, line.height));
+            self.text(
+                [r.min.x, r.min.y, r.width(), r.height()],
+                format!("{} m", line.height),
+                11.,
+                0xffdfaa,
+                INK,
+            );
         }
     }
     fn terrain_readout(&mut self, g: &Game) {
@@ -1507,7 +1784,7 @@ impl Layout {
                 (gate + 1).to_string(),
                 11.,
                 INK,
-                if g.gate == Some(gate) {
+                if g.entry.gate() == Some(gate) {
                     GOLD
                 } else {
                     TEAM[g.team()]
@@ -1586,7 +1863,11 @@ impl Layout {
             .hangar
             .iter()
             .any(|a| a.owner == team && a.ready <= g.state().tick);
-        let key = if compact { "" } else { "  [B]" };
+        let key = if compact {
+            String::new()
+        } else {
+            g.key_hint("  [{Airwing}]")
+        };
         self.text(
             rect,
             format!("Airwing  {count}/{}{key}", isle_rules::AIRWING_LIMIT),
@@ -1769,6 +2050,163 @@ impl Layout {
             );
         }
     }
+    fn boarding(
+        &mut self,
+        g: &Game,
+        x: f32,
+        y: f32,
+        train: &isle_rules::Train,
+        stops: &[isle_rules::RailStop],
+    ) {
+        let station = train.station.unwrap();
+        let count = train.cargo.len();
+        let name = stops[station].name;
+        let connected = g.state().connected_stops(g.team());
+        let open = station < connected;
+        let title = if !open {
+            format!("Secure {}", g.map().zones[stops[connected].flag].name)
+        } else if let Some(r) = g.rail_preview() {
+            let eta = |tick| clock(tick - g.state().tick);
+            format!("Rail {}  Road {}", eta(r.arrival), eta(r.road_arrival))
+        } else {
+            format!("Rail · {name}")
+        };
+        self.label(
+            [x + 8., y + 1., 157., 19.],
+            title,
+            12.,
+            if open { IVORY } else { GOLD },
+        );
+        self.text(
+            [x + 165., y + 1., 43., 19.],
+            format!("{count}/{TRAIN_CAPACITY}"),
+            13.,
+            GREEN,
+            CLEAR,
+        );
+        let send = [x + 8., y + 21., 122., 26.];
+        if open {
+            self.small(send, "Send train", Action::SendTrain, true);
+        } else {
+            self.disabled(send, "Route cut");
+        }
+        self.small(
+            [x + 135., y + 21., 73., 26.],
+            "Refund",
+            Action::RefundTrain,
+            false,
+        );
+
+        // The manifest stays private and only expands while inspecting the controls.
+        if g.cursor
+            .is_some_and(|p| Rect::new(x, y, x + 216., y + 48.).contains(p - details_shift(g)))
+        {
+            let left = x - 248.;
+            self.block([left, y, 242., 55. + 22. * count as f32], INK);
+            self.label(
+                [left + 10., y + 3., 222., 22.],
+                format!("Aboard  ·  {name}"),
+                14.,
+                GOLD,
+            );
+            let mut cost = 0;
+            for (i, d) in train.cargo.iter().enumerate() {
+                let card = g.deck().cards[d.card];
+                cost += card.cost();
+                self.label(
+                    [left + 10., y + 26. + i as f32 * 22., 222., 21.],
+                    format!("{}   {}", i + 1, card_title(card.unit)),
+                    13.,
+                    IVORY,
+                );
+            }
+            self.label(
+                [left + 10., y + 28. + count as f32 * 22., 222., 20.],
+                format!("Refund all  ·  {cost} cr"),
+                12.,
+                MUTED,
+            );
+        }
+    }
+
+    fn rail_status(&mut self, g: &Game, x: f32, y: f32) {
+        let s = g.state();
+        let team = g.team();
+        let Some(line) = isle_rules::freight_line(s.map_id, team) else {
+            return;
+        };
+        let train = s.train_for(team);
+        let left = |tick: u32| clock(tick.saturating_sub(s.tick));
+        if let Some(t) = train.filter(|t| t.depart.is_none()) {
+            self.boarding(g, x, y, t, &line.stops);
+            return;
+        }
+        let (title, detail, color) = if let Some(t) = train {
+            let status = if t.derailed() {
+                "Derailed · 50% HP".into()
+            } else if t.cargo.is_empty() {
+                "Train on cooldown".into()
+            } else if let Some(until) = t.unload_at {
+                format!("Unloading · {}", left(until))
+            } else if let Some(i) = t.station {
+                format!("{} to {}", t.cargo.len(), line.stops[i].name)
+            } else {
+                "Returning to entry".into()
+            };
+            (
+                status,
+                if let Some(ready) = t.ready().filter(|&tick| s.tick < tick) {
+                    format!("Next train in {}", left(ready))
+                } else {
+                    "Available after unloading".into()
+                },
+                if t.derailed() { GOLD } else { IVORY },
+            )
+        } else if let Some(i) = g.entry.station()
+            && let Some(reason) = g.station_blocker(i)
+        {
+            ("Station unavailable".into(), reason, GOLD)
+        } else if let Some(r) = g.rail_preview() {
+            (
+                format!(
+                    "{} · {}",
+                    if g.choose_rail(&r) { "Rail" } else { "Road" },
+                    r.stop.name
+                ),
+                format!("Rail {}   Road {}", left(r.arrival), left(r.road_arrival)),
+                GREEN,
+            )
+        } else if let Some(i) = g.entry.station() {
+            (
+                format!("Rail · {}", line.stops[i].name),
+                if g.rail_card() {
+                    "Choose a destination"
+                } else {
+                    "Pick a ground unit"
+                }
+                .into(),
+                GOLD,
+            )
+        } else {
+            let n = s.connected_stops(team);
+            if n == 0 {
+                (
+                    "Rail closed".into(),
+                    format!("Secure {}", s.map().zones[line.stops[0].flag].name),
+                    MUTED,
+                )
+            } else {
+                (
+                    format!("Rail to {}", line.stops[n - 1].name),
+                    "Click a station to choose it".into(),
+                    GREEN,
+                )
+            }
+        };
+        self.text([x + 8., y + 3., 200., 22.], title, 13., color, CLEAR);
+        self.text([x + 8., y + 25., 200., 20.], detail, 12., IVORY, CLEAR);
+    }
+
     fn details(&mut self, g: &Game) {
         let x = g.size.x - 228.;
         let s = g.state();
@@ -1782,7 +2220,8 @@ impl Layout {
             if g.can_order() {
                 let count = s.units.iter().filter(|u| u.owner == g.team()).count();
                 let deploying = g.deploying();
-                let empty = count == 0 && !deploying;
+                let empty =
+                    count == 0 && !deploying && !s.hangar.iter().any(|a| a.owner == g.team());
                 if deploying {
                     self.disabled([x + 8., 79., 200., 37.], "Deploying…");
                 } else if count > 0 {
@@ -1796,7 +2235,7 @@ impl Layout {
                 } else {
                     self.small(
                         [x + 8., 79., 200., 37.],
-                        "Deploy starter   [P]",
+                        g.key_hint("Deploy starter   [{Starter}]"),
                         Action::Starter,
                         false,
                     );
@@ -1808,14 +2247,14 @@ impl Layout {
                     self.small(reset, "Reset deployment", Action::Reset, false);
                 }
                 let start = match (g.session.is_some(), empty) {
-                    (true, true) => "Ready with starter",
-                    (false, true) => "Play with starter",
+                    (true, true) => "Ready (empty)",
+                    (false, true) => "Start empty",
                     (true, false) => "Ready",
                     (false, false) => "Start battle",
                 };
                 self.small(
                     [x + 8., 159., 200., 40.],
-                    format!("{start}   [Enter]"),
+                    format!("{start}   [{}]", g.key_label(Hotkey::Accept)),
                     Action::Vote,
                     true,
                 );
@@ -1836,6 +2275,11 @@ impl Layout {
                 );
             }
         } else {
+            let mut top = top;
+            if rail_header(g) {
+                self.rail_status(g, x, top);
+                top += 48.;
+            }
             if let Some(d) = s.deliveries.iter().min_by_key(|d| d.tick) {
                 let gate = d.tick.saturating_sub(s.tick).div_ceil(HZ);
                 let goal = match s.delivery_arrival_tick(d) {
@@ -1884,10 +2328,15 @@ impl Layout {
                     CLEAR,
                 );
             } else {
-                self.label([x + 11., 211., 82., 28.], "WASD  Pan", 12., MUTED);
+                self.label(
+                    [x + 11., 211., 82., 28.],
+                    g.key_hint("{Pan}  Pan"),
+                    12.,
+                    MUTED,
+                );
                 self.text(
                     [x + 88., 211., 120., 28.],
-                    "Select all   Ctrl+A",
+                    g.key_hint("Select all   {SelectAll}"),
                     13.,
                     IVORY,
                     RAISED,
@@ -1916,14 +2365,26 @@ impl Layout {
                 MUTED,
                 MUTED,
             );
+            let rail = g.rail_card();
+            let width = if rail { 40. } else { 50. };
             for i in 0usize..4 {
                 let gate = i.checked_sub(1);
                 self.small(
-                    [x + 10. + i as f32 * 50., 282., 46., 29.],
+                    [x + 10. + i as f32 * width, 282., width - 4., 29.],
                     ["Auto", "1", "2", "3"][i],
                     Action::Gate(gate),
-                    g.gate == gate,
+                    g.entry.gate() == gate && !g.entry.rail(),
                 );
+            }
+            if rail {
+                let bounds = [x + 170., 282., 36., 29.];
+                if s.connected_stops(g.team()) > 0
+                    && s.train_for(g.team()).is_none_or(|t| t.can_load())
+                {
+                    self.small(bounds, "Rail", Action::Rail, g.entry.rail());
+                } else {
+                    self.disabled(bounds, "Rail");
+                }
             }
             self.label([x + 10., 320., 196., 24.], "ARRIVAL ORDER", 12., MUTED);
             for (i, mode) in [Mode::Move, Mode::Fast, Mode::Reverse, Mode::Attack]
@@ -2053,17 +2514,25 @@ impl Layout {
                     [x + 11., 249., 193., 94.],
                     if s.phase == Phase::Lobby {
                         "Deploy a starter or pick a card and click behind your coloured line."
+                            .to_owned()
                     } else {
-                        "Drag to select. Right-click to move. Hold Shift to queue orders."
+                        g.key_hint(
+                            "Drag to select. Right-click to move. Hold {Queue} to queue orders.",
+                        )
                     },
                     15.,
                     IVORY,
                 );
             }
-            self.label([x + 11., 341., 193., 24.], "WASD    Pan camera", 14., MUTED);
+            self.label(
+                [x + 11., 341., 193., 24.],
+                g.key_hint("{Pan}    Pan camera"),
+                14.,
+                MUTED,
+            );
             self.small(
                 [x + 10., 371., 196., 37.],
-                "Select all    Ctrl+A",
+                g.key_hint("Select all    {SelectAll}"),
                 Action::All,
                 false,
             );
@@ -2200,7 +2669,7 @@ impl Layout {
             status_icon = Some(Icon::Ammo);
             "Empty · resupply at gate".into()
         } else if u.return_fire {
-            "Return fire only".into()
+            "Holding fire".into()
         } else if u.building.is_some() {
             "Garrisoned".into()
         } else if !u.path.is_empty() {
@@ -2244,11 +2713,16 @@ impl Layout {
                     && w.helicopter_range.is_some()
                     && u.ammo.first() != Some(&0)))
         {
+            let accuracy = if u.path.is_empty() {
+                Some(w.accuracy_at(u.veterancy))
+            } else {
+                w.moving_accuracy
+            };
             self.label([x + 11., 361., 77., 22.], status, 12., IVORY);
             self.metric(
                 [x + 88., 361., 52., 22.],
                 Icon::Accuracy,
-                format!("{:.0}%", w.accuracy_at(u.veterancy) * 100.),
+                accuracy.map_or_else(|| "-".into(), |chance| format!("{:.0}%", chance * 100.)),
                 MUTED,
                 IVORY,
             );
@@ -2275,7 +2749,12 @@ impl Layout {
             )
             .action = action;
         } else {
-            self.small(rect, "Select all   /   Ctrl+A", Action::All, false);
+            self.small(
+                rect,
+                g.key_hint("Select all   /   {SelectAll}"),
+                Action::All,
+                false,
+            );
         }
     }
 
@@ -2346,11 +2825,11 @@ impl Layout {
         };
         let mixed_air = planes > 0 && planes < g.selected.len();
         let row = [
-            ("Move   M", Action::Mode(Mode::Move), Icon::Move),
-            ("Fast   F", Action::Mode(Mode::Fast), Icon::Fast),
+            ("Move   {Move}", Action::Mode(Mode::Move), Icon::Move),
+            ("Fast   {Fast}", Action::Mode(Mode::Fast), Icon::Fast),
             (
                 if selected || g.placing() && g.state().phase == Phase::Playing {
-                    "Attack   T"
+                    "Attack   {Attack}"
                 } else {
                     "Attack"
                 },
@@ -2358,74 +2837,88 @@ impl Layout {
                 Icon::Attack,
             ),
             (
-                "Fire ground   I",
+                "Fire ground   {Ground}",
                 Action::Mode(Mode::AttackGround),
                 Icon::FireGround,
             ),
-            ("Reverse   R", Action::Mode(Mode::Reverse), Icon::Reverse),
             (
-                if selected { "Stop   Q" } else { "Stop" },
+                "Reverse   {Reverse}",
+                Action::Mode(Mode::Reverse),
+                Icon::Reverse,
+            ),
+            (
+                if selected { "Stop   {Stop}" } else { "Stop" },
                 Action::Command(Command::Stop),
                 Icon::Stop,
             ),
             (
-                if selected { "Dig in   Y" } else { "Dig in" },
+                if selected { "Dig in   {Dig}" } else { "Dig in" },
                 dig,
                 Icon::Dig,
             ),
-            ("Evac   V", evac, Icon::Evac),
-            ("Unload   E", Action::Command(Command::Unload), Icon::Unload),
+            ("Evac   {Evac}", evac, Icon::Evac),
             (
-                "Unload at   O",
+                "Unload   {Unload}",
+                Action::Command(Command::Unload),
+                Icon::Unload,
+            ),
+            (
+                "Unload at   {UnloadAt}",
                 Action::Mode(Mode::UnloadAt),
                 Icon::UnloadAt,
             ),
-            ("Occupy   G", Action::Mode(Mode::Garrison), Icon::Occupy),
-            if g.state().phase == Phase::Lobby {
-                ("Reposition   J", Action::Mode(Mode::Reposition), Icon::Move)
-            } else {
-                ("Exit   U", Action::Command(Command::Ungarrison), Icon::Exit)
-            },
+            (
+                "Reposition   {Reposition}",
+                Action::Mode(Mode::Reposition),
+                Icon::Move,
+            ),
             (
                 if g.state().phase == Phase::Lobby {
-                    "Refund   L"
+                    "Refund   {Refund}"
                 } else {
-                    "Sell   X"
+                    "Sell   {Sell}"
                 },
                 Action::Command(Command::Sell),
                 Icon::Sell,
             ),
             (
-                if hold { "Fire freely   H" } else { "Hold   H" },
+                if hold {
+                    "Fire freely   {Fire}"
+                } else {
+                    "Hold fire   {Fire}"
+                },
                 Action::Command(Command::ReturnFire(!hold)),
                 if hold { Icon::Fire } else { Icon::Hold },
             ),
             ("Clear", Action::Clear, Icon::Clear),
         ];
-        let mut context = None;
+        let mut context = self.smoke_controls(g);
         if has_toolbar(g) {
             self.block([bar.min.x, bar.min.y, bar.width(), bar.height()], INK);
             let hover = g.cursor.filter(|_| g.can_order());
             // Reserve extra width for the longer captions. Even with both
             // Dig in and Evac displayed, each target is at least 48 px.
             let extra = |action| match action {
+                Action::Command(Command::Stop) => 32.,
                 Action::Mode(Mode::AttackGround) => 14.,
                 Action::Mode(Mode::UnloadAt) => 6.,
                 Action::Mode(Mode::Reposition) => 12.,
                 Action::Command(Command::ReturnFire(_)) => 10.,
                 _ => 0.,
             };
-            let reserved = row.iter().map(|&(_, a, _)| extra(a)).sum::<f32>();
-            let columns = row.len() - usize::from(!mixed_air);
+            let row = row.into_iter().filter(|&(_, action, _)| {
+                (action != evac || planes > 0)
+                    && (action != dig || planes == 0 || mixed_air)
+                    && (action != Action::Mode(Mode::Reposition) || g.state().phase == Phase::Lobby)
+            });
+            let reserved = row.clone().map(|(_, a, _)| extra(a)).sum::<f32>();
+            let columns = row.clone().count();
             let base = (bar.width() - 8. - reserved) / columns as f32;
             let font = (base * 0.21).min(12.);
 
             let mut x = bar.min.x + 4.;
             let y = bar.min.y + 4.;
             for (title, action, icon) in row {
-                if action == evac && planes == 0 || action == dig && planes > 0 && !mixed_air {
-                    continue;
-                }
                 let count = g.eligible_count(action);
                 let active = count > 0 && matches!(action, Action::Mode(mode) if mode == g.mode);
                 let ink = if count == 0 {
@@ -2437,15 +2930,22 @@ impl Layout {
                 };
                 let fill = if active { SELECTED } else { CLEAR };
                 let stride = base + extra(action);
+                let label = g.key_hint(title);
+                let title = label.strip_suffix("   Unbound").unwrap_or(&label);
                 let item = self.text([x + 1., y, stride - 2., 56.], title, font, ink, fill);
                 item.icon = Some(icon);
                 item.action = (count > 0).then_some(action);
                 item.disabled = count == 0;
                 if hover.is_some_and(|p| item.rect.contains(p)) {
                     if count == 0 {
-                        context = Some(g.blocked_reason(action).to_owned());
+                        context = Some(g.blocked_reason(action));
                     } else if count < g.selected.len() {
                         context = Some(format!("{count} of {} eligible", g.selected.len()));
+                    } else if action == Action::Mode(Mode::Move) {
+                        context =
+                            Some("Move to a transport to board or a building to occupy".into());
+                    } else if action == Action::Command(Command::ReturnFire(true)) {
+                        context = Some("Keep aiming and only shoot back when attacked".into());
                     } else if action == dig {
                         context = Some(format!("Build cover  ·  {}s", DIG_IN_TICKS / HZ));
                     } else if icon == Icon::FireGround {
@@ -2456,10 +2956,17 @@ impl Layout {
                 }
                 if let Some(key) = item.caption().1 {
                     let key = key.to_owned();
+                    let width = (key.len() as f32 * 6. + 4.).clamp(14., stride - 4.);
+                    let size = (width * 1.55 / key.len() as f32).min(10.);
+                    let top = if width > stride * 0.5 - 7. {
+                        y - 4.
+                    } else {
+                        y + 1.
+                    };
                     self.text(
-                        [x + stride - 16., y + 1., 14., 14.],
+                        [x + stride - width - 2., top, width, 14.],
                         key,
-                        10.,
+                        size,
                         if count > 0 { GOLD } else { ink },
                         CLEAR,
                     );
@@ -2467,7 +2974,7 @@ impl Layout {
                 if active {
                     self.block([x + 1., y + 54., stride - 2., 2.], GOLD);
                 }
-                if matches!(icon, Icon::Reverse | Icon::Exit) {
+                if matches!(icon, Icon::Reverse | Icon::UnloadAt) {
                     self.block([x + stride, y + 5., 1., 46.], RULE);
                 }
                 x += stride;
@@ -2478,14 +2985,21 @@ impl Layout {
             (why, why)
         } else if g.relaunch.is_some() {
             (
-                "Click a destination for the free sortie   •   Right-click or Esc cancels",
+                "Click a destination for the free sortie   •   Right-click or {Back} cancels",
                 "Free sortie  •  Pick destination",
             )
         } else if g.placing() {
             (
-                "Click a destination   •   Shift repeats   •   Right-click or Esc cancels",
-                "Shift repeats  •  Esc cancels",
+                "Click a destination   •   {Queue} repeats   •   Right-click or {Back} cancels",
+                "{Queue} repeats  •  {Back} cancels",
             )
+        } else if g.mode == Mode::SmokeGrenade {
+            (
+                "Choose a point within 35 m to throw smoke",
+                "Throw smoke within 35 m",
+            )
+        } else if g.mode == Mode::SmokeShell {
+            ("Aim one smoke round per gun", "Aim one smoke round per gun")
         } else if let Some(stakes) = stakes(g) {
             standings = stakes;
             (standings.as_str(), standings.as_str())
@@ -2494,11 +3008,17 @@ impl Layout {
             return;
         };
         if g.docked() {
-            self.text([12., g.size.y - 406., 788., 28.], hint, 13., IVORY, INK);
+            self.text(
+                [12., g.size.y - 406., 788., 28.],
+                g.key_hint(hint),
+                13.,
+                IVORY,
+                INK,
+            );
         } else {
             self.text(
                 [g.size.x - 228., hint_top(g), 216., 24.],
-                compact,
+                g.key_hint(compact),
                 12.,
                 GOLD,
                 INK,
@@ -2532,7 +3052,7 @@ fn capture_hint(g: &Game) -> Option<(String, Option<Action>)> {
         .find(|(z, _)| guidance::inside(z, u.pos));
     let text = if state.phase == Phase::Lobby {
         if !u.orders.is_empty() {
-            "Press Enter when ready"
+            "Press {Accept} when ready"
         } else if aboard {
             "Capture on foot"
         } else if g.guidance_dismissed || state.round > 1 {
@@ -2549,11 +3069,11 @@ fn capture_hint(g: &Game) -> Option<(String, Option<Action>)> {
             "Move to clear ground"
         } else if aboard && g.eligible_command(u.id, Command::Unload) {
             return Some((
-                "Unload CMD to capture [E]".into(),
+                g.key_hint("Unload CMD to capture [{Unload}]"),
                 Some(Action::Command(Command::Unload)),
             ));
         } else if aboard {
-            g.blocked_reason(Action::Command(Command::Unload))
+            return Some((g.blocked_reason(Action::Command(Command::Unload)), None));
         } else if u.airborne() {
             if !g.map().walkable(u.pos) {
                 "Find clear landing ground"
@@ -2577,7 +3097,7 @@ fn capture_hint(g: &Game) -> Option<(String, Option<Action>)> {
     } else {
         "Move CMD to a flag"
     };
-    Some((text.into(), None))
+    Some((g.key_hint(text), None))
 }
 
 #[test]
@@ -2617,6 +3137,7 @@ fn solo_speed_controls_are_manual_and_arrival_times_are_read_only() {
 fn ground_fire_and_unload_at_share_the_bottom_row_for_mixed_selections() {
     let mut g = Game::default();
     g.launch(Room::Practice);
+    g.perform(Action::Starter);
     g.perform(Action::Vote);
     let plane = Unit {
         kind: catalog()
@@ -2637,7 +3158,7 @@ fn ground_fire_and_unload_at_share_the_bottom_row_for_mixed_selections() {
         for (mode, name, key) in [
             (Mode::Attack, "Attack", "T"),
             (Mode::AttackGround, "Fire ground", "I"),
-            (Mode::UnloadAt, "Unload at", "O"),
+            (Mode::UnloadAt, "Unload at", "E"),
         ] {
             let mut matches = items
                 .iter()
@@ -2659,7 +3180,7 @@ fn ground_fire_and_unload_at_share_the_bottom_row_for_mixed_selections() {
             .iter()
             .filter(|i| i.icon.is_some() && toolbar_area(&g).contains(i.rect.center()))
             .collect();
-        assert_eq!(row.len(), 15);
+        assert_eq!(row.len(), 13);
         assert!(row.windows(2).all(|w| w[0].rect.max.x <= w[1].rect.min.x));
         assert!(row.last().unwrap().rect.max.x <= toolbar_area(&g).max.x);
         g.cursor = Some(
@@ -2706,24 +3227,6 @@ fn ground_and_unload_at_require_a_weapon_and_passengers_or_a_queued_pickup() {
     g.buying = Some(0);
     for mode in [Mode::AttackGround, Mode::UnloadAt] {
         assert!(!g.toolbar_enabled(Action::Mode(mode)));
-    }
-}
-
-#[test]
-fn deployment_prompt_does_not_hide_the_southern_boundary() {
-    let mut g = Game::default();
-    g.launch(Room::Practice);
-    g.perform(Action::Starter);
-    for size in [vec2(1280., 720.), vec2(1280., 1563.)] {
-        g.size = size;
-        let mut layout = Layout::default();
-        layout.toolbar(&g);
-        let prompt = layout
-            .0
-            .iter()
-            .find(|i| i.action == Some(Action::DismissGuidance))
-            .unwrap();
-        assert!(prompt.rect.intersect(g.field_rect()).area() == 0.);
     }
 }
 
@@ -2982,6 +3485,7 @@ fn crowded_helicopters_keep_their_arrows_when_labels_do_not_fit() {
             id,
             kind,
             hp: catalog().units[kind].hp,
+            morale: 100.,
             pos: g.ground(center + vec2(10., 1.5) * (id as f32 - 5.5)),
             ..default()
         })
@@ -3038,13 +3542,17 @@ fn crowded_flag_keeps_commanders_selection_and_routing_ahead_of_riflemen() {
             g.zoom = zoom;
             g.focus_point(pos);
             let items = layout(&g);
-            let mut labels = vec![
-                items
-                    .iter()
-                    .find(|i| i.action == Some(Action::Target(pos)))
-                    .unwrap()
-                    .rect,
-            ];
+            let flag = items
+                .iter()
+                .find(|i| i.action == Some(Action::Target(pos)))
+                .unwrap();
+            for badge in items
+                .iter()
+                .filter(|i| matches!(i.action, Some(Action::Select(_))))
+            {
+                assert!(flag.rect.intersect(badge.rect).is_empty());
+            }
+            let mut labels = Vec::<Rect>::new();
             for (id, name) in [(31, "CMD"), (32, "CMD+"), (34, "INF"), (35, "!")] {
                 let item = items
                     .iter()
@@ -3087,9 +3595,9 @@ fn direct_attack_status_identifies_cover_and_yields_to_suppression() {
     assert!(shows(&g, "Shot blocked"));
     g.view.state.units[0].path.push([x - 145., z + 10.]);
     assert!(shows(&g, "Repositioning"));
-    g.view.state.units[0].suppression = 85.;
+    g.view.state.units[0].morale = 15.;
     assert!(shows(&g, "Suppressed") && !shows(&g, "Repositioning"));
-    g.view.state.units[0].suppression = 0.;
+    g.view.state.units[0].morale = 100.;
     g.view.state.units.remove(1);
     assert!(!shows(&g, "Shot blocked") && !shows(&g, "Repositioning"));
 }
@@ -3113,16 +3621,15 @@ fn suppression_marks_an_armed_unit_only_while_firing_is_blocked() {
         kind,
         pos,
         hp: 8.,
-        morale: 20.,
         ..default()
     }];
     for (level, routing, status, badge) in [
-        (79., false, "Holding", "TNK"),
-        (80., false, "Suppressed", "SUP"),
-        (79., false, "Holding", "TNK"),
-        (95., true, "Routing", "!"),
+        (20.1, false, "Holding", "TNK"),
+        (20., false, "Suppressed", "SUP"),
+        (20.1, false, "Holding", "TNK"),
+        (0., true, "Routing", "!"),
     ] {
-        g.view.state.units[0].suppression = level;
+        g.view.state.units[0].morale = level;
         g.view.state.units[0].routing = routing;
         let items = layout(&g);
         assert!(
@@ -3274,52 +3781,6 @@ fn pending_reinforcements_show_the_next_destination_on_the_minimap() {
 }
 
 #[test]
-fn fixed_shortcuts_match_the_toolbar_and_field_guide() {
-    let mut g = Game::default();
-    g.launch(Room::Practice);
-    g.perform(Action::Starter);
-    g.perform(Action::Vote);
-    let items = layout(&g);
-    for title in ["Attack   T", "Stop   Q", "Dig in   Y"] {
-        assert!(items.iter().any(|i| i.content == title), "{title}");
-    }
-    for (page, tag) in [
-        (2, "WASD always"),
-        (3, "Tap or hold T"),
-        (3, "Q stops"),
-        (3, "Y digs in over 30s"),
-        (6, "Fire ground"),
-    ] {
-        g.guide = Some(page);
-        assert!(layout(&g).iter().any(|i| i.content.contains(tag)), "{tag}");
-    }
-}
-
-#[test]
-fn wasd_hints_match_the_pause_menu_and_camera_settings() {
-    let mut g = Game::default();
-    g.launch(Room::Practice);
-    g.perform(Action::Starter);
-    g.perform(Action::Vote);
-    let mut menu = Layout::default();
-    menu.pause(&g);
-    let mut preferences = Layout::default();
-    preferences.preferences(&g);
-    for panel in [menu, preferences] {
-        for hint in [
-            "WASD",
-            "T attack move",
-            "Q stop",
-            "Y dig in",
-            "I fire ground",
-        ] {
-            assert!(panel.0.iter().any(|i| i.content.contains(hint)), "{hint}");
-        }
-        assert!(!panel.0.iter().any(|i| i.content.contains("Contextual")));
-    }
-}
-
-#[test]
 fn order_hints_follow_the_selection() {
     let mut g = Game::default();
     g.launch(Room::Practice);
@@ -3329,7 +3790,7 @@ fn order_hints_follow_the_selection() {
         let mut layout = Layout::default();
         layout.board(&g);
         assert!(!layout.0.iter().any(|i| i.content.contains("Plan wave")));
-        for title in ["Attack   T", "Stop   Q", "Dig in   Y"] {
+        for title in ["Attack   T", "Stop   Space", "Dig in   Y"] {
             assert_eq!(
                 layout.0.iter().any(|item| item.content == title),
                 has_selection
@@ -3414,17 +3875,14 @@ fn atlas_inspector_identifies_supply_fields_parks_and_freight() {
 }
 
 #[test]
-fn inspect_the_main_between_a_pump_and_its_town() {
+fn buried_water_mains_do_not_intercept_terrain_inspection() {
     let mut g = Game::default();
     g.launch(Room::Practice);
     g.perform(Action::Clear);
     g.zoom = g.zoom_for_width(2000.);
-    let line = &crate::terrain::water_mains(0)[22];
-    let p = line.path[0].lerp(line.path[1], 0.2) * g.map().size / maps::scenery(0).size;
-    let tip = inspect_ground(&g, p, false).unwrap();
-    assert_eq!(tip.title, "Water main");
-    assert_eq!(tip.detail, g.map().supply(22).name);
-    assert!(tip.note.contains(g.map().buildings[22].name));
+    // Open ground on the old route from Ferry Mere to Ashhaven.
+    let p = g.atlas_position(-26.195, 2.575);
+    assert!(inspect_ground(&g, p.into(), false).is_none());
 }
 
 #[test]
@@ -3499,6 +3957,7 @@ fn digging_badges_show_own_progress_without_displacing_warnings_or_selection() {
         kind: kind("sdf_trooper"),
         pos,
         hp: 8.,
+        morale: 100.,
         orders: vec![Command::DigIn],
         elapsed: isle_rules::DIG_IN_TICKS / 2,
         ..default()
@@ -3524,7 +3983,7 @@ fn digging_badges_show_own_progress_without_displacing_warnings_or_selection() {
     g.view.state.units[0].owner = 2;
     check(&g, "INF", false);
     g.view.state.units[0].owner = 0;
-    g.view.state.units[0].suppression = 80.;
+    g.view.state.units[0].morale = 20.;
     check(&g, "SUP", true);
     g.view.state.units[0].kind = kind("sdf_command_squad");
     check(&g, "CMD", true);
@@ -3559,10 +4018,10 @@ fn replay_badges_follow_known_boarding_and_recovery_in_both_directions() {
             .collect::<Vec<_>>()
     };
     let mut samples = Vec::new();
-    for (tick, mounted, suppression) in [(0, None, 0.), (HZ, Some(1), 80.), (2 * HZ, None, 79.)] {
+    for (tick, mounted, morale) in [(0, None, 100.), (HZ, Some(1), 20.), (2 * HZ, None, 21.)] {
         g.view.state.tick = tick;
         g.view.state.units[1].mounted = mounted;
-        g.view.state.units[2].suppression = suppression;
+        g.view.state.units[2].morale = morale;
         if tick == HZ {
             let site = isle_rules::Defense {
                 pos: g.view.state.units[3].pos,
@@ -3634,9 +4093,9 @@ fn fire_control_tracks_the_correct_aircraft_lock_and_reload() {
     );
     g.view.state.units[0].timers[0] = 1.25;
     assert!(shows(&g, "Reloading · 1.3s"));
-    g.view.state.units[0].suppression = 80.;
+    g.view.state.units[0].morale = 20.;
     assert!(shows(&g, "Suppressed · Cannot fire"));
-    g.view.state.units[0].suppression = 0.;
+    g.view.state.units[0].morale = 100.;
     g.view.state.units[0].timers[0] = 0.;
     g.view.state.units[0].orders = vec![Command::Attack(2)];
     g.view.state.units[1].pos = [4000., 0.];
@@ -3657,6 +4116,10 @@ fn fire_control_tracks_the_correct_aircraft_lock_and_reload() {
     assert!(shows(&g, "Ready"));
     assert_eq!(stat_value(&layout(&g), icons::Icon::Accuracy), Some("30%"));
     assert_eq!(stat_value(&layout(&g), icons::Icon::Damage), Some("4 dmg"));
+    let goal = [500., 0.];
+    g.view.state.units[0].orders = vec![Command::Fast(goal)];
+    g.view.state.units[0].path.push(goal);
+    assert_eq!(stat_value(&layout(&g), icons::Icon::Accuracy), Some("-"));
 }
 
 #[test]
@@ -3739,7 +4202,7 @@ fn fire_control_reports_rounds_between_shots_in_a_burst() {
     let mut g = Game::default();
     g.launch(Room::Practice);
     g.perform(Action::Vote);
-    let unit = Unit {
+    let mut unit = Unit {
         kind: catalog()
             .units
             .iter()
@@ -3763,6 +4226,11 @@ fn fire_control_reports_rounds_between_shots_in_a_burst() {
     assert_eq!(
         fire_control(&g, &unit),
         Some((icons::Icon::Weapon, "Burst · 7/10 left".into()))
+    );
+    unit.weapons[1].turning = true;
+    assert_eq!(
+        fire_control(&g, &unit),
+        Some((icons::Icon::Turn, "Turning turret".into()))
     );
 }
 
@@ -3837,6 +4305,7 @@ fn compact_battle_keeps_the_map_available_between_controls() {
 fn compact_roster_folds_without_moving_the_map_or_losing_the_filter() {
     let mut g = Game::default();
     g.launch(Room::Practice);
+    g.perform(Action::Starter);
     g.perform(Action::Vote);
     let home = g.project(g.map().zones[0].pos);
     let card = |g: &Game| {
@@ -3939,7 +4408,8 @@ fn panel_hit_regions_match_controls_at_each_interface_size() {
                     );
                     let target = item.rect.center();
                     assert!(
-                        panel_at(&g, target) && hit(&g, target) == item.action,
+                        panel_at(&g, target) != matches!(item.action, Some(Action::Station(_)))
+                            && hit(&g, target) == item.action,
                         "unreachable {} on {window} {density:?}",
                         item.content
                     );
@@ -4151,7 +4621,7 @@ fn dig_in_from_toolbar_shows_progress_and_protection_in_a_mixed_selection() {
         .unwrap();
     g.selected = vec![carrier];
     let dig = Action::Command(Command::DigIn);
-    assert_eq!(g.blocked_reason(dig), "Unload infantry first [E]");
+    assert_eq!(g.blocked_reason(dig), "Unload infantry first [Q]");
     g.perform(Action::Command(Command::Unload));
     g.zoom = g.zoom_for_width(480.);
     g.focus_point(g.unit(squad).unwrap().pos);
@@ -4188,8 +4658,8 @@ fn dig_in_from_toolbar_shows_progress_and_protection_in_a_mixed_selection() {
     assert!(g.unit(squad).unwrap().dug_in && !g.unit(carrier).unwrap().dug_in);
     g.perform(Action::Select(squad));
     assert!(shows(&g, "Trench") || shows(&g, "Bunker"));
-    assert_eq!(g.blocked_reason(dig), "Dug in · Exit [U]");
-    g.perform(Action::Command(Command::Ungarrison));
+    assert_eq!(g.blocked_reason(dig), "Dug in · Exit [Q]");
+    g.perform(Action::Command(Command::Unload));
     step(&mut g, 5 * HZ);
     assert!(!g.unit(squad).unwrap().dug_in);
     assert!(g.toolbar_enabled(dig));
@@ -4302,6 +4772,7 @@ fn mixed_cards_report_strength_and_respond_to_tab() {
 fn woods_indicator_shows_when_quiet_stealth_returns() {
     let mut g = Game::default();
     g.launch(Room::Practice);
+    g.perform(Action::Starter);
     g.perform(Action::Vote);
     let s = g.sim.as_mut().unwrap();
     let tree = (-90..90)

@@ -152,13 +152,9 @@ const CORRIDORS: [&[Link]; COUNT] = [
             &[(16., -32.), (20., -27.), (20., -15.), (18., -9.)],
         ),
         (W(18), W(22), "Exports", &[(11.1, -9.), (11.1, 10.87)]),
-        (E(22), W(28), "Steel", &[(27., 10.87), (33., 8.87)]),
-        (
-            E(28),
-            E(11),
-            "Mill supplies",
-            &[(41., 8.87), (41., 18.), (36., 22.2)],
-        ),
+        // Approach the pier through Spruce Mill, matching the west shore.
+        (E(22), W(11), "Milled timber", &[(24., 10.87), (24., 22.2)]),
+        (E(11), W(28), "Mill supplies", &[(30., 22.2), (33., 8.87)]),
     ],
     // The Crown. Two farming belts feed the capitals between the lakes.
     &[
@@ -224,18 +220,7 @@ const EXITS: [[Exit; 2]; COUNT] = [
             "West line",
             &[(-42., 9.22), (-46., 6.), (-50.12, 6.)],
         ),
-        (
-            W(11),
-            "East line",
-            &[
-                (20., 22.2),
-                (19., 25.),
-                (21., 27.),
-                (27., 27.),
-                (35., 25.),
-                (50.12, 25.),
-            ],
-        ),
+        (E(28), "East line", &[(42., 8.87), (46., 6.), (50.12, 6.)]),
     ],
     [
         (

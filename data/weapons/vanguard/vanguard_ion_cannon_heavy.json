@@ -1,11 +1,17 @@
 {
   "name": "Heavy Ion Cannon",
   "range": 15000,
+  "artillery": {
+    "blastRadius": 30,
+    "minSpread": 4,
+    "maxSpread": 50
+  },
   "penetration": 120,
   "damage": 80,
   "suppression": 400,
   "rateOfFire": 2,
   "accuracy": 0.3,
+  "movingAccuracy": null,
   "aimTime": 3,
   "reloadTime": 12,
   "salvoLength": 1,

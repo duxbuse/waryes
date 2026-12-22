@@ -2,7 +2,6 @@
 //! each municipal basin. The shore itself comes from the shared terrain.
 use super::*;
 mod mains;
-pub(crate) use mains::water_mains;
 
 const STONE: u32 = 0x827e78;
 const METAL: u32 = 0x40414a;
@@ -29,8 +28,8 @@ impl Board {
                 }
             }
         }
-        self.main_beds(&mut geo.land);
-        for r in self.map.reservoirs {
+        self.street_meters(&mut geo.land);
+        for (r, lane) in self.map.reservoirs.iter().zip(self.map.plant_lanes()) {
             self.riparian_trees(&mut geo.land, r);
             let origin = Vec2::from(r.dam(self.scale));
             let dir = (origin.y - r.centre(self.scale)[1]).signum();
@@ -134,7 +133,7 @@ impl Board {
             // A short ramp joins the vehicle gate to the level pump court.
             let edge = |x| pad(x, 154., 2.05);
             let low = |x| {
-                let p = pos(x, 192.);
+                let p = (lane[0] + vec2(x, 0.)) * u;
                 point(p, self.surface(p) + u * 0.25)
             };
             land.quad(
@@ -187,9 +186,20 @@ fn municipal_dams_face_open_water_and_have_lit_pump_houses() {
         let board = Board::new(index);
         let mut geo = Geometry::default();
         board.reservoirs(&mut geo);
-        for r in board.map.reservoirs {
+        for (r, lane) in board.map.reservoirs.iter().zip(board.map.plant_lanes()) {
             let p = Vec2::from(r.dam(board.scale));
             let forward = (p - Vec2::from(r.centre(board.scale))).normalize();
+            for side in [-6., 6.] {
+                let foot = lane[0] + vec2(side, 0.);
+                assert!(
+                    geo.land
+                        .points
+                        .iter()
+                        .any(|v| (Vec3::from(*v).xz() * board.scale).distance(foot) < 0.02),
+                    "ramp at {} misses its service lane",
+                    r.name
+                );
+            }
             assert!(
                 board.map.ground((p + 90. * forward).into()),
                 "dry side of {}",
@@ -289,7 +299,11 @@ fn municipal_dams_have_a_dry_service_link_to_a_road() {
             lanes.len()
         );
         for (lake, lane) in board.map.reservoirs.iter().zip(lanes) {
-            assert!(lane[0].distance(lake.dam(board.scale).into()) < 200.);
+            let dam = Vec2::from(lake.dam(board.scale));
+            let forward = (dam - Vec2::from(lake.centre(board.scale))).normalize();
+            let ramp = dam + forward * 154.;
+            assert_eq!(lane[0].x, ramp.x);
+            assert!(board.map.segment_open(ramp.into(), lane[0].into()));
             assert!(
                 near_lane(board.map, lane[2], false, 1.) || near_lane(board.map, lane[2], true, 1.),
                 "{} road",
@@ -367,17 +381,19 @@ fn treated_water_leaves_the_pump_hall_through_a_pipe() {
                     lake.name
                 );
             }
-        }
-        for m in water_mains(index) {
             assert!(
-                has_fitting(m.path[0], 0.1),
+                has_fitting(p + vec2(28., 206. * dir), 0.1),
                 "missing distribution box at {}",
-                b.map.supply(m.town).name
+                lake.name
             );
+        }
+        for town in &b.map.buildings {
             assert!(
-                has_fitting(*m.path.last().unwrap(), 0.1),
+                town.portals()
+                    .into_iter()
+                    .any(|p| has_fitting(p.into(), 0.1)),
                 "missing meter at {}",
-                b.map.buildings[m.town].name
+                town.name
             );
         }
     }

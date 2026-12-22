@@ -150,6 +150,7 @@ impl Board {
                 } else {
                     0x78824d
                 };
+                let start = geo.land.points.len();
                 geo.land.taper(p, 0.52 * u, 0.26 * u, h * 0.67, 5, 0xaa927c);
                 geo.land.taper(
                     p + Vec3::Y * h * 0.44,
@@ -167,6 +168,7 @@ impl Board {
                     7,
                     paint,
                 );
+                geo.land.tree(start, p.y);
             }
         }
     }

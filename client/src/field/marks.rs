@@ -184,7 +184,8 @@ impl Base {
             self.chevron(m, 3.08, 0.53, accent);
         }
         let stroke = (1.65 * pixel / self.x.length()).min(0.68);
-        if selected || u.building.is_some() {
+        // For a garrison the building outline surrounds the team diamond.
+        if selected && u.building.is_none() {
             for n in 0..4 {
                 let a = n as f32 * 0.25;
                 self.arc(m, 2.48, stroke, a + 0.035..a + 0.214, accent);
@@ -210,6 +211,22 @@ impl Painter<'_> {
             let next = self.ground(a.lerp(b, i as f32 / n as f32)) + self.eye * 0.45;
             self.ink.line(last, next, width, ink);
             last = next;
+        }
+    }
+    fn contours(&mut self, survey: &crate::elevation::Contours) {
+        let scale = self.g.scale();
+        for line in &survey.lines {
+            let elevation = line.height as f32 * scale;
+            let at = |p: Vec2| vec3(p.x, elevation, p.y) + self.eye * 0.32;
+            let a = at(line.a * scale);
+            let b = at(line.b * scale);
+            if line.major {
+                self.ink.line(a, b, 3. * self.pixel, INK);
+                let lift = self.eye * 0.01;
+                self.ink.line(a + lift, b + lift, 1.55 * self.pixel, BONE);
+            } else {
+                self.ink.line(a, b, self.pixel, BONE * 0.44);
+            }
         }
     }
     fn grid(&mut self) {
@@ -272,6 +289,41 @@ impl Painter<'_> {
             ink * 2.,
         );
     }
+    pub(super) fn artillery_spread(&mut self) {
+        let Some(aim) = self.g.gestures.artillery else {
+            return;
+        };
+        let scale = self.g.scale();
+        let center = Vec2::from(aim.center) * scale;
+        // At tactical zoom even a whole mortar group can fit inside one pixel.
+        // Keep a visible ring around the pointer and the exact metres in the HUD.
+        let radius = (aim.radius * scale).max(4. * self.pixel);
+        let segments = (6. * (radius / self.pixel).sqrt()).clamp(32., 192.) as usize;
+        let color = if aim.guided {
+            vec3(0.21, 1.34, 0.74)
+        } else {
+            GOLD
+        };
+        // Sample the terrain around the rim. Lifting along the camera ray
+        // keeps the boundary visible over buildings without shifting it uphill.
+        let edge = |painter: &Self, i: usize| {
+            let angle = std::f32::consts::TAU * i as f32 / segments as f32;
+            let dir = Vec2::from_angle(angle);
+            let p = painter.ground(center + dir * radius) + painter.eye * 1.2;
+            let step = vec3(dir.x, 0., dir.y) * self.pixel;
+            [p - 2.2 * step, p - step, p + step, p + 2.2 * step]
+        };
+        let mut last = edge(self, 0);
+        for i in 1..=segments {
+            let next = edge(self, i);
+            for (j, tint) in [INK, color, INK].into_iter().enumerate() {
+                self.ink
+                    .quad(last[j], last[j + 1], next[j + 1], next[j], tint);
+            }
+            last = next;
+        }
+    }
+
     pub fn objectives(&mut self) {
         let g = self.g;
         let scale = g.scale();
@@ -291,7 +343,9 @@ impl Painter<'_> {
                 self.stripe(p, p + dir * 26. * self.pixel, 2. * self.pixel, GOLD);
             }
         }
-        if g.settings.grid {
+        if let Some(survey) = &g.contours {
+            self.contours(survey);
+        } else if g.settings.grid {
             self.grid();
         }
         for (i, (z, c)) in map.zones.iter().zip(&s.zones).enumerate() {
@@ -392,11 +446,19 @@ impl Painter<'_> {
             let dest = Vec2::from(g.ground(cursor));
             let gates = &map.entries[g.team()];
             let distance = |p: Point| dest.distance_squared(p.into());
-            let gate = g.gate.and_then(|i| gates.get(i)).or_else(|| {
-                gates
-                    .iter()
-                    .min_by(|a, b| distance(**a).total_cmp(&distance(**b)))
-            });
+            let rail = g.rail_preview().filter(|r| g.choose_rail(r));
+            let gate = rail
+                .as_ref()
+                .map(|r| &r.stop.exit)
+                .or_else(|| g.entry.gate().and_then(|i| gates.get(i)))
+                .or_else(|| {
+                    if g.entry.rail() && g.rail_card() {
+                        return None;
+                    }
+                    gates
+                        .iter()
+                        .min_by(|a, b| distance(**a).total_cmp(&distance(**b)))
+                });
             if let Some(&entry) = gate
                 && dest.abs().max_element() <= map.size * 0.5
             {
@@ -406,6 +468,25 @@ impl Painter<'_> {
                     Mode::Fast => vec3(0.21, 1.34, 0.74),
                     _ => GOLD,
                 };
+                if let Some(r) = rail
+                    && let Some(line) = isle_rules::freight_line(s.map_id, g.team())
+                {
+                    let mut from = None;
+                    for (m, p) in line.track() {
+                        if m > r.stop.metres {
+                            break;
+                        }
+                        let p = Vec2::from(p) * scale;
+                        if let Some(last) = from {
+                            self.stripe(last, p, width, GOLD);
+                        }
+                        from = Some(p);
+                    }
+                    let stop = Vec2::from(r.stop.platform) * scale;
+                    self.symbol(stop, marker)
+                        .arc(&mut self.ink, 1.5, 0.3, 0.0..1., GOLD);
+                    self.stripe(stop, Vec2::from(entry) * scale, width, GOLD);
+                }
                 self.stripe(Vec2::from(entry) * scale, dest * scale, width, ink);
                 self.symbol(dest * scale, marker)
                     .arc(&mut self.ink, 0.91, 0.21, 0.0..1., ink);
@@ -420,6 +501,46 @@ impl Painter<'_> {
             base.arc(&mut self.ink, 1.5, 0.26, 0.0..1., GOLD);
         }
     }
+}
+
+#[test]
+fn artillery_ring_scales_with_the_map_and_keeps_a_visible_tactical_minimum() {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    g.view.state.phase = Phase::Playing;
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all());
+    for (width, radius, guided) in [(500., 49., false), (500., 8., true), (16000., 4., true)] {
+        g.zoom = g.zoom_for_width(width);
+        g.yaw = 0.6;
+        g.gestures.artillery = Some(crate::controls::ArtilleryPreview {
+            center: [0., 0.],
+            radius,
+            guided,
+        });
+        let mut painter = Painter::begin(&g, &mut mesh);
+        painter.artillery_spread();
+        let expected = (radius / g.metres_per_pixel()).max(4.);
+        let mut radii = Vec::new();
+        for (v, color) in painter.ink.pos.iter().zip(&painter.ink.color) {
+            if *color == INK.extend(1.).to_array() {
+                continue;
+            }
+            assert_eq!(color[1] > color[0], guided);
+            let offset = Vec3::from(*v) - painter.eye * 1.2;
+            radii.push(offset.xz().length() / painter.pixel);
+        }
+        assert!(!radii.is_empty());
+        assert!(
+            radii
+                .iter()
+                .all(|&r| ((r - expected).abs() - 1.).abs() < 0.01)
+        );
+        painter.ink.finish(&mut mesh);
+    }
+    g.gestures.artillery = None;
+    let mut painter = Painter::begin(&g, &mut mesh);
+    painter.artillery_spread();
+    assert!(painter.ink.pos.is_empty());
 }
 
 #[test]

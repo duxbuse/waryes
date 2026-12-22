@@ -80,6 +80,15 @@ impl Board {
         height_metres: f32,
         color: u32,
     ) {
+        self.drape_surface(corners, height_metres, |[a, b, c]| land.tri(a, b, c, color));
+    }
+
+    pub(super) fn drape_surface(
+        &self,
+        corners: [Vec2; 4],
+        height_metres: f32,
+        mut emit: impl FnMut([Vec3; 3]),
+    ) {
         let mut face = Polygon::default();
         let mut min = corners[0];
         let mut max = min;
@@ -112,9 +121,9 @@ impl Board {
                     for &c in &half.points[2..half.n] {
                         let c = at(c);
                         if (b - a).cross(c - a).y > 0. {
-                            land.tri(a, b, c, color)
+                            emit([a, b, c])
                         } else {
-                            land.tri(a, c, b, color)
+                            emit([a, c, b])
                         }
                         b = c;
                     }
@@ -122,13 +131,20 @@ impl Board {
             }
         }
     }
-    pub(super) fn junction(&self, land: &mut Batch, at: Vec2, shade: u32) {
+    pub(super) fn road_cap(
+        &self,
+        land: &mut Batch,
+        at: Vec2,
+        radius: f32,
+        height: f32,
+        shade: u32,
+    ) {
+        let top = |p| point(p, self.surface(p) + height / self.scale);
         let ring = |i| {
             let angle = std::f32::consts::TAU * (i as f32 / 12.);
-            let p = at + vec2(angle.cos(), -angle.sin()) * (PAVEMENT * 0.5 / self.scale);
-            point(p, self.surface(p) + 0.47 / self.scale)
+            top(at + vec2(angle.cos(), -angle.sin()) * (radius / self.scale))
         };
-        let center = point(at, self.surface(at) + 0.47 / self.scale);
+        let center = top(at);
         for i in 0..12 {
             land.tri(center, ring(i), ring(i + 1), shade);
         }
@@ -139,7 +155,7 @@ impl Board {
             let [a, b] = road.map(|p| Vec2::from(p) / self.scale);
             self.road_run(geo, a, b);
             for p in [a, b] {
-                self.junction(&mut geo.land, p, 0x57595c);
+                self.road_cap(&mut geo.land, p, PAVEMENT * 0.5, 0.47, 0x57595c);
             }
         }
         for &road in &self.map.secondary_roads {
@@ -229,9 +245,8 @@ impl Board {
         let metre = self.scale.recip();
         let pixel = (0.5 * key as f32).exp2();
         self.rail_chart(geo, pixel);
-        self.main_chart(&mut geo.land, pixel);
         let street = (pixel * 1.2).clamp(13., 125.) * metre;
-        self.chart_streets(|line| {
+        chart_streets(self.map, |line| {
             self.drape(&mut geo.land, ribbon(line, street), 1.3, 0xc6b59d);
         });
         // Keep the highway casing above local streets at junctions.
@@ -304,6 +319,26 @@ impl Board {
 }
 
 #[test]
+fn the_road_chart_stays_clear_of_the_stave_dam_outlet() {
+    let b = Board::new(1);
+    let lake = b
+        .map
+        .reservoirs
+        .iter()
+        .find(|r| r.name == "Stave Dam")
+        .unwrap();
+    let outlet = (Vec2::from(lake.dam(b.scale)) + vec2(28., 206.)) / b.scale;
+    let mut geo = Geometry::default();
+    b.chart(&mut geo, chart_key(12.).unwrap());
+    assert!(!geo.land.points.as_chunks::<3>().0.iter().any(|tri| {
+        let [a, b, c] = tri.map(|p| Vec3::from(p).xz());
+        [(a, b), (b, c), (c, a)]
+            .iter()
+            .all(|&(p, q)| (q - p).perp_dot(outlet - p) <= 0.)
+    }));
+}
+
+#[test]
 fn road_markings_hug_the_slopes_across_cell_boundaries() {
     let b = Board::new(0);
     let mut mesh = Batch::default();
@@ -332,12 +367,24 @@ fn road_pavement_meets_the_street_at_every_connected_portal() {
         let mut geo = Geometry::default();
         b.roads(&mut geo);
         for site in &b.map.buildings {
-            let connected = site.portals().into_iter().any(|p| {
-                geo.land.points.iter().any(|&[x, _, z]| {
-                    (vec2(x, z) * b.scale - Vec2::from(p)).length_squared() <= 9. * 9.
-                })
-            });
-            assert!(connected, "{} at {:?}", b.map.name, site.pos);
+            for gate in site.portals() {
+                if !b
+                    .map
+                    .secondary_roads
+                    .iter()
+                    .any(|road| road.contains(&gate))
+                {
+                    continue;
+                }
+                let p = Vec2::from(gate) / b.scale;
+                let paved = geo.land.points.as_chunks::<3>().0.iter().any(|tri| {
+                    let [a, b, c] = tri.map(|v| Vec3::from(v).xz());
+                    [(a, b), (b, c), (c, a)]
+                        .iter()
+                        .all(|&(l, r)| (r - l).perp_dot(p - l) <= 1e-7)
+                });
+                assert!(paved, "{} at {gate:?} in {}", site.name, b.map.name);
+            }
         }
     }
 }

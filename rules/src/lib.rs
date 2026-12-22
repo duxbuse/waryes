@@ -1,11 +1,13 @@
 //! Stellar Siege. The renderer, local driver and authoritative peer all use the
 //! same game types. Positions are [x,z] in metres relative to the map centre.
 mod battle;
+pub use battle::PendingShell;
 pub use battle::bot::BotMemory;
 pub use battle::feedback::{
     COMBAT_WINDOW, CombatEvent, CombatHistory, CombatUnit, Impact, Launch, MAX_COMBAT_EVENTS,
-    Outcome,
+    Outcome, SHELL_METRES_PER_SECOND, ShellKind, ShellTrace,
 };
+pub use battle::smoke::{GRENADE_RANGE, SmokeCanister, SmokeScreen, smoke_blocks};
 pub mod catalog;
 pub mod maps;
 #[cfg(test)]
@@ -16,6 +18,27 @@ use serde::{Deserialize, Serialize};
 
 pub const AIRWING_LIMIT: usize = 9;
 pub const HZ: u32 = 60;
+pub const TRAIN_CAPACITY: usize = 5;
+pub const TRAIN_COOLDOWN: u32 = 300 * HZ;
+pub const TRAIN_UNLOAD: u32 = 12 * HZ;
+pub use battle::rail::{RailOption, RailStop, freight_line};
+
+/// A private manifest. Only the locomotive itself is an observable combat unit.
+/// An empty manifest records the owner's remaining cooldown.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Train {
+    pub owner: usize,
+    pub team: usize,
+    /// None while the player is loading. Only dispatch starts the cooldown.
+    pub depart: Option<u32>,
+    pub engine: Option<u32>,
+    pub station: Option<usize>,
+    pub metres: f32,
+    pub unload_at: Option<u32>,
+    pub cargo: Vec<Delivery>,
+    pub wrecked_wagons: usize,
+}
+
 pub const RELAY_OPEN_TICKS: u32 = 5 * 60 * HZ;
 pub const LANDING_TICKS: u32 = 2 * HZ;
 /// Time a dismounted squad needs to complete a field defence.
@@ -37,6 +60,9 @@ pub enum Action {
     Reverse(Point),
     Attack(u32),
     AttackGround(Point),
+    SmokeShell(Point),
+    SmokeGrenade(Point),
+    HullSmoke,
     UnloadAt(Point),
     Reposition(Point),
     FaceDefense(f32),
@@ -79,6 +105,7 @@ pub enum Order {
     },
     Wave(Vec<(usize, Point)>),
     Reinforce(Vec<Reinforcement>),
+    Rail(Vec<Reinforcement>),
     Relaunch {
         id: u32,
         pos: Point,
@@ -98,8 +125,15 @@ pub enum Order {
     },
     /// One receipt for a mixed selection of garrisons and transports.
     Disembark(Vec<u32>),
-    /// Invert each selected unit's policy at the time the order arrives.
+    /// Hold fire as a group, or release if all eligible units are holding.
     ToggleFire(Vec<u32>),
+    /// The station index is relative to the ordering player's freight line.
+    RailTo {
+        station: usize,
+        batch: Vec<Reinforcement>,
+    },
+    SendTrain,
+    RefundTrain,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -111,14 +145,22 @@ pub enum Phase {
 
 /// One mount's private fire control. A ground or structure order can
 /// accumulate aim without a unit ID. Timers in Unit::timers use the same slot.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct WeaponState {
     pub target: Option<u32>,
+    /// World-space turret azimuth in radians. Turrets start facing forward.
+    #[serde(default)]
+    pub bearing: Option<f32>,
+    #[serde(default)]
+    pub turning: bool,
     pub aim: u32,
     pub required: u32,
     pub left: u32,
     pub total: u32,
     pub held: bool,
+    /// Continue a rear engagement until the hull faces the main gun's target.
+    #[serde(skip)]
+    pub pivoting: bool,
     #[serde(skip)]
     pub scan: u32,
 }
@@ -128,6 +170,7 @@ pub struct WeaponState {
 pub enum WeaponPhase {
     Idle,
     Held,
+    Turning,
     Aiming(f32),
     Firing { left: u32, total: u32 },
     Reloading(f32),
@@ -146,9 +189,11 @@ pub struct Unit {
     /// Fraction of the last movement step lost to rounding. Host simulation only.
     #[serde(skip)]
     pub movement_residual: Point,
+    /// The planned wall keeps its orientation when the crew turns to fight.
+    #[serde(skip)]
+    pub defense_heading: Option<f32>,
     pub hp: f32,
     pub morale: f32,
-    pub suppression: f32,
     pub heading: f32,
     pub path: Vec<Point>,
     pub orders: Vec<Action>,
@@ -163,8 +208,14 @@ pub struct Unit {
     pub plane_launch: Option<(u32, u32)>,
     pub born: u32,
     pub ammo: Vec<u32>,
+    #[serde(default)]
+    pub smoke_spent: bool,
+    #[serde(skip)]
+    pub smoke_service: u32,
     pub veterancy: u32,
     pub kills: u32,
+    #[serde(default)]
+    pub points_destroyed: u32,
     pub routing: bool,
     pub supply: u32,
     pub elapsed: u32,
@@ -221,6 +272,8 @@ pub struct Delivery {
 pub struct Aircrew {
     pub slot: usize,
     pub kills: u32,
+    #[serde(default)]
+    pub points_destroyed: u32,
     pub veterancy: u32,
 }
 
@@ -311,6 +364,16 @@ pub struct State {
     pub units: Vec<Unit>,
     /// Recent launches and strikes authorised for this filtered player view.
     pub combat: Vec<CombatEvent>,
+    /// Authoritative flights are private, including in headless matches.
+    #[serde(skip)]
+    pub pending_shells: Vec<PendingShell>,
+    /// Current sightings with hidden endpoints removed.
+    #[serde(default)]
+    pub shells: Vec<ShellTrace>,
+    #[serde(default)]
+    pub smoke: Vec<SmokeScreen>,
+    #[serde(default)]
+    pub canisters: Vec<SmokeCanister>,
     /// Per-team event streams belong to the simulation, never a player view.
     #[serde(skip)]
     pub combat_history: Option<std::sync::Arc<[CombatHistory; 2]>>,
@@ -320,6 +383,8 @@ pub struct State {
     pub overtime: bool,
     pub winner: Option<usize>,
     pub deliveries: Vec<Delivery>,
+    #[serde(default)]
+    pub trains: Vec<Train>,
     pub hangar: Vec<Aircraft>,
     pub cpu: Vec<Cpu>,
     pub relay: Option<Relay>,

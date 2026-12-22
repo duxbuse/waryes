@@ -24,9 +24,19 @@ fn tile(p: Vec2) -> IVec2 {
 
 impl Craters {
     pub(crate) fn observe(&mut self, state: &State, event: CombatEvent) {
-        let (Some(launch), Some(hit)) = (event.source, event.impact) else {
+        let Some(hit) = event.impact else { return };
+        if let Outcome::Detonation { kind, .. } = hit.outcome {
+            // The host already timed and positioned this explosion, even
+            // if neither the launch nor a casualty was observed.
+            let radius = match kind {
+                ShellKind::Howitzer => 4.2,
+                ShellKind::Rocket => 2.1,
+                _ => 3.,
+            };
+            self.insert(state, event.id, hit.pos.into(), radius, event.tick);
             return;
-        };
+        }
+        let Some(launch) = event.source else { return };
         if !matches!(hit.outcome, Outcome::Miss | Outcome::Destroyed) {
             return;
         }
@@ -56,6 +66,13 @@ impl Craters {
         } else {
             Vec2::from(hit.pos)
         };
+        let landing_tick = event
+            .tick
+            .saturating_add((flight.travel() * HZ as f32).ceil() as u32);
+        self.insert(state, event.id, pos, radius, landing_tick);
+    }
+
+    fn insert(&mut self, state: &State, id: u32, pos: Vec2, radius: f32, landing_tick: u32) {
         let map = state.map();
         if pos.abs().max_element() > map.size / 2.
             || map.shore(pos.to_array()) < 0.
@@ -65,9 +82,6 @@ impl Craters {
         {
             return;
         }
-        let landing_tick = event
-            .tick
-            .saturating_add((flight.travel() * HZ as f32).ceil() as u32);
         let bucket = self.tiles.entry(tile(pos)).or_default();
         // Sustained bombardment of one spot doesn't need a stack of
         // identical decals. Preserve earlier, smaller holes for replay.
@@ -79,7 +93,7 @@ impl Craters {
             return;
         }
         bucket.push(Crater {
-            id: event.id,
+            id,
             pos,
             radius,
             landing_tick,
@@ -148,6 +162,30 @@ mod tests {
                 outcome: Outcome::Miss,
             }),
         }
+    }
+
+    #[test]
+    fn a_shell_detonation_leaves_one_crater_on_the_reported_tick() {
+        let s = State::default();
+        let mut marks = Craters::default();
+        let mut event = round("sdf_tremor_cannon");
+        let hit = event.impact.take().unwrap();
+        marks.observe(&s, event);
+        assert!(marks.tiles.is_empty());
+        event.source = None;
+        event.tick += 190;
+        event.impact = Some(Impact {
+            outcome: Outcome::Detonation {
+                kind: ShellKind::Howitzer,
+                radius: 40,
+            },
+            ..hit
+        });
+        marks.observe(&s, event);
+        let holes = &marks.tiles[&tile(hit.pos.into())];
+        assert_eq!(holes.len(), 1);
+        assert_eq!(holes[0].landing_tick, event.tick);
+        assert_eq!(holes[0].pos, Vec2::from(hit.pos));
     }
 
     #[test]
@@ -270,7 +308,10 @@ mod tests {
             launch,
             tick: e.tick,
             kind: Sound::Artillery,
-            flight: Flight::Shell(0.5),
+            flight: Flight::Shell {
+                kind: isle_rules::ShellKind::Howitzer,
+                seconds: 0.5,
+            },
             age: 0.5,
             seed,
         };

@@ -13,6 +13,7 @@ fn mixed_shoreline_preview_matches_delivery_in_both_directions() {
                 ..default()
             };
             g.launch(Room::Practice);
+            g.perform(Action::Starter);
             g.perform(Action::Vote);
             let unit = |category| {
                 g.state()
@@ -234,12 +235,78 @@ impl Game {
         Ok(intent)
     }
 
+    pub(super) fn artillery_preview(&self) -> Option<ArtilleryPreview> {
+        let p = self.cursor?;
+        if !self.can_order()
+            || self.state().phase != Phase::Playing
+            || self.placing()
+            || self.drag.is_some()
+            || self.draws_formation()
+            || hud::panel_at(self, p)
+            || hud::show_at(self, p)
+        {
+            return None;
+        }
+        let mut guns = self
+            .controlled_selection()
+            .filter(|u| u.present() && !u.routing && !u.returning)
+            .flat_map(|u| {
+                catalog().units[u.kind]
+                    .weapons
+                    .iter()
+                    .zip(&u.ammo)
+                    .filter_map(move |(w, &ammo)| {
+                        let profile = w.artillery?;
+                        (ammo > 0 && w.ground).then_some((u, w, profile))
+                    })
+            })
+            .peekable();
+        // Avoid picking the battlefield on every frame for ordinary selections.
+        guns.peek()?;
+        let intent = if self.order_in_progress() {
+            self.held_intent()
+        } else {
+            self.click_intent(p)
+        }
+        .ok()?;
+        let (aim, target) = match intent {
+            Command::AttackGround(p) | Command::SmokeShell(p) => (p, None),
+            Command::AttackBuilding(id) => (self.state().building(id)?.pos, None),
+            Command::Attack(id) => {
+                let unit = self.unit(id).filter(|u| u.present() && !u.airborne())?;
+                (unit.pos, Some(unit))
+            }
+            _ => return None,
+        };
+        let guided = self.state().recon_guides(self.team(), aim);
+        // All guns share an aim point. The widest spread encloses the entire salvo.
+        let radius = guns
+            .filter_map(|(u, w, profile)| {
+                let d = Vec2::from(u.pos).distance(aim.into());
+                ((!matches!(intent, Command::SmokeShell(_)) || w.smoke.is_some())
+                    && d <= w.range
+                    && target.is_none_or(|t| w.can_penetrate(u, t)))
+                .then(|| profile.spread(d / w.range, guided))
+            })
+            .max_by(f32::total_cmp)?;
+        let center = target
+            .and_then(|u| self.displayed.get(&u.id))
+            .map_or(aim, |p| p.to_array());
+        Some(ArtilleryPreview {
+            center,
+            radius,
+            guided,
+        })
+    }
+
     pub(crate) fn order_caption(&self) -> (&'static str, bool) {
         if self.wall_direction().is_some() {
             return ("Face wall", true);
         }
         let label = match self.held_intent() {
             Ok(Command::AttackGround(_)) => "Fire on ground",
+            Ok(Command::SmokeShell(_)) => "Smoke shell",
+            Ok(Command::SmokeGrenade(_)) => "Smoke grenade",
             Ok(Command::UnloadAt(_)) => "Fast move and unload",
             Ok(Command::Reposition(_)) => "Reposition",
             Ok(Command::Attack(_)) => "Attack",
@@ -263,7 +330,7 @@ impl Game {
                 let unit = self.unit(id).ok_or(CONTACT_LOST)?;
                 self.point_command(unit.pos, Some(id))
             }
-            None => self.point_command(self.ground(p), self.waypoint(p)),
+            None | Some(Action::Station(_)) => self.point_command(self.ground(p), self.waypoint(p)),
             _ => Err("Order cancelled."),
         }
     }
@@ -336,7 +403,8 @@ impl Game {
         self.manual_selection();
         let old = self.gestures.click.take();
         self.gestures.cycle.clear();
-        let own = |u: &Unit| u.alive() && u.owner == self.team() && u.mounted.is_none();
+        let own =
+            |u: &Unit| u.alive() && u.owner == self.team() && u.mounted.is_none() && !u.train();
         let contact = tag
             .or_else(|| self.waypoint(point))
             .and_then(|id| self.unit(id))
@@ -373,6 +441,10 @@ impl Game {
                     .filter(|u| own(u) && u.building == Some(site))
                     .map(|u| u.id),
             );
+            // Occupied buildings follow their selected squads as they enter or leave.
+            if !shift && ids.is_empty() {
+                self.selected_building = Some(site);
+            }
         }
         if shift {
             for id in ids {
@@ -398,6 +470,7 @@ impl Game {
                 u.alive()
                     && u.owner == self.team()
                     && u.mounted.is_none()
+                    && !u.train()
                     && area.contains(field::unit_anchor(self, u, pos.into()))
             })
             .map(|u| u.id)
@@ -548,10 +621,7 @@ impl Game {
                 return Some(control.action);
             }
             if field {
-                if self.placing()
-                    || self.mode != Mode::Move
-                    || matches!(hit, Some(Action::Target(_)))
-                {
+                if self.choosing_destination() || matches!(hit, Some(Action::Target(_))) {
                     self.context_order(p, hit, shift);
                     return None;
                 }
@@ -605,36 +675,6 @@ impl Game {
 }
 
 #[test]
-fn replay_scrub_tracks_a_drag_and_stops_on_release() {
-    let mut g = Game::default();
-    g.launch(Room::Practice);
-    g.view.state.phase = Phase::Playing;
-    g.history(0.);
-    g.view.state.tick = 40 * HZ;
-    g.history(0.);
-    g.view.connected = false;
-    g.perform(Action::Replay);
-    let mut mouse = ButtonInput::default();
-    let bar = crate::replay::track(g.size);
-    let scrub = |g: &mut Game, mouse: &ButtonInput<MouseButton>, p: Vec2| {
-        g.cursor = Some(p);
-        assert!(g.pointer(mouse, false) == Some(Action::Scrub));
-        g.perform(Action::Scrub);
-    };
-    mouse.press(MouseButton::Left);
-    scrub(&mut g, &mouse, bar.center());
-    assert_eq!(g.state().tick, 20 * HZ);
-    mouse.clear();
-    g.history(0.3);
-    assert_eq!(g.state().tick, 20 * HZ);
-    scrub(&mut g, &mouse, bar.min + vec2(bar.width() * 0.25, 10.));
-    assert_eq!(g.state().tick, 10 * HZ);
-    mouse.release(MouseButton::Left);
-    scrub(&mut g, &mouse, bar.max + vec2(30., 4.));
-    assert!(g.history.at_end() && g.paused && g.gestures.ui_press.is_none());
-}
-
-#[test]
 fn click_and_drag_override_pending_purchase_selection() {
     let mut g = Game::default();
     g.launch(Room::Practice);
@@ -656,6 +696,7 @@ fn overlay_match() -> Game {
         ..default()
     };
     g.launch(Room::Practice);
+    g.perform(Action::Starter);
     g.perform(Action::Vote);
     g.selected = vec![
         g.state()
@@ -941,7 +982,12 @@ fn replay_scrub_preserves_playback_after_crossing_the_end() {
             };
             mouse.press(MouseButton::Left);
             scrub(&mut g, &mouse, bar.center());
+            assert_eq!(g.state().tick, 20 * HZ);
             mouse.clear();
+            g.history(0.3);
+            assert_eq!(g.state().tick, 20 * HZ, "playback advanced during a drag");
+            scrub(&mut g, &mouse, bar.min + vec2(bar.width() * 0.25, 10.));
+            assert_eq!(g.state().tick, 10 * HZ);
             scrub(&mut g, &mouse, end);
             assert!(g.history.at_end());
             mouse.release(MouseButton::Left);
@@ -950,6 +996,7 @@ fn replay_scrub_preserves_playback_after_crossing_the_end() {
                 &mouse,
                 if finish_at_end { end } else { bar.center() },
             );
+            assert!(g.gestures.ui_press.is_none());
             assert_eq!(g.paused, paused || finish_at_end);
             let tick = g.state().tick;
             g.history(0.25);
@@ -1006,4 +1053,150 @@ fn clicking_a_visible_enemy_shows_its_stats_until_contact_is_lost() {
     g.sync();
     assert!(g.unit(id).is_some());
     assert!(!shows(&g, "ENEMY"));
+}
+
+#[test]
+fn station_click_opens_cards_and_forces_that_stop_even_when_another_is_faster() {
+    let mut g = Game {
+        board: 1,
+        size: vec2(1440., 810.),
+        ..default()
+    };
+    g.launch(Room::Practice);
+    let s = g.sim.as_mut().unwrap();
+    s.phase = Phase::Playing;
+    s.zones[0].owner = Some(0);
+    s.zones[6].owner = Some(0);
+    g.sync();
+    let stops = &isle_rules::freight_line(1, 0).unwrap().stops;
+    g.zoom = g.zoom_for_width(16000.);
+    g.focus_point([-3900., -4400.]);
+    let mut mouse = ButtonInput::default();
+    mouse.press(MouseButton::Left);
+    let click = |g: &mut Game, pos: Point| {
+        g.cursor = Some(g.project(pos));
+        if let Some(action) = g.pointer(&mouse, false) {
+            g.perform(action);
+        }
+    };
+    let credits = g.state().credits[0];
+    click(&mut g, stops[0].platform);
+    assert!(g.roster_open && g.buying.is_none());
+    g.perform(Action::Card(0));
+    click(&mut g, stops[1].platform);
+    assert_eq!(g.entry.station(), Some(1));
+    click(&mut g, stops[0].platform);
+    let dest = g.map().zones[6].pos;
+    g.cursor = Some(g.project(dest));
+    assert_eq!(g.rail_preview().unwrap().station, 0);
+    assert_eq!(g.state().credits[0], credits);
+    click(&mut g, dest);
+    assert_eq!(g.state().trains[0].station, Some(0));
+    g.perform(Action::Card(0));
+    click(&mut g, stops[1].platform);
+    assert_eq!(g.state().trains[0].cargo.len(), 1);
+    assert!(g.state().deliveries.is_empty());
+    // Losing the link after selecting the stop must not spend on a road order.
+    let paid = g.state().credits[0];
+    g.sim.as_mut().unwrap().zones[0].contested = true;
+    g.sync();
+    click(&mut g, dest);
+    assert_eq!(g.state().credits[0], paid);
+    assert!(g.state().deliveries.is_empty());
+}
+
+#[cfg(test)]
+fn artillery_selection() -> Game {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    g.view.state.phase = Phase::Playing;
+    let kind = |id: &str| catalog().units.iter().position(|u| u.id == id).unwrap();
+    g.view.state.units = vec![
+        Unit {
+            id: 1,
+            kind: kind("sdf_tremor_cannon"),
+            pos: [-7000., 0.],
+            hp: 10.,
+            ammo: vec![1, 0],
+            ..default()
+        },
+        Unit {
+            id: 2,
+            kind: kind("sdf_scout_walker"),
+            pos: [0., 0.],
+            hp: 10.,
+            ..default()
+        },
+        Unit {
+            id: 3,
+            team: 1,
+            owner: 1,
+            kind: kind("sdf_bastion_mbt"),
+            pos: [100., 0.],
+            hp: 10.,
+            ..default()
+        },
+    ];
+    g.selected = vec![1];
+    g.mode = Mode::AttackGround;
+    g.zoom = g.zoom_for_width(1200.);
+    g.focus_point([3000., 0.]);
+    g.cursor = Some(g.project([3000., 0.]));
+    g
+}
+
+#[test]
+fn artillery_preview_uses_the_widest_loaded_gun_in_range() {
+    let mut g = artillery_selection();
+    let mut other = g.view.state.units[0].clone();
+    other.id = 4;
+    other.pos = [-9000., 0.];
+    g.view.state.units.push(other);
+    g.selected.push(4);
+    assert!((g.artillery_preview().unwrap().radius - 57.2).abs() < 0.01);
+    g.view.state.units[3].ammo[0] = 0;
+    assert!((g.artillery_preview().unwrap().radius - 49.).abs() < 0.01);
+    g.view.state.units[0].pos = [-18000., 0.];
+    assert!(g.artillery_preview().is_none());
+}
+
+#[test]
+fn artillery_preview_tracks_recon_coverage_of_ground_and_moving_targets() {
+    let mut g = artillery_selection();
+    let hover = g.artillery_preview().unwrap();
+    assert!((hover.radius - 49.).abs() < 0.01);
+    assert!(!hover.guided);
+    g.view.state.units[1].pos = [3000., 0.];
+    let guided = g.artillery_preview().unwrap();
+    assert_eq!(guided.radius, 8.);
+    assert!(guided.guided);
+    g.gestures.artillery = Some(guided);
+    assert!(
+        hud::layout(&g)
+            .iter()
+            .any(|item| item.caption().0 == "Spread 8 m · Recon guided")
+    );
+    g.view.state.units[1].pos = [0., 0.];
+    g.mode = Mode::Move;
+    assert!(g.artillery_preview().is_none());
+    g.focus_point([100., 0.]);
+    g.cursor = Some(g.project([100., 0.]));
+    let contact = g.artillery_preview().unwrap();
+    assert_eq!(contact.center, [100., 0.]);
+    assert!(contact.guided);
+    let mut buttons = ButtonInput::default();
+    buttons.press(MouseButton::Right);
+    g.pointer(&buttons, false);
+    assert!(g.artillery_preview().unwrap().guided);
+    g.view.state.units[2].pos = [4000., 0.];
+    let moved = g.artillery_preview().unwrap();
+    assert_eq!(moved.center, [4000., 0.]);
+    assert!(!moved.guided);
+    assert!((moved.radius - 53.1).abs() < 0.01);
+    g.view.state.units[2].hp = 0.;
+    assert!(g.artillery_preview().is_none());
+    g.gestures.stroke.as_mut().unwrap().intent = Ok(Command::AttackGround([100., 0.]));
+    assert!(g.artillery_preview().unwrap().guided);
+    g.view.state.units[1].hp = 0.;
+    assert!(!g.artillery_preview().unwrap().guided);
 }

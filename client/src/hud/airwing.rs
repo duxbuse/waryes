@@ -25,7 +25,7 @@ impl Layout {
         );
         self.small(
             [x + 690., y + 17., 128., 38.],
-            "Close   [B]",
+            g.key_hint("Close   [{Airwing}]"),
             Action::Airwing,
             false,
         );
@@ -97,7 +97,11 @@ impl Layout {
                     (
                         name(a.card),
                         "Ready".into(),
-                        format!("Rank {}  •  {} kills", a.crew.veterancy + 1, a.crew.kills),
+                        format!(
+                            "Rank {}  •  {} pts destroyed",
+                            a.crew.veterancy + 1,
+                            a.crew.points_destroyed
+                        ),
                         GREEN,
                         if s.phase == Phase::Lobby {
                             Some(("Refund", Action::RefundPlane(a.id)))
@@ -132,7 +136,7 @@ impl Layout {
         }
         self.label(
             [x + 24., y + 520., 796., 32.],
-            "Buy planes under AIR. Press V to evacuate. The longest service job sets the wait.",
+            g.key_hint("Buy planes under AIR. Press {Evac} to evacuate. The longest service job sets the wait."),
             14.,
             MUTED,
         );
@@ -189,8 +193,10 @@ mod tests {
         let edge = -s.map().size * 0.5;
         for u in s.units.iter_mut().take(3) {
             u.pos[0] = edge + 1.;
+            u.heading = std::f32::consts::PI;
         }
         s.units[0].born = s.tick;
+        s.units[0].points_destroyed = 465;
         s.units[1].hp = 2.;
         s.units[2].ammo.fill(0);
         for i in [0, 3] {
@@ -218,6 +224,11 @@ mod tests {
         for size in [vec2(1280., 720.), vec2(1280., 1563.)] {
             g.size = size;
             let items = layout(&g);
+            assert!(
+                items
+                    .iter()
+                    .any(|i| i.content.contains("465 pts destroyed"))
+            );
             for status in [
                 "Ready",
                 "Repair",

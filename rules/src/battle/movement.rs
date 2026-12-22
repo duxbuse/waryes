@@ -1,6 +1,7 @@
 use super::*;
 use Action::*;
 
+mod flight;
 mod pickup;
 mod traffic;
 pub(super) use traffic::Traffic;
@@ -19,10 +20,23 @@ impl UnitType {
     }
 
     pub fn turn_factor(&self, rank: u32) -> f32 {
-        1. + self.veterancy_bonus * 0.3 * rank as f32
+        if self.category == "AIR" {
+            1.
+        } else {
+            1. + self.veterancy_bonus * 0.3 * rank as f32
+        }
     }
 
-    /// Affects suppression decay and morale recovery while routing.
+    /// Maximum heading change in radians per game second.
+    pub fn turn_rate(&self, rank: u32) -> f32 {
+        if self.category == "AIR" {
+            std::f32::consts::FRAC_PI_4
+        } else {
+            self.rotation * self.turn_factor(rank)
+        }
+    }
+
+    /// Applies to morale recovery both in combat and while routing.
     pub fn recovery_factor(&self, rank: u32) -> f32 {
         1. + self.veterancy_bonus * rank as f32
     }
@@ -46,7 +60,12 @@ impl Action {
         self.waypoint().is_some()
             || matches!(
                 self,
-                Attack(_) | AttackGround(_) | AttackBuilding(_) | Garrison(_) | Mount(_)
+                Attack(_)
+                    | AttackGround(_)
+                    | AttackBuilding(_)
+                    | SmokeShell(_)
+                    | Garrison(_)
+                    | Mount(_)
             )
     }
 
@@ -92,18 +111,26 @@ impl Unit {
             && self.orders.iter().all(|order| match order {
                 Mount(_) => false,
                 DigIn | Garrison(_) => {
-                    matches!(action, Attack(_) | AttackBuilding(_) | AttackGround(_))
+                    matches!(
+                        action,
+                        Attack(_) | AttackBuilding(_) | AttackGround(_) | SmokeShell(_)
+                    )
                 }
                 _ => true,
             })
     }
 
-    pub(super) fn stop(&mut self) {
+    fn clear_route(&mut self) {
+        self.defense_heading = None;
         self.path.clear();
         self.movement_residual = [0.; 2];
         self.orders.clear();
         self.returning = false;
         self.elapsed = 0;
+    }
+
+    pub(super) fn stop(&mut self) {
+        self.clear_route();
         self.clear_aim();
     }
 
@@ -124,14 +151,14 @@ impl Unit {
 
     // Foot squads, walkers and hovering units can step or strafe while
     // maintaining their facing. A rolling chassis needs to steer its rear.
-    fn steers_in_reverse(&self) -> bool {
+    pub(super) fn can_strafe(&self) -> bool {
         let data = self.data();
-        !data.can_fly()
-            && !self.on_foot()
-            && !data.id.contains("_walker")
-            && !data.id.starts_with("vanguard_exo_armor")
-            && !data.skimmer()
-            && !data.tags.iter().any(|t| t == "towed")
+        data.helicopter
+            || self.on_foot()
+            || data.id.contains("_walker")
+            || data.id.starts_with("vanguard_exo_armor")
+            || data.skimmer()
+            || data.tags.iter().any(|t| t == "towed")
     }
 
     #[cfg(test)]
@@ -146,6 +173,10 @@ impl Unit {
         let data = self.data();
         if self.landing_ticks > 0 {
             self.landing_ticks -= 1;
+            return;
+        }
+        if self.plane() {
+            self.fly(map.size, Some(next), reverse);
             return;
         }
         let distance = distance(self.pos, next);
@@ -187,8 +218,8 @@ impl Unit {
                 }
             }
         };
-        let backing = reverse && self.steers_in_reverse();
-        if (!reverse || self.plane() || backing) && distance > 0. {
+        let backing = reverse && !self.can_strafe();
+        if (!reverse || backing) && distance > 0. {
             let (from, to) = if backing {
                 (aim, self.pos)
             } else {
@@ -196,7 +227,7 @@ impl Unit {
             };
             let angle = (to[1] - from[1]).atan2(to[0] - from[0]);
             let turn = (angle - self.heading + PI).rem_euclid(2. * PI) - PI;
-            let limit = data.rotation * STEP * data.turn_factor(self.veterancy);
+            let limit = data.turn_rate(self.veterancy) * STEP;
             self.heading += turn.clamp(-limit, limit);
         }
         // Sweep even the last short hop. A fast tick may span a trunk.
@@ -214,33 +245,6 @@ impl Unit {
         if point == next {
             self.path.remove(0);
         }
-    }
-
-    // Fixed-wing aircraft keep flying even on the tick that consumes a
-    // waypoint. Idle planes fly a 20-second circuit at half cruise speed.
-    fn maintain_flight(&mut self, start: Point, map_size: f32) {
-        let minimum = self.data().road_mps() * 0.5 * STEP;
-        let moved = distance(start, self.pos);
-        if moved >= minimum {
-            return;
-        }
-        self.heading = if moved > 0. {
-            (self.pos[1] - start[1]).atan2(self.pos[0] - start[0])
-        } else {
-            (self.heading + 2. * PI * STEP / 20.).rem_euclid(2. * PI)
-        };
-        let ahead = |heading: f32| {
-            [
-                start[0] + heading.cos() * minimum,
-                start[1] + heading.sin() * minimum,
-            ]
-        };
-        self.pos = ahead(self.heading);
-        if self.pos.iter().any(|c| c.abs() > map_size * 0.5) {
-            self.heading = (-start[1]).atan2(-start[0]);
-            self.pos = ahead(self.heading);
-        }
-        self.movement_residual = [0.; 2];
     }
 
     fn repair(&mut self, map: &maps::Map, sources: &[(u32, usize, Point, f32)]) {
@@ -315,6 +319,9 @@ impl State {
     }
 
     fn may_order_in_plan(&self, u: &Unit, action: Action, queue: bool) -> bool {
+        if u.train() {
+            return false;
+        }
         if let Reposition(p) = action {
             return self.phase == Phase::Lobby
                 && u.present()
@@ -359,6 +366,14 @@ impl State {
         };
         match action {
             FaceDefense(angle) => angle.is_finite() && u.orders.first() == Some(&DigIn),
+            SmokeShell(p) => self.valid_smoke_point(p) && u.smoke_mount(p).is_some(),
+            SmokeGrenade(p) => {
+                self.valid_smoke_point(p)
+                    && u.has_grenade()
+                    && !u.smoke_spent
+                    && distance(u.pos, p) <= GRENADE_RANGE
+            }
+            HullSmoke => u.has_launcher() && !u.smoke_spent,
             AttackGround(p) => {
                 p.iter()
                     .all(|v| v.is_finite() && v.abs() <= self.map().size * 0.5)
@@ -508,6 +523,18 @@ impl State {
         self.command_units(owner, indices, action, queue)
     }
 
+    pub(super) fn toggle_fire_count(&mut self, owner: usize, ids: &[u32]) -> usize {
+        let Some(indices) = self.command_indices(owner, ids) else {
+            return 0;
+        };
+        // Decide on the host so two rapid presses work between snapshots.
+        let hold = indices.iter().any(|&i| {
+            let u = &self.units[i];
+            !u.return_fire && self.may_order(u, ReturnFire(true))
+        });
+        self.command_units(owner, indices, ReturnFire(hold), false)
+    }
+
     /// Reject a stale or foreign selection before either half can act.
     /// Resolve both halves against the same pre-order state.
     pub(super) fn split_command_count(
@@ -602,7 +629,7 @@ impl State {
             }
             let u = &mut self.units[i];
             match action {
-                FaceDefense(angle) => u.heading = angle.rem_euclid(2. * PI),
+                FaceDefense(angle) => u.defense_heading = Some(angle.rem_euclid(2. * PI)),
                 Reposition(p) => {
                     let id = u.id;
                     u.stop();
@@ -613,6 +640,8 @@ impl State {
                         }
                     }
                 }
+                SmokeGrenade(p) => self.deploy_smoke(i, Some(p)),
+                HullSmoke => self.deploy_smoke(i, None),
                 Stop => u.stop(),
                 // A repeated group order starts the remaining squads without
                 // erasing work or attacks already queued behind the dig.
@@ -631,7 +660,12 @@ impl State {
                 }
                 _ => {
                     if !queue {
-                        u.stop();
+                        // Redirecting a march needn't restart an active lock.
+                        if action.waypoint().is_some() && u.target.is_some() {
+                            u.clear_route();
+                        } else {
+                            u.stop();
+                        }
                     }
                     u.orders.push(action);
                     if u.orders.len() == 1 {
@@ -710,6 +744,10 @@ impl State {
         };
         let pos = u.pos;
         let dest = match action {
+            DigIn => {
+                self.units[i].defense_heading = Some(u.heading);
+                return;
+            }
             Sell => Some(self.nearest_entry(u.team, pos)),
             Garrison(b) => self
                 .building(b)
@@ -728,12 +766,15 @@ impl State {
 
     fn next_order(&mut self, i: usize) {
         let u = &mut self.units[i];
+        let waypoint = u.orders.first().and_then(|a| a.waypoint()).is_some();
         if !u.orders.is_empty() {
             u.orders.remove(0);
         }
         u.elapsed = 0;
         u.path.clear();
-        u.clear_aim();
+        if !waypoint || u.orders.first().is_some_and(|a| a.waypoint().is_none()) {
+            u.clear_aim();
+        }
         u.returning = false;
         self.plan(i);
         // Only wake an existing reservation. A newer Stop or move on the
@@ -933,22 +974,26 @@ impl State {
 
     pub(super) fn advance_units(&mut self) {
         let map = self.map();
-        let sources = self
-            .units
-            .iter()
-            .filter_map(|u| {
-                let radius = u.data().supply_radius();
-                (radius > 0. && u.present() && u.orders.is_empty() && !u.routing)
-                    .then_some((u.id, u.team, u.pos, radius))
-            })
-            .collect::<Vec<_>>();
+        let mut sources = Vec::new();
+        let mut trucks = Vec::new();
+        for u in &self.units {
+            let radius = u.data().supply_radius();
+            if radius > 0. && u.present() && u.orders.is_empty() && !u.routing {
+                let source = (u.id, u.team, u.pos, radius);
+                sources.push(source);
+                if u.data().id == "support_truck" {
+                    trucks.push(source);
+                }
+            }
+        }
         let mut traffic = Traffic::new(&self.units);
         for i in 0..self.units.len() {
-            if !self.units[i].present() {
+            if !self.units[i].present() || self.units[i].train() {
                 continue;
             }
             let u = &mut self.units[i];
             let start = u.pos;
+            let heading = u.heading;
             if u.plane() {
                 if u.needs_evac(self.tick, map.size) {
                     u.evacuate(map.size);
@@ -959,8 +1004,7 @@ impl State {
                 }
             }
             u.repair(map, &sources);
-            let gain = u.data().recovery_factor(u.veterancy);
-            u.suppression = (u.suppression - 5. * gain * STEP).max(0.);
+            u.service_smoke(&trucks);
             for cooldown in &mut u.timers {
                 *cooldown = if *cooldown > 0. { *cooldown - STEP } else { 0. };
             }
@@ -969,24 +1013,32 @@ impl State {
             }
             if !self.units[i].routing {
                 let action = self.units[i].orders.first().copied();
-                // Return fire runs alongside movement. Deliberate attacks
-                // and attack-move can suspend the current route.
-                let return_fire = self.units[i].return_fire
-                    && !matches!(
-                        action,
-                        Some(Attack(_) | AttackBuilding(_) | AttackGround(_))
-                    );
-                let engaged =
-                    self.engage_in_traffic(i, if return_fire { None } else { action }, &traffic);
-                if (return_fire || !engaged)
-                    && let Some(action) = action
+                // Only deliberate attacks and attack-move can hold the unit
+                // in place. Other orders run first so a traffic stop counts
+                // as stationary and a shot never replaces the planned route.
+                if let Some(order) = action
+                    && (matches!(
+                        order,
+                        Attack(_) | AttackBuilding(_) | AttackGround(_) | SmokeShell(_)
+                    ) || matches!(order, AttackMove(_)) && !self.units[i].return_fire)
                 {
-                    self.perform(i, action, &traffic);
+                    if !self.engage_in_traffic(i, action, &traffic, start, heading) {
+                        self.perform(i, order, &traffic);
+                    }
+                } else {
+                    if let Some(action) = action {
+                        self.perform(i, action, &traffic);
+                    }
+                    if self.units[i].present() {
+                        self.engage_in_traffic(i, None, &traffic, start, heading);
+                    }
                 }
             }
             let u = &mut self.units[i];
             if u.plane() {
-                u.maintain_flight(start, map.size);
+                if u.pos == start {
+                    u.fly(map.size, None, false);
+                }
             } else if u.data().helicopter
                 && u.data().commander
                 && !u.landed()
@@ -1000,6 +1052,9 @@ impl State {
             }
             traffic.finish(i, u);
         }
+        // Sample all ground positions after movement, before unloading
+        // passengers from destroyed vehicles or removing combat losses.
+        self.land_shells();
         for i in 0..self.units.len() {
             if let Some(id) = self.units[i].mounted
                 && let Some(carrier) = self.index(id)
@@ -1038,9 +1093,10 @@ impl State {
                 && c.data().commander
                 && distance(c.pos, u.pos) <= c.data().aura
         });
+        let gain = u.data().recovery_factor(u.veterancy);
         if !u.routing {
             self.units[i].morale =
-                (u.morale + 2. * STEP + if commander { 0.1 } else { 0. }).min(100.);
+                (u.morale + 2. * gain * STEP + if commander { 0.1 } else { 0. }).min(100.);
             return;
         }
         let hidden = !self.visible(u);
@@ -1050,8 +1106,7 @@ impl State {
             .any(|other| other.present() && other.team != u.team);
         let rate = 2. * if hidden { 2. } else { 1. } * if map.cover(u.pos) > 0. { 2. } else { 1. };
         let u = &mut self.units[i];
-        u.morale += STEP
-            * (rate * u.data().recovery_factor(u.veterancy) + if commander { 10. } else { 0. });
+        u.morale += STEP * (rate * gain + if commander { 10. } else { 0. });
         if u.morale >= 30. || !enemy_exists {
             u.routing = false;
             u.morale = 30.;

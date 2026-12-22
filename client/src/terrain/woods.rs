@@ -214,6 +214,7 @@ impl Board {
                         point(p, self.surface(p) + h * metre)
                     };
                     let base = blade(0., 0., 0.06);
+                    let start = mesh.points.len();
                     mesh.tri(
                         blade(-0.63, 0., 0.06),
                         base,
@@ -226,6 +227,7 @@ impl Board {
                         blade(0.22 * dx + 0.32, -0.3, 0.54 + size),
                         straw,
                     );
+                    mesh.grass(start, (0.48 + size) * metre);
                 }
             }
         }
@@ -284,13 +286,13 @@ impl Board {
         let height = self.surface(p);
         // Crowns lean towards the sky even on steep, shaded slopes.
         let gradient = self.gradient(p) * 0.55;
-        let exposure = 0.55 + 0.45 * self.exposure(p, height);
+        let shade = self.park_shade(p, shade);
         Canopy {
             // The wash of forest colour beneath the trees must also sit
             // beneath the paved roads where a lane crosses a clearing.
             point: point(p, height + 0.15 / self.scale),
             normal: vec3(-gradient.x, 1., -gradient.y).normalize(),
-            shade: tint(self.park_shade(p, shade), sun * exposure),
+            shade: tint(mix(shade, self.hillshade(p, height, shade), 0.78), sun),
             cover,
         }
     }
@@ -399,6 +401,7 @@ impl Board {
                     },
                     byte(key, 1) * 0.87,
                 );
+                let start = mesh.points.len();
                 mesh.taper(base - Vec3::Y * u, 0.6 * u, 0.23 * u, h * 0.75, 3, 0x695449);
                 mesh.taper(
                     base + Vec3::Y * h * 0.36,
@@ -409,6 +412,9 @@ impl Board {
                     tint(leaf, 0.7),
                 );
                 mesh.taper(base + Vec3::Y * h * 0.69, r, 0., h * 0.31, 5, leaf);
+                if detail {
+                    mesh.tree(start, base.y);
+                }
             },
         );
     }
@@ -429,6 +435,7 @@ impl Board {
         } else {
             0.18 + 0.82 * tone
         });
+        let crown = mix(crown, self.hillshade(p, ground.y, crown), 0.72);
         let tip = if self.id == 3 {
             mix(crown, 0xc1d1df, 0.65 + size * 0.25)
         } else {
@@ -448,6 +455,7 @@ impl Board {
             return;
         }
         // Twelve triangles per tree. Sink the foot through the leaf litter.
+        let start = mesh.points.len();
         mesh.taper(
             ground - Vec3::Y / self.scale,
             0.62 / self.scale,
@@ -493,12 +501,51 @@ impl Board {
                 a = b;
             }
         }
+        mesh.tree(start, ground.y);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wind_flexes_tree_crowns_and_grass_tips_but_pins_their_roots() {
+        use bevy::mesh::VertexAttributeValues;
+        let board = Board::new(0);
+        let weights = |batch: Batch| {
+            let mesh = batch.mesh();
+            let Some(VertexAttributeValues::Float32x4(colours)) =
+                mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+            else {
+                panic!("missing plant colours");
+            };
+            colours.iter().map(|c| c[3] - 1.).collect::<Vec<_>>()
+        };
+        let mut pine = Batch::default();
+        board.pine(&mut pine, Vec2::ZERO, 123, true);
+        let tree = weights(pine);
+        assert_eq!(tree[0], 0.);
+        assert!(tree[35] > tree[2] && tree[2] > 0.);
+        let mut scrub = Batch::default();
+        board.scrub(&mut scrub, ivec2(-22, -1), true);
+        let grass = weights(scrub);
+        assert!(grass.iter().any(|&w| w < 0.));
+        for &[left, right, tip] in grass.as_chunks::<3>().0 {
+            if tip < 0. {
+                assert_eq!((left, right), (0., 0.));
+            }
+        }
+        // Open grass between tufts takes light from the gust. Marking
+        // pavement here would also make road paint appear to move.
+        let mut terrain = Geometry::default();
+        board.ground(&mut terrain);
+        let ground = terrain.land.points.len();
+        board.roads(&mut terrain);
+        let land = weights(terrain.land);
+        assert!(land[..ground].iter().any(|&w| w < -1.));
+        assert!(land[ground..].iter().all(|&w| w >= -1.));
+    }
 
     #[test]
     fn dappled_forest_light_wraps_and_survives_at_sector_zoom() {

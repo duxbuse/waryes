@@ -10,18 +10,68 @@ mod roads;
 pub(crate) use railways::{Route, railway};
 mod parks;
 mod reservoirs;
-pub(crate) use reservoirs::water_mains;
 pub(crate) use roads::{PAVEMENT as PAVEMENT_METRES, near_lane};
 mod detail;
 mod ruin;
+mod water;
+mod wind;
 
 use super::Game;
 use bevy::{
+    ecs::system::SystemParam,
+    mesh::MeshTag,
     prelude::*,
     tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
 };
 use geometry::Batch;
 use isle_rules::maps::{self, Map, Settlement, Style};
+
+pub(crate) fn install(app: &mut App) {
+    water::install(app);
+    wind::install(app);
+    app.add_systems(Update, advance.after(draw));
+}
+
+#[derive(Component)]
+enum SurfaceMotion {
+    Water,
+    Wind,
+}
+
+// Water, grain and tree crowns share the same scene clock. Streaming a
+// tile never restarts its gust, and replay seeks restore the same view.
+fn advance(
+    game: Res<Game>,
+    time: Res<Time>,
+    mut elapsed: Local<f64>,
+    mut surfaces: Query<(&SurfaceMotion, &mut MeshTag)>,
+) {
+    let seconds = if game.history.cursor.is_some() {
+        game.history.seconds()
+    } else {
+        if !game.solo_paused() {
+            *elapsed += time.delta_secs_f64();
+        }
+        *elapsed as f32
+    };
+    let wind = wind::tag(&game, seconds);
+    for (motion, mut tag) in &mut surfaces {
+        let value = match motion {
+            SurfaceMotion::Water => seconds.to_bits(),
+            SurfaceMotion::Wind => wind,
+        };
+        if tag.value != value {
+            tag.value = value;
+        }
+    }
+}
+
+#[derive(SystemParam)]
+pub(crate) struct Materials<'w> {
+    plain: ResMut<'w, Assets<StandardMaterial>>,
+    vegetation: ResMut<'w, Assets<wind::Surface>>,
+    water: ResMut<'w, Assets<water::Surface>>,
+}
 
 #[cfg(test)]
 mod tests {
@@ -73,11 +123,52 @@ mod tests {
         let board = Board::new(3);
         let mut terrain = Geometry::default();
         let origin = vec2(-12., -4.);
-        board.junction(&mut terrain.land, origin, 0x999999);
+        board.road_cap(&mut terrain.land, origin, 11., 0.47, 0x999999);
         assert!(!terrain.land.points.is_empty());
         for p in terrain.land.points {
             assert!((p[1] - board.surface(vec2(p[0], p[2]))).abs() < 0.03);
         }
+    }
+
+    #[test]
+    fn reservoir_shore_mesh_resolves_the_same_bends_as_movement() {
+        let board = Board::new(0);
+        let mut geo = Geometry::default();
+        board.ground(&mut geo);
+        let centre = Vec2::from(board.map.reservoirs[0].centre(1.));
+        let mut crossings = 0;
+        for tri in geo.water.points.as_chunks::<3>().0 {
+            let [a, b, c] = tri.map(|p| Vec3::from(p).xz());
+            if a.distance(centre) > 2.5 {
+                continue;
+            }
+            let d = [a, b, c].map(|p| board.shore(p));
+            if d.iter().any(|&v| v >= 0.) && d.iter().any(|&v| v < 0.) {
+                crossings += 1;
+                assert!(a.distance(c) <= 0.5 * 2_f32.sqrt() / maps::BANK_STEPS as f32);
+            }
+        }
+        assert!(crossings > 0);
+    }
+
+    #[test]
+    fn waterline_tracks_the_causeway_across_deep_water() {
+        let board = Board::new(0);
+        let mut geo = Geometry::default();
+        board.ground(&mut geo);
+        let distance = |z: f32| {
+            let i = geo
+                .water
+                .points
+                .iter()
+                .position(|&[x, _, y]| x == -10. && y == z)
+                .unwrap();
+            geo.water.uv.get(i).expect("missing waterline distance")[0]
+        };
+        // Black Isle's central road crosses the channel at z = 0.
+        // Its south bank runs 190 playable metres from the centre line.
+        assert!((distance(0.5) + 90.).abs() < 0.01);
+        assert!((distance(1.) - 10.).abs() < 0.01);
     }
 
     #[test]
@@ -113,6 +204,7 @@ mod tests {
 
 mod frontier;
 mod villages;
+pub(crate) use villages::chart_streets;
 mod woods;
 
 #[derive(Default)]
@@ -144,7 +236,7 @@ pub fn draw(
     mut commands: Commands,
     game: Res<Game>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut materials: Materials,
     mut scene: Local<Scene>,
     mut images: ResMut<Assets<Image>>,
 ) {
@@ -152,7 +244,14 @@ pub fn draw(
     let mut board = Board::new(index);
     let changed = scene.map != Some(index);
     let pixel = (game.field_open() || game.in_lobby()).then(|| game.span() / game.size.x);
-    scene.draw_frame(&mut commands, &mut meshes, &mut materials, &board, pixel);
+    scene.draw_frame(
+        &mut commands,
+        &mut meshes,
+        &mut materials.plain,
+        &board,
+        pixel,
+        game.yaw,
+    );
     if changed {
         for id in scene.landscape.drain(..) {
             commands.entity(id).despawn();
@@ -163,7 +262,16 @@ pub fn draw(
             .grain
             .get_or_insert_with(|| grain::Grain::load(&mut images));
         geo.grain = Some((grain.clone(), board.scale));
+        let water = std::mem::take(&mut geo.water);
+        let surface = board.water_surface(
+            water,
+            &mut commands,
+            &mut meshes,
+            &mut materials.water,
+            grain.waves.clone(),
+        );
         scene.landscape = geo.spawn(&mut commands, &mut meshes, &mut materials);
+        scene.landscape.push(surface);
     }
     let mut towns_changed = changed;
     let mut facilities_changed = changed;
@@ -250,19 +358,17 @@ impl Geometry {
         self,
         commands: &mut Commands,
         meshes: &mut Assets<Mesh>,
-        materials: &mut Assets<StandardMaterial>,
+        materials: &mut Materials,
     ) -> Vec<Entity> {
         let mut ids = vec![];
         enum Layer {
             Soil,
-            Water,
             Fire,
             Fields,
             Woodland,
         }
         for (mesh, layer) in [
             (self.land, Layer::Soil),
-            (self.water, Layer::Water),
             (self.fire, Layer::Fire),
             (self.fields, Layer::Fields),
             (self.woodland, Layer::Woodland),
@@ -270,16 +376,15 @@ impl Geometry {
             if mesh.points.is_empty() {
                 continue;
             }
+            let windy = mesh.windy;
             let mut mesh = mesh.mesh();
             let glow = matches!(layer, Layer::Fire);
-            let water = matches!(layer, Layer::Water);
             let woodland = matches!(layer, Layer::Woodland);
             let mut surface = Color::WHITE;
             let mut texture = None;
             if let Some((grain, scale)) = &self.grain {
                 let (image, repeat) = match layer {
                     Layer::Soil => (Some(&grain.ground), Some(2300.)),
-                    Layer::Water => (Some(&grain.sea), Some(1060.)),
                     Layer::Woodland => (Some(&grain.woodland), Some(woods::REPEAT)),
                     // Furrows use UVs along the boundaries of each plot.
                     Layer::Fields => (Some(&grain.fields), None),
@@ -309,7 +414,7 @@ impl Geometry {
                 } else {
                     surface
                 },
-                perceptual_roughness: if water { 0.58 } else { 0.92 },
+                perceptual_roughness: 0.92,
                 cull_mode: if glow {
                     None
                 } else {
@@ -325,11 +430,17 @@ impl Geometry {
                 material.emissive_exposure_weight = 1.;
                 material.emissive = LinearRgba::rgb(4., 8., 3.);
             }
-            let mut node = commands.spawn((
-                Mesh3d(meshes.add(mesh)),
-                MeshMaterial3d(materials.add(material)),
-            ));
-            if glow || water || woodland {
+            let mut node = commands.spawn(Mesh3d(meshes.add(mesh)));
+            if windy {
+                node.insert((
+                    MeshMaterial3d(materials.vegetation.add(wind::surface(material))),
+                    MeshTag::default(),
+                    SurfaceMotion::Wind,
+                ));
+            } else {
+                node.insert(MeshMaterial3d(materials.plain.add(material)));
+            }
+            if glow || woodland {
                 node.insert(bevy::light::NotShadowCaster);
             }
             ids.push(node.id());
@@ -499,21 +610,29 @@ impl Board {
         let swell = 0.13 * (p.x * 0.32 + p.y * 0.91 + (p.y * 0.8).cos()).cos();
         tint(self.paint.water, 0.9 + swell + 0.65 * inland)
     }
-    // Separate the lit crests from the sheltered gullies, including where a
-    // forest hides the ground material. Use the local relief, so flat land
-    // keeps the board palette whatever its absolute elevation.
-    fn exposure(&self, p: Vec2, height: f32) -> f32 {
+    // Use the same world-space light on soil, crops and forest. The broad
+    // samples catch folds even beyond the range of the shadow cascades.
+    fn hillshade(&self, p: Vec2, height: f32, paint: u32) -> u32 {
         if p.abs().max_element() > 50. {
-            return 1.;
+            return paint;
         }
         let [east, west, south, north] =
             [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y].map(|step| self.surface(p + step * 2.));
         let rise = height - (east + west + south + north) * 0.25;
-        // Match the key light from the northwest at strategic zoom, even
-        // beyond the range of the detailed shadow cascades.
         let aspect = 0.8 * (east - west) + 0.6 * (south - north);
-        let strength = if self.id == 3 { 0.08 } else { 0.19 };
-        1. + (rise * 0.62 + aspect * strength).clamp(-0.32, 0.38)
+        // Preserve contrast on gentle gradients without crushing steep
+        // shaded faces. Snow already reflects much more light than pasture.
+        let sun = 0.44 * aspect / (0.55 + aspect.abs());
+        let light = (sun + rise * 0.82).clamp(-0.36, 0.45);
+        if self.id == 3 {
+            return tint(paint, 1. + 0.66 * light);
+        }
+        // Cool the valley floor and warm high ground. A continuous ramp
+        // gives the same cue on either side of a ridge, including its lee.
+        let high = height / (height + 0.8);
+        let floor = mix(paint, 0x415874, 0.18);
+        let crest = mix(paint, 0xe2b975, 0.32);
+        tint(mix(floor, crest, high), 0.96 + high * 0.23 + light)
     }
 
     // Use a shared normal across the terrain and its low woodland layer.
@@ -562,10 +681,20 @@ impl Board {
             + 0.53 * (p.y * 2.33 - p.x * 1.8 + patch * 2.1).cos();
         let damp = blend(1. - run.abs() * 1.9).max(blend(1. - shore * 1.4));
         base = mix(base, mid, 0.48 * damp);
+        // Broken bars of silt and pale gravel back onto darker wet soil.
+        // Let some reaches stay rocky right up to the water.
+        if shore.abs() < 0.32 && self.distance_to_road(p) > maps::ROAD_RADIUS {
+            let silt = grain::pigment(p / 16., 32, 32);
+            let grit = grain::pigment(p / 16., 128, 128);
+            let width = 0.13 + 0.17 * silt + 0.08 * grit;
+            let gravel = if self.id == 3 { 0xb7bfc2 } else { 0xb69d74 };
+            let sediment = mix(self.paint.cliff, gravel, blend(0.68 + silt + grit * 0.55));
+            base = mix(base, sediment, blend((width - shore.abs()) * 9.));
+        }
         let grain =
             0.16 * (p.x * 2.25 + p.y * 1.38 + warp * 2.3).cos() * (p.x * 1.75 - p.y * 2.41).sin();
-        let light = self.exposure(p, v.y) * (1.08 + grain - 0.21 * damp) * (1. - 0.52 * edge);
-        (tint(base, light), normal)
+        let light = (1.08 + grain - 0.21 * damp) * (1. - 0.52 * edge);
+        (tint(self.hillshade(p, v.y, base), light), normal)
     }
     fn ground(&self, geo: &mut Geometry) {
         // Extend the sky-facing ridge around the square in wide-screen views.
@@ -599,38 +728,79 @@ impl Board {
                 let mid = (a + c) * 0.5;
                 let p = mid.xz();
                 let shore = self.shore(p);
+                if p.abs().max_element() < 50. && self.bank_mesh(geo, [a, b, c, d], mid) {
+                    continue;
+                }
                 if shore > 0.5 {
                     if p.abs().max_element() < 50. {
+                        let start = geo.land.points.len();
                         geo.land.shaded_tri([a, b, c], [ca, cb, cc], [na, nb, nc]);
                         geo.land.shaded_tri([a, c, d], [ca, cc, cd], [na, nc, nd]);
+                        geo.land.pasture(start);
                     } else {
                         // The decorative outer cliffs have their own geometry.
                         geo.land.colored_tri(a, b, c, [ca, cb, cc]);
                         geo.land.colored_tri(a, c, d, [ca, cc, cd]);
                     }
                 } else {
-                    let base = self.ground_shading(mid).0;
-                    let paint = [base, tint(base, 1.025)];
-                    let sea = self.sea_color(p);
-                    let [wa, wb, wc, wd] = [a, b, c, d].map(|v| {
-                        let p = v.xz();
-                        (
-                            v,
-                            self.shore(p)
-                                .max(maps::ROAD_RADIUS - self.distance_to_road(p)),
-                        )
-                    });
-                    let material = if shore < 0. {
-                        [0x5c6065, 0x626569]
-                    } else {
-                        paint
-                    };
-                    self.coast(geo, [wa, wb, wc], material[0], sea);
-                    self.coast(geo, [wa, wc, wd], material[1], sea);
+                    self.shore_quad(geo, [a, b, c, d]);
                 }
             }
             previous = row;
         }
+    }
+
+    fn bank_mesh(&self, geo: &mut Geometry, quad: [Vec3; 4], mid: Vec3) -> bool {
+        let fine = |p: Vec2| p.abs().max_element() < 50. && self.map.bank_cell(self.pos(p));
+        if fine(mid.xz()) {
+            // Preserve the terrain diagonal and the positions sampled by movement.
+            let step = 0.5 / maps::BANK_STEPS as f32;
+            for z in 0..maps::BANK_STEPS {
+                for x in 0..maps::BANK_STEPS {
+                    let lo = quad[0].xz() + vec2(x as f32, z as f32) * step;
+                    let sub = [Vec2::ZERO, Vec2::Y, Vec2::ONE, Vec2::X]
+                        .map(|d| self.landform(lo + d * step));
+                    self.shore_quad(geo, sub);
+                }
+            }
+            return true;
+        }
+
+        // Join every fine edge to the neighbouring cell centre. A single
+        // long edge here would leave square seams in the gravel and shallows.
+        let adjacent =
+            [Vec2::NEG_X, Vec2::Y, Vec2::X, Vec2::NEG_Y].map(|dir| fine(mid.xz() + dir * 0.5));
+        if !adjacent.contains(&true) {
+            return false;
+        }
+        let centre = self.bank_vertex(mid);
+        let sea = self.sea_color(mid.xz());
+        for (i, split) in adjacent.into_iter().enumerate() {
+            let steps = if split { maps::BANK_STEPS } else { 1 };
+            let mut a = self.bank_vertex(quad[i]);
+            for n in 1..=steps {
+                let b = self.bank_vertex(quad[i].lerp(quad[(i + 1) % 4], n as f32 / steps as f32));
+                self.coast(geo, [a, b, centre], 0x5c6065, sea);
+                a = b;
+            }
+        }
+        true
+    }
+
+    fn bank_vertex(&self, v: Vec3) -> (Vec3, f32) {
+        let p = v.xz();
+        (
+            v,
+            self.shore(p)
+                .max(maps::ROAD_RADIUS - self.distance_to_road(p)),
+        )
+    }
+
+    fn shore_quad(&self, geo: &mut Geometry, quad: [Vec3; 4]) {
+        let sea = self.sea_color((quad[0] + quad[2]).xz() * 0.5);
+        let [a, b, c, d] = quad.map(|v| self.bank_vertex(v));
+        self.coast(geo, [a, b, c], 0x5c6065, sea);
+        self.coast(geo, [a, c, d], 0x626569, sea);
     }
 
     // Clip the shore at the boundary between water and traversable ground.
@@ -662,6 +832,12 @@ impl Board {
                 c,
                 [a, b, c].map(|v| mix(water, self.sea_color(v.xz()), 0.97)),
             );
+            // Interpolate the same zero crossing as the clipped bank. A
+            // causeway shortens the wet span without changing river depth.
+            let metres = water::METRES;
+            geo.water
+                .uv
+                .extend(triangle.map(|(v, edge)| [-edge * metres, -self.shore(v.xz()) * metres]));
         }
         // Share vertex colours with the adjacent inland triangles. Flat
         // per-cell colour would outline the sampling grid around the bank.

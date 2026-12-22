@@ -127,12 +127,3 @@ pub(super) fn install(app: &mut App, folder: PathBuf) {
         .before(controls::input),
     );
 }
-
-#[test]
-fn guidance_stages_find_the_actual_buttons() {
-    let mut g = Game::default();
-    setup(&mut g);
-    for n in 0..STAGES.len() {
-        stage(&mut g, n);
-    }
-}

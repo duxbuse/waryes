@@ -225,7 +225,28 @@ impl State {
     }
 
     pub(super) fn reinforce(&mut self, owner: usize, batch: &[Reinforcement]) -> bool {
-        if batch.is_empty() || batch.len() > 64 {
+        self.buy_batch(owner, batch, None)
+    }
+
+    pub(super) fn buy_batch(
+        &mut self,
+        owner: usize,
+        batch: &[Reinforcement],
+        station: Option<usize>,
+    ) -> bool {
+        // Check the whole purchase before charging for any of it.
+        let capacity = if let Some(stop) = station {
+            match self.train_for(owner) {
+                None => TRAIN_CAPACITY,
+                Some(t) if t.station == Some(stop) && t.can_load() => {
+                    TRAIN_CAPACITY - t.cargo.len()
+                }
+                Some(_) => return false,
+            }
+        } else {
+            64
+        };
+        if batch.is_empty() || batch.len() > capacity {
             return false;
         }
         let team = self.side(owner);
@@ -246,6 +267,9 @@ impl State {
             let Some(card) = deck.cards.get(index) else {
                 return false;
             };
+            if station.is_some() && (gate.is_some() || !card.rail_eligible()) {
+                return false;
+            }
             if stock.get(index).copied().unwrap_or(0) == 0
                 || !dest
                     .iter()
@@ -265,6 +289,7 @@ impl State {
                 Some(Aircrew {
                     slot,
                     kills: 0,
+                    points_destroyed: 0,
                     veterancy: card.veterancy,
                 })
             } else {
@@ -283,6 +308,10 @@ impl State {
             let cpu = &mut self.cpu[owner - 2];
             cpu.credits = balance;
             cpu.remaining = stock;
+        }
+        if let Some(stop) = station {
+            self.load_train(owner, stop, batch);
+            return true;
         }
         for (&item, crew) in batch.iter().zip(crews) {
             if self.phase == Phase::Lobby {
@@ -333,7 +362,13 @@ impl State {
         });
     }
 
-    fn spawn_pair(&mut self, owner: usize, card: usize, pos: Point, crew: Option<Aircrew>) -> u32 {
+    pub(super) fn spawn_pair(
+        &mut self,
+        owner: usize,
+        card: usize,
+        pos: Point,
+        crew: Option<Aircrew>,
+    ) -> u32 {
         let id = self.next_id;
         let team = self.side(owner);
         let entry = self.account(owner).0.cards[card];
@@ -368,6 +403,7 @@ impl State {
             let u = self.units.last_mut().unwrap();
             u.air_slot = Some(crew.slot);
             u.kills = crew.kills;
+            u.points_destroyed = crew.points_destroyed;
             u.veterancy = crew.veterancy;
         }
         id

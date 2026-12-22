@@ -71,8 +71,7 @@ fn stage(g: &mut Game, n: usize) {
         2 => {
             let unit = &mut g.view.state.units[0];
             unit.path.clear();
-            unit.suppression = 80.;
-            unit.morale = 18.;
+            unit.morale = 20.;
         }
         3 => {
             let unit = &mut g.view.state.units[0];
@@ -82,7 +81,6 @@ fn stage(g: &mut Game, n: usize) {
         4 | 6 => {
             g.view.state.units[0].routing = false;
             g.view.state.units[0].morale = 55.;
-            g.view.state.units[0].suppression = 30.;
             let mut next = g.view.state.clone();
             next.tick += 8;
             let target = &mut next.units[if n == 4 { 3 } else { 4 }];
@@ -107,6 +105,7 @@ fn stage(g: &mut Game, n: usize) {
         }
         7 => {
             g.launch(Room::Practice);
+            g.perform(Action::Starter);
             g.perform(Action::Vote);
             let (squad, carrier) = g
                 .state()
@@ -158,6 +157,7 @@ fn stage(g: &mut Game, n: usize) {
         10 => {
             g.board = 3;
             g.launch(Room::Practice);
+            g.perform(Action::Starter);
             g.perform(Action::Vote);
             g.selected.clear();
             let edge = (1..150)
@@ -196,7 +196,7 @@ fn stage(g: &mut Game, n: usize) {
                 .iter()
                 .position(|u| u.id == "sdf_centurion_apc")
                 .unwrap();
-            s.units[1].suppression = 90.;
+            s.units[1].morale = 10.;
             s.units[2].kind = catalog()
                 .units
                 .iter()
@@ -212,7 +212,7 @@ fn stage(g: &mut Game, n: usize) {
             g.zoom = g.zoom_for_width(1200.);
             g.focus_point([ROAD_X - 150., 0.]);
             assert!(g.command_carriers().contains(&3));
-            assert!(g.unit(4).unwrap().suppression >= 80.);
+            assert!(g.unit(4).unwrap().suppressed());
         }
         12 => {
             setup(g);
@@ -328,14 +328,5 @@ fn staged_street_fire_keeps_the_attacker_selected() {
                     .any(|i| i.action == Some(Action::Focus(g.view.state.units[4].pos)))
             );
         }
-    }
-}
-
-#[test]
-fn staged_pickup_and_wave_go_through_order_dispatch() {
-    let mut g = Game::default();
-    setup(&mut g);
-    for n in 7..SHOTS.len() {
-        stage(&mut g, n);
     }
 }

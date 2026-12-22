@@ -9,6 +9,16 @@ fn validation_checks_every_gate_mode_and_terrain_cell() {
         let map = maps::get(id);
         let gates = map.entries.iter().flatten().count();
         assert_eq!(report["routesChecked"], gates * map.zones.len() * 2);
+        let streets = map
+            .town_streets
+            .iter()
+            .map(|s| s.segments().count())
+            .sum::<usize>();
+        assert_eq!(
+            report["roadSegmentsChecked"],
+            map.roads.len() + map.secondary_roads.len() + streets + 2 * map.plant_lanes().len()
+        );
+        assert_eq!(report["roadComponents"], 1);
         let land = report["landSamples"].as_u64().unwrap();
         let water = report["waterSamples"].as_u64().unwrap();
         let obstacles = report["obstacleSamples"].as_u64().unwrap();

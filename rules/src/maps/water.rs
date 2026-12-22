@@ -1,7 +1,146 @@
-//! Municipal storage basins. Coordinates are hundredths of map width.
+//! River, lake and reservoir banks. Coordinates are hundredths of map width.
 //! Only the atlas defines them. Scaled prototypes can leave them out.
+use super::noise::noise;
 use super::*;
-use glam::Vec2;
+use glam::{Vec2, vec2};
+
+// Work in atlas units so scenery, movement and the minimap see the same
+// coves. Rotate between scales to keep the contours off the grid axes.
+fn eroded_bank(p: Vec2) -> f32 {
+    let q = vec2(0.8 * p.x - 0.6 * p.y, 0.6 * p.x + 0.8 * p.y);
+    noise(p * 0.25) * 0.94
+        + noise(q * 0.72) * 0.38
+        + noise(p * 1.7) * 0.14
+        + noise(q * 4.2) * 0.065
+        + noise(p * 9.1) * 0.032
+}
+
+// Narrow spurs run out into the closed lakes from their surrounding
+// ridges. Pair them by half-turn like the two lake districts in the atlas.
+fn headlands(index: usize, [x, z]: Point, distance: f32) -> f32 {
+    let spurs: &[(Point, Point, f32)] = match index {
+        2 => &[
+            ([-13., -18.], [-10.7, -16.6], 1.72),
+            ([-4., -22.], [-2.7, -17.55], 1.38),
+            ([0., -7.], [2.3, -8.6], 1.85),
+            ([10., -10.], [8.5, -12.45], 0.82),
+            ([6., -24.], [7.25, -22.9], 1.02),
+        ],
+        4 => &[
+            ([-25., -27.], [-21., -29.], 0.92),
+            ([-18., -34.], [-16., -29.], 1.),
+            ([-13., -21.], [-11., -23.], 0.67),
+            ([17., -18.], [21.1, -16.4], 1.28),
+            ([24., -12.], [22., -13.5], 0.97),
+            ([17., -9.], [18.6, -10.3], 0.66),
+        ],
+        _ => return distance,
+    };
+    let p = if z < 0. { [x, z] } else { [-x, -z] };
+    spurs.iter().fold(distance, |d, &(a, b, r)| {
+        let q = project(p, [a, b]);
+        let radius = r * (0.45 + length(q, b) / length(a, b));
+        // A smooth union rounds the root where the spur joins the bank.
+        let spur = radius - length(p, q);
+        let overlap = (1. - (d - spur).abs() / 1.6).max(0.);
+        d.max(spur) + 0.4 * overlap * overlap
+    })
+}
+
+pub(super) fn channel(index: usize, p: Point, distance: f32) -> f32 {
+    if distance >= 2.5 {
+        return distance;
+    }
+    let distance = headlands(index, p, distance);
+    let strength = match index {
+        1 => 0.47, // Narrow industrial canals
+        3 => 1.12, // Broken fjord coast
+        _ => 1.,
+    };
+    let relief = eroded_bank(Vec2::from(p) + vec2(13.7, -21.3) * index as f32);
+    // Let headlands project farther into a channel than the inlets cut
+    // into the surrounding settlements. Fade back to the deep channel.
+    let offset = if relief < 0. { relief * 0.44 } else { relief };
+    distance + strength * offset * smooth((2.5 + distance) / 1.7) * smooth((1.5 - distance) / 1.1)
+}
+
+/// A 100 m terrain cell spans eight 12.5 m bank intervals at playable scale.
+pub const BANK_STEPS: usize = 8;
+
+#[derive(Debug)]
+pub(super) struct Bank {
+    samples: [[f32; BANK_STEPS + 1]; BANK_STEPS + 1],
+    pub(super) mixed: bool,
+}
+
+impl Bank {
+    pub(super) fn corners(&self, x: usize, z: usize) -> [f32; 4] {
+        let rows = &self.samples;
+        [
+            rows[z][x],
+            rows[z][x + 1],
+            rows[z + 1][x],
+            rows[z + 1][x + 1],
+        ]
+    }
+
+    pub(super) fn value(&self, uv: Point) -> f32 {
+        let [u, v] = uv.map(|v| v * BANK_STEPS as f32);
+        let [x, z] = [u, v].map(|v| (v as usize).min(BANK_STEPS - 1));
+        bilinear(self.corners(x, z), u - x as f32, v - z as f32)
+    }
+}
+
+fn bilinear([a, b, c, d]: [f32; 4], u: f32, v: f32) -> f32 {
+    let top = a + (b - a) * u;
+    top + (c + (d - c) * u - top) * v
+}
+
+impl Map {
+    /// Only refine the narrow strip around the shore. Blend back to the
+    /// coarse field at the strip boundary so depth and bank colours join.
+    pub(super) fn bake_banks(&self, shore: impl Fn(Point) -> f32) -> Vec<Option<Box<Bank>>> {
+        let scale = self.size / 100.;
+        let mut banks = Vec::with_capacity(self.samples.len());
+        for k in 0..self.samples.len() {
+            let (i, j) = (k % SIDE, k / SIDE);
+            if i == SIDE - 1 || j == SIDE - 1 {
+                banks.push(None);
+                continue;
+            }
+            let coarse = [k, k + 1, k + SIDE, k + SIDE + 1].map(|i| self.samples[i].shore / scale);
+            if coarse.iter().all(|&d| d > 0.9) || coarse.iter().all(|&d| d < -0.9) {
+                banks.push(None);
+                continue;
+            }
+            let mut wet = false;
+            let mut dry = false;
+            let samples = std::array::from_fn(|z| {
+                std::array::from_fn(|x| {
+                    let [u, v] = [x, z].map(|n| n as f32 / BANK_STEPS as f32);
+                    let p = [i as f32 + u, j as f32 + v].map(|n| (n - MID) / STEP as f32 * scale);
+                    let base = bilinear(coarse, u, v);
+                    let value =
+                        base + (shore(p) / scale - base) * smooth((0.9 - base.abs()) / 0.35);
+                    wet |= value < 0.;
+                    dry |= value >= 0.;
+                    value
+                })
+            });
+            banks.push(Some(Box::new(Bank {
+                samples,
+                mixed: wet && dry,
+            })));
+        }
+        banks
+    }
+
+    pub fn bank_cell(&self, p: Point) -> bool {
+        self.banks[self.cell(p).0]
+            .as_ref()
+            .is_some_and(|bank| bank.mixed)
+    }
+}
 
 #[derive(Debug)]
 enum Catchment {
@@ -27,19 +166,20 @@ impl Reservoir {
         self.pos.map(|v| v * scale)
     }
 
-    /// Match the half-percent shore samples used by map picking.
+    /// Match the fine bank samples used by map picking.
     pub fn contains(&self, p: Point, scale: f32) -> bool {
         let [x, z] = p.map(|v| v / scale);
         if (self.pos[0] - x).abs().max((self.pos[1] - z).abs()) > 2.5 {
             return false;
         }
-        let [a, b] = [x, z].map(|v| (v * 2.).floor() * 0.5);
+        let step = (STEP * BANK_STEPS) as f32;
+        let [a, b] = [x, z].map(|v| (v * step).floor() / step);
         let row = |y| {
             let l = self.distance([a, y]);
-            l + (self.distance([a + 0.5, y]) - l) * 2. * (x - a)
+            l + (self.distance([a + step.recip(), y]) - l) * step * (x - a)
         };
         let top = row(b);
-        top + (row(b + 0.5) - top) * 2. * (z - b) < 0.
+        top + (row(b + step.recip()) - top) * step * (z - b) < 0.
     }
 
     /// Centreline of the flat spillway at the low end of the basin.
@@ -71,13 +211,19 @@ impl Reservoir {
         let bank = length(p, [0., 0.]) - 1.35;
         let valley = match self.profile {
             Fork => bank
-                .min(inlet([-0.93, -1.43], 0.70))
+                .min(inlet([-0.72, -1.48], 0.58))
                 .min(inlet([1.15, -0.90], 0.56)),
             Inlet => bank.min(inlet([-0.87, -1.33], 0.62)),
             Bend => bank.min(inlet([1.07, -0.88], 0.56)),
             Broad => bank,
         };
-        valley.max(p[1] - 1.) * d
+        let bank = if reach < 3. {
+            let relief = eroded_bank(vec2(x, z) * (3.2 / d));
+            valley + 0.35 * relief * smooth((0.9 - p[1]) * 2.) * smooth(3. - reach)
+        } else {
+            valley
+        };
+        bank.max(p[1] - 1.) * d
     }
 }
 
@@ -97,7 +243,9 @@ impl Map {
     fn plant_lane(&self, lake: &Reservoir) -> [Vec2; 3] {
         let dam = Vec2::from(lake.dam(self.size / 100.));
         let forward = (dam - Vec2::from(lake.centre(self.size / 100.))).normalize();
-        let gate = dam + forward * 192.;
+        // Run the ramp beyond the pump house (206 m from the dam) before
+        // turning east, leaving the full shoulder clear of the building.
+        let gate = dam + forward * 224.;
         let mut options = Vec::new();
         for &edge in self.roads.iter().chain(&self.secondary_roads) {
             let [a, b] = edge.map(Vec2::from);
@@ -267,6 +415,32 @@ pub(super) fn reservoirs(map_index: usize) -> &'static [Reservoir] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vehicles_can_drive_the_service_lane_to_every_pump_court() {
+        for index in 0..COUNT {
+            for map in [scenery(index), get(index)] {
+                for (lake, lane) in map.reservoirs.iter().zip(map.plant_lanes()) {
+                    for &[a, b] in lane.array_windows::<2>() {
+                        assert!(
+                            map.segment_open(a.into(), b.into()),
+                            "{} on {} at {} m, {a} to {b}",
+                            lake.name,
+                            map.name,
+                            map.size
+                        );
+                        assert!(
+                            map.paved(a.midpoint(b).into()),
+                            "unpaved approach to {} on {}",
+                            lake.name,
+                            map.name
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn every_district_has_a_reserve_of_real_water_nearby() {
         for map in (0..COUNT).map(get) {
@@ -359,4 +533,76 @@ fn sampled_shorelines_show_distinct_catchments_without_cutting_another_waterway(
             map.name
         );
     }
+}
+
+#[test]
+fn black_isle_river_banks_vary_independently_along_a_straight_reach() {
+    let map = get(0);
+    let scale = map.size / 100.;
+    // Between the two authored bends, measure the water width every 100 m.
+    let widths = (6..38).map(|i| {
+        let z = i as f32 * 0.5 * scale;
+        (-180..-40)
+            .filter(|&x| map.shore([x as f32 * 0.1 * scale, z]) < 0.)
+            .count()
+    });
+    assert!(widths.clone().max().unwrap() - widths.min().unwrap() >= 6);
+}
+
+#[test]
+fn reservoir_banks_have_detail_between_height_samples() {
+    let map = get(0);
+    let scale = map.size / 100.;
+    let [x, z] = map.reservoirs[0].centre(scale);
+    let mut deviation = 0_f32;
+    for i in -4..4 {
+        for j in -4..4 {
+            let distances = [0., 0.25, 0.5].map(|dx| {
+                map.shore([
+                    x + (i as f32 * 0.5 + dx) * scale,
+                    z + j as f32 * 0.5 * scale,
+                ])
+            });
+            let [a, b, c] = distances;
+            if a.signum() != c.signum() {
+                deviation = deviation.max((b - (a + c) * 0.5).abs());
+            }
+        }
+    }
+    assert!(
+        deviation > 5.,
+        "largest mid-edge deviation was {deviation} m"
+    );
+}
+
+#[test]
+fn every_board_keeps_the_new_headlands_reachable() {
+    for map in (0..COUNT).map(get) {
+        let survey = map.ground_survey();
+        assert_eq!(
+            survey.detached_land, 0,
+            "{} near {:?}",
+            map.name, survey.first_detached
+        );
+    }
+}
+
+#[test]
+fn movement_rejects_shortcuts_across_small_inlets() {
+    let map = get(0);
+    let step = map.size / (SIDE - 1) as f32;
+    let mut inlets = 0;
+    for j in 0..SIDE - 1 {
+        for i in 0..SIDE - 1 {
+            let [x, z] = [i, j].map(|v| (v as f32 - MID) * step);
+            let a = [x, z];
+            let b = [x + step, z + step];
+            if map.ground(a) && map.ground(b) && !map.ground(interpolate(a, b, 0.5)) {
+                assert!(!map.ground_segment(a, b));
+                assert!(!map.ground_segment(b, a));
+                inlets += 1;
+            }
+        }
+    }
+    assert!(inlets > 0);
 }

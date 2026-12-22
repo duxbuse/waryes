@@ -110,6 +110,9 @@ fn cues(g: &Game, view: View) -> Vec<mix::Cue> {
     if !view.audible() {
         return cues;
     }
+    if let Some(pos) = g.feedback.whistle {
+        cues.extend(spatial(g, view, Sound::Whistle, pos, 0, false));
+    }
     for event in &g.feedback.new {
         if let Some(shot) = event.source {
             let id = &catalog().units[shot.unit.kind].weapons[shot.slot].id;
@@ -127,7 +130,7 @@ fn cues(g: &Game, view: View) -> Vec<mix::Cue> {
             let sound = match hit.outcome {
                 Outcome::Unaffected => continue,
                 Outcome::Destroyed if hit.unit.is_some_and(|u| u.airborne) => Sound::Intercept,
-                Outcome::Destroyed => Sound::Explosion,
+                Outcome::Detonation { .. } | Outcome::Destroyed => Sound::Explosion,
                 Outcome::Miss if hit.unit.is_some_and(|u| u.airborne) => continue,
                 Outcome::Miss => Sound::Miss,
                 Outcome::Glance => Sound::Glance,

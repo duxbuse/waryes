@@ -59,12 +59,52 @@ impl Air {
     }
 
     pub fn vehicle(&mut self, u: &Unit, t: Transform, pose: motion::Pose) {
-        if self.detail == 0. || self.wakes.len() == MAX_WAKES {
+        if self.detail == 0. {
             return;
         }
         let (speed, heading) = pose.travel();
-        if speed.abs() > 0.07 && !u.can_fly() && !catalog().units[u.kind].can_be_transported {
+        if self.wakes.len() < MAX_WAKES
+            && speed.abs() > 0.07
+            && !u.can_fly()
+            && !catalog().units[u.kind].can_be_transported
+        {
             self.wakes.push((t, speed, heading, u.id));
+        }
+        // Reserve most of the shared cloud budget for combat reports.
+        let (time, idle) = pose.idle(u);
+        if idle <= 0. || self.clouds.len() >= 96 || catalog().units[u.kind].skimmer() {
+            return;
+        }
+        use models::Kind::*;
+        let vent = match role(u) {
+            Battery if motion::dismounted_gun(u) => return,
+            Titan | Carrier | TrackedAA | Battery => vec3(-1.52, 1.55, 0.42),
+            Guard | Support | Radar | Array => vec3(-1.68, 0.65, 0.52),
+            Base => vec3(1.85, 1.52, -1.45),
+            _ => return,
+        };
+        let source = t.transform_point(vent);
+        let jet = if role(u) == Base {
+            Vec3::ZERO
+        } else {
+            t.rotation * Vec3::NEG_X
+        };
+        let wind = vec3(0.54, 0., 0.84);
+        // Vent first, then rise and disperse in the same breeze as the trees.
+        // Rebuild only from this frame's visible vehicles, so there is no
+        // residual marker for an engine that has disappeared into the fog.
+        for i in 0..4 {
+            let age = (time * 0.71 + i as f32 * 0.25).fract();
+            let drift =
+                jet * (1. - (-3. * age).exp()) + Vec3::Y * age * 1.75 + wind * (age * age * 1.28);
+            let plume = ((time - age / 0.71) * 3.1).sin();
+            let opacity = (0.38 + 0.14 * plume) * (age * 8.).min(1.) * (1. - age).powi(2);
+            self.cloud(
+                source + drift * t.scale.x,
+                (0.22 + age * 0.83) * t.scale.x,
+                vec3(0.36, 0.39, 0.43),
+                idle * opacity,
+            );
         }
     }
 
@@ -78,6 +118,7 @@ impl Air {
     ) {
         let title = g.room == Room::Home && g.settings.quality != settings::Quality::Low;
         let mut enabled = title
+            || g.field_open() && !g.state().smoke.is_empty()
             || !self.flashes.is_empty()
             || !self.clouds.is_empty()
             || (self.detail > 0. && (!g.feedback.burns.is_empty() || !self.wakes.is_empty()));
@@ -132,6 +173,7 @@ impl Air {
                         );
                     }
                 }
+                smoke::screens(&mut ink, g, camera);
                 for &(body, speed, heading, id) in &self.wakes {
                     dust(
                         &mut ink,
@@ -336,6 +378,49 @@ mod tests {
     use super::*;
 
     #[test]
+    fn parked_tank_exhaust_freezes_on_pause_and_leaves_with_the_tank() {
+        let mut g = Game::default();
+        g.launch(Room::Practice);
+        g.view.state.phase = Phase::Playing;
+        g.settings.quality = settings::Quality::High;
+        g.zoom = g.zoom_for_width(300.);
+        let unit = Unit {
+            id: 12,
+            hp: 12.,
+            kind: catalog()
+                .units
+                .iter()
+                .position(|u| u.id == "sdf_bastion_mbt")
+                .unwrap(),
+            ..default()
+        };
+        let mut poses = motion::Poses::default();
+        let mut air = Air::default();
+        let mut sample = |g: &Game| {
+            let dt = poses.begin(g, 0.1);
+            let pose = poses.update(g, &unit, Vec2::ZERO, dt);
+            air.begin(g, dt);
+            air.vehicle(&unit, Transform::IDENTITY, pose);
+            assert!(air.wakes.is_empty());
+            air.clouds.clone()
+        };
+        for _ in 0..10 {
+            sample(&g);
+        }
+        let before = sample(&g);
+        assert!(!before.is_empty());
+        assert!(before.iter().all(|(p, ..)| p.x < 0. && p.y > 1.));
+        // At least one wisp clears the rear edge of the hull.
+        assert!(before.iter().any(|(p, _, _, a)| p.x < -1.87 && *a > 0.04));
+        let after = sample(&g);
+        assert_ne!(before, after);
+        g.paused = true;
+        assert_eq!(sample(&g), after);
+        air.begin(&g, 0.);
+        assert!(air.clouds.is_empty());
+    }
+
+    #[test]
     fn offscreen_burns_hide_the_layer_without_uploading_an_empty_mesh() {
         let mut g = Game::default();
         g.launch(Room::Practice);
@@ -345,6 +430,7 @@ mod tests {
         let pos = [-8020., 0.];
         g.focus_point(pos);
         g.feedback.burns.push_back(feedback::Burn {
+            train_owner: None,
             id: 1,
             pos,
             age: 2.,

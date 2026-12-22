@@ -52,7 +52,7 @@ impl State {
             }
         };
         for u in &self.units {
-            if u.team != team || !u.alive() || u.routing || u.returning {
+            if u.team != team || !u.alive() || u.train() || u.routing || u.returning {
                 continue;
             }
             let c = self.account(u.owner).0.cards[u.card];
@@ -69,7 +69,7 @@ impl State {
                 Some(mover.path.last().copied().unwrap_or(mover.pos)),
             );
         }
-        for d in &self.deliveries {
+        for d in self.inbound() {
             if d.team == team {
                 count(
                     self.account(d.owner).0.cards[d.card].unit,
@@ -372,6 +372,8 @@ mod tests {
         assert!(s.reinforce(0, &[r]));
         let d = &s.deliveries[1];
         assert_eq!(Some(d.gate), r.gate);
+        // The unarmed truck should travel fast, even in a mechanized deck.
+        assert_eq!(d.movement, Travel::Fast);
         assert!(s.delivery_arrival_tick(d).unwrap() < s.deliveries[0].tick);
     }
 

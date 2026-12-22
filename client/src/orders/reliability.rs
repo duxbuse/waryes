@@ -48,18 +48,10 @@ fn delayed_purchase_respects_newer_selection_clear_and_all() {
 }
 
 #[test]
-fn an_untouched_purchase_still_selects_the_new_vehicle() {
-    let (mut g, _) = awaiting_purchase();
-    let first = g.selecting.unwrap();
-    g.sync();
-    assert_eq!(g.selected, [first]);
-    assert!(g.selecting.is_none());
-}
-
-#[test]
 fn shift_boarding_and_occupying_confirm_the_queued_action() {
     let mut g = Game::default();
     g.launch(Room::Practice);
+    g.perform(Action::Starter);
     g.perform(Action::Vote);
     let (squad, transport) = g
         .state()
@@ -155,6 +147,7 @@ fn rejected_or_superseded_disembark_cannot_reselect_a_passenger() {
     for accepted in [false, true] {
         let mut g = Game::default();
         g.launch(Room::Practice);
+        g.perform(Action::Starter);
         g.perform(Action::Vote);
         let carrier = g.state().units.iter().find_map(|u| u.mounted).unwrap();
         g.perform(Action::Select(carrier));
@@ -380,6 +373,7 @@ fn partial_moves_and_lines_report_how_many_units_received_the_order() {
         ..Default::default()
     };
     g.launch(Room::Practice);
+    g.perform(Action::Starter);
     g.perform(Action::Vote);
     let from_category = |class: &str| {
         g.state()

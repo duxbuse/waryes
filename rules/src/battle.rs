@@ -8,11 +8,14 @@ use std::sync::Arc;
 pub(crate) mod bot;
 mod clock;
 mod combat;
+pub use combat::PendingShell;
 mod deploy;
 mod estimate;
 pub(crate) mod feedback;
 mod movement;
+pub(crate) mod rail;
 mod sites;
+pub(crate) mod smoke;
 mod sorties;
 #[cfg(test)]
 mod tests;
@@ -119,6 +122,10 @@ impl State {
             remaining,
             units: Vec::new(),
             combat: Vec::new(),
+            shells: Vec::new(),
+            pending_shells: Vec::new(),
+            smoke: Vec::new(),
+            canisters: Vec::new(),
             combat_history: None,
             zones: vec![Control::default(); map.zones.len()],
             buildings,
@@ -126,6 +133,7 @@ impl State {
             overtime: false,
             winner: None,
             deliveries: Vec::new(),
+            trains: Vec::new(),
             hangar: Vec::new(),
             cpu: Vec::new(),
             relay: None,
@@ -141,7 +149,7 @@ impl State {
 
     // Owner 0 and 1 are the two primary commanders. Additional commanders
     // share objectives and sight with their side, never orders or purchases.
-    fn side(&self, owner: usize) -> usize {
+    pub fn side(&self, owner: usize) -> usize {
         if owner < 2 {
             owner
         } else {
@@ -383,6 +391,14 @@ impl State {
             (Phase::Lobby | Phase::Playing, Order::Buy { card, pos }) => {
                 return usize::from(self.purchase(owner, &[(card, pos)]));
             }
+            (Phase::Playing, Order::SendTrain) => return usize::from(self.send_train(owner)),
+            (Phase::Playing, Order::RefundTrain) => return usize::from(self.refund_train(owner)),
+            (Phase::Playing, Order::Rail(wave)) => {
+                return usize::from(self.book_train(owner, &wave, None));
+            }
+            (Phase::Playing, Order::RailTo { station, batch }) => {
+                return usize::from(self.book_train(owner, &batch, Some(station)));
+            }
             (Phase::Playing, Order::Reinforce(wave)) => {
                 return usize::from(self.reinforce(owner, &wave));
             }
@@ -409,13 +425,7 @@ impl State {
                 );
             }
             (Phase::Lobby | Phase::Playing, Order::ToggleFire(ids)) => {
-                return self.split_command_count(
-                    owner,
-                    &ids,
-                    |u| u.return_fire,
-                    Action::ReturnFire(false),
-                    Action::ReturnFire(true),
-                );
+                return self.toggle_fire_count(owner, &ids);
             }
             (Phase::Lobby | Phase::Playing, Order::Formation { movement, slots }) => {
                 return self.drawn_formation_count(owner, movement, &slots);
@@ -445,6 +455,7 @@ impl State {
             }
         }
         self.tick += 1;
+        self.advance_smoke();
         if let Some(history) = &mut self.combat_history {
             for stream in Arc::make_mut(history) {
                 stream.expire(self.tick);
@@ -452,6 +463,7 @@ impl State {
         }
         self.advance_units();
         self.score();
+        self.advance_trains();
         self.deliver();
     }
 
@@ -463,9 +475,17 @@ impl State {
         }
         let team = self.team(seat);
         let mut view = self.clone();
+        view.pending_shells.clear();
+        view.smoke
+            .retain(|c| c.team == team || self.sees_smoke(team, c.pos));
+        view.canisters.retain(|c| {
+            c.team == team
+                || self.observes_ground(team, c.origin) && self.observes_ground(team, c.pos)
+        });
         if let Some(history) = view.combat_history.take() {
             // Cloning the host state shares history. Copy only this team's cues.
             view.combat.clone_from(&history[team].events);
+            view.shells = self.shell_sightings(team);
         }
         if seat >= 2 {
             // Present the guest's own account in the ordinary primary slot.
@@ -505,6 +525,12 @@ impl State {
             for plane in &mut view.hangar {
                 plane.owner = normalize(plane.owner);
             }
+            for train in &mut view.trains {
+                train.owner = normalize(train.owner);
+                for cargo in &mut train.cargo {
+                    cargo.owner = train.owner;
+                }
+            }
             for d in &mut view.deliveries {
                 d.owner = normalize(d.owner);
             }
@@ -512,6 +538,7 @@ impl State {
         view.decks[1 - team] = catalog().starters[0].clone();
         view.remaining[1 - team].clear();
         view.credits[1 - team] = 0;
+        view.trains.retain(|t| t.owner == team);
         view.deliveries.retain(|d| d.owner == team);
         view.hangar.retain(|plane| plane.owner == team);
         for cpu in &mut view.cpu {
@@ -541,6 +568,7 @@ impl State {
         let visible: Vec<_> = view.units.iter().map(|u| u.id).collect();
         for u in &mut view.units {
             u.movement_residual = [0.; 2];
+            u.defense_heading = None;
             // Preserve a friendly squad’s exposure timer without sharing the aim point
             // or any pre-contact shot history from opponents.
             u.shot = u
@@ -550,6 +578,10 @@ impl State {
                 })
                 .map(|(when, _)| (when, u.pos));
             u.plane_launch = None;
+            u.smoke_service = 0;
+            if u.owner != team {
+                u.smoke_spent = false;
+            }
             u.retaliate = None;
             u.scan = 0;
             if u.team != team || u.owner != team {
@@ -567,8 +599,11 @@ impl State {
                 }
                 for weapon in &mut u.weapons {
                     weapon.scan = 0;
+                    weapon.pivoting = false;
                     if weapon.target.is_some_and(hidden) {
                         weapon.target = None;
+                        weapon.bearing = None;
+                        weapon.turning = false;
                         weapon.aim = 0;
                         weapon.required = 0;
                     }
@@ -615,15 +650,18 @@ impl State {
     }
 
     fn ground_lane(&self, observer: &Unit, pos: Point, range: f32) -> bool {
-        self.map()
-            .ground_visible_from(observer.lookout(), observer.pos, pos, range, |i| {
-                self.buildings[i] > 0.
-            })
+        !smoke_blocks(&self.smoke, observer.pos, pos)
+            && self
+                .map()
+                .ground_visible_from(observer.lookout(), observer.pos, pos, range, |i| {
+                    self.buildings[i] > 0.
+                })
     }
 
-    fn observes_ground(&self, team: usize, pos: Point) -> bool {
+    pub fn observes_ground(&self, team: usize, pos: Point) -> bool {
         self.units.iter().any(|u| {
             u.present()
+                && !u.train()
                 && u.team == team
                 && u.data()
                     .ground_sight()

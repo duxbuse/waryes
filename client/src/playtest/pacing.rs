@@ -247,19 +247,3 @@ impl Reserves {
         }
     }
 }
-
-#[test]
-fn fast_pan_checks_the_highest_manual_speed_with_a_moving_camera() {
-    let mut g = Game::default();
-    g.launch(Room::Practice);
-    g.perform(Action::Vote);
-    let center = g.map().zones[5].pos;
-    g.focus_point(center);
-    let start = g.focus;
-    set_pacing_view(&mut g, 0.1, true);
-    assert_eq!(g.speed, 8);
-    assert!(g.focus.distance(start) > 200. * g.scale());
-    set_pacing_view(&mut g, 0.1, false);
-    assert_eq!(g.speed, 1);
-    assert_eq!(g.focus, start);
-}

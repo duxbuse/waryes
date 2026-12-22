@@ -241,8 +241,8 @@ fn crater_stage(g: &mut Game, frame: i32) {
     state.combat.clear();
     // Stagger the three launches to land together. The tank remains in frame for scale.
     for (id, name, when, x, z, tx, tz) in [
-        (1, "sdf_tremor_cannon", 12, 145., 22., 21., -8.),
-        (2, "sdf_vortex_missile", 13, 130., -24., 2., 9.),
+        (1, "sdf_tremor_cannon", 12, 475., 22., 21., -8.),
+        (2, "sdf_vortex_missile", 13, 448., -24., 2., 9.),
         (3, "sdf_bastion_mbt", 22, -42., -8., -18., -8.),
     ] {
         let kind = catalog().units.iter().position(|u| u.id == name).unwrap();

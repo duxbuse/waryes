@@ -22,11 +22,17 @@ impl Defense {
 }
 
 impl Site {
-    pub fn contains(self, p: Point) -> bool {
+    /// Distance to the closest point of the rotated footprint, zero inside.
+    pub(super) fn distance_to(self, p: Point) -> f32 {
         let [x, z] = [p[0] - self.pos[0], p[1] - self.pos[1]];
         let (sin, cos) = self.heading.sin_cos();
-        (x * sin - z * cos).abs() <= self.size[0] * 0.5
-            && (x * cos + z * sin).abs() <= self.size[1] * 0.5
+        let across = (x * sin - z * cos).abs() - self.size[0] * 0.5;
+        let along = (x * cos + z * sin).abs() - self.size[1] * 0.5;
+        across.max(0.).hypot(along.max(0.))
+    }
+
+    pub fn contains(self, p: Point) -> bool {
+        self.distance_to(p) == 0.
     }
 
     // Check the front wall first, then the sides and rear.
@@ -72,7 +78,8 @@ impl UnitType {
                 .iter()
                 .any(|w| w.tags.iter().any(|tag| tag == "heavy"))
     }
-    pub(super) fn entry_ticks(&self) -> u32 {
+    /// Duration of entering or leaving cover, also used for the visible file of troops.
+    pub fn entry_ticks(&self) -> u32 {
         if self.heavy_squad() { 5 * HZ } else { 2 * HZ }
     }
 }
@@ -121,7 +128,7 @@ impl State {
         let u = &mut self.units[i];
         let defense = Defense {
             pos: u.pos,
-            heading: u.heading,
+            heading: u.defense_heading.take().unwrap_or(u.heading),
             heavy: u.data().heavy_squad(),
         };
         u.building = Some(self.buildings.len());

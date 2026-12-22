@@ -14,6 +14,27 @@ impl Game {
         })
     }
 
+    // Some artillery also carries a grenade or hull launchers. Pressing B
+    // again while aiming advances to the next available delivery method.
+    pub(crate) fn smoke_shortcut(&self) -> Option<Action> {
+        let actions = [
+            Action::Mode(Mode::SmokeShell),
+            Action::Mode(Mode::SmokeGrenade),
+            Action::Command(Command::HullSmoke),
+        ];
+        let start = match self.mode {
+            Mode::SmokeShell => 1,
+            Mode::SmokeGrenade => 2,
+            _ => 0,
+        };
+        actions
+            .into_iter()
+            .cycle()
+            .skip(start)
+            .take(actions.len())
+            .find(|&action| self.toolbar_enabled(action))
+    }
+
     pub(crate) fn holding_fire(&self) -> bool {
         let mut any = false;
         for u in self
@@ -46,7 +67,9 @@ impl Game {
         if self.selected.is_empty() {
             return usize::from(match action {
                 Action::Clear => {
-                    self.inspected.is_some() || self.placing() || self.mode != Mode::Move
+                    self.inspected.is_some()
+                        || self.selected_building.is_some()
+                        || self.choosing_destination()
                 }
                 Action::Mode(Mode::Move | Mode::Fast | Mode::Reverse | Mode::Attack) => {
                     self.placing() && self.state().phase == Phase::Playing
@@ -58,7 +81,10 @@ impl Game {
             .filter(|u| {
                 match action {
                     Action::Clear => true,
-                    Action::Mode(Mode::Garrison) => u.can_enter_building(),
+                    Action::Mode(Mode::SmokeShell) => self.accepts(u, Command::SmokeShell(u.pos)),
+                    Action::Mode(Mode::SmokeGrenade) => {
+                        self.accepts(u, Command::SmokeGrenade(u.pos))
+                    }
                     Action::Mode(Mode::AttackGround) => {
                         self.accepts(u, Command::AttackGround(u.pos))
                     }
@@ -74,7 +100,7 @@ impl Game {
                         self.state().phase == Phase::Lobby && u.present()
                     }
                     Action::Mode(_) => u.can_take_waypoint(),
-                    // E disembarks passengers and also releases building occupants.
+                    // Q disembarks passengers and also releases building occupants.
                     Action::Command(Command::Unload) if u.building.is_some() => {
                         self.accepts(u, Command::Ungarrison)
                     }
@@ -89,7 +115,10 @@ impl Game {
         self.eligible_count(action) > 0
     }
 
-    pub(crate) fn blocked_reason(&self, action: Action) -> &'static str {
+    pub(crate) fn blocked_reason(&self, action: Action) -> String {
+        self.key_hint(self.blocked_hint(action))
+    }
+    fn blocked_hint(&self, action: Action) -> &'static str {
         if self.selected.is_empty() {
             return "Select a unit first";
         }
@@ -139,11 +168,11 @@ impl Game {
                         && u.mounted.is_some_and(|id| self.selected.contains(&id))
                         && catalog().units[u.kind].category == "INF"
                 }) {
-                    "Unload infantry first [E]"
+                    "Unload infantry first [{Unload}]"
                 } else if self.controlled_selection().any(|u| u.dug_in) {
-                    "Dug in · Exit [U]"
+                    "Dug in · Exit [{Unload}]"
                 } else if self.controlled_selection().any(|u| u.building.is_some()) {
-                    "Exit the building first [U]"
+                    "Exit the building first [{Unload}]"
                 } else {
                     "Needs dismounted INF"
                 }
@@ -151,11 +180,18 @@ impl Game {
             Action::Command(Command::Sell) => "Empty unarmed transport only",
             Action::Command(Command::Evacuate) => "Needs an active plane",
             Action::Mode(Mode::AttackGround) => "No ground weapon",
+            Action::Mode(Mode::SmokeShell) => "No loaded smoke gun",
+            Action::Mode(Mode::SmokeGrenade) | Action::Command(Command::HullSmoke)
+                if self.controlled_selection().any(|u| u.smoke_spent) =>
+            {
+                "Rearm near a supply truck"
+            }
+            Action::Mode(Mode::SmokeGrenade) => "Needs troops on foot",
+            Action::Command(Command::HullSmoke) => "Needs a ground vehicle",
             Action::Mode(Mode::UnloadAt) => "Load troops first",
             Action::Mode(_) if self.controlled_selection().all(|u| u.building.is_some()) => {
                 "Exit the building first"
             }
-            Action::Mode(Mode::Garrison) => "Needs troops on foot",
             Action::Mode(_) => "No unit can move",
             _ => "Units unavailable",
         }
@@ -165,7 +201,7 @@ impl Game {
         if self.toolbar_enabled(action) {
             Some(action)
         } else {
-            self.message(self.blocked_reason(action));
+            self.message(&self.blocked_reason(action));
             self.order_feedback.reject(None);
             None
         }

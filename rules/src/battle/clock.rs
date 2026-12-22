@@ -124,7 +124,7 @@ impl State {
             return;
         };
         if self.tick >= site.opens && site.recovered.is_none() {
-            let sides = presence(&self.units, site.pos, [44.; 2], |_| true);
+            let sides = presence(&self.units, site.pos, [44.; 2], |u| !u.train());
             site.contested = sides == [true; 2];
             if !site.contested {
                 let team = sides.iter().position(|&p| p);
@@ -162,6 +162,7 @@ impl State {
                     && u.present()
                     && !u.routing
                     && u.building.is_none()
+                    && !u.train()
                     && u.data().road > 0.
             })
             .min_by(|a, b| a.pos[0].abs().total_cmp(&b.pos[0].abs()));

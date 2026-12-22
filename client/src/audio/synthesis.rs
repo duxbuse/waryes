@@ -30,18 +30,28 @@ pub enum Sound {
     Loss,
     Accept,
     Reject,
+    Whistle,
 }
 
 use Sound::*;
 
-pub const SOUNDS: [Sound; 22] = [
+pub const SOUNDS: [Sound; 23] = [
     Rifle, Hull, Cannon, Energy, Lance, Launcher, Missile, Mortar, Artillery, Bomb, Flamer, Melee,
-    Miss, Glance, Hit, Explosion, Intercept, Horn, Warning, Loss, Accept, Reject,
+    Miss, Glance, Hit, Explosion, Intercept, Horn, Warning, Loss, Accept, Reject, Whistle,
 ];
 
 // Map the actual firing weapon. Several tanks and aircraft use more than
 // one family, and some weapons are mounted on very different vehicles.
 pub fn family(id: &str) -> Option<Sound> {
+    if let Some(kind) = isle_rules::ShellKind::from_weapon(id) {
+        return Some(match kind {
+            isle_rules::ShellKind::Mortar | isle_rules::ShellKind::Plasma => Mortar,
+            isle_rules::ShellKind::Rocket => Launcher,
+            isle_rules::ShellKind::Missile => Missile,
+            isle_rules::ShellKind::Ion => Lance,
+            isle_rules::ShellKind::Howitzer => Artillery,
+        });
+    }
     Some(match id {
         "command_carbine"
         | "sdf_sniper_rifle"
@@ -82,11 +92,9 @@ pub fn family(id: &str) -> Option<Sound> {
         | "vanguard_heavy_laser_cannon"
         | "vanguard_hunter_laser_cannon"
         | "vanguard_ion_cannon"
-        | "vanguard_ion_cannon_heavy"
         | "vanguard_turbo_laser"
         | "vanguard_twin_heavy_laser_cannon" => Lance,
         "sdf_at_launcher"
-        | "sdf_barrage_missile"
         | "sdf_aa_rocket"
         | "vanguard_at_launcher"
         | "vanguard_typhoon_missile"
@@ -98,12 +106,9 @@ pub fn family(id: &str) -> Option<Sound> {
         | "sdf_manpad_missile"
         | "sdf_skystrike_missile"
         | "sdf_hellstrike_missile"
-        | "sdf_vortex_missile_launcher"
         | "vanguard_skyguard_missile"
         | "vanguard_skyhammer_missile"
         | "vanguard_skystrike_missile" => Missile,
-        "sdf_infantry_mortar" | "vanguard_plasma_mortar_weapon" | "sdf_siege_mortar" => Mortar,
-        "sdf_bombast_cannon" | "sdf_howitzer_155mm" => Artillery,
         "sdf_tactical_bomb" | "sdf_heavy_bomb_payload" | "vanguard_hellstorm_bomb" => Bomb,
         "sdf_flamer" => Flamer,
         "vanguard_saw_blade" | "vanguard_shock_hammer" | "vanguard_walker_fist" => Melee,
@@ -274,6 +279,7 @@ impl Clip {
 fn render(sound: Sound, take: usize) -> Vec<f32> {
     let duration = match sound {
         Horn => HORN_SECONDS * 1000,
+        Whistle => 1800,
         Accept => 92,
         Reject => 168,
         Rifle | Hull | Energy | Melee | Hit | Miss => 360,
@@ -415,6 +421,20 @@ fn render(sound: Sound, take: usize) -> Vec<f32> {
             }
         }
         Horn => c.war_horn(),
+        Whistle => {
+            for (i, sample) in c.pcm.iter_mut().enumerate() {
+                let t = i as f32 / RATE as f32;
+                let env = ((t / 0.09).min(1.) * ((1.55 - t) / 0.55).clamp(0., 1.)).powi(2);
+                let phase = TAU * c.pitch * (t + 0.003 * (-t * 9.).exp());
+                for hz in [196., 246.94, 293.66] {
+                    *sample += env
+                        * ((phase * hz).sin()
+                            + 0.35 * (phase * hz * 2.).sin()
+                            + 0.16 * (phase * hz * 3.).sin());
+                }
+            }
+            c.noise(0, 400., 380., 2800., 0.21);
+        }
         Warning | Loss => {
             let notes = if sound == Warning {
                 [554., 830.]

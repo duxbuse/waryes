@@ -153,11 +153,11 @@ pub(super) fn draw(l: &mut Layout, g: &Game) {
     }
     roster(l, a, MAX_POINTS.saturating_sub(points), &mut hover);
     l.block([0., 620., 1200., 1.], RULE);
+    let enlarged_hint;
     let (message, colour) = if a.enlarged {
-        (
-            "Select a unit or transport to inspect its model. Esc returns to stats.",
-            MUTED,
-        )
+        enlarged_hint =
+            g.key_hint("Select a unit or transport to inspect its model. {Back} returns to stats.");
+        (enlarged_hint.as_str(), MUTED)
     } else if g
         .gestures
         .ui_press
@@ -213,7 +213,7 @@ pub(super) fn draw(l: &mut Layout, g: &Game) {
         );
         l.label(
             [322., 349., 480., 32.],
-            "Ctrl+A clears the name. Enter applies it.",
+            g.key_hint("{ClearName} clears the name. {ApplyName} applies it."),
             13.,
             MUTED,
         );

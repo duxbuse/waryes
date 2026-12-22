@@ -66,7 +66,13 @@ struct Mask {
 impl Raster {
     // Start from uniform shade every time. Fractional coverage at a moving
     // radius avoids waiting for a whole texel to change sides.
-    fn sample(&mut self, map: &maps::Map, intact: &[bool], eyes: &[Eye]) {
+    fn sample(
+        &mut self,
+        map: &maps::Map,
+        intact: &[bool],
+        eyes: &[Eye],
+        smoke: &[isle_rules::SmokeScreen],
+    ) {
         self.coverage.resize(SIDE * SIDE, 0);
         self.coverage.fill(0);
         let size = map.size;
@@ -92,13 +98,14 @@ impl Raster {
                     let weight = ((outer - d2.sqrt()) * (127.5 / metres)).round() as u8;
                     if weight > self.coverage[i]
                         && (i == own
-                            || map.ground_visible_from(
-                                eye.lookout,
-                                eye.pos,
-                                p.into(),
-                                eye.range,
-                                standing,
-                            ))
+                            || !isle_rules::smoke_blocks(smoke, eye.pos, p.into())
+                                && map.ground_visible_from(
+                                    eye.lookout,
+                                    eye.pos,
+                                    p.into(),
+                                    eye.range,
+                                    standing,
+                                ))
                     {
                         self.coverage[i] = weight;
                     }
@@ -114,9 +121,10 @@ impl Raster {
         map: &maps::Map,
         intact: &[bool],
         eyes: &[Eye],
+        smoke: &[isle_rules::SmokeScreen],
         deployment: Option<usize>,
     ) {
-        self.sample(map, intact, eyes);
+        self.sample(map, intact, eyes, smoke);
         self.horizontal.resize(SIDE * SIDE, 0);
         for (row, out) in self
             .coverage
@@ -188,6 +196,7 @@ impl Mask {
             s.map(),
             &buildings,
             eyes,
+            &s.smoke,
             (s.phase == Phase::Lobby).then_some(team),
         );
         self.accept(pixels, snap);
@@ -253,6 +262,7 @@ pub(super) struct Overlay {
     pending: Option<Task<Raster>>,
     last: Option<(Phase, u32, Option<u32>, usize)>,
     eyes: Vec<Eye>,
+    smoke: Vec<isle_rules::SmokeScreen>,
     buildings: Vec<bool>,
     enabled: bool,
 }
@@ -273,7 +283,7 @@ impl Overlay {
                 .map(|eye| eye.id)
                 .eq(self.eyes.iter().map(|eye| eye.id));
         let intact = s.buildings.iter().map(|&hp| hp > 0.);
-        let rebuilt = !intact.clone().eq(self.buildings.iter().copied());
+        let rebuilt = self.smoke != s.smoke || !intact.clone().eq(self.buildings.iter().copied());
         let snap = reset || s.phase != Phase::Playing;
         if !snap && !changed && !rebuilt && self.last == Some(key) {
             return None;
@@ -282,6 +292,7 @@ impl Overlay {
         if !reset && !moved && !rebuilt {
             return None;
         }
+        self.smoke.clone_from(&s.smoke);
         self.eyes.clear();
         self.eyes.extend(observers(s, team));
         self.buildings.clear();
@@ -291,7 +302,7 @@ impl Overlay {
 
     // Ordinary movement only schedules work. Keep the last blend running
     // while a worker checks the current sight rays. Workers only receive
-    // friendly observers and the intact building mask.
+    // friendly observers, visible smoke and the intact building mask.
     fn refresh(&mut self, s: &State, team: usize, seek: Option<u32>) -> Option<bool> {
         // A seek, rematch, perspective change or loss of the last
         // observer discards outstanding work before publishing pixels.
@@ -312,15 +323,17 @@ impl Overlay {
                 map,
                 &self.buildings,
                 &self.eyes,
+                &self.smoke,
                 (s.phase == Phase::Lobby).then_some(team),
             );
             return Some(true);
         }
         let mut raster = std::mem::take(&mut self.mask.raster);
         let eyes = self.eyes.clone();
+        let smoke = self.smoke.clone();
         let intact = self.buildings.clone();
         self.pending = Some(AsyncComputeTaskPool::get().spawn(async move {
-            raster.render(map, &intact, &eyes, None);
+            raster.render(map, &intact, &eyes, &smoke, None);
             raster
         }));
         None
@@ -383,6 +396,7 @@ pub(super) fn draw(
             pending: None,
             last: None,
             eyes: vec![],
+            smoke: vec![],
             buildings: vec![],
             enabled: true,
         }
@@ -432,6 +446,7 @@ mod tests {
             pending: None,
             last: None,
             eyes: vec![],
+            smoke: vec![],
             buildings: vec![],
             enabled: true,
         }
@@ -541,7 +556,7 @@ mod tests {
                 u.kind = kind(id);
                 u.landing_ticks = if landed { isle_rules::LANDING_TICKS } else { 0 };
                 let eye = observers(&s, 0).next().unwrap();
-                raster.sample(map, intact, &[eye]);
+                raster.sample(map, intact, &[eye], &[]);
                 raster.coverage[z * SIDE + x]
             };
             for id in ["sdf_nova_aa", "sdf_command_lift", "vanguard_scout_skimmer"] {
@@ -697,7 +712,6 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let before = line(&pixels);
-        eprintln!("Sight edge {before:?}");
         assert!(before.iter().filter(|&&a| a > 0 && a < SHADE).count() >= 3);
         s.units[0].pos[0] += 15.;
         fog.current(&s, 0, &mut pixels);
@@ -797,14 +811,6 @@ fn spread_out_friendly_observers_preserve_the_same_mask_in_reverse_order() {
     mask.paint(&s, 0, &eyes, &mut pixels, true);
     let saved = pixels.clone();
     eyes.reverse();
-    let start = std::time::Instant::now();
-    for _ in 0..5 {
-        mask.paint(&s, 0, &eyes, &mut pixels, false);
-    }
-    eprintln!(
-        "{} spread observers across Black Isle, mean {:.2} ms per rebuild",
-        eyes.len(),
-        start.elapsed().as_secs_f64() * 200.
-    );
+    mask.paint(&s, 0, &eyes, &mut pixels, false);
     assert!(mask.changes.is_empty() && pixels == saved);
 }

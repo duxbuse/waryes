@@ -8,7 +8,8 @@
   "speed": {
     "road": 91,
     "offRoad": 42,
-    "rotation": 8
+    "rotation": 8,
+    "turretDegPerSec": 54
   },
   "armor": {
     "front": 8,

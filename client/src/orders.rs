@@ -24,25 +24,6 @@ fn formation_feedback_follows_the_middle_of_the_line_after_units_swap_flanks() {
 }
 
 #[test]
-fn an_accepted_mixed_order_reports_how_many_units_could_act() {
-    let mut g = Game::default();
-    g.launch(Room::Practice);
-    g.perform(Action::Starter);
-    g.perform(Action::Vote);
-    g.perform(Action::All);
-    let total = g.selected.len();
-    let eligible = g.eligible_count(Action::Command(Command::Unload));
-    assert!(eligible > 0 && eligible < total);
-    g.perform(Action::Command(Command::Unload));
-    assert!(
-        g.notice.contains(&format!("{eligible} of {total}")),
-        "{}",
-        g.notice
-    );
-    assert_eq!(g.order_feedback.new, Some(Response::Accepted));
-}
-
-#[test]
 fn a_queued_move_reports_its_position_in_the_selected_units_plan() {
     let mut game = Game::default();
     game.launch(Room::Practice);
@@ -231,6 +212,8 @@ fn waypoint(command: Command) -> Option<Point> {
         | Command::Reverse(p)
         | Command::AttackMove(p)
         | Command::AttackGround(p)
+        | Command::SmokeShell(p)
+        | Command::SmokeGrenade(p)
         | Command::UnloadAt(p)
         | Command::Reposition(p) => Some(p),
         _ => None,
@@ -259,9 +242,12 @@ fn order_label(order: &Order) -> Option<&'static str> {
             Command::Ungarrison => "Exit building",
             Command::Unload => "Unload",
             Command::Stop => "Stop",
-            Command::ReturnFire(true) => "Return fire only",
+            Command::ReturnFire(true) => "Hold fire",
             Command::ReturnFire(false) => "Fire freely",
             Command::AttackGround(_) => "Fire on ground",
+            Command::SmokeShell(_) => "Smoke shell",
+            Command::SmokeGrenade(_) => "Smoke grenade",
+            Command::HullSmoke => "Hull smoke",
             Command::UnloadAt(_) => "Fast move and unload",
             Command::Reposition(_) => "Reposition",
             Command::FaceDefense(_) => "Face defence",
@@ -271,10 +257,13 @@ fn order_label(order: &Order) -> Option<&'static str> {
         }),
         Order::Formation { .. } => Some("Formation"),
         Order::Disembark(_) => Some("Unload / exit"),
-        Order::ToggleFire(_) => Some("Toggle fire policy"),
+        Order::ToggleFire(_) => Some("Toggle hold fire"),
         Order::Buy { .. } | Order::Starter => Some("Deployment"),
         Order::Relaunch { .. } => Some("Sortie"),
         Order::Reinforce(_) => Some("Reinforcements"),
+        Order::Rail(_) | Order::RailTo { .. } => Some("Train booking"),
+        Order::SendTrain => Some("Send train"),
+        Order::RefundTrain => Some("Train refund"),
         _ => None,
     }
 }
@@ -370,7 +359,9 @@ impl Game {
                     .map(|&(_, p)| p)
                     .min_by(|&a, &b| distance(a).total_cmp(&distance(b)))
             }
-            Order::Reinforce(items) => items.last().map(|item| item.pos),
+            Order::Reinforce(items) | Order::Rail(items) | Order::RailTo { batch: items, .. } => {
+                items.last().map(|item| item.pos)
+            }
             _ => None,
         };
         if let Some(session) = &self.session {
@@ -545,6 +536,7 @@ impl Game {
     /// Manual selection supersedes auto-selection, never the order or its receipt.
     pub(super) fn manual_selection(&mut self) {
         self.inspected = None;
+        self.selected_building = None;
         self.selecting = None;
         for pending in &mut self.pending_orders {
             pending.dismount = None;
@@ -555,7 +547,7 @@ impl Game {
         let Some(unit) = self.unit(id).filter(|u| u.present()) else {
             return;
         };
-        let owned = unit.owner == self.team();
+        let owned = unit.owner == self.team() && !unit.train();
         self.manual_selection();
         self.selected.clear();
         if owned {
@@ -571,6 +563,7 @@ impl Game {
 
     pub(super) fn clear_task(&mut self) {
         self.inspected = None;
+        self.selected_building = None;
         self.clear_placement();
         self.reset_travel();
     }
@@ -612,11 +605,11 @@ impl Game {
             if self.order_feedback.new != Some(Response::Rejected) {
                 self.order_feedback.reject(None);
             }
-            self.message(if queue && self.session.is_none() {
-                "Cannot queue that order. Release Shift to replace the plan."
+            self.message(&self.key_hint(if queue && self.session.is_none() {
+                "Cannot queue that order. Release {Queue} to replace the plan."
             } else {
                 "No selected unit can take that order."
-            });
+            }));
         }
         self.finish_target(queue);
     }
@@ -631,19 +624,25 @@ impl Game {
         {
             return Some(id);
         }
-        if let Some(id) = s.map().structure_at(p).filter(|&i| !self.destroyed(i)) {
+        // A rooftop projects over the ground behind it. Use the same
+        // camera ray for hover, selection, orders and the sight tool.
+        let offset = Vec2::from_angle(-self.yaw).rotate(Vec2::Y) * 0.75;
+        if let Some(id) = s
+            .map()
+            .structure_above(p, offset.into(), |i| !self.destroyed(i))
+            .or_else(|| s.map().structure_at(p).filter(|&i| !self.destroyed(i)))
+        {
             return Some(id);
         }
         // Keep an overview click close to the landmark forgiving. At street
-        // scale only a roof or an explicit occupy order should target a site.
+        // scale only a roof should target a site.
         district
             .filter(|&i| {
-                self.mode == Mode::Garrison
-                    || (self.metres_per_pixel() > 4.
-                        && self
-                            .project(s.building(i).unwrap().pos)
-                            .distance_squared(cursor)
-                            < 64.)
+                self.metres_per_pixel() > 4.
+                    && self
+                        .project(s.building(i).unwrap().pos)
+                        .distance_squared(cursor)
+                        < 64.
             })
             .or_else(|| {
                 s.defenses
@@ -676,7 +675,7 @@ impl Game {
             let order = Order::Relaunch {
                 id,
                 pos,
-                gate: self.gate,
+                gate: self.entry.gate(),
                 movement: self.mode.travel(),
             };
             if !self.order(order) {
@@ -717,16 +716,48 @@ impl Game {
                     };
                     ground
                 };
-                Order::Reinforce(vec![Reinforcement {
+                let item = Reinforcement {
                     card: i,
                     pos,
-                    gate: self.gate,
+                    gate: self.entry.gate(),
                     movement: self.mode.travel(),
-                }])
+                };
+                if self
+                    .state()
+                    .rail_option_to(self.team(), item, self.entry.station())
+                    .is_some_and(|r| self.choose_rail(&r))
+                {
+                    match self.entry.station() {
+                        Some(station) => Order::RailTo {
+                            station,
+                            batch: vec![item],
+                        },
+                        None => Order::Rail(vec![item]),
+                    }
+                } else if self.entry.rail() && self.rail_card() {
+                    self.order_feedback.reject(Some(pos));
+                    let reason = self
+                        .state()
+                        .train_for(self.team())
+                        .and_then(|t| t.station)
+                        .and_then(|i| self.station_blocker(i))
+                        .unwrap_or_else(|| {
+                            "Train unavailable. Choose Auto or a numbered gate.".into()
+                        });
+                    self.message(&reason);
+                    return;
+                } else {
+                    Order::Reinforce(vec![item])
+                }
             };
+            let booking = matches!(request, Order::Rail(_));
             if !self.order(request) {
                 self.selecting = None;
                 self.message("Cannot place that order. Check your credits.");
+            } else if booking {
+                // Keep repeat purchases on the same train. A full train must
+                // never silently turn the next click into a road purchase.
+                self.entry = Entry::Rail(None);
             }
             self.finish_target(queue);
             return;
@@ -760,6 +791,18 @@ impl Game {
         }
         match self.mode {
             Mode::AttackGround => return Ok(Command::AttackGround(pos)),
+            Mode::SmokeShell | Mode::SmokeGrenade => {
+                let (action, reason) = if self.mode == Mode::SmokeGrenade {
+                    (Command::SmokeGrenade(pos), "Grenade out of range · 35 m")
+                } else {
+                    (Command::SmokeShell(pos), "No loaded smoke gun in range")
+                };
+                return self
+                    .controlled_selection()
+                    .any(|u| self.state().may_order(u, action))
+                    .then_some(action)
+                    .ok_or(reason);
+            }
             Mode::UnloadAt => return Ok(Command::UnloadAt(pos)),
             Mode::Reposition => return Ok(Command::Reposition(pos)),
             _ => {}
@@ -794,13 +837,12 @@ impl Game {
         {
             Command::Attack(enemy.id)
         } else if let Some(i) = building
-            && (self.mode == Mode::Garrison
-                || infantry && self.state().available_building(i, self.team()))
+            && infantry
+            && self.state().available_building(i, self.team())
         {
             Command::Garrison(i)
         } else {
-            if self.mode != Mode::Garrison
-                && self.map().nearby_ground(pos).is_none()
+            if self.map().nearby_ground(pos).is_none()
                 && !self.selected.is_empty()
                 && !self
                     .selected
@@ -815,7 +857,6 @@ impl Game {
                 Mode::Fast => Command::Fast(pos),
                 Mode::Reverse => Command::Reverse(pos),
                 Mode::Attack => Command::AttackMove(pos),
-                Mode::Garrison => return Err("Choose a building to occupy."),
                 _ => unreachable!(),
             }
         };
@@ -828,6 +869,36 @@ impl Game {
             self.message("Check card stock and deployment credits.");
         }
     }
+    pub(super) fn rail_card(&self) -> bool {
+        self.state().phase == Phase::Playing
+            && self
+                .buying
+                .is_some_and(|i| self.deck().cards[i].rail_eligible())
+            && isle_rules::freight_line(self.state().map_id, self.team()).is_some()
+    }
+
+    pub(super) fn rail_preview(&self) -> Option<isle_rules::RailOption> {
+        if !self.rail_card() {
+            return None;
+        }
+        let cursor = self.cursor.filter(|&p| !hud::panel_at(self, p))?;
+        let pos = self.map().nearby_ground(self.ground(cursor))?;
+        self.state().rail_option_to(
+            self.team(),
+            Reinforcement {
+                card: self.buying?,
+                pos,
+                gate: self.entry.gate(),
+                movement: self.mode.travel(),
+            },
+            self.entry.station(),
+        )
+    }
+
+    pub(super) fn choose_rail(&self, r: &isle_rules::RailOption) -> bool {
+        self.entry.rail() || self.entry == Entry::Auto && r.arrival < r.road_arrival
+    }
+
     pub(super) fn perform(&mut self, a: Action) {
         if matches!(a, Action::Category(_) | Action::Page(_)) {
             self.roster_open = true;
@@ -893,10 +964,15 @@ impl Game {
             }
             Action::Editor => {
                 self.armoury.open();
+                self.editor_return = self.room;
                 self.room = Room::Editor;
             }
             Action::Back => {
-                self.room = Room::Home;
+                self.room = if self.room == Room::Editor {
+                    self.editor_return
+                } else {
+                    Room::Home
+                };
                 self.options = false;
             }
             Action::Board(i) => {
@@ -910,7 +986,7 @@ impl Game {
                     });
                 }
             }
-            Action::Deck(delta) if self.view.lobby.is_some() => {
+            Action::Deck(delta) if self.in_lobby() => {
                 let id = cycle(self.armoury.selected, delta, self.armoury.decks().len());
                 self.perform(Action::DeckPick(0, id));
             }
@@ -931,12 +1007,6 @@ impl Game {
                     self.page = 0;
                     self.order(Order::Deck(self.chosen().clone()));
                 }
-                if self.chosen().division == self.cpu_deck(self.opponent).division {
-                    self.opponent = self.chosen().opponent();
-                }
-            }
-            Action::Opponent(delta) => {
-                self.opponent = cycle(self.opponent, delta, self.armoury.decks().len())
             }
             Action::Difficulty => self.difficulty = (self.difficulty + 1) % 3,
             Action::OpenDeployment => {
@@ -987,7 +1057,9 @@ impl Game {
                 self.confirm = false;
                 self.order(Order::Forfeit);
             }
+            Action::Keys(edit) if self.options => self.edit_keys(edit),
             Action::Settings => {
+                self.key_editor = None;
                 self.order_feedback = Default::default();
                 self.options = !self.options;
                 if !self.options {
@@ -1001,14 +1073,11 @@ impl Game {
                 if self.view.state.phase == Phase::Finished {
                     self.order(Order::Rematch);
                 } else if self.state().phase == Phase::Lobby {
-                    if !self.state().units.iter().any(|u| u.owner == self.team()) {
-                        self.perform(Action::Starter);
-                    }
                     if self.order(Order::Ready) {
                         self.roster_open = false;
                     } else {
                         self.order_feedback.reject(None);
-                        self.message("Complete deployment before starting.");
+                        self.message("Could not confirm readiness.");
                     }
                 }
             }
@@ -1097,7 +1166,9 @@ impl Game {
                     .state()
                     .units
                     .iter()
-                    .filter(|u| u.owner == self.team() && u.alive() && u.mounted.is_none())
+                    .filter(|u| {
+                        u.owner == self.team() && u.alive() && u.mounted.is_none() && !u.train()
+                    })
                     .map(|u| u.id)
                     .collect();
             }
@@ -1114,6 +1185,42 @@ impl Game {
             Action::Page(d) => self.page = cycle(self.page, d, self.cards().len().div_ceil(PAGE)),
             Action::RefundPlane(id) => {
                 self.order(Order::RefundPlane(id));
+            }
+            Action::Gate(gate) => {
+                self.entry = gate.map_or(Entry::Auto, Entry::Gate);
+            }
+            Action::SendTrain | Action::RefundTrain if self.can_order() => {
+                let order = if a == Action::SendTrain {
+                    Order::SendTrain
+                } else {
+                    Order::RefundTrain
+                };
+                if !self.order(order) {
+                    self.message("Check the train and station before trying again.");
+                } else if self.entry.rail() {
+                    self.clear_placement();
+                    self.entry = Entry::Auto;
+                    self.reset_travel();
+                }
+            }
+            Action::Rail if self.rail_card() => {
+                self.entry = Entry::Rail(None);
+            }
+            Action::Station(i) if self.can_order() && self.state().phase == Phase::Playing => {
+                if let Some(reason) = self.station_blocker(i) {
+                    self.message(&reason);
+                    return;
+                }
+                if !self.placing() {
+                    self.manual_selection();
+                    self.selected.clear();
+                    self.roster_open = true;
+                    self.category = 0;
+                    self.page = 0;
+                } else if !self.rail_card() {
+                    return;
+                }
+                self.entry = Entry::Rail(Some(i));
             }
             Action::Card(i) => {
                 if self.buying == Some(i) {
@@ -1153,6 +1260,15 @@ impl Game {
                     return;
                 }
                 self.buying = Some(i);
+                if self.entry.rail()
+                    && (!self.rail_card()
+                        || self
+                            .state()
+                            .train_for(self.team())
+                            .is_some_and(|t| t.depart.is_some()))
+                {
+                    self.entry = Entry::Auto;
+                }
                 self.selected.clear();
                 self.reset_travel();
             }
@@ -1169,24 +1285,67 @@ impl Game {
                 self.perform(Action::Clear);
                 self.order(Order::ResetPlan);
             }
-            Action::Mode(mode)
-                if self.state().phase == Phase::Playing
-                    && self.placing()
-                    && mode != Mode::Garrison =>
-            {
+            Action::Mode(mode) if self.state().phase == Phase::Playing && self.placing() => {
                 self.reset_travel();
                 self.mode = mode
             }
-            Action::Mode(mode) => {
-                self.clear_task();
-                self.mode = mode;
-            }
+            Action::Mode(mode) => self.choose_mode(mode),
             Action::Command(Command::Unload) => {
                 self.issue_selection(Order::Disembark(self.selected.clone()))
+            }
+            Action::Command(Command::ReturnFire(_)) => {
+                self.issue_selection(Order::ToggleFire(self.selected.clone()))
             }
             Action::Command(c) => self.issue(c, false),
             Action::Target(p) => self.target(p, false, None),
             _ => {}
         }
     }
+}
+
+#[test]
+fn reinforcement_entry_selection_dispatches_the_previewed_train_or_gate() {
+    let mut g = Game {
+        board: 1,
+        ..default()
+    };
+    g.launch(Room::Practice);
+    let s = g.sim.as_mut().unwrap();
+    s.phase = Phase::Playing;
+    s.zones[0].owner = Some(0);
+    s.zones[6].owner = Some(0);
+    g.sync();
+    let line = isle_rules::freight_line(1, 0).unwrap();
+    let p = line.stops[1].exit;
+    g.perform(Action::Card(0));
+    assert!(g.rail_card());
+    let ui = hud::layout(&g);
+    assert!(ui.iter().any(|tile| tile.action == Some(Action::Rail)));
+    g.target(p, true, None);
+    assert_eq!(g.state().trains[0].station, Some(1));
+    g.perform(Action::Gate(Some(2)));
+    g.target(p, true, None);
+    assert_eq!(g.state().deliveries[0].gate, 2);
+    g.perform(Action::Rail);
+    g.target(g.map().entries[0][0], false, None);
+    assert_eq!(g.state().trains[0].cargo.len(), 2);
+    assert_eq!(g.state().deliveries.len(), 1);
+    let ui = hud::layout(&g);
+    let send = ui
+        .iter()
+        .find(|tile| tile.action == Some(Action::SendTrain))
+        .unwrap();
+    assert!(hud::hit(&g, send.rect.center()) == Some(Action::SendTrain));
+    assert!(g.state().trains[0].engine.is_none());
+    g.perform(Action::SendTrain);
+    assert!(
+        !hud::layout(&g)
+            .iter()
+            .any(|tile| tile.action == Some(Action::SendTrain))
+    );
+    let engine = g.state().trains[0].engine.unwrap();
+    g.perform(Action::All);
+    assert!(!g.selected.contains(&engine));
+    g.select_at_id(engine);
+    assert_eq!(g.inspected, Some(engine));
 }

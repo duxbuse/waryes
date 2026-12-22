@@ -13,14 +13,11 @@ fn button(g: &Game, action: Action) -> Rect {
 fn menu_press_can_be_cancelled_without_triggering_a_different_control() {
     let mut g = Game::default();
     let home = button(&g, Action::Setup).center();
-    let duplicate = hud::layout(&g)
-        .iter()
-        .find(|item| item.action == Some(Action::Setup) && item.rect.center() != home)
-        .map(|item| item.rect.center());
+    let background = g.size * vec2(0.9, 0.4);
     let mut mouse = ButtonInput::default();
     for target in [
         Some(button(&g, Action::Exit).center()),
-        duplicate,
+        Some(background),
         None,
         Some(home),
     ] {
@@ -33,6 +30,42 @@ fn menu_press_can_be_cancelled_without_triggering_a_different_control() {
         assert!(g.pointer(&mouse, false) == (target == Some(home)).then_some(Action::Setup));
         mouse.clear();
     }
+}
+
+#[test]
+fn armoury_returns_to_the_screen_that_opened_it_with_lobby_choices_intact() {
+    let mut g = Game::default();
+    let click = |g: &mut Game, action| {
+        g.cursor = Some(button(g, action).center());
+        let mut mouse = ButtonInput::default();
+        mouse.press(Left);
+        mouse.release(Left);
+        let picked = g.pointer(&mouse, false).expect("button is clickable");
+        assert!(picked == action);
+        g.perform(picked);
+    };
+    click(&mut g, Action::Setup);
+    click(&mut g, Action::Board(2));
+    click(&mut g, Action::ToggleCpu(0, 0));
+    click(&mut g, Action::PrimaryFriend);
+    click(&mut g, Action::SwitchTeam);
+    click(&mut g, Action::Editor);
+    g.armoury.change(Edit::Select(2)).unwrap();
+    click(&mut g, Action::Back);
+    assert!(g.room == Room::Setup);
+    assert_eq!((g.map_id(), g.lobby_team(), g.armoury.selected), (2, 1, 2));
+    assert!(g.primary_friend && g.extra[0][0].kind == SeatKind::Cpu);
+
+    click(&mut g, Action::Editor);
+    let mut keys = ButtonInput::default();
+    keys.press(KeyCode::Escape);
+    let back = g.keyboard(&keys).unwrap();
+    g.perform(back);
+    assert!(g.room == Room::Setup);
+    click(&mut g, Action::Back);
+    click(&mut g, Action::Editor);
+    click(&mut g, Action::Back);
+    assert!(g.room == Room::Home);
 }
 
 #[test]

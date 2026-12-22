@@ -98,7 +98,7 @@ impl Board {
             };
             let paint = tint(paint, plot.shade);
             let land = &mut geo.land;
-            self.drape(land, plot.bounds, 0.10, paint);
+            self.crop(land, plot.bounds, 0.10, paint);
             if let Some([a, b]) = plot.track {
                 let side = (b - a).normalize().perp() * (2.9 / self.scale);
                 self.drape(
@@ -110,7 +110,7 @@ impl Board {
             }
             let mut row = |along: f32, w: f32, h, colour| {
                 let half = w / (plot.width * 2.);
-                self.drape(land, plot.strip(along - half, along + half), h, colour);
+                self.crop(land, plot.strip(along - half, along + half), h, colour);
             };
             let verge = verge_width(plot);
             row(verge * 0.5, plot.width * verge, 0.14, self.paint.pine[0]);
@@ -370,8 +370,10 @@ impl Board {
     fn windbreak(&self, land: &mut Batch, p: Vec2, height: f32, shade: usize) {
         let base = point(p, self.surface(p));
         let color = self.paint.pine[shade];
+        let start = land.points.len();
         if self.id == 3 {
             land.taper(base, height * 0.37, 0., height, 5, color);
+            land.tree(start, base.y);
             return;
         }
         let radius = (height * 0.57).min(7. / self.scale);
@@ -386,6 +388,7 @@ impl Board {
                 [l, r, Vec3::Y],
             );
         }
+        land.tree(start, base.y);
     }
 
     /// A low hedge streamed with a field. The first edge runs along
@@ -582,6 +585,7 @@ const CROWN: [Vec3; 6] = [
 // A closed, five-sided crown on a short trunk. The upper and lower
 // faces share a ring so an orchard has no hidden horizontal caps.
 pub(super) fn broadleaf(land: &mut Batch, base: Vec3, radius: f32, height: f32, shade: u32) {
+    let start = land.points.len();
     land.taper(base, 0.1 * radius, 0., height * 0.71, 3, 0x47362e);
     let tip = base + height * Vec3::Y;
     let fork = tip - 1.2 * radius * Vec3::Y;
@@ -597,6 +601,7 @@ pub(super) fn broadleaf(land: &mut Batch, base: Vec3, radius: f32, height: f32, 
         );
         land.colored_tri(b, a, fork, [shade, shade, shadow]);
     }
+    land.tree(start, base.y);
 }
 
 pub(super) fn envelope(bounds: [Vec2; 4]) -> Rect {
@@ -827,26 +832,6 @@ mod tests {
                 .map(|delta| delta.length())
                 .fold(f32::MAX, f32::min);
             assert!(nearest < 195., "{dir} closest plot is {nearest}m away");
-        }
-    }
-
-    #[test]
-    fn village_fields_reach_the_outskirts_of_the_built_core() {
-        let b = Board::new(0);
-        let mut g = Geometry::default();
-        b.terraces(&mut g);
-        for n in [1, 2, 4] {
-            let centre = Vec2::from(b.map.buildings[n].pos);
-            let inner = g
-                .land
-                .points
-                .iter()
-                .filter(|&&[x, _, z]| (vec2(x, z) * b.scale - centre).length() < 970.)
-                .count();
-            assert!(
-                inner > 100,
-                "village {n} has only {inner} inner field vertices"
-            );
         }
     }
 

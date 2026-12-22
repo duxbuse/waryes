@@ -76,6 +76,7 @@ impl Unit {
             crew: Aircrew {
                 slot: self.air_slot.expect("deployed plane has an Airwing slot"),
                 kills: self.kills,
+                points_destroyed: self.points_destroyed,
                 veterancy: self.veterancy,
             },
             ready: tick + seconds.max(1) * HZ,

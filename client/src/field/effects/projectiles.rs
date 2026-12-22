@@ -1,4 +1,4 @@
-//! Travel is drawn only between two observations in the same report.
+//! Full paths use two observed contacts. Partial reports carry only the visible model pose.
 //! Missiles can overshoot and turn using only the original snapshot.
 use super::*;
 use crate::feedback::SMOKE_FADE;
@@ -19,15 +19,14 @@ struct Turn {
 }
 
 impl Trajectory {
-    fn new(start: Vec3, end: Vec3, kind: Sound, scale: f32) -> Self {
+    fn new(start: Vec3, end: Vec3, flight: Flight, scale: f32) -> Self {
         let span = end - start;
         let distance = span.xz().length();
-        let lift = match kind {
-            Sound::Mortar => (distance * 0.38).min(260. * scale),
-            Sound::Artillery => (distance * 0.18).min(180. * scale),
-            Sound::Missile | Sound::Launcher => (distance * 0.065).min(80. * scale),
+        let lift = match flight {
+            Flight::Shell { kind, .. } => kind.lift(distance),
+            Flight::Missile { .. } => (0.065 * distance).min(80. * scale),
             // Horizontal release, then constant downward acceleration.
-            Sound::Bomb => (-span.y * 0.25).max(0.),
+            Flight::Bomb => (-span.y * 0.25).max(0.),
             _ => 0.,
         };
         Self {
@@ -162,21 +161,44 @@ impl Painter<'_> {
             .map(|f| self.contact(f.target.pos, Some(f.target)).0)
             .unwrap_or(end);
         let span = aim - origin;
-        if span.length() < 3. * self.pixel || shot.flight.travel() <= 0. {
+        let artillery = matches!(shot.flight, Flight::Shell { .. });
+        if !artillery && span.length() < 3. * self.pixel || shot.flight.travel() <= 0. {
             return;
         }
-        let start = origin + span.normalize() * (1.45 * k).min(span.length() * 0.1);
-        let mut path = Trajectory::new(start, end, shot.kind, self.g.scale());
+        // A pixel-sized muzzle offset would change the speed and ground
+        // position of a shell as the player zooms during its flight.
+        let start = if artillery {
+            origin
+        } else {
+            origin + span.normalize() * (1.45 * k).min(span.length() * 0.1)
+        };
+        let mut path = Trajectory::new(start, end, shot.flight, self.g.scale());
         if let Some(pass) = flyby {
             path.flyby(pass, aim, self.g.scale());
         }
         let progress = shot.age / shot.flight.travel();
         match shot.flight {
             Flight::Missile { .. } => self.missile(path, shot, progress, air),
-            Flight::Shell(_) => {
-                self.trail(path, shot, 0., air);
+            Flight::Shell { kind, .. } => {
+                if !models::Kind::Battery.uses_icon(self.metres_per_pixel)
+                    && !matches!(kind, ShellKind::Plasma | ShellKind::Ion)
+                {
+                    self.trail(path, shot, 0., air);
+                }
+                let position = path.at(progress);
+                if progress < 1.
+                    && (self.g.view.state.side(src.owner) == self.g.team()
+                        || self
+                            .g
+                            .state()
+                            .observes_ground(self.g.team(), self.shell_ground(position)))
+                {
+                    self.artillery_round(kind, position, path.direction(progress), shot.age);
+                }
+            }
+            Flight::Bomb => {
                 if progress < 1. {
-                    self.shell(path, shot.kind, progress);
+                    self.bomb_model(path.at(progress), path.direction(progress));
                 }
             }
             Flight::Burst { tracers: count, .. } => {
@@ -184,7 +206,7 @@ impl Painter<'_> {
                 for i in 0..count {
                     let t = (shot.age - i as f32 * 0.042) / shot.flight.travel();
                     if (0.0..1.0).contains(&t) {
-                        self.tracer(start, path.span, t, shot.tint());
+                        self.direct_round(path.at(t), path.direction(t), shot.kind, shot.age);
                     }
                 }
             }
@@ -192,33 +214,9 @@ impl Painter<'_> {
         }
     }
 
-    fn shell(&mut self, path: Trajectory, kind: Sound, t: f32) {
-        let head = path.at(t);
-        let axis = path.direction(t);
-        let side = axis.cross(self.eye).try_normalize().unwrap_or(Vec3::X) * self.pixel;
-        if kind == Sound::Bomb {
-            let tail = head - axis * self.pixel * 14.;
-            let fin = tail.lerp(head, 0.3);
-            let casing = vec3(0.07, 0.085, 0.09);
-            self.ink
-                .tri(tail - side * 4., tail + side * 4., fin, casing);
-            self.ink.line(fin, head, 5. * self.pixel, casing);
-            self.ink
-                .line(fin, head, 1.6 * self.pixel, vec3(0.62, 0.56, 0.42));
-            return;
-        }
-        let width = if kind == Sound::Mortar { 2. } else { 2.8 };
-        let tail = path.at((t - (38. * self.pixel / path.span.length()).min(0.14)).max(0.));
-        let edge = side * width;
-        self.ink
-            .tri(tail, head - edge, head + edge, self.glow(FIRE));
-        self.burst(
-            head + self.eye * self.pixel,
-            self.pixel * width * 1.6,
-            self.glow(WHITE),
-            4,
-            t,
-        );
+    // Undo the depth bias along the eye ray before checking ground sight.
+    fn shell_ground(&self, p: Vec3) -> Point {
+        ((p - self.eye * 1.02).xz() / self.g.scale()).to_array()
     }
 
     fn trail(&self, path: Trajectory, shot: &Shot, nozzle: f32, air: &mut atmosphere::Air) {
@@ -226,51 +224,34 @@ impl Painter<'_> {
         if self.g.metres_per_pixel() >= 3.5 {
             return;
         }
+        let enemy_shell = matches!(shot.flight, Flight::Shell { .. })
+            && self.g.view.state.side(shot.launch.unit.owner) != self.g.team();
         path.wisps(
             shot.kind,
             self.pixel,
             (shot.age / shot.flight.travel()).min(1.) - nozzle,
             shot.seed,
             shot.age - shot.flight.travel(),
-            |p, radius, alpha| air.exhaust(p, radius, alpha),
-        );
-    }
-
-    fn tracer(&mut self, start: Vec3, path: Vec3, t: f32, tint: Vec3) {
-        let axis = path.normalize();
-        let width = axis.cross(self.eye).normalize_or_zero() * self.pixel;
-        let head = start + path * t;
-        let length = (path.length() * 0.19).clamp(12. * self.pixel, 46. * self.pixel);
-        let tail = head - axis * length.min(path.length() * t);
-        self.ink.tri(
-            tail,
-            head + width * 1.55,
-            head - width * 1.55,
-            self.glow(tint),
-        );
-        let core = self.glow(WHITE);
-        let glint = head + self.eye * self.pixel * 0.3;
-        self.ink.line(
-            tail.lerp(head, 0.38) + self.eye * self.pixel * 0.3,
-            glint,
-            self.pixel * 1.26,
-            core,
-        );
-        self.ink.tri(
-            glint - width,
-            glint + width,
-            glint + axis * self.pixel * 2.,
-            core,
+            |p, radius, alpha| {
+                if !enemy_shell
+                    || self
+                        .g
+                        .state()
+                        .observes_ground(self.g.team(), self.shell_ground(p))
+                {
+                    air.exhaust(p, radius, alpha);
+                }
+            },
         );
     }
 
     fn missile(&mut self, path: Trajectory, shot: &Shot, t: f32, air: &mut atmosphere::Air) {
-        let seed = shot.seed;
-        let scale = self.g.scale();
         let distance = path.turn.map_or(path.span.length(), |turn| {
             turn.approach[3].distance(path.start) + turn.departure[0].distance(turn.departure[3])
         });
-        let size = (17. * self.pixel + 9. * scale)
+        // Direct-fire seekers have to fit through a tight turn. Keep the
+        // full length for artillery rockets on long, open trajectories.
+        let size = (17. * self.pixel + 9. * self.g.scale())
             .min(39. * self.pixel)
             .min(distance * 0.32);
         let speed = if path.turn.is_some() {
@@ -284,90 +265,24 @@ impl Painter<'_> {
         if t >= 1. {
             return;
         }
-        let axis = path.direction(t);
-        let side = axis.cross(self.eye).try_normalize().unwrap_or(Vec3::X);
-        let motor = path.at(t) - axis * size;
-        let heat = 0.87 + (t * 53. + seed).sin() * 0.13;
-        let jet = axis * size * heat;
-        let lip = side * size * 0.105;
-        self.ink
-            .tri(motor + lip, motor - lip, motor - jet, self.glow(FIRE));
-        let hot = motor + self.eye * size * 0.04;
-        self.ink.tri(
-            hot + lip * 0.6,
-            hot - lip * 0.6,
-            hot - jet * 0.57,
-            self.glow(WHITE),
+        self.rocket_model(
+            path.at(t),
+            path.direction(t),
+            size,
+            shot.kind == Sound::Missile,
+            shot.age,
         );
-        self.missile_body(motor, axis * size, side * size);
-    }
-
-    // A tapered seeker, identification band and cruciform fins. Build into
-    // the shared combat mesh so volleys never allocate entities or materials.
-    fn missile_body(&mut self, motor: Vec3, forward: Vec3, side: Vec3) {
-        let up = side.cross(forward).normalize_or_zero() * side.length();
-        let radial = |i: usize| {
-            let (s, c) = (i as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
-            side * c + up * s
-        };
-        let ceramic = vec3(0.90, 0.91, 0.86);
-        let steel = vec3(0.024, 0.034, 0.052);
-        let band = vec3(0.94, 0.115, 0.018);
-        for i in 0..8 {
-            let a = radial(i);
-            let b = radial(i + 1);
-            let normal = (a + b).normalize_or_zero();
-            let light = 0.37
-                + 0.63
-                    * normal
-                        .dot((self.rotation * UP) * 0.8 + self.eye * 0.6)
-                        .max(0.);
-            let mut section = |back: f32, front: f32, radius: f32, tip: f32, color: Vec3| {
-                let p = motor + forward * back;
-                let q = motor + forward * front;
-                self.ink.quad(
-                    p + a * radius,
-                    p + b * radius,
-                    q + b * tip,
-                    q + a * tip,
-                    color * light,
-                );
-            };
-            section(0., 0.1, 0.062, 0.091, steel);
-            section(0.1, 0.62, 0.091, 0.091, ceramic);
-            section(0.62, 0.71, 0.091, 0.091, band);
-            section(0.71, 0.87, 0.091, 0.065, ceramic);
-            section(0.87, 1., 0.065, 0.012, steel);
-            if i % 2 == 0 {
-                let root = motor + a * 0.08;
-                self.ink.quad(
-                    root + forward * 0.07,
-                    root - forward * 0.03 + a * 0.16,
-                    root + forward * 0.09 + a * 0.16,
-                    root + forward * 0.34,
-                    steel,
-                );
-                self.ink.quad(
-                    root - forward * 0.03 + a * 0.16,
-                    root - forward * 0.06 + a * 0.20,
-                    root + forward * 0.03 + a * 0.20,
-                    root + forward * 0.09 + a * 0.16,
-                    ceramic,
-                );
-                self.ink.tri(
-                    root + forward * 0.48,
-                    root + forward * 0.43 + a * 0.077,
-                    root + forward * 0.61,
-                    steel,
-                );
-            }
-        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const MISSILE: Flight = Flight::Missile {
+        seconds: 1.,
+        flyby: None,
+    };
 
     #[test]
     fn a_long_range_missile_keeps_a_visible_trail_through_the_turn() {
@@ -389,7 +304,7 @@ mod tests {
             pass: 0.5,
             crash: [2788., -18.],
         };
-        let mut path = Trajectory::new(Vec3::ZERO, vec3(2788., 0., -18.), Sound::Missile, 1.);
+        let mut path = Trajectory::new(Vec3::ZERO, vec3(2788., 0., -18.), MISSILE, 1.);
         path.flyby(flyby, vec3(2800., 46., 0.), 1.);
         let mut length = 0_f32;
         let tip = path.at(0.8);
@@ -403,7 +318,7 @@ mod tests {
 
     #[test]
     fn smoke_lingers_on_the_arc_and_fades_by_weapon() {
-        let path = Trajectory::new(Vec3::ZERO, Vec3::Z * 250., Sound::Missile, 1.);
+        let path = Trajectory::new(Vec3::ZERO, Vec3::Z * 250., MISSILE, 1.);
         let wisps = |kind, age: f32| {
             let mut samples = Vec::new();
             path.wisps(kind, 1., age.min(1.), 0.25, age - 1., |p, _, alpha| {
@@ -417,7 +332,7 @@ mod tests {
         // A close-up of a long flight should show a continuous, readable
         // trail, including smoke more than 200 pixels behind the motor.
         let mut extent = 0_f32;
-        let long = Trajectory::new(Vec3::ZERO, Vec3::X * 720., Sound::Missile, 1.);
+        let long = Trajectory::new(Vec3::ZERO, Vec3::X * 720., MISSILE, 1.);
         long.wisps(Sound::Missile, 1., 0.8, 0.5, 0., |p, _, alpha| {
             if alpha > 0.08 {
                 extent = extent.max(720. * 0.8 - p.x);
@@ -441,18 +356,58 @@ mod tests {
     }
 
     #[test]
+    fn long_range_rounds_keep_their_arc_and_follow_its_tangent() {
+        for kind in [
+            ShellKind::Mortar,
+            ShellKind::Plasma,
+            ShellKind::Howitzer,
+            ShellKind::Rocket,
+            ShellKind::Missile,
+            ShellKind::Ion,
+        ] {
+            let path = Trajectory::new(
+                Vec3::ZERO,
+                Vec3::X * 4000.,
+                Flight::Shell { kind, seconds: 4. },
+                1.,
+            );
+            let apex = path.at(0.5);
+            let height = match kind {
+                ShellKind::Mortar | ShellKind::Plasma => 1400.0..2000.,
+                ShellKind::Howitzer => 400.0..750.,
+                _ => 50.0..350.,
+            };
+            assert!(height.contains(&apex.y), "{kind:?} apex {apex:?}");
+            assert_eq!(apex.x, 2000.);
+            assert!(path.direction(0.).y > 0.);
+            assert_eq!(path.direction(0.5), Vec3::X);
+            assert!(path.direction(1.).y < 0.);
+            for t in [0.2, 0.8] {
+                let tangent = (path.at(t + 0.01) - path.at(t - 0.01)).normalize();
+                assert!(path.direction(t).abs_diff_eq(tangent, 1e-4));
+            }
+        }
+    }
+
+    #[test]
     fn a_mortar_lofts_higher_than_artillery_and_a_bomb_accelerates_downwards() {
         let start = vec3(0., 3., 0.);
         let end = vec3(300., 0., 15.);
         let arc = |kind| Trajectory::new(start, end, kind, 1.);
-        let mortar = arc(Sound::Mortar);
-        let howitzer = arc(Sound::Artillery);
-        let rocket = arc(Sound::Missile);
+        let mortar = arc(Flight::Shell {
+            kind: ShellKind::Mortar,
+            seconds: 1.,
+        });
+        let howitzer = arc(Flight::Shell {
+            kind: ShellKind::Howitzer,
+            seconds: 1.,
+        });
+        let rocket = arc(MISSILE);
         let plane = start + Vec3::Y * 90.;
-        let bomb = Trajectory::new(plane, end, Sound::Bomb, 1.);
+        let bomb = Trajectory::new(plane, end, Flight::Bomb, 1.);
         assert!(mortar.at(0.5).y > howitzer.at(0.5).y);
         assert!(howitzer.at(0.5).y > rocket.at(0.5).y);
-        assert!(rocket.at(0.5).y > arc(Sound::Cannon).at(0.5).y);
+        assert!(rocket.at(0.5).y > arc(Flight::Instant).at(0.5).y);
         assert!(mortar.direction(1.).y < howitzer.direction(1.).y);
         assert!(bomb.at(0.5).y < plane.y && bomb.at(0.5).y > plane.y * 0.6);
         for flight in [mortar, howitzer, rocket, bomb] {

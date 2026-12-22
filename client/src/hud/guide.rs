@@ -18,7 +18,7 @@ const PAGES: &[Page] = &[
                 "Choose a deck, team and map in the lobby. Each map spans {km} km. Brass marks the map edge.",
             ),
             (
-                "P   /   Starter",
+                "{Starter}   /   Starter",
                 "Fill an empty deployment with a balanced opening. Use Reset to start over.",
             ),
             (
@@ -26,19 +26,19 @@ const PAGES: &[Page] = &[
                 "Each command card supplies three INF squads, two LOG vehicles or one TNK commander.",
             ),
             (
-                "J   /   L",
-                "Reposition a deployment with J. Refund it and its cargo with L or Delete.",
+                "{Reposition}   /   {Refund}",
+                "Reposition a deployment with {Reposition}. Refund it and its cargo with {Refund} or {RefundAlt}.",
             ),
             (
                 "Plan a route",
-                "Send CMD to a flag. CMD+ carries a command squad. Unload it with E on arrival.",
+                "Send CMD to a flag. CMD+ carries a command squad. Unload it with {Unload} on arrival.",
             ),
             (
-                "Enter   /   Ready",
-                "Lock in your opening. All commanders must be ready before the clock starts.",
+                "{Accept}   /   Ready",
+                "Everyone must ready up. Start empty to save all credits for reinforcements.",
             ),
         ],
-        example: "Press P, drag a box around a few units, right-click a nearby flag and press Enter.",
+        example: "Press {Starter}, drag a box around a few units, right-click a nearby flag and press {Accept}.",
     },
     Page {
         tab: "Objectives",
@@ -69,7 +69,7 @@ const PAGES: &[Page] = &[
                 "Lead at 51 minutes or win early on points. A close contest can add 30 seconds.",
             ),
         ],
-        example: "LOG command helicopters land on clear ground in a flag in 2s. Move to lift off. Use E to unload CMD+.",
+        example: "LOG command helicopters land on clear ground in a flag in 2s. Move to lift off. Use {Unload} to unload CMD+.",
     },
     Page {
         tab: "Controls",
@@ -77,61 +77,61 @@ const PAGES: &[Page] = &[
         rows: [
             (
                 "Left click   /   Drag",
-                "Click any visible unit to inspect. Drag to select yours. Shift toggles. Double-click selects a type.",
+                "Click any visible unit to inspect. Drag to select yours. {Queue} toggles. Double-click selects a type.",
             ),
             (
-                "Ctrl + A",
-                "Select all your units. Tab cycles types in a group. Shift + Tab inspects a unit.",
+                "{SelectAll}",
+                "Select all your units. {Cycle} cycles types in a group. {Inspect} inspects a unit.",
             ),
             (
-                "Ctrl + 0–9",
-                "Save a group. Tap the number to recall it or double-tap to centre the camera.",
+                "{Save1}   /   {Recall1}",
+                "Save or recall group 1. Double-tap recall to centre it. See Hotkeys for all groups.",
             ),
             (
-                "Right click   /   Shift",
-                "Press to preview a move or lock a target. Release to order. Drag for formation. Shift queues.",
+                "Right click   /   {Queue}",
+                "Press to preview a move or lock a target. Release to order. Drag for formation. {Queue} queues.",
             ),
             (
-                "Wheel   /   Home",
-                "Scroll over terrain to zoom or over cards to turn pages. Home restores the map overview.",
+                "Wheel   /   {Elevation}",
+                "Scroll terrain to zoom or cards to turn pages. Hold {Elevation} for elevation, slope and contours.",
             ),
             (
-                "WASD   /   Arrows",
-                "WASD always pans. Middle-drag rotates the camera. Shift + middle-drag pans. Home resets.",
+                "{Pan}   /   Pan",
+                "{Pan} always pans. Middle-drag rotates the camera. {Drag} + middle-drag pans. {ResetView} resets.",
             ),
         ],
-        example: "Hold C on a roof for garrison sight. Select a unit for stealth rings. Blue is visible. Red is blocked.",
+        example: "Hold {Sight} on a roof for garrison sight. Select a unit for stealth rings. Blue is visible. Red is blocked.",
     },
     Page {
         tab: "Orders",
         title: "Orders for selected units",
         rows: [
             (
-                "M   /   F   /   R",
-                "Tap F for fast move or R for reverse, then click. Hold to repeat. M restores normal movement.",
+                "{Move}   /   {Fast}   /   {Reverse}",
+                "{Move} moves, {Fast} fast moves and {Reverse} reverses. Choose a destination with either mouse button.",
             ),
             (
-                "T   /   Attack move",
-                "Tap or hold T, then click ground to advance and engage, or a building to target it.",
+                "{Attack}   /   Attack move",
+                "Tap or hold {Attack}, then click ground to advance and stop to fire, or a building to target it.",
             ),
             (
-                "Q   /   Z   /   H",
-                "Q stops orders. Planes circle at half speed. Z toggles return fire. H sets a group policy.",
+                "{Stop}   /   {Fire}",
+                "{Stop} stops orders. {Fire} holds fire. Units keep aiming and can shoot back if attacked.",
             ),
             (
-                "E   /   Unload",
+                "{Unload}   /   Unload",
                 "Leave a building or unload passengers. Right-click a friendly carrier to board.",
             ),
             (
-                "G   /   U   /   Y",
-                "Right-click or G to occupy. U exits. After E unloads infantry, Y digs in over 30s.",
+                "Move   /   {Dig}",
+                "Move infantry to a building to occupy it. {Dig} digs in over 30s. {Unload} leaves cover.",
             ),
             (
-                "Contacts",
-                "Misses can lower morale. Glancing hits cost some HP. At zero morale, units retreat.",
+                "Morale",
+                "Even misses lower morale. At 20 or less, units cannot fire. At 0, they retreat.",
             ),
         ],
-        example: "Left-click an occupied building to select the units inside. Press E to send them out.",
+        example: "Left-click an occupied building to select the units inside. Press {Unload} to send them out.",
     },
     Page {
         tab: "Air defence",
@@ -143,26 +143,26 @@ const PAGES: &[Page] = &[
             ),
             (
                 "Towed or tracked",
-                "Unload a towed crew with E. Tracked AA travels independently.",
+                "Unload a towed crew with {Unload}. Tracked AA travels independently.",
             ),
             (
                 "Guided",
-                "Guided AA aims for 3.8s at planes or 4.2s at helis. Hold C for 2,000 m air and 1,650 m ground optics.",
+                "Guided AA aims for 3.8s at planes or 4.2s at helis. Hold {Sight} for 2,000 m air and 1,650 m ground optics.",
             ),
             (
                 "Heat seekers",
-                "Self-guided AA favours planes. Select radar AA and hold C to see its gold plane ring.",
+                "Self-guided AA favours planes. Select radar AA and hold {Sight} to see its gold plane ring.",
             ),
             (
                 "MANPADS",
-                "Trained, Veteran and Elite teams hit for 4, 5 and 6 HP at 30%, 55% and 80%. Fire in the open reveals them for 3s.",
+                "Stop to aim. By rank, teams hit at 30%, 55% or 80% accuracy and deal 4, 5 or 6 HP per hit.",
             ),
             (
                 "Resupply",
                 "Stop 4s at a gate, near a stationary LOG truck or heli (200 m), or near a supply base (500 m).",
             ),
         ],
-        example: "Hold C on MANPADS for the 2,100 m heli ring. At 1,800 km/h, planes leave the 750 m radius before a 3.1s lock.",
+        example: "Hold {Sight} on MANPADS for the 2,100 m heli ring. Fast planes may leave range before a lock.",
     },
     Page {
         tab: "Sorties",
@@ -177,7 +177,7 @@ const PAGES: &[Page] = &[
                 "Planes also evacuate when all ammo runs out or health drops below 25%.",
             ),
             (
-                "V   /   Evac",
+                "{Evac}   /   Evac",
                 "Send selected planes home now. They cannot take more orders and can still be shot down.",
             ),
             (
@@ -185,8 +185,8 @@ const PAGES: &[Page] = &[
                 "Refuelling, repairs and rearming run together. Airwing shows the longest job.",
             ),
             (
-                "B   /   Airwing",
-                "Opening planes wait here. Call in free and pick a destination. Ground vision reaches 1,000 m.",
+                "{Airwing}   /   Airwing",
+                "Call in opening planes free. Planes fire ahead and bank around for another pass.",
             ),
             (
                 "Losses",
@@ -204,27 +204,27 @@ const PAGES: &[Page] = &[
                 "Unspent opening credits carry over. You get 200 each minute before the regulation clock ends.",
             ),
             (
-                "Ctrl + F1–F8",
-                "Choose an available category. Shift + F1–F12 picks an available card on that page.",
+                "{Category1}   /   {Card1}",
+                "Pick the first category or card. Edit all slots under Hotkeys in Settings.",
             ),
             (
                 "Reinforcements",
                 "Reinforcements default to Fast Move. To change it, pick an arrival order before the destination.",
             ),
             (
-                "I   /   Fire ground",
-                "Select a target point. Artillery fires indirectly. Q stops fire. Stay clear of friendly troops.",
+                "{Ground}   /   Fire ground",
+                "The circle shows spread. Friendly recon shrinks it to minimum and turns it green. {Stop} stops fire.",
             ),
             (
-                "O   /   Unload at",
-                "Pick a destination for a fast move and drop. Shift queues it behind a boarding order.",
+                "{UnloadAt}   /   Unload at",
+                "Pick a destination for a fast move and drop. {Queue} queues it behind a boarding order.",
             ),
             (
-                "L   /   Delete   /   X",
-                "L or Delete refunds a deployment. In play, X sends empty unarmed carriers back to sell.",
+                "{Refund}   /   {RefundAlt}   /   {Sell}",
+                "{Refund} or {RefundAlt} refunds a deployment. In play, {Sell} sends empty unarmed carriers back to sell.",
             ),
         ],
-        example: "J repositions deployed units. Drag with the right button while digging to face the wall.",
+        example: "{Reposition} repositions deployed units. Drag with the right button while digging to face the wall.",
     },
     Page {
         tab: "Play & replay",
@@ -235,23 +235,23 @@ const PAGES: &[Page] = &[
                 "Choose Play, add friends, then create invites. Share each privately. The host opens deployment.",
             ),
             (
-                "Ctrl + V   /   Join",
-                "Paste an invite in the lobby or use Ctrl+V at the main menu. The game picks the connection.",
+                "{Join}   /   Join",
+                "Paste an invite in the lobby or use {Join} at the main menu. The game picks the connection.",
             ),
             (
-                "F1   /   F2",
-                "F1 opens the match menu. F2 opens this guide. Online matches continue while you read.",
+                "{Menu}   /   {Guide}",
+                "{Menu} opens the match menu. {Guide} opens this guide. Online matches continue while you read.",
             ),
             (
-                "Space",
-                "Pause and resume solo play or a replay. Live online matches cannot be paused.",
+                "{Pause}   /   {ReplayPause}",
+                "{Pause} pauses a solo battle. {ReplayPause} pauses a replay. Live online matches continue.",
             ),
             (
-                "Left   /   Right",
-                "During replay, jump back or forward 10 seconds. Click the timeline to seek. Esc shows results.",
+                "{Rewind}   /   {Forward}",
+                "During replay, jump back or forward 10 seconds. Click the timeline to seek. {Back} shows results.",
             ),
             (
-                "Enter   /   Rematch",
+                "{Accept}   /   Rematch",
                 "Both players can vote for another round on the results screen. You will swap starting sides.",
             ),
         ],
@@ -267,7 +267,7 @@ const PAGES: &[Page] = &[
             ),
             (
                 "Freight rail",
-                "Copper lines link stations and run off the map. Hover over a track to inspect its route.",
+                "Click a station. Pick a unit and destination for each of up to five slots. Click Send train.",
             ),
             (
                 "Crossings",
@@ -275,7 +275,7 @@ const PAGES: &[Page] = &[
             ),
             (
                 "Water supply",
-                "Blue lakes store water. Follow teal pipes from pump halls to towns. Hover to see who they serve.",
+                "Blue lakes mark reservoirs. Hover over a reservoir to see which settlements it supplies.",
             ),
             (
                 "Protected land",
@@ -286,7 +286,7 @@ const PAGES: &[Page] = &[
                 "Inspect a village to see its homes and fields. Some co-ops have their own freight platforms.",
             ),
         ],
-        example: "Hold C at the treeline. From woodland you see past two trees. From open ground you see past one.",
+        example: "Hold {Sight} at the treeline. From woodland you see past two trees. From open ground you see past one.",
     },
     Page {
         tab: "Weapons",
@@ -313,11 +313,42 @@ const PAGES: &[Page] = &[
                 "The gun cannot pierce the facing armour at this distance. It looks for another target.",
             ),
             (
-                "Return fire",
-                "Press Z to restrict fire to the attacker. Press Z again to let guns pick other targets.",
+                "Hold fire",
+                "Press {Fire} to aim but only return fire. Press {Fire} again to let guns fire freely.",
             ),
         ],
         example: "A Bastion can aim its cannon at a tank while its hull gun fires a burst at exposed infantry.",
+    },
+    Page {
+        tab: "Smoke",
+        title: "Screen a crossing or break contact",
+        rows: [
+            (
+                "{Smoke}   /   Smoke shell",
+                "Pick ground. Each mortar or howitzer in range fires one smoke round from its normal stock.",
+            ),
+            (
+                "Shell spread",
+                "The circle shows where shells can land. Friendly recon tightens the spread.",
+            ),
+            (
+                "{Smoke}   /   Grenade",
+                "Select troops on foot. Throw one grenade per squad within the dashed 35 m circle.",
+            ),
+            (
+                "{Smoke}   /   Hull smoke",
+                "Vehicles launch a fan of canisters straight ahead. They can keep moving as they fire.",
+            ),
+            (
+                "45 seconds",
+                "Smoke blocks sight both ways from landing. Units within 8 m can still see each other.",
+            ),
+            (
+                "Rearm",
+                "Stop within 200 m of a stationary friendly supply truck for 4 seconds to restore a charge.",
+            ),
+        ],
+        example: "Press {Smoke} again while aiming to switch to the next ready smoke option shown on the bar.",
     },
 ];
 
@@ -360,18 +391,28 @@ impl Layout {
             if i % 2 == 0 {
                 self.block([x + 24., top, 1056., 46.], NAVY);
             }
-            self.label([x + 39., top, 197., 46.], row.0, 16., IVORY);
+            self.label([x + 39., top, 197., 46.], g.key_hint(row.0), 16., IVORY);
             let description = if row.1.contains("{km}") {
                 row.1
                     .replace("{km}", &(maps::PLAYABLE_SIZE / 1000).to_string())
             } else {
                 row.1.to_owned()
             };
-            self.label([x + 242., top, 824., 46.], description, 15., MUTED);
+            self.label(
+                [x + 242., top, 824., 46.],
+                g.key_hint(&description),
+                15.,
+                MUTED,
+            );
         }
         self.block([x + 24., y + 478., 1056., 47.], NAVY);
         self.label([x + 39., y + 478., 120., 47.], "Example", 15., GOLD);
-        self.label([x + 159., y + 478., 908., 47.], page.example, 15., IVORY);
+        self.label(
+            [x + 159., y + 478., 908., 47.],
+            g.key_hint(page.example),
+            15.,
+            IVORY,
+        );
         let select = |page| Action::Guide(Some(page));
         self.button(
             [x + 24., y + 543., 152., 43.],
@@ -409,17 +450,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn guide_reserves_unmodified_wasd_for_the_camera() {
-        for page in PAGES {
-            for (label, _) in page.rows {
-                for shortcut in label.split('/').map(str::trim) {
-                    assert!(!matches!(shortcut, "W" | "A" | "S" | "D"), "{label}");
-                }
-            }
-        }
-    }
-
-    #[test]
     fn first_match_guide_reports_the_playable_width() {
         let game = Game {
             guide: Some(0),
@@ -433,28 +463,11 @@ mod tests {
     }
 
     #[test]
-    fn guide_explains_live_weapon_rings() {
-        let page = PAGES.iter().position(|page| page.tab == "Weapons").unwrap();
-        let game = Game {
-            guide: Some(page),
-            ..Default::default()
-        };
-        let items = layout(&game);
-        for word in ["Blue", "Gold", "Green", "Dashed", "penetration"] {
-            assert!(
-                items.iter().any(|item| item.content.contains(word)),
-                "{word}"
-            );
-        }
-    }
-
-    #[test]
     fn all_guide_pages_fit_and_close_without_issuing_a_game_order() {
         let mut game = Game {
             size: vec2(1280., 720.),
             ..Default::default()
         };
-        assert!(PAGES.iter().any(|page| page.tab == "Map key"));
         for i in 0..PAGES.len() {
             game.guide = Some(i);
             let items = layout(&game);

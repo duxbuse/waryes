@@ -33,7 +33,10 @@ impl Board {
 
 // Projecting a point toward the orthographic camera keeps its pixel fixed.
 // This lift makes the survey line continuous over pillars and outlying trees.
-const LIFT: Vec3 = Vec3::new(0., 24., 18.);
+fn frame_pose(yaw: f32) -> Transform {
+    Transform::from_translation(Quat::from_rotation_y(yaw) * crate::field::OVERLAY * 30.)
+}
+
 const GOLD: u32 = 0xe0b472;
 const SHADE: u32 = 0x0b1118;
 const GRAPHITE: u32 = 0x111922;
@@ -47,7 +50,7 @@ impl Board {
             // lattice. Expand the corners together, without gaps at mitres.
             let knot = |i: i32| {
                 let p = 50. * normal + 0.5 * i as f32 * across;
-                let pos = point(p, self.surface(p)) + LIFT;
+                let pos = point(p, self.surface(p));
                 let outward = vec3(p.x * 0.02, 0., p.y * 0.025);
                 move |d: f32| pos + outward * d
             };
@@ -72,7 +75,7 @@ impl Board {
                     let cap = vec3(across.x, 0., across.y * 1.25)
                         * pixel
                         * if major { 0.88 } else { 0.65 };
-                    let head = a(0.) + LIFT * 0.05;
+                    let head = a(0.) + Vec3::Y * (pixel * 0.1);
                     let foot = head + delta * if major { 10. } else { 6. };
                     frame.quad(
                         head - cap,
@@ -92,6 +95,7 @@ pub(super) struct Frame {
     entity: Entity,
     mesh: Handle<Mesh>,
     pixel: f32,
+    yaw: f32,
 }
 
 impl Scene {
@@ -102,6 +106,7 @@ impl Scene {
         materials: &mut Assets<StandardMaterial>,
         board: &Board,
         pixel: Option<f32>,
+        yaw: f32,
     ) {
         let Some(pixel) = pixel else {
             if let Some(old) = self.frame.take() {
@@ -110,6 +115,10 @@ impl Scene {
             return;
         };
         if let Some(frame) = &mut self.frame {
+            if frame.yaw != yaw {
+                commands.entity(frame.entity).insert(frame_pose(yaw));
+                frame.yaw = yaw;
+            }
             if frame.pixel != pixel || self.map != Some(board.id) {
                 meshes
                     .insert(frame.mesh.id(), board.perimeter(pixel).mesh())
@@ -121,6 +130,7 @@ impl Scene {
         let mesh = meshes.add(board.perimeter(pixel).mesh());
         let entity = commands
             .spawn((
+                frame_pose(yaw),
                 Mesh3d(mesh.clone()),
                 MeshMaterial3d(materials.add(StandardMaterial {
                     unlit: true,
@@ -135,6 +145,7 @@ impl Scene {
             entity,
             mesh,
             pixel,
+            yaw,
         });
     }
 }
@@ -146,6 +157,13 @@ mod tests {
     #[test]
     fn boundary_follows_actual_click_limits_across_ridges_and_water() {
         let project = |p: Vec3| vec2(p.x, 0.8 * p.z - 0.6 * p.y);
+        for yaw in [0., 0.63, 1.8, 3.46] {
+            let shift = project(Quat::from_rotation_y(-yaw) * frame_pose(yaw).translation);
+            assert!(
+                shift.length() < 0.0001,
+                "Border offset at {yaw} radians is {shift}"
+            );
+        }
         for id in 0..maps::COUNT {
             let board = Board::new(id);
             let perimeter = board.perimeter(0.12);

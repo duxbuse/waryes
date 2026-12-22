@@ -1,5 +1,4 @@
-//! Small repeating albedo tiles for the rock, grass and waves. Only colour
-//! varies. None of this changes the authored map or the simulation.
+//! Small repeating terrain textures, baked once for all five maps.
 use super::*;
 use bevy::{
     asset::RenderAssetUsages,
@@ -10,15 +9,15 @@ use bevy::{
 #[derive(Clone, Default)]
 pub(super) struct Grain {
     pub ground: Handle<Image>,
-    pub sea: Handle<Image>,
+    pub waves: Handle<Image>,
     pub fields: Handle<Image>,
     pub woodland: Handle<Image>,
 }
 impl Grain {
     pub fn load(images: &mut Assets<Image>) -> Self {
         Self {
-            ground: images.add(material(false)),
-            sea: images.add(material(true)),
+            ground: images.add(ground()),
+            waves: images.add(water::waves()),
             fields: images.add(meadows::texture()),
             woodland: images.add(woods::texture()),
         }
@@ -39,42 +38,38 @@ pub(super) fn pigment(p: Vec2, nu: u32, nv: u32) -> f32 {
     let row = |y| sample(i, y) * (1. - u) + sample(i.wrapping_add(1), y) * u;
     row(j) * (1. - v) + row(j.wrapping_add(1)) * v
 }
-fn material(sea: bool) -> Image {
+fn ground() -> Image {
     const N: usize = 1024;
     tile::<N>(|p| {
         let wind = pigment(p, 8, 8);
         let [x, y] = (p * N as f32).as_uvec2().to_array();
         let grit = grain(x, y);
-        if sea {
-            let q = p + vec2(0., wind * 0.024 + pigment(p, 32, 16) * 0.006);
-            let ripple = pigment(q, 32, 512);
-            0.72 + wind * 0.34
-                + 0.24 * pigment(q, 16, 64)
-                + 0.33 * ripple
-                + if ripple > 0.35 { 0.21 } else { 0. }
-        } else {
-            let q = p + vec2(wind, pigment(p + 0.5, 16, 16)) * 0.042;
-            let drift = pigment(q, 32, 16);
-            0.76 + 0.34 * wind
-                + 0.29 * drift
-                + 0.27 * pigment(q, 64, 128)
-                + 0.22 * pigment(q, 256, 256)
-                + grit * 0.25
-        }
+        let q = p + vec2(wind, pigment(p + 0.5, 16, 16)) * 0.042;
+        let drift = pigment(q, 32, 16);
+        0.76 + 0.34 * wind
+            + 0.29 * drift
+            + 0.27 * pigment(q, 64, 128)
+            + 0.22 * pigment(q, 256, 256)
+            + grit * 0.25
     })
 }
 
 /// Bake a periodic greyscale albedo in linear space and filter the entire
 /// mip chain so subpixel features stay stable at tactical and overview zoom.
 pub(super) fn tile<const N: usize>(mut albedo: impl FnMut(Vec2) -> f32) -> Image {
+    rgba::<N>(|p| {
+        let level = (albedo(p) * 255.).clamp(20., 255.) as u8;
+        [level, level, level, 255]
+    })
+}
+
+pub(super) fn rgba<const N: usize>(mut pixel: impl FnMut(Vec2) -> [u8; 4]) -> Image {
     assert!(N.is_power_of_two());
     let mut data = Vec::with_capacity(N * N * 6);
     for y in 0..N {
         for x in 0..N {
             let p = vec2(x as f32, y as f32) / N as f32;
-            let a = albedo(p);
-            let level = (a * 255.).clamp(20., 255.) as u8;
-            data.extend([level, level, level, 255]);
+            data.extend(pixel(p));
         }
     }
     let mut start = 0;
@@ -83,13 +78,13 @@ pub(super) fn tile<const N: usize>(mut albedo: impl FnMut(Vec2) -> f32) -> Image
         for j in (0..n).step_by(2) {
             for i in (0..n).step_by(2) {
                 let k = start + 4 * (j * n + i);
-                let avg = ([0, 4, n * 4, n * 4 + 4]
-                    .map(|d| data[k + d] as u32)
-                    .iter()
-                    .sum::<u32>()
-                    + 2)
-                    / 4;
-                data.extend([avg as u8, avg as u8, avg as u8, 255]);
+                for channel in 0..4 {
+                    let sum = [0, 4, n * 4, n * 4 + 4]
+                        .map(|d| data[k + d + channel] as u32)
+                        .iter()
+                        .sum::<u32>();
+                    data.push(((sum + 2) / 4) as u8);
+                }
             }
         }
         start += n * n * 4;
@@ -122,7 +117,7 @@ pub(super) fn tile<const N: usize>(mut albedo: impl FnMut(Vec2) -> f32) -> Image
 fn material_wraps_and_has_every_mipmap() {
     let p = vec2(0.142, 0.98);
     assert!((pigment(p, 16, 32) - pigment(p + 1., 16, 32)).abs() < 0.00001);
-    let image = material(false);
+    let image = ground();
     let pixels: usize = (0..image.texture_descriptor.mip_level_count)
         .map(|k| (1024 >> k as usize) * (1024 >> k as usize))
         .sum();
