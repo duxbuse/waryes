@@ -74,7 +74,11 @@ impl Deck {
                 cards.push(Card {
                     unit,
                     transport,
-                    quantity: row.quantity,
+                    // The original medium cards carried three trucks or two helicopters.
+                    quantity: match (row.unit_id.as_str(), row.quantity) {
+                        ("support_truck", 3) | ("support_heli", 2) => 8,
+                        _ => row.quantity,
+                    },
                     veterancy: row.veterancy,
                 });
             }

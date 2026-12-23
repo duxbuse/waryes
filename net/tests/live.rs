@@ -246,7 +246,7 @@ fn sustained_ten_seat_battle_returns_each_groups_actual_count() {
             seat,
             Order::Command {
                 ids: orders,
-                action: Action::AttackMove(center),
+                action: Action::Move(center),
                 queue: false
             }
         ));

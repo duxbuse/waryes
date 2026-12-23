@@ -7,7 +7,11 @@ pub(super) struct Contact {
     pub id: u32,
     pub pos: Point,
     pub building: Option<usize>,
+    pub dug_in: bool,
     pub airborne: bool,
+    pub commander: bool,
+    pub train: bool,
+    pub direct_range: f32,
     pub confidence: f32,
     pub plane_range: f32,
     pub helicopter_range: f32,
@@ -20,9 +24,20 @@ impl Contact {
             confidence: 1.,
             pos: u.pos,
             building: u.building,
+            dug_in: u.dug_in,
             airborne: u.airborne(),
+            commander: u.data().commander,
+            train: u.train(),
             ..Default::default()
         };
+        // Weapon profiles are public. Never inspect a contact's remaining ammo.
+        c.direct_range = u
+            .data()
+            .weapons
+            .iter()
+            .filter(|w| w.ground && w.damage > 0. && w.artillery.is_none())
+            .map(|w| w.range)
+            .fold(0., f32::max);
         if !u.can_fly() && u.data().air_defence.is_some() {
             for w in u.data().weapons.iter().filter(|w| w.air) {
                 c.plane_range = c.plane_range.max(w.range);
@@ -85,7 +100,99 @@ impl Role {
     }
 }
 
+fn vulnerable(u: &Unit, owner: usize) -> bool {
+    u.owner == owner
+        && u.present()
+        && !u.routing
+        && !u.can_fly()
+        && !u.train()
+        && (u.suppressed() || u.hp < 0.35 * u.data().hp || u.data().commander)
+}
+
 impl State {
+    pub(super) fn contacts(&self, team: usize) -> Vec<Contact> {
+        self.units
+            .iter()
+            .filter(|u| u.team != team && self.visible(u))
+            .map(Contact::spotted)
+            .collect()
+    }
+
+    pub(super) fn needs_smoke(&self, owner: usize) -> bool {
+        self.units.iter().any(|u| {
+            !u.smoke_spent && vulnerable(u, owner) && (u.has_grenade() || u.has_launcher())
+        })
+    }
+
+    fn exposed_to(&self, u: &Unit, enemy: &Contact) -> bool {
+        let d = distance(u.pos, enemy.pos);
+        d > 8.
+            && d <= enemy.direct_range
+            && if enemy.airborne {
+                !smoke_blocks(&self.smoke, enemy.pos, u.pos)
+            } else {
+                self.clear_sight(enemy.pos, u.pos)
+            }
+    }
+
+    pub(super) fn screen_exposed(
+        &mut self,
+        owner: usize,
+        contacts: &[Contact],
+        plan: &mut Plan,
+    ) -> Vec<Point> {
+        let mut requests = Vec::new();
+        for i in 0..self.units.len() {
+            let u = &self.units[i];
+            if !vulnerable(u, owner) {
+                continue;
+            }
+            let Some(threat) = contacts
+                .iter()
+                .filter(|c| self.exposed_to(u, c))
+                .min_by(|a, b| distance(a.pos, u.pos).total_cmp(&distance(b.pos, u.pos)))
+            else {
+                continue;
+            };
+            if u.smoke_spent || !(u.has_grenade() || u.has_launcher()) {
+                // A shell aimed at a retreating unit will land well behind it.
+                if u.path.is_empty() && (u.suppressed() || u.data().commander) {
+                    requests.push(u.pos);
+                }
+                continue;
+            }
+            let action = if u.has_grenade() {
+                let from = Vec2::from(u.pos);
+                let toward = Vec2::from(threat.pos) - from;
+                Action::SmokeGrenade((from + (toward * 0.5).clamp_length_max(12.)).into())
+            } else {
+                Action::HullSmoke
+            };
+            if self.command(owner, &[u.id], action, false) {
+                plan.report.personal_smoke += 1;
+            }
+        }
+        // Place a screen on the defender's side of a contested lane.
+        // A moving assault would leave smoke at its own position behind.
+        for threat in contacts.iter().filter(|c| c.dug_in || c.building.is_some()) {
+            if let Some(u) = self.units.iter().find(|u| {
+                u.owner == owner
+                    && u.present()
+                    && !u.routing
+                    && !u.can_fly()
+                    && !u.indirect()
+                    && u.path.last().is_some_and(|&p| {
+                        distance(p, threat.pos) + 120. < distance(u.pos, threat.pos)
+                    })
+                    && self.exposed_to(u, threat)
+            }) {
+                let p = Vec2::from(threat.pos);
+                requests.push((p + (Vec2::from(u.pos) - p).normalize_or_zero() * 20.).into());
+            }
+        }
+        requests
+    }
+
     // A contested flag signals the presence of another commander without
     // revealing its location. Search the edges for artillery contacts.
     pub(super) fn scout_patrol(&self, u: &Unit, j: usize) -> Option<Point> {
@@ -133,22 +240,67 @@ impl State {
         Role::of(u.data())
     }
 
-    pub(super) fn artillery_target(&self, u: &Unit, contacts: &[Contact]) -> Option<Action> {
-        let in_range = |c: &&Contact| {
-            !c.airborne && u.can_reach(combat::TargetClass::Ground, distance(u.pos, c.pos))
-        };
-        contacts
+    // A brief sighting of a commander or a train can matter more than the
+    // nearest escort. Preserve the march behind the attack if contact breaks.
+    pub(super) fn intercept(&mut self, i: usize, contacts: &[Contact]) -> bool {
+        let u = &self.units[i];
+        if u.can_fly()
+            || u.indirect()
+            || u.return_fire
+            || u.suppressed()
+            || !matches!(u.orders.as_slice(), [] | [Action::Move(_)])
+        {
+            return false;
+        }
+        let Some(c) = contacts
             .iter()
-            .filter(in_range)
-            .filter(|c| c.ground_aa())
-            .min_by(|a, b| distance(u.pos, a.pos).total_cmp(&distance(u.pos, b.pos)))
-            .map(|c| Action::Attack(c.id))
-            .or_else(|| {
-                contacts
-                    .iter()
-                    .filter(in_range)
-                    .find_map(|c| c.building.map(Action::AttackBuilding))
+            .filter(|c| !c.airborne && (c.commander || c.train))
+            .filter(|c| {
+                self.index(c.id).is_some_and(|j| {
+                    u.can_engage(&self.units[j], distance(u.pos, c.pos), None, false)
+                }) && self.clear_sight(u.pos, c.pos)
             })
+            .max_by_key(|c| c.commander)
+        else {
+            return false;
+        };
+        let (owner, id, march) = (u.owner, u.id, u.orders.first().copied());
+        if u.target == Some(c.id) {
+            return true;
+        }
+        if !self.command(owner, &[id], Action::Attack(c.id), false) {
+            return false;
+        }
+        if let Some(order) = march {
+            self.command(owner, &[id], order, true);
+        }
+        true
+    }
+
+    // Use the same short, unobstructed sidestep as a player's direct attack.
+    // Order just the step so a retreating contact can't draw a tank off its flag.
+    pub(super) fn armour_lane(&self, u: &Unit, contacts: &[Contact]) -> Option<Point> {
+        if Role::of(u.data()) != Role::Armour
+            || u.target.is_some()
+            || u.suppressed()
+            || u.return_fire
+            || !u.orders.is_empty()
+            || !u.path.is_empty()
+        {
+            return None;
+        }
+        let mut lane = None;
+        for c in contacts.iter().filter(|c| !c.airborne) {
+            let target = &self.units[self.index(c.id)?];
+            if !u.can_engage(target, distance(u.pos, c.pos), None, false) {
+                continue;
+            }
+            if self.clear_sight(u.pos, c.pos) {
+                return None;
+            }
+            lane = lane.or_else(|| self.firing_position(u, c.pos));
+        }
+        lane
     }
 
     pub(super) fn field_position(
@@ -163,6 +315,24 @@ impl State {
         let map = self.map();
         let z = &map.zones[j];
         let rear = sign(team);
+        if unit.deployment.is_some()
+            && let Some(w) = unit.weapons.first()
+            && let Some(profile) = w.artillery
+        {
+            // Without a spotter, keep even the edge of the spread circle
+            // within one blast radius. Leave room for targets beyond the flag.
+            let spread_budget = f32::from(profile.blast_radius) * 0.85 - profile.min_spread;
+            let fraction =
+                (spread_budget / (profile.max_spread - profile.min_spread).max(1.)).clamp(0.2, 0.8);
+            let edge = map.size * 0.44;
+            for scale in [1., 0.85, 0.7, 0.55] {
+                let x = (dest[0] + rear * w.range * fraction * scale).clamp(-edge, edge);
+                let p = [x, dest[1]];
+                if w.in_ground_range(distance(p, z.pos)) && map.walkable(p) {
+                    return p;
+                }
+            }
+        }
         if role == Role::AntiAir
             && let Some(p) = flag.armour
         {
@@ -173,11 +343,12 @@ impl State {
             return p;
         }
         if role == Role::Armour {
-            // Keep a firing lane to the objective from the friendly side.
+            // Keep direct weapons in reach of the objective. A secondary
+            // siege mortar can fire from much farther back than a tank gun.
             let range = unit
                 .weapons
                 .iter()
-                .filter(|w| w.ground)
+                .filter(|w| w.ground && w.artillery.is_none())
                 .map(|w| w.range)
                 .fold(0., f32::max);
             for fraction in [0.8, 0.55, 0.3] {
@@ -221,6 +392,26 @@ mod tests {
         assert!(!safe_flight(&contacts, start, end, false));
         assert!(safe_flight(&[], start, end, false));
         assert!(safe_flight(&contacts, [0., 0.], [0., -5000.], false));
+    }
+
+    #[test]
+    fn reinforcements_stage_howitzers_within_effective_unguided_range() {
+        let s = State::default();
+        let gun = catalog()
+            .units
+            .iter()
+            .find(|u| u.id == "sdf_tremor_cannon")
+            .unwrap();
+        let w = &gun.weapons[0];
+        let profile = w.artillery.unwrap();
+        let z = &s.map().zones[5];
+        for team in [0, 1] {
+            let p = s.field_position(team, Role::of(gun), gun, 5, &Objective::default(), z.pos);
+            assert!(s.map().walkable(p));
+            assert!((p[0] - z.pos[0]) * sign(team) > z.size[0] * 0.5);
+            let spread = profile.spread(distance(p, z.pos) / w.range, false);
+            assert!(spread <= f32::from(profile.blast_radius));
+        }
     }
 
     #[test]

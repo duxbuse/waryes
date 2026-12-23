@@ -24,6 +24,14 @@ pub(super) struct ArtilleryPreview {
     pub guided: bool,
 }
 
+pub(crate) struct FacingDrag {
+    pub id: u32,
+    pub origin: Point,
+    pub direction: Vec2,
+    pub in_place: bool,
+    pub queued: bool,
+}
+
 #[derive(Default)]
 pub(super) struct Gestures {
     pub(super) artillery: Option<ArtilleryPreview>,
@@ -32,8 +40,11 @@ pub(super) struct Gestures {
     click: Option<(u32, f64)>,
     pub(super) cycle: Vec<Vec<u32>>,
     travel_key: Option<TravelKey>,
+    pub(super) queue_fire: bool,
+    queue_held: bool,
     stroke: Option<pointer::Stroke>,
     before_drag: Vec<u32>,
+    supply_click: Option<u32>,
     dragging_box: bool,
     additive_drag: bool,
     pub(super) ui_press: Option<hud::Target>,
@@ -51,12 +62,14 @@ impl Game {
             .iter()
             // A click on the roof selects the building's entire garrison.
             // Individual occupants remain selectable through their IN tags.
-            .filter(|u| u.alive() && u.mounted.is_none() && u.building.is_none())
-            .map(|u| {
+            .filter(|u| u.alive() && (u.mounted.is_none() || u.hitched()) && u.building.is_none())
+            .filter_map(|u| {
                 let pos = self.displayed.get(&u.id).copied().unwrap_or(u.pos.into());
-                (u.id, field::unit_anchor(self, u, pos.into()).distance(p))
+                let offset = p - field::unit_anchor(self, u, pos.into());
+                let dist = offset.length();
+                (dist < 19. || field::over_behemoth(self, u, offset))
+                    .then_some((u.mounted.unwrap_or(u.id), dist))
             })
-            .filter(|&(_, dist)| dist < 19.)
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|x| x.0)
     }
@@ -195,6 +208,7 @@ impl Game {
     }
 
     pub(super) fn reset_travel(&mut self) {
+        self.gestures.queue_fire = false;
         self.gestures.travel_key = None;
         // A one-shot modifier can expire while Shift keeps the card armed.
         self.mode = if self.state().phase == Phase::Playing && self.buying.is_some() {
@@ -241,12 +255,34 @@ impl Game {
         }
     }
 
+    // Tactical buttons and shortcuts share the same queue modifier. A
+    // queued fire shortcut remembers Shift until the target is picked.
+    fn tactical_action(&mut self, action: Action, queue: bool) -> Option<Action> {
+        match action {
+            Action::Command(action @ (Command::Unload | Command::Refill)) if queue => self
+                .issue_selection(Order::Command {
+                    ids: self.selected.clone(),
+                    action,
+                    queue: true,
+                }),
+            Action::Mode(Mode::AttackGround) if queue => {
+                self.choose_mode(Mode::AttackGround);
+                self.gestures.queue_fire = true;
+                self.message("Queue fire · Choose a target");
+            }
+            _ => return Some(action),
+        }
+        None
+    }
+
     fn keyboard_action(&mut self, keys: &ButtonInput<KeyCode>) -> Option<Action> {
+        self.gestures.queue_held = self.held(Hotkey::Queue, keys);
         let action = self.keyboard(keys)?;
+        let action = self.tactical_action(action, self.gestures.queue_held)?;
         // Apply movement before picking the destination in this same frame.
         // A travel key can also modify an existing formation or placement.
         if let Action::Mode(mode) = action {
-            if matches!(mode, Mode::Fast | Mode::Reverse | Mode::Attack) {
+            if matches!(mode, Mode::Fast | Mode::Reverse) {
                 self.mode = mode;
             } else {
                 self.perform(action);
@@ -434,9 +470,7 @@ impl Game {
         }
         let travel =
             self.selected_orders() || self.state().phase == Phase::Playing && self.placing();
-        let movement = if travel && key(H::Attack) {
-            Some((H::Attack, Mode::Attack))
-        } else if travel && key(H::Reverse) {
+        let movement = if travel && key(H::Reverse) {
             Some((H::Reverse, Mode::Reverse))
         } else if travel && key(H::Fast) {
             Some((H::Fast, Mode::Fast))
@@ -703,7 +737,7 @@ mod tests {
             assert!(g.focus.normalize_or_zero().dot(direction) > 0.999);
         }
         for (key, action) in [
-            (KeyT, Action::Mode(Mode::Attack)),
+            (KeyM, Action::Mode(Mode::Move)),
             (Space, Action::Command(Command::Stop)),
             (KeyY, Action::Command(Command::DigIn)),
             (KeyF, Action::Mode(Mode::Fast)),
@@ -739,7 +773,7 @@ mod tests {
             assert!(frame(&mut g, &[KeyA]).is_none());
             let panned = g.focus;
             assert!(panned.x < before.x);
-            assert!(frame(&mut g, &[KeyT]) == Some(Action::Mode(Mode::Attack)));
+            assert!(frame(&mut g, &[KeyM]) == Some(Action::Mode(Mode::Move)));
             assert_eq!(g.focus, panned);
             assert!(s.apply(seat, Order::Ready));
             g.view.state = s.for_seat(seat);
@@ -750,7 +784,7 @@ mod tests {
     }
 
     #[test]
-    fn releasing_ctrl_before_a_does_not_turn_select_all_into_attack_move() {
+    fn releasing_ctrl_before_a_does_not_turn_select_all_into_an_order() {
         let mut g = Game::default();
         g.launch(Room::Practice);
         g.perform(Action::Starter);
@@ -796,21 +830,21 @@ mod tests {
     }
 
     #[test]
-    fn camera_pan_keeps_the_pending_attack_move_armed() {
+    fn camera_pan_keeps_the_pending_reverse_armed() {
         let mut g = Game::default();
         g.launch(Room::Practice);
         g.perform(Action::Starter);
         assert!(!g.selected.is_empty());
         g.focus = Vec2::ZERO;
         let mut keys = ButtonInput::default();
-        keys.press(KeyT);
+        keys.press(KeyR);
         assert!(g.keyboard_action(&keys).is_none());
         assert!(frame(&mut g, &[KeyW, KeyD]).is_none());
         assert!(g.focus.x > 0. && g.focus.y < 0.);
-        assert!(g.mode == Mode::Attack);
+        assert!(g.mode == Mode::Reverse);
         assert!(frame(&mut g, &[ShiftLeft, KeyS]).is_none());
         assert!(g.focus.y > 0.);
-        assert!(g.mode == Mode::Attack);
+        assert!(g.mode == Mode::Reverse);
     }
 
     #[test]

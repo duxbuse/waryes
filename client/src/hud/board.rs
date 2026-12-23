@@ -3,6 +3,7 @@ mod smoke;
 pub(crate) use selection::area as selection_area;
 pub(super) use smoke::area as smoke_area;
 mod stats;
+mod weapons;
 
 use super::*;
 use crate::orders::{CATEGORIES, PAGE};
@@ -14,7 +15,12 @@ fn card_title(kind: usize) -> &'static str {
     let u = &catalog().units[kind];
     match u.id.as_str() {
         "support_fob" => "Supply FOB",
-        "support_heli" => "Resupply Heli",
+        "support_heli_small" => "Supply Heli S",
+        "support_heli" => "Supply Heli M",
+        "support_heli_heavy" => "Supply Heli H",
+        "support_truck_small" => "Supply Truck S",
+        "support_truck" => "Supply Truck M",
+        "support_truck_heavy" => "Supply Truck H",
         "sdf_bastion_commander" => "Bastion CMD",
         "sdf_bastion_mbt_hunter" => "Bastion Hunter",
         "sdf_bastion_mbt_rotary" => "Bastion Rotary",
@@ -25,6 +31,9 @@ fn card_title(kind: usize) -> &'static str {
         "sdf_falcon_aa" => "Falcon AA Heli",
         "sdf_falcon_gunship_rotary" => "Falcon Rotary",
         "sdf_field_gun_heavy_lascannon" => "Heavy Lascannon",
+        "sdf_light_howitzer" => "Kestrel 105 mm",
+        "vanguard_light_howitzer" => "Harrier 100 mm",
+        "vanguard_thunderhead" => "Thunderhead 152",
         "sdf_hwt_heavy_bolter_mech" => "Mech HWT Bolter",
         "sdf_manpads_sf" | "vanguard_manpads_sf" => "SF MANPADS",
         "sdf_nova_aa_ace" => "Nova AA Ace",
@@ -247,8 +256,9 @@ fn details_shift(g: &Game) -> Vec2 {
     shift - Vec2::Y * unused_header(g)
 }
 
-fn tactical_panels(g: &Game) -> [Rect; 4] {
-    let mut panels = [Rect::EMPTY; 4];
+fn tactical_panels(g: &Game) -> [Rect; 5] {
+    let mut panels = [Rect::EMPTY; 5];
+    panels[4] = weapons::area(g);
     if g.docked() {
         return panels;
     }
@@ -542,11 +552,52 @@ fn suppressed(u: &Unit) -> bool {
 // the simulation. An attack order can precede the first tick of acquisition.
 fn fire_control(g: &Game, u: &Unit) -> Option<(icons::Icon, String)> {
     use icons::Icon;
-    use isle_rules::WeaponPhase;
+    use isle_rules::{Emplacement, WeaponPhase};
     if g.state().phase != Phase::Playing || u.owner != g.team() || g.history.cursor.is_some() {
         return None;
     }
     let d = &catalog().units[u.kind];
+    if matches!(u.orders.first(), Some(Command::Mount(_))) && u.elapsed > 0 && u.hitch_ticks() > 0 {
+        let left = u.hitch_ticks().saturating_sub(u.elapsed);
+        return Some((Icon::Turn, format!("Hitching · {} s", left.div_ceil(HZ))));
+    }
+    match u.battery.position {
+        Emplacement::Packing(t) => {
+            return Some((Icon::Turn, format!("Packing up · {} s", t.div_ceil(HZ))));
+        }
+        _ if u.is_battery() && u.weapon_phase(0) == WeaponPhase::Turning => {
+            return Some((Icon::Turn, "Turning gun".into()));
+        }
+        _ if matches!(u.orders.first(), Some(Command::Face(_))) => {
+            return Some((Icon::Turn, "Turning".into()));
+        }
+        Emplacement::SettingUp(t) if u.path.is_empty() => {
+            return Some((Icon::Turn, format!("Setting up · {} s", t.div_ceil(HZ))));
+        }
+        _ => {}
+    }
+    if u.is_battery() && !u.return_fire && u.ammo.first().is_some_and(|&n| n > 0) {
+        if matches!(u.orders.first(), Some(Command::AttackGround(_)))
+            && u.path.is_empty()
+            && u.battery.rounds > 0
+        {
+            let fired = u.battery.rounds;
+            let total = if d.weapons[0].needs_supply(d) {
+                u.volley_size().min(fired + u.ammo[0])
+            } else {
+                u.volley_size()
+            };
+            let label = if u.battery.automatic {
+                "Counter-battery"
+            } else {
+                "Volley"
+            };
+            return Some((Icon::Weapon, format!("{label} · {fired}/{total} fired")));
+        }
+        if u.battery.counter_battery && u.orders.is_empty() {
+            return Some((Icon::Weapon, "Watching for artillery".into()));
+        }
+    }
     let aa = d.air_defence.is_some();
     let ordered = match u.orders.first() {
         Some(Command::Attack(id)) => Some(*id),
@@ -643,7 +694,7 @@ fn fire_control(g: &Game, u: &Unit) -> Option<(icons::Icon, String)> {
         if g.feedback.lost_lock(u.id) {
             return Some((Icon::AimTime, "Lock lost".into()));
         }
-        return Some((Icon::Accuracy, "Ready".into()));
+        return Some((Icon::Weapon, "Ready".into()));
     }
     None
 }
@@ -669,7 +720,7 @@ fn sight_area(g: &Game, preview: crate::sight::Preview) -> Rect {
 
 struct MarkerSpace {
     field: Rect,
-    panels: [Rect; 4],
+    panels: [Rect; 5],
     occupied: Vec<Rect>,
     overlays: usize,
 }
@@ -750,7 +801,106 @@ impl MarkerSpace {
     }
 }
 
+const BADGE_INSET: f32 = 18.;
+
+fn unit_tint(u: &Unit, team: usize) -> u32 {
+    if u.owner != team && u.team == team {
+        GREEN
+    } else {
+        TEAM[u.team]
+    }
+}
+
+// Bucket projected positions so zoom, map rotation and flight altitude all
+// affect spacing without scanning the entire formation for each counter.
+#[derive(Default)]
+struct CounterSpacing {
+    cells: std::collections::HashMap<IVec2, Vec<Vec2>>,
+}
+
+impl CounterSpacing {
+    fn cell(p: Vec2) -> IVec2 {
+        (p / 24.).floor().as_ivec2()
+    }
+
+    fn add(&mut self, p: Vec2) {
+        self.cells.entry(Self::cell(p)).or_default().push(p);
+    }
+
+    fn height(&self, p: Vec2) -> f32 {
+        let at = Self::cell(p);
+        let mut height = 16.;
+        for dz in -1..=1 {
+            for dx in -1..=1 {
+                if let Some(group) = self.cells.get(&(at + ivec2(dx, dz))) {
+                    for &q in group {
+                        if p != q {
+                            let gap = (p - q).abs();
+                            height = f32::min(height, (gap.x / 1.4).max(gap.y) - 1.);
+                        }
+                    }
+                }
+            }
+        }
+        height.max(8.)
+    }
+}
+
+#[test]
+fn counters_shrink_only_where_projected_neighbours_are_close() {
+    let mut spacing = CounterSpacing::default();
+    for x in [22., 32., 80.] {
+        spacing.add(vec2(x, 0.));
+    }
+    assert_eq!(spacing.height(vec2(22., 0.)), 8.);
+    assert_eq!(spacing.height(vec2(80., 0.)), 16.);
+}
+
 impl Layout {
+    fn tactical_symbol(&mut self, kind: usize, centre: Vec2, height: f32, tint: u32) -> &mut Item {
+        let icon = icons::Icon::tactical(&catalog().units[kind]);
+        let width = if icon == icons::Icon::NatoSupplyBase {
+            height
+        } else {
+            height * 1.4
+        };
+        let item = self.text(
+            [
+                centre.x - width * 0.5,
+                centre.y - height * 0.5,
+                width,
+                height,
+            ],
+            "",
+            1.,
+            tint,
+            CLEAR,
+        );
+        item.icon = Some(icon);
+        item
+    }
+
+    fn unit_title(
+        &mut self,
+        [x, y, width, height]: [f32; 4],
+        kind: usize,
+        name: impl Into<String>,
+        size: f32,
+        tint: u32,
+    ) {
+        self.tactical_symbol(kind, vec2(x + 11., y + height * 0.5), 16., tint);
+        let name = name.into();
+        let available = width - 24.;
+        // Keep long variants on one line above the health and ammo row.
+        let fit = available / (0.63 * name.chars().count() as f32);
+        self.label(
+            [x + 24., y, available, height],
+            name,
+            size.min(fit.max(10.)),
+            tint,
+        );
+    }
+
     fn command_strip(&mut self, g: &Game) {
         let s = g.state();
         let w = g.size.x;
@@ -1255,6 +1405,58 @@ impl Layout {
             Action::Target
         };
         let mut space = MarkerSpace::new(g);
+        // Look only at passengers in this seat's filtered view. Stable unit
+        // IDs keep the same tags in front when a snapshot changes model order.
+        let carriers = g.command_carriers();
+        let towing: Vec<_> = s
+            .units
+            .iter()
+            .filter(|u| u.hitched())
+            .filter_map(|u| u.mounted)
+            .collect();
+        let team = g.team();
+        let mut spacing = CounterSpacing::default();
+        let mut badges = s
+            .units
+            .iter()
+            .filter(|u| u.present())
+            .filter_map(|u| {
+                let pos = g.displayed.get(&u.id).copied().unwrap_or(u.pos.into());
+                let anchor = crate::field::unit_anchor(g, u, pos.into());
+                if !space.on_map(anchor, 0.) {
+                    return None;
+                }
+                let selected = g.highlighted(u.id);
+                let aboard = carriers.contains(&u.id);
+                let command = aboard || catalog().units[u.kind].commander;
+                let counter = crate::field::uses_counter(g, u);
+                if counter {
+                    spacing.add(anchor);
+                }
+                Some((u, anchor, selected, aboard, command, counter))
+            })
+            .collect::<Vec<_>>();
+        badges.sort_unstable_by_key(|&(u, _, selected, _, command, _)| {
+            (!command, !selected, !u.routing, u.owner != team, u.id)
+        });
+        // Draw the map symbols first, even where the optional text will not fit.
+        // Passive items leave picking, box selection and orders at the real anchor.
+        let first = self.0.len();
+        for &(u, anchor, selected, _, _, counter) in badges.iter().rev() {
+            if counter {
+                let item = self.tactical_symbol(
+                    u.kind,
+                    anchor,
+                    spacing.height(anchor),
+                    unit_tint(u, team),
+                );
+                item.fill = INK;
+                if selected {
+                    item.edge = GOLD;
+                }
+            }
+        }
+        let counters = first..self.0.len();
         // Ground information is transient. Leave the area available to
         // orders and unit badges as soon as the pointer moves into it.
         if !g.docked() && g.history.cursor.is_none() && idle_orders(g) {
@@ -1360,38 +1562,17 @@ impl Layout {
             }
         }
 
-        // Look only at passengers in this seat's filtered view. Stable unit
-        // IDs keep the same tags in front when a snapshot changes model order.
-        let carriers = g.command_carriers();
-        let team = g.team();
-        let mut badges = s
-            .units
-            .iter()
-            .filter(|u| u.mounted.is_none() && u.hp > 0.)
-            .filter_map(|u| {
-                let pos = g.displayed.get(&u.id).copied().unwrap_or(u.pos.into());
-                let anchor = crate::field::unit_anchor(g, u, pos.into());
-                if !space.on_map(anchor, 0.) {
-                    return None;
-                }
-                let selected = g.highlighted(u.id);
-                let aboard = carriers.contains(&u.id);
-                let command = aboard || catalog().units[u.kind].commander;
-                Some((u, anchor, selected, aboard, command))
-            })
-            .collect::<Vec<_>>();
-        badges.sort_unstable_by_key(|&(u, _, selected, _, command)| {
-            (!command, !selected, !u.routing, u.owner != team, u.id)
-        });
-        for &(u, anchor, selected, aboard, command) in &badges {
+        // Keep objectives in their usual slots. Unit names and weapon
+        // clocks must leave every counter clear, including nearby units.
+        space
+            .occupied
+            .extend(self.0[counters].iter().map(|i| i.rect.inflate(1.)));
+        for &(u, anchor, selected, aboard, command, counter) in &badges {
             let y = anchor.y;
             let kind = &catalog().units[u.kind];
             let mine = u.owner == team;
-            let side = if !mine && u.team == team {
-                GREEN
-            } else {
-                TEAM[u.team]
-            };
+            let side = unit_tint(u, team);
+            let inset = if counter { 0. } else { BADGE_INSET };
             let warm = if selected { GOLD } else { side };
             let gap = crate::field::label_gap(g, u);
             let top = y - 17. - gap;
@@ -1406,45 +1587,60 @@ impl Layout {
             let rows = [top, top - 18., top - 36., y + gap, top - 54., y + gap + 18.]
                 .into_iter()
                 .take(attempts);
-            // Leave room for the full CMD+! warning without wrapping it.
-            let width = if aboard && u.routing { 40. } else { 34. };
-            let Some(r) = space.reserve(anchor, vec2(width, 17.), rows, priority) else {
-                // The field already draws the unit's heading at this anchor.
-                // Drop only the crowded label and leave the icon uncovered.
+            let digging = mine && matches!(u.orders.first(), Some(Command::DigIn));
+            let status = if kind.commander {
+                Some(if u.routing { "CMD!" } else { "CMD" })
+            } else if aboard {
+                Some(if u.routing { "CMD+!" } else { "CMD+" })
+            } else if u.routing {
+                Some("!")
+            } else if mine && suppressed(u) {
+                Some("SUP")
+            } else if digging {
+                Some("DIG")
+            } else if u.dug_in {
+                Some("DUG")
+            } else if u.building.is_some() {
+                Some("IN")
+            } else if towing.contains(&u.id) {
+                Some("TOW")
+            } else {
+                None
+            };
+            // Never trade a warning for a name. Fall back to a compact role
+            // if there isn't room for the full badge at close zoom.
+            let role = match kind.category.as_str() {
+                "REC" if kind.can_be_transported => "♟ REC",
+                "REC" if kind.can_fly() => "✦ REC",
+                "REC" => "◆ REC",
+                "INF" if kind.capacity > 0 => "TRP",
+                category => category,
+            };
+            let mut reserve =
+                |width| space.reserve(anchor, vec2(width, 17.), rows.clone(), priority);
+            let named =
+                (status.is_none() && g.metres_per_pixel() <= 1.).then(|| card_title(u.kind));
+            let Some((r, label)) = named
+                .and_then(|name| {
+                    let width = inset + 8. + 6.8 * name.chars().count() as f32;
+                    reserve(width).map(|r| (r, name))
+                })
+                .or_else(|| {
+                    let width = inset + if aboard && u.routing { 40. } else { 34. };
+                    reserve(width).map(|r| (r, status.unwrap_or(role)))
+                })
+            else {
                 continue;
             };
-            let digging = mine && matches!(u.orders.first(), Some(Command::DigIn));
-            let label = if kind.commander {
-                if u.routing { "CMD!" } else { "CMD" }
-            } else if aboard {
-                if u.routing { "CMD+!" } else { "CMD+" }
-            } else if u.routing {
-                "!"
-            } else if mine && suppressed(u) {
-                "SUP"
-            } else if digging {
-                "DIG"
-            } else if u.dug_in {
-                "DUG"
-            } else if u.building.is_some() {
-                "IN"
-            } else if kind.category == "REC" {
-                if kind.can_be_transported {
-                    "♟ REC"
-                } else if kind.can_fly() {
-                    "✦ REC"
-                } else {
-                    "◆ REC"
-                }
-            } else if kind.category == "INF" && kind.capacity > 0 {
-                "TRP"
-            } else {
-                &kind.category
-            };
+            let width = r.width();
             let fill = if u.routing { 0x511f29 } else { INK };
             let tag = self.text([r.min.x, r.min.y, width, 15.], label, 10., warm, fill);
+            tag.text_inset = inset;
             if g.can_order() && !g.placing() {
                 tag.action = Some(Action::Select(u.id));
+            }
+            if !counter {
+                self.tactical_symbol(u.kind, r.min + vec2(11., 7.), 13., warm);
             }
             // The top edge shows construction independently of the health
             // meter below, including on a commander or suppression badge.
@@ -1488,7 +1684,7 @@ impl Layout {
                 };
                 let size = Vec2::splat(dial.diameter);
                 let base = anchor - Vec2::Y * (crate::field::label_gap(g, u) + size.y * 0.5);
-                let side = Vec2::X * (19. + size.x * 0.5);
+                let side = Vec2::X * (19. + (BADGE_INSET + size.x) * 0.5);
                 let Some(r) = [base, base - Vec2::Y * 18., base + side, base - side]
                     .into_iter()
                     .map(|p| Rect::from_center_size(p, size))
@@ -1545,7 +1741,11 @@ impl Layout {
                 gap = (0.8 * aim.radius / g.metres_per_pixel() + 8.).max(gap);
             }
             let size = vec2(label.chars().count() as f32 * 7. + 14., 20.);
-            let rows = [p.y + gap, p.y - gap - 20., p.y + 39., p.y - 59.];
+            let mut rows = [p.y + gap, p.y - gap - 20., p.y + 39., p.y - 59.];
+            if g.cursor.is_some_and(|cursor| cursor.y > p.y) && g.facing_preview().is_some() {
+                rows.swap(0, 1);
+                rows.swap(2, 3);
+            }
             if let Some(r) = space.reserve(p, size, rows, false) {
                 self.text([r.min.x, r.min.y, size.x, size.y], label, 11., color, INK);
             }
@@ -1999,8 +2199,9 @@ impl Layout {
             if active {
                 self.block([x, top + 1., 2., height - 2.], GOLD);
             }
-            self.label(
+            self.unit_title(
                 [x + 6., text_y, width - 46., 18.],
+                c.unit,
                 card_title(c.unit),
                 13.,
                 if count == 0 {
@@ -2387,18 +2588,13 @@ impl Layout {
                 }
             }
             self.label([x + 10., 320., 196., 24.], "ARRIVAL ORDER", 12., MUTED);
-            for (i, mode) in [Mode::Move, Mode::Fast, Mode::Reverse, Mode::Attack]
+            for (i, mode) in [Mode::Move, Mode::Fast, Mode::Reverse]
                 .into_iter()
                 .enumerate()
             {
                 self.small(
-                    [
-                        x + 10. + (i % 2) as f32 * 100.,
-                        348. + (i / 2) as f32 * 34.,
-                        96.,
-                        30.,
-                    ],
-                    ["Move", "Fast", "Reverse", "Attack"][i],
+                    [x + 10. + i as f32 * 67., 348., 64., 30.],
+                    ["Move", "Fast", "Reverse"][i],
                     Action::Mode(mode),
                     g.mode == mode,
                 );
@@ -2409,7 +2605,13 @@ impl Layout {
             let c = g.deck().cards[card];
             let u = &catalog().units[c.unit];
             use icons::Icon;
-            self.label([x + 11., 219., 194., 42.], short(&u.name, 34), 15., GOLD);
+            self.unit_title(
+                [x + 11., 219., 194., 42.],
+                c.unit,
+                short(&u.name, 34),
+                15.,
+                GOLD,
+            );
             let (icon, role) = if let Some(i) = c.transport {
                 (Icon::Capacity, format!("+ {}", catalog().units[i].name))
             } else if u.category == "AIR" {
@@ -2481,16 +2683,30 @@ impl Layout {
                         format!("{} damage", w.damage_at(c.veterancy)),
                     );
                 } else {
-                    metric(3., 0., 98., Icon::Range, format!("{} m", w.range));
+                    metric(3., 0., 98., Icon::Range, weapon_range(w));
                     if w.plane_aim.is_some() {
                         metric(3., 98., 97., Icon::Ammo, format!("{} missiles", w.ammo));
                     } else {
-                        metric(3., 98., 97., Icon::AimTime, aa_aim(w));
+                        metric(3., 98., 97., Icon::AimTime, aa_aim(w, c.veterancy));
                     }
                 }
                 if w.plane_aim.is_some() {
-                    metric(4., 0., 195., Icon::AimTime, aa_aim(w));
+                    metric(4., 0., 195., Icon::AimTime, aa_aim(w, c.veterancy));
                 }
+            } else if let Some(t) = u.deployment {
+                let seconds = |s| crew_seconds(s, c.veterancy);
+                metric(
+                    3.,
+                    0.,
+                    195.,
+                    Icon::Turn,
+                    format!("Set {}s · Pack {}s", seconds(t.setup), seconds(t.pack)),
+                );
+                let mut label = format!("Aim {}s", seconds(u.weapons[0].aim));
+                if t.hitch > 0. {
+                    label.push_str(&format!(" · Hitch {}s", seconds(t.hitch)));
+                }
+                metric(4., 0., 195., Icon::AimTime, label);
             } else {
                 metric(
                     3.,
@@ -2541,8 +2757,8 @@ impl Layout {
     fn inspector(&mut self, g: &Game, x: f32, u: &Unit) {
         use icons::Icon;
         let d = &catalog().units[u.kind];
-        self.unit_stats(g, x, u);
         if u.owner != g.team() {
+            self.unit_stats(g, x, u);
             self.contact_stats(g, x, u);
             return;
         }
@@ -2613,6 +2829,16 @@ impl Layout {
         let blocked = matches!(u.orders.first(), Some(Command::Attack(id)) if g.state().attack_blocked(u, *id));
         let firing = fire_control(g, u);
         let boarding = match u.orders.first() {
+            Some(Command::Refilling { .. }) if u.path.is_empty() => Some("Refilling at FOB"),
+            Some(Command::Refilling { .. }) => Some("Moving to FOB"),
+            Some(Command::Resupply(_)) if u.path.is_empty() => Some("Resupplying"),
+            Some(Command::Resupply(_)) => Some("Moving to resupply"),
+            Some(Command::Mount(_)) if d.towed() => Some("Hitching gun"),
+            Some(Command::Pickup(id))
+                if g.unit(*id).is_some_and(|v| catalog().units[v.kind].towed()) =>
+            {
+                Some("Collecting gun")
+            }
             Some(Command::Mount(_)) => Some("Boarding transport"),
             Some(Command::Pickup(_)) => Some("Picking up infantry"),
             _ => None,
@@ -2637,7 +2863,12 @@ impl Layout {
         } else if let Some(status) = boarding {
             status.into()
         } else if let Some(passenger) = cargo {
-            if catalog().units[passenger.kind].commander {
+            if passenger.hitched() {
+                format!(
+                    "Towing {}",
+                    short(&catalog().units[passenger.kind].name, 16)
+                )
+            } else if catalog().units[passenger.kind].commander {
                 "Commander aboard".into()
             } else {
                 short(&catalog().units[passenger.kind].name, 23)
@@ -2665,6 +2896,14 @@ impl Layout {
                 "Trench"
             };
             format!("{name}   {:.0} HP", site.hp)
+        } else if u.team == g.team() && d.supply_capacity > 0 && u.supply_points == 0 {
+            status_icon = Some(Icon::Resupply);
+            if d.mobile_supply() {
+                "Empty · refill at FOB"
+            } else {
+                "FOB depleted"
+            }
+            .into()
         } else if !u.plane() && d.limited_ammo() && u.ammo.first() == Some(&0) {
             status_icon = Some(Icon::Ammo);
             "Empty · resupply at gate".into()
@@ -2703,41 +2942,12 @@ impl Layout {
                     color,
                 );
             }
-        } else if !warning
-            && boarding.is_none()
-            && let Some(w) = d.weapons.first()
-            && (status_icon == Some(Icon::Accuracy)
-                || (firing.is_none()
-                    && status_icon.is_none()
-                    && !u.return_fire
-                    && w.helicopter_range.is_some()
-                    && u.ammo.first() != Some(&0)))
-        {
-            let accuracy = if u.path.is_empty() {
-                Some(w.accuracy_at(u.veterancy))
-            } else {
-                w.moving_accuracy
-            };
-            self.label([x + 11., 361., 77., 22.], status, 12., IVORY);
-            self.metric(
-                [x + 88., 361., 52., 22.],
-                Icon::Accuracy,
-                accuracy.map_or_else(|| "-".into(), |chance| format!("{:.0}%", chance * 100.)),
-                MUTED,
-                IVORY,
-            );
-            self.metric(
-                [x + 140., 361., 70., 22.],
-                Icon::Damage,
-                format!("{} dmg", w.damage_at(u.veterancy)),
-                MUTED,
-                IVORY,
-            );
         } else if let Some(icon) = status_icon {
             self.metric(row, icon, status, MUTED, color);
         } else {
             self.label([x + 11., 361., 195., 24.], status, 13., color);
         }
+        self.unit_stats(g, x, u);
         let rect = [x + 10., 389., 196., 29.];
         if let Some((message, action)) = capture_hint(g) {
             self.text(
@@ -2827,15 +3037,6 @@ impl Layout {
         let row = [
             ("Move   {Move}", Action::Mode(Mode::Move), Icon::Move),
             ("Fast   {Fast}", Action::Mode(Mode::Fast), Icon::Fast),
-            (
-                if selected || g.placing() && g.state().phase == Phase::Playing {
-                    "Attack   {Attack}"
-                } else {
-                    "Attack"
-                },
-                Action::Mode(Mode::Attack),
-                Icon::Attack,
-            ),
             (
                 "Fire ground   {Ground}",
                 Action::Mode(Mode::AttackGround),
@@ -2941,9 +3142,19 @@ impl Layout {
                         context = Some(g.blocked_reason(action));
                     } else if count < g.selected.len() {
                         context = Some(format!("{count} of {} eligible", g.selected.len()));
+                    } else if matches!(
+                        action,
+                        Action::Mode(Mode::Move | Mode::Fast | Mode::AttackGround)
+                    ) && g
+                        .controlled_selection()
+                        .any(|u| catalog().units[u.kind].towed())
+                    {
+                        context = Some(g.key_hint(
+                            "Move walks the gun. {Fast} calls its truck and deploys. Hold {Queue} to queue.",
+                        ));
                     } else if action == Action::Mode(Mode::Move) {
                         context =
-                            Some("Move to a transport to board or a building to occupy".into());
+                            Some("Stop to engage along the way. Click a transport to board or a building to occupy".into());
                     } else if action == Action::Command(Command::ReturnFire(true)) {
                         context = Some("Keep aiming and only shoot back when attacked".into());
                     } else if action == dig {
@@ -3156,8 +3367,8 @@ fn ground_fire_and_unload_at_share_the_bottom_row_for_mixed_selections() {
         let items = layout(&g);
         let mut icons = Vec::new();
         for (mode, name, key) in [
-            (Mode::Attack, "Attack", "T"),
-            (Mode::AttackGround, "Fire ground", "I"),
+            (Mode::Move, "Move", "M"),
+            (Mode::AttackGround, "Fire ground", "T"),
             (Mode::UnloadAt, "Unload at", "E"),
         ] {
             let mut matches = items
@@ -3180,7 +3391,7 @@ fn ground_fire_and_unload_at_share_the_bottom_row_for_mixed_selections() {
             .iter()
             .filter(|i| i.icon.is_some() && toolbar_area(&g).contains(i.rect.center()))
             .collect();
-        assert_eq!(row.len(), 13);
+        assert_eq!(row.len(), 12);
         assert!(row.windows(2).all(|w| w[0].rect.max.x <= w[1].rect.min.x));
         assert!(row.last().unwrap().rect.max.x <= toolbar_area(&g).max.x);
         g.cursor = Some(
@@ -3467,7 +3678,7 @@ fn objective_and_command_badge_remain_clickable_by_a_banner_and_field_edge() {
 }
 
 #[test]
-fn crowded_helicopters_keep_their_arrows_when_labels_do_not_fit() {
+fn crowded_helicopters_keep_their_nato_symbols_when_labels_do_not_fit() {
     let mut g = Game::default();
     g.launch(Room::Practice);
     g.perform(Action::Vote);
@@ -3494,16 +3705,27 @@ fn crowded_helicopters_keep_their_arrows_when_labels_do_not_fit() {
     markers.markers(&g);
     let labels = markers.0.iter().filter(|i| i.content == "HEL").count();
     assert!((1..g.state().units.len()).contains(&labels));
+    let symbols: Vec<_> = markers
+        .0
+        .iter()
+        .filter(|i| i.icon == Some(Icon::NatoAviation))
+        .collect();
+    assert_eq!(symbols.len(), g.state().units.len());
     for u in &g.state().units {
         let anchor = crate::field::unit_anchor(&g, u, u.pos);
         assert_eq!(g.waypoint(anchor), Some(u.id));
+        let symbol = symbols
+            .iter()
+            .find(|s| s.rect.center().distance(anchor) < 0.01)
+            .unwrap();
+        assert_eq!(symbol.ink, TEAM[u.team]);
+        assert!(hit(&g, anchor).is_none(), "use normal map picking");
         assert!(
-            !markers
+            markers
                 .0
                 .iter()
-                .any(|i| i.fill != CLEAR && i.rect.contains(anchor)),
-            "HUD obscures the direction of helicopter {}",
-            u.id
+                .filter(|i| i.content == "HEL")
+                .all(|i| i.rect.intersect(symbol.rect).is_empty())
         );
     }
 }
@@ -3790,7 +4012,7 @@ fn order_hints_follow_the_selection() {
         let mut layout = Layout::default();
         layout.board(&g);
         assert!(!layout.0.iter().any(|i| i.content.contains("Plan wave")));
-        for title in ["Attack   T", "Stop   Space", "Dig in   Y"] {
+        for title in ["Stop   Space", "Dig in   Y"] {
             assert_eq!(
                 layout.0.iter().any(|item| item.content == title),
                 has_selection
@@ -4013,7 +4235,11 @@ fn replay_badges_follow_known_boarding_and_recovery_in_both_directions() {
     let badges = |g: &Game| {
         layout(g)
             .into_iter()
-            .filter(|i| g.field_rect().contains(i.rect.center()) && i.rect.size() == vec2(34., 15.))
+            .filter(|i| {
+                g.field_rect().contains(i.rect.center())
+                    && i.rect.height() == 15.
+                    && !i.content.is_empty()
+            })
             .map(|i| i.content)
             .collect::<Vec<_>>()
     };
@@ -4363,10 +4589,15 @@ fn empty_deployment_does_not_reserve_an_inactive_command_strip() {
     let mut g = Game::default();
     g.launch(Room::Practice);
     assert!(!panel_at(&g, toolbar_area(&g).center()));
-    assert!(!layout(&g).iter().any(|i| i.icon.is_some()));
+    let has_commands = |g: &Game| {
+        layout(g).iter().any(|i| {
+            i.icon.is_some() && toolbar_area(g).contains(i.rect.center()) && i.action.is_some()
+        })
+    };
+    assert!(!has_commands(&g));
     g.perform(Action::Starter);
     assert!(panel_at(&g, toolbar_area(&g).center()));
-    assert!(layout(&g).iter().any(|i| i.icon.is_some()));
+    assert!(has_commands(&g));
 }
 
 #[test]
@@ -4626,7 +4857,8 @@ fn dig_in_from_toolbar_shows_progress_and_protection_in_a_mixed_selection() {
     g.zoom = g.zoom_for_width(480.);
     g.focus_point(g.unit(squad).unwrap().pos);
     let cards = layout(&g);
-    for (id, badge) in [(carrier, "TRP"), (squad, "INF")] {
+    for id in [carrier, squad] {
+        let badge = card_title(g.unit(id).unwrap().kind);
         assert!(
             cards
                 .iter()
@@ -4813,4 +5045,35 @@ fn woods_indicator_shows_when_quiet_stealth_returns() {
         );
         g.selected.reverse();
     }
+}
+
+#[test]
+fn artillery_reports_turning_before_setup_and_aim() {
+    use isle_rules::Emplacement;
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    g.perform(Action::Vote);
+    let mut gun = Unit {
+        kind: catalog()
+            .units
+            .iter()
+            .position(|u| u.id == "sdf_light_howitzer")
+            .unwrap(),
+        ammo: vec![18],
+        timers: vec![0.],
+        orders: vec![Command::AttackGround([0., 1000.])],
+        weapons: vec![isle_rules::WeaponState {
+            turning: true,
+            ..default()
+        }],
+        ..default()
+    };
+    gun.battery.position = Emplacement::SettingUp(2 * HZ);
+    assert_eq!(fire_control(&g, &gun).unwrap().1, "Turning gun");
+    gun.weapons[0].turning = false;
+    assert_eq!(fire_control(&g, &gun).unwrap().1, "Setting up · 2 s");
+    gun.battery.position = Emplacement::Ready;
+    gun.weapons[0].aim = HZ;
+    gun.weapons[0].required = 5 * HZ;
+    assert_eq!(fire_control(&g, &gun).unwrap().1, "Aiming 20% · 4.0s");
 }

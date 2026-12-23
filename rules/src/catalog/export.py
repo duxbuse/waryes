@@ -58,9 +58,9 @@ def generate():
             **({"accuracy_per_rank": w["accuracyPerRank"]} if "accuracyPerRank" in w else {}),
             **({"damage_per_rank": w["damagePerRank"]} if "damagePerRank" in w else {}),
             damage=w["damage"], penetration=w["penetration"], suppression=w["suppression"],
-            rate=w["rateOfFire"], reload=w["reloadTime"], aim=w["aimTime"],
+            rate=w["rateOfFire"], reload=w["reloadTime"], aim=slot.get("aimTime", w["aimTime"]),
             salvo_length=w["salvoLength"],
-            ammo=slot["maxAmmo"], count=slot["count"], turret=slot["turretMounted"],
+            ammo=slot["maxAmmo"], supply_cost=w["supplyCost"], count=slot["count"], turret=slot["turretMounted"],
             air=w["isAntiAir"], ground=w["canTargetGround"],
             smoke=smoke and dict(radius=smoke["radius"], duration=smoke["duration"],
                                  opacity=smoke["opacityReduction"]),
@@ -94,6 +94,8 @@ def generate():
             aura=u["commanderAuraRadius"], capacity=u["transportCapacity"],
             can_be_transported=u["canBeTransported"], transport_size=u["transportSize"],
             model_count=u.get("modelCount", 1), veterancy_bonus=u["veterancyBonus"],
+            **({"supply_capacity": u["supplyCapacity"]} if "supplyCapacity" in u else {}),
+            **({"deployment": u["artilleryTiming"]} if "artilleryTiming" in u else {}),
             weapons=[resolve(w, helicopter or u["category"] == "AIR") for w in u["weapons"]],
         )
 

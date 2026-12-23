@@ -20,7 +20,32 @@ pub(super) fn draw(l: &mut Layout, a: &Armoury, hover: &mut Hover) {
         if rank > 0 { GREEN } else { MUTED },
         CLEAR,
     );
-    l.label([310., 161., 430., 30.], &unit.name, 17., IVORY);
+    if let Some(t) = unit.deployment {
+        l.label([310., 161., 204., 30.], &unit.name, 15., IVORY);
+        let mut times = format!(
+            "Set {}s · Pack {}s",
+            crew_seconds(t.setup, rank),
+            crew_seconds(t.pack, rank)
+        );
+        if t.hitch > 0. {
+            times.push_str(&format!(" · Hitch {}s", crew_seconds(t.hitch, rank)));
+        }
+        let rect = [514., 161., 226., 30.];
+        l.text(
+            rect,
+            times,
+            12.,
+            if rank > 0 { GREEN } else { MUTED },
+            CLEAR,
+        );
+        hover.stat(
+            rect,
+            "Crew timings",
+            "A turn over 3° requires packing and setting up before aiming. Hitching starts when the truck arrives.",
+        );
+    } else {
+        l.label([310., 161., 430., 30.], &unit.name, 17., IVORY);
+    }
     loadout(l, hover, unit, rank);
 }
 
@@ -218,15 +243,19 @@ impl Profile<'_> {
             (
                 Icon::Range,
                 "Range",
-                format!("{} m", w.range),
+                weapon_range(w),
                 false,
-                "Maximum firing distance to a valid target.",
+                if w.artillery.is_some() {
+                    "Minimum and maximum distance to the aim point."
+                } else {
+                    "Maximum firing distance to a valid target."
+                },
             ),
             (
                 Icon::AimTime,
                 "Aim time",
-                format!("{} s", w.aim),
-                false,
+                format!("{} s", crew_seconds(w.aim, self.rank)),
+                self.rank > 0,
                 if w.plane_aim.is_some() {
                     "Time to the first shot differs for helicopters and planes."
                 } else {
@@ -249,7 +278,7 @@ impl Profile<'_> {
                 "Ammo",
                 ammo,
                 false,
-                if burst && self.unit.limited_ammo() {
+                if burst && w.needs_supply(self.unit) {
                     "Shots are the full reserve. The last burst stops when it runs out."
                 } else if burst {
                     "Rounds per burst. The weapon reloads automatically after each burst."
@@ -322,16 +351,27 @@ impl Profile<'_> {
             if i % 4 != 0 {
                 l.block([x, y + 4., 1., row - 8.], RULE);
             }
-            hover.stat([x, y, width, row], label, note);
+            if icon == Icon::Ammo {
+                hover.stat(
+                    [x, y, width, row],
+                    format!("Ammo  ·  {} supply per round", w.supply_cost),
+                    note,
+                );
+            } else {
+                hover.stat([x, y, width, row], label, note);
+            }
             let col = if improved { GREEN } else { IVORY };
             let split = match i {
                 0 => w
                     .helicopter_range
                     .map(|hel| (format!("HEL {hel} m"), format!("AIR {} m", w.range))),
-                1 => w
-                    .plane_aim
-                    .map(|plane| (format!("HEL {} s", w.aim), format!("AIR {plane} s"))),
-                3 if burst && self.unit.limited_ammo() => {
+                1 => w.plane_aim.map(|plane| {
+                    (
+                        format!("HEL {} s", crew_seconds(w.aim, self.rank)),
+                        format!("AIR {} s", crew_seconds(plane, self.rank)),
+                    )
+                }),
+                3 if burst && w.needs_supply(self.unit) => {
                     Some((value.clone(), format!("{} shots", w.ammo)))
                 }
                 4 if row >= 40. => Some((
@@ -451,6 +491,15 @@ fn artillery_lists_blast_radius_and_spread_including_secondary_mortars() {
         let a = unit.weapons.iter().find_map(|w| w.artillery).unwrap();
         let mut pane = Layout::default();
         loadout(&mut pane, &mut Hover::default(), unit, 0);
+        let range = if id == "sdf_tremor_cannon" {
+            "2–20 km"
+        } else {
+            "0.5–5 km"
+        };
+        assert!(
+            pane.0.iter().any(|item| item.content.contains(range)),
+            "{id} missing {range}"
+        );
         let stats = format!(
             "Blast {} m   ·   Spread {}–{} m",
             a.blast_radius, a.min_spread, a.max_spread

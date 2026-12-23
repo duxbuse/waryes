@@ -254,10 +254,36 @@ fn validate_combat(s: &State, point: impl Fn(&[f32; 2]) -> bool) -> Result<()> {
 fn validate_fire_control(s: &State, u: &Unit, team: usize) -> Result<()> {
     if u.owner != team {
         ensure!(
-            u.weapons.is_empty() && u.timers.is_empty() && u.target.is_none() && u.aim == 0,
+            u.weapons.is_empty()
+                && u.timers.is_empty()
+                && u.target.is_none()
+                && u.aim == 0
+                && u.battery == Default::default(),
             "Unexpected private weapon data"
         );
         return Ok(());
+    }
+    if u.battery != Default::default() {
+        use isle_rules::Emplacement;
+        let ground = matches!(u.orders.first(), Some(Action::AttackGround(_)));
+        // A shell can earn a promotion after packing has already started.
+        // The remaining clock can still exceed the newly promoted crew's time.
+        let timing = catalog().units[u.kind]
+            .deployment
+            .ok_or_else(|| anyhow::anyhow!("Unexpected artillery state"))?;
+        let valid_timer =
+            |ticks: u32, seconds: f32| (1..=(seconds * HZ as f32).round() as u32).contains(&ticks);
+        ensure!(
+            (!u.battery.counter_battery || u.can_counter_battery())
+                && (!u.battery.automatic || ground && u.battery.counter_battery)
+                && (u.battery.rounds == 0 || ground && u.battery.rounds < u.volley_size())
+                && match u.battery.position {
+                    Emplacement::Packing(t) => valid_timer(t, timing.pack),
+                    Emplacement::SettingUp(t) => valid_timer(t, timing.setup),
+                    Emplacement::Ready | Emplacement::Fired => true,
+                },
+            "Invalid artillery state"
+        );
     }
     let slots = &catalog().units[u.kind].weapons;
     // Cooldowns can cross zero by a fraction of one tick.
@@ -477,6 +503,12 @@ pub fn read_view(bytes: &[u8]) -> Result<(State, Receipts)> {
                 "Invalid unit card"
             );
         }
+        ensure!(
+            u.supply_points <= catalog().units[u.kind].supply_capacity
+                && (side == team || u.supply_points == 0)
+                && (!u.auto_refill || u.owner == team && catalog().units[u.kind].mobile_supply()),
+            "Invalid supply stock"
+        );
         let slots = &catalog().units[u.kind].weapons;
         ensure!(
             u.ammo.len() <= slots.len() && u.ammo.iter().zip(slots).all(|(n, w)| *n <= w.ammo),
@@ -486,23 +518,48 @@ pub fn read_view(bytes: &[u8]) -> Result<(State, Receipts)> {
         ensure!(
             u.orders.len() <= 32
                 && u.orders.iter().all(|order| match order {
-                    Action::FaceDefense(a) => a.is_finite(),
+                    Action::CounterBattery(_) | Action::AutoRefill(_) => false,
+                    Action::Refill => catalog().units[u.kind].mobile_supply(),
+                    Action::Refilling { fob, home } =>
+                        catalog().units[u.kind].mobile_supply()
+                            && *fob > 0
+                            && *fob < s.next_id
+                            && point(home),
+                    Action::FaceDefense(a) | Action::Face(isle_rules::Facing::Heading(a)) =>
+                        a.is_finite(),
+                    Action::Face(isle_rules::Facing::Towards(p)) => point(p),
                     Action::UnloadAt(p)
                     | Action::Reposition(p)
                     | Action::AttackGround(p)
+                    | Action::FireAfterUnload(p)
                     | Action::SmokeShell(p)
                     | Action::SmokeGrenade(p)
                     | Action::Move(p)
                     | Action::Fast(p)
-                    | Action::Reverse(p)
-                    | Action::AttackMove(p) => point(p),
+                    | Action::Reverse(p) => point(p),
                     Action::Garrison(b) | Action::AttackBuilding(b) => *b < s.buildings.len(),
-                    Action::Mount(id) | Action::Pickup(id) | Action::Attack(id) => {
+                    Action::Mount(id)
+                    | Action::Pickup(id)
+                    | Action::Attack(id)
+                    | Action::Resupply(id) => {
                         *id > 0 && *id < s.next_id
                     }
                     _ => true,
                 }),
             "Invalid planned order"
+        );
+    }
+    for gun in s.units.iter().filter(|u| u.hitched()) {
+        let id = gun.mounted.expect("hitched gun");
+        ensure!(
+            s.units.binary_search_by_key(&id, |u| u.id).is_ok_and(|i| {
+                let truck = &s.units[i];
+                truck.owner == gun.owner
+                    && truck.present()
+                    && !truck.can_fly()
+                    && catalog().units[truck.kind].capacity > 0
+            }),
+            "Invalid tow vehicle"
         );
     }
     ensure!(s.trains.len() <= 1, "Unexpected private rail manifest");
@@ -591,6 +648,62 @@ mod tests {
     }
 
     #[test]
+    fn a_visible_tow_round_trips_without_disclosing_the_guns_orders() {
+        let mut s = State::default();
+        let card = s.decks[0]
+            .cards
+            .iter()
+            .position(|c| catalog().units[c.unit].id == "sdf_field_gun_bombast")
+            .unwrap();
+        assert!(s.add_guest(0, s.decks[0].clone()));
+        for (seat, card) in [(2, card), (1, 0)] {
+            let pos = s.map().entries[s.team(seat)][1];
+            assert!(s.apply(seat, Order::Buy { card, pos }));
+        }
+        for seat in s.human_seats() {
+            assert!(s.apply(seat, Order::Ready));
+        }
+        assert!(s.units[1].hitched());
+        let destination = [-1800., 0.];
+        let aim = [-600., 0.];
+        for action in [
+            Action::Move(destination),
+            Action::Unload,
+            Action::AttackGround(aim),
+        ] {
+            let request = Order::Command {
+                ids: vec![s.units[0].id],
+                action,
+                queue: true,
+            };
+            let frame = order(s.round, 1, request).unwrap();
+            let (_, _, received) = read_order(&frame[4..]).unwrap();
+            assert_eq!(s.apply_count(2, received), 1);
+        }
+        let own = read_snapshot(&snapshot(&s.for_seat(2)).unwrap()[4..]).unwrap();
+        assert_eq!(
+            own.units[0].orders,
+            [
+                Action::Move(destination),
+                Action::Unload,
+                Action::FireAfterUnload(aim)
+            ]
+        );
+        assert!(s.for_seat(1).units.iter().all(|u| u.team == 1));
+        s.units[0].pos = [-2200., 0.];
+        s.units[2].pos = [-2100., 0.];
+        s.step();
+        let guest = s.for_seat(1);
+        let visible = read_snapshot(&snapshot(&guest).unwrap()[4..]).unwrap();
+        assert_eq!(visible, guest);
+        assert!(visible.units[0].orders.is_empty());
+        let gun = &visible.units[1];
+        assert!(gun.hitched() && gun.orders.is_empty() && gun.ammo.is_empty());
+        assert_ne!(gun.pos, visible.units[0].pos);
+        rejects(&guest, |s| s.units[1].mounted = Some(s.units[2].id));
+    }
+
+    #[test]
     fn guest_pickup_round_trips_without_disclosing_orders_to_the_opponent() {
         let mut s = State::default();
         assert!(s.add_guest(0, s.decks[0].clone()));
@@ -636,6 +749,41 @@ mod tests {
     }
 
     #[test]
+    fn move_and_face_round_trips_as_one_guest_order() {
+        let mut s = State::default();
+        assert!(s.apply(1, Order::Starter));
+        let id = s
+            .units
+            .iter()
+            .find(|u| u.can_take_waypoint() && !u.can_fly())
+            .unwrap()
+            .id;
+        let dest = s.map().entries[1][0];
+        let request = Order::MoveFacing {
+            id,
+            movement: isle_rules::Travel::Fast,
+            dest,
+            heading: 1.25,
+            queue: false,
+        };
+        let frame = order(s.round, 22, request.clone()).unwrap();
+        let (_, _, received) = read_order(&frame[4..]).unwrap();
+        assert_eq!(received, request);
+        assert!(s.apply(1, received));
+        let view = s.for_seat(1);
+        let decoded = read_snapshot(&snapshot(&view).unwrap()[4..]).unwrap();
+        let unit = decoded.units.iter().find(|u| u.id == id).unwrap();
+        assert_eq!(
+            unit.orders.last(),
+            Some(&Action::Face(isle_rules::Facing::Heading(1.25)))
+        );
+        rejects(&view, |s| {
+            s.units.iter_mut().find(|u| u.id == id).unwrap().orders[0] =
+                Action::Face(isle_rules::Facing::Heading(f32::NAN))
+        });
+    }
+
+    #[test]
     fn drawn_formation_round_trips_as_one_guest_order() {
         let mut s = State::default();
         assert!(s.apply(1, Order::Starter));
@@ -649,6 +797,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(slots.len(), 3);
         let request = Order::Formation {
+            queue: true,
             movement: isle_rules::Travel::Fast,
             slots: slots.clone(),
         };
@@ -736,6 +885,114 @@ mod tests {
     }
 
     #[test]
+    fn resupply_target_survives_guest_orders_and_snapshots() {
+        let mut s = State::default();
+        let pos = s.map().entries[1][1];
+        let card = s.decks[1]
+            .cards
+            .iter()
+            .position(|c| catalog().units[c.unit].mobile_supply())
+            .unwrap();
+        assert!(s.apply(1, Order::Buy { card, pos }));
+        let tank = s.decks[1]
+            .cards
+            .iter()
+            .position(|c| catalog().units[c.unit].category == "TNK" && c.transport.is_none())
+            .unwrap();
+        assert!(s.apply(1, Order::Buy { card: tank, pos }));
+        for seat in 0..2 {
+            assert!(s.apply(seat, Order::Ready));
+        }
+        let target = s.units[1].id;
+        let action = Action::Resupply(target);
+        let request = Order::Command {
+            ids: vec![s.units[0].id],
+            action,
+            queue: true,
+        };
+        let bytes = order(1, 5, request.clone()).unwrap();
+        let (_, _, decoded) = read_order(&bytes[4..]).unwrap();
+        assert_eq!(request, decoded);
+        assert!(s.apply(1, decoded));
+        let view = s.for_seat(1);
+        assert_eq!(view.units[0].orders, [action]);
+        assert_eq!(read_snapshot(&snapshot(&view).unwrap()[4..]).unwrap(), view);
+        rejects(&view, |s| {
+            s.units[0].orders[0] = Action::Resupply(s.next_id)
+        });
+    }
+
+    #[test]
+    fn refill_trip_preserves_the_hosts_return_point_in_guest_snapshots() {
+        let mut s = State::default();
+        let pos = s.map().entries[1][1];
+        for name in ["support_truck", "support_fob"] {
+            let card = s.decks[1]
+                .cards
+                .iter()
+                .position(|c| catalog().units[c.unit].id == name)
+                .unwrap();
+            assert!(s.apply(1, Order::Buy { card, pos }));
+        }
+        for seat in 0..2 {
+            assert!(s.apply(seat, Order::Ready));
+        }
+        s.units[0].supply_points = 0;
+        let truck = s.units[0].id;
+        let fob = s.units[1].id;
+        let home = s.units[0].pos;
+        let toggle = Order::Command {
+            ids: vec![truck],
+            action: Action::AutoRefill(true),
+            queue: false,
+        };
+        let bytes = order(1, 4, toggle).unwrap();
+        assert!(s.apply(1, read_order(&bytes[4..]).unwrap().2));
+        let request = Order::Command {
+            ids: vec![truck],
+            action: Action::Refill,
+            queue: false,
+        };
+        let bytes = order(1, 5, request).unwrap();
+        assert!(s.apply(1, read_order(&bytes[4..]).unwrap().2));
+        let view = s.for_seat(1);
+        assert_eq!(view.units[0].orders, [Action::Refilling { fob, home }]);
+        assert!(view.units[0].auto_refill);
+        rejects(&view, |s| s.units[1].auto_refill = true);
+        rejects(&view, |s| s.units[0].orders.push(Action::AutoRefill(true)));
+        assert_eq!(read_snapshot(&snapshot(&view).unwrap()[4..]).unwrap(), view);
+        rejects(&view, |s| {
+            s.units[0].orders[0] = Action::Refilling {
+                fob,
+                home: [f32::NAN, 0.],
+            }
+        });
+        rejects(&view, |s| {
+            s.units[0].orders[0] = Action::Refilling {
+                fob: s.next_id,
+                home,
+            }
+        });
+    }
+
+    #[test]
+    fn supply_stock_round_trips_and_is_bounded_by_capacity() {
+        let mut s = State::default();
+        let card = s.decks[1]
+            .cards
+            .iter()
+            .position(|c| catalog().units[c.unit].id == "support_truck")
+            .unwrap();
+        let pos = s.map().entries[1][1];
+        assert!(s.apply(1, Order::Buy { card, pos }));
+        s.units[0].supply_points = 513;
+        let view = s.for_seat(1);
+        assert_eq!(view.units[0].supply_points, 513);
+        assert_eq!(read_snapshot(&snapshot(&view).unwrap()[4..]).unwrap(), view);
+        rejects(&view, |s| s.units[0].supply_points = 751);
+    }
+
+    #[test]
     fn smoke_screens_and_flying_canisters_round_trip() {
         let mut s = State::default().for_seat(1);
         s.smoke.push(isle_rules::SmokeScreen {
@@ -757,6 +1014,56 @@ mod tests {
         rejects(&s, |s| s.smoke[0].radius = f32::NAN);
         rejects(&s, |s| s.canisters[0].landing = 0);
         rejects(&s, |s| s.canisters[0].pos = [f32::INFINITY; 2]);
+    }
+
+    #[test]
+    fn counter_battery_and_crew_clocks_round_trip_only_on_artillery() {
+        use isle_rules::Emplacement;
+        let mut game = State::default();
+        let deck = catalog()
+            .starters
+            .iter()
+            .find(|d| {
+                d.cards
+                    .iter()
+                    .any(|c| catalog().units[c.unit].id == "vanguard_thunderhead")
+            })
+            .unwrap();
+        let card = deck
+            .cards
+            .iter()
+            .position(|c| catalog().units[c.unit].id == "vanguard_thunderhead")
+            .unwrap();
+        assert!(game.apply(1, Order::Deck(deck.clone())));
+        let pos = game.map().entries[1][1];
+        assert!(game.apply(1, Order::Buy { card, pos }));
+        for team in [0, 1] {
+            assert!(game.apply(team, Order::Ready));
+        }
+        let id = game.units[0].id;
+        assert!(game.apply(
+            1,
+            Order::Command {
+                ids: vec![id],
+                action: Action::CounterBattery(true),
+                queue: false
+            }
+        ));
+        game.units[0].veterancy = 0;
+        let pack = game.units[0].pack_ticks();
+        game.units[0].battery.position = Emplacement::Packing(pack);
+        game.units[0].veterancy = 1;
+        let s = game.for_seat(1);
+        assert!(s.units[0].battery.counter_battery);
+        assert_eq!(read_snapshot(&snapshot(&s).unwrap()[4..]).unwrap(), s);
+        rejects(&s, |s| {
+            s.units[0].battery.position = Emplacement::Packing(pack + 1)
+        });
+        rejects(&s, |s| {
+            s.units[0].battery.position = Emplacement::SettingUp(0)
+        });
+        rejects(&s, |s| s.units[0].battery.automatic = true);
+        rejects(&s, |s| s.units[0].battery.rounds = u32::MAX);
     }
 
     #[test]

@@ -1,0 +1,55 @@
+{
+  "id": "vanguard_thunderhead",
+  "name": "Thunderhead 152 mm",
+  "cost": 180,
+  "icon": "assets/icons/units/vanguard/vanguard_ion_battery.png",
+  "health": 10,
+  "speed": {
+    "road": 85,
+    "offRoad": 52,
+    "rotation": 8,
+    "turretDegPerSec": 20
+  },
+  "armor": {
+    "front": 65,
+    "side": 40,
+    "rear": 25,
+    "top": 20
+  },
+  "fuel": 400,
+  "autonomy": {
+    "road": 400,
+    "offRoad": 250
+  },
+  "optics": "Normal",
+  "stealth": "Poor",
+  "forwardDeploy": 0,
+  "weapons": [
+    {
+      "weaponId": "vanguard_howitzer_152mm",
+      "count": 1,
+      "maxAmmo": 24,
+      "turretMounted": true
+    },
+    {
+      "weaponId": "vanguard_light_pulse_turret",
+      "count": 1,
+      "maxAmmo": 20,
+      "turretMounted": true
+    }
+  ],
+  "category": "ART",
+  "tags": [
+    "tracked"
+  ],
+  "isCommander": false,
+  "commanderAuraRadius": 0,
+  "transportCapacity": 0,
+  "canBeTransported": false,
+  "transportSize": 1,
+  "veterancyBonus": 0.1,
+  "artilleryTiming": {
+    "setup": 4,
+    "pack": 2.25
+  }
+}

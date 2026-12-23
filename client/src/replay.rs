@@ -34,6 +34,7 @@ struct Model {
     points_destroyed: u32,
     morale: f32,
     building: Option<u16>,
+    tow: Option<u32>,
     routing: bool,
     dug_in: bool,
     landing: u32,
@@ -58,7 +59,7 @@ impl Frame {
         let models = s
             .units
             .iter()
-            .filter(|u| u.alive() && u.mounted.is_none())
+            .filter(|u| u.alive() && (u.mounted.is_none() || u.hitched()))
             .map(|u| Model {
                 id: u.id,
                 team: u.team as u8,
@@ -81,6 +82,7 @@ impl Frame {
                 points_destroyed: u.points_destroyed,
                 morale: if u.owner == owner { u.morale } else { 100. },
                 building: u.building.map(|i| i as u16),
+                tow: u.mounted,
                 routing: u.routing,
                 dug_in: u.dug_in,
                 landing: u.landing_ticks,
@@ -117,7 +119,7 @@ impl Frame {
             while units.next_if(|u| u.id < model.id).is_some() {}
             if !units
                 .peek()
-                .is_some_and(|u| u.id == model.id && u.present())
+                .is_some_and(|u| u.id == model.id && (u.present() || u.hitched()))
             {
                 model.visible_until = s.tick;
             }
@@ -156,12 +158,17 @@ impl Frame {
                     && m.owner == a.owner
                     && m.team == a.team
                     && m.building == a.building
+                    && m.tow == a.tow
                     && a.visible_until == u32::MAX
             }) else {
                 out.push(Motion::default());
                 continue;
             };
-            let kind = &catalog().units[a.kind as usize];
+            let mover = a
+                .tow
+                .and_then(|id| self.models.binary_search_by_key(&id, |m| m.id).ok())
+                .map_or(a, |i| &self.models[i]);
+            let kind = &catalog().units[mover.kind as usize];
             let delta = Vec2::from(b.pos) - Vec2::from(a.pos);
             let limit = kind.field_mps().max(kind.road_mps()) * span as f32 / HZ as f32 * 1.5 + 2.;
             if delta.length_squared() > limit * limit
@@ -217,6 +224,7 @@ impl Frame {
                 points_destroyed: m.points_destroyed,
                 morale: m.morale,
                 building: m.building.map(usize::from),
+                mounted: m.tow,
                 routing: m.routing,
                 dug_in: m.dug_in,
                 ..Default::default()
@@ -826,6 +834,50 @@ mod tests {
         g.view.connected = false;
         g.perform(Action::Replay);
         g.speed = 1;
+    }
+
+    #[test]
+    fn replay_keeps_the_trailing_gun_and_hides_passengers() {
+        let mut s = State::default();
+        let kind = |name| catalog().units.iter().position(|u| u.id == name).unwrap();
+        s.units = vec![
+            Unit {
+                id: 1,
+                kind: kind("sdf_transport_truck"),
+                hp: 8.,
+                pos: [-2200., 0.],
+                ..default()
+            },
+            Unit {
+                id: 2,
+                kind: kind("sdf_field_gun_bombast"),
+                hp: 5.,
+                pos: [-2210.5, 0.],
+                mounted: Some(1),
+                ..default()
+            },
+            Unit {
+                id: 3,
+                kind: kind("sdf_trooper"),
+                hp: 5.,
+                pos: [-2200., 0.],
+                mounted: Some(1),
+                ..default()
+            },
+        ];
+        let mut start = Frame::record(&s, 0);
+        s.tick += HZ;
+        for u in &mut s.units {
+            u.pos[0] += 25.;
+        }
+        start.observe(&s);
+        let end = Frame::record(&s, 0);
+        let mut moves = Vec::new();
+        start.motion(Some(&end), &s, &mut moves);
+        start.project_models(&mut s, &moves, 0.5);
+        assert_eq!(s.units.len(), 2);
+        assert!(s.units[1].hitched());
+        assert_eq!(s.units[1].pos, [-2198., 0.]);
     }
 
     #[test]

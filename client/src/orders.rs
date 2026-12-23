@@ -17,6 +17,7 @@ fn formation_feedback_follows_the_middle_of_the_line_after_units_swap_flanks() {
         .map(|(z, &id)| (id, [center[0], z]))
         .collect();
     assert!(g.order(Order::Formation {
+        queue: false,
         movement: Travel::Normal,
         slots
     }));
@@ -130,7 +131,7 @@ pub(super) struct PendingOrder {
 
 // Capture the passenger IDs at order time. A later snapshot alone cannot
 // distinguish an explicit unload from casualties or another player's cargo.
-struct Dismount {
+pub(super) struct Dismount {
     selected: Vec<u32>,
     owner: usize,
     passengers: Vec<(u32, u32)>,
@@ -138,9 +139,31 @@ struct Dismount {
 
 impl Dismount {
     fn capture(g: &Game, order: &Order) -> Option<Self> {
-        let Order::Disembark(ids) = order else {
+        let (Order::Disembark(ids)
+        | Order::Command {
+            ids,
+            action: Command::Unload,
+            queue: true,
+        }) = order
+        else {
             return None;
         };
+        Self::passengers(g, ids, false)
+    }
+
+    // Follow delayed Q when the actual drop becomes visible, not when
+    // the host first accepts the route. Recheck the current selection.
+    pub(super) fn queued(g: &Game) -> Option<Self> {
+        if !g
+            .controlled_selection()
+            .any(|u| u.orders.contains(&Command::Unload))
+        {
+            return None;
+        }
+        Self::passengers(g, &g.selected, true)
+    }
+
+    fn passengers(g: &Game, ids: &[u32], queued: bool) -> Option<Self> {
         let owner = g.team();
         let passengers: Vec<_> = g
             .state()
@@ -148,17 +171,21 @@ impl Dismount {
             .iter()
             .filter_map(|u| {
                 let carrier = u.mounted?;
-                (u.owner == owner && u.alive() && ids.contains(&carrier)).then_some((carrier, u.id))
+                (u.owner == owner
+                    && u.alive()
+                    && ids.contains(&carrier)
+                    && (!queued || g.unit(carrier)?.orders.contains(&Command::Unload)))
+                .then_some((carrier, u.id))
             })
             .collect();
         (!passengers.is_empty()).then(|| Self {
-            selected: ids.clone(),
+            selected: ids.to_vec(),
             owner,
             passengers,
         })
     }
 
-    fn confirm(&self, selected: &mut Vec<u32>, units: &[Unit]) {
+    pub(super) fn confirm(&self, selected: &mut Vec<u32>, units: &[Unit]) {
         if *selected != self.selected {
             return;
         }
@@ -195,12 +222,19 @@ fn acceptance(
     let mut text = format!("{label}   ·   Accepted");
     // A mixed selection can have several different queue lengths. A guest
     // observes the most recent plan, even if a later ticket already changed it.
-    if queued
-        && let Some(id) = single
+    if let Some(id) = single
         && let Some(u) = units.iter().find(|u| u.id == id)
-        && u.orders.len() > 1
     {
-        text.push_str(&format!("   ·   {} orders", u.orders.len()));
+        if matches!(
+            u.orders.as_slice(),
+            [.., Command::Mount(_), Command::Fast(_)]
+                | [.., Command::Mount(_), Command::Fast(_), Command::Face(_)]
+        ) {
+            return format!("Tow and deploy   ·   {} orders", u.orders.len());
+        }
+        if queued && u.orders.len() > 1 {
+            text.push_str(&format!("   ·   {} orders", u.orders.len()));
+        }
     }
     text
 }
@@ -210,8 +244,8 @@ fn waypoint(command: Command) -> Option<Point> {
         Command::Move(p)
         | Command::Fast(p)
         | Command::Reverse(p)
-        | Command::AttackMove(p)
         | Command::AttackGround(p)
+        | Command::FireAfterUnload(p)
         | Command::SmokeShell(p)
         | Command::SmokeGrenade(p)
         | Command::UnloadAt(p)
@@ -224,37 +258,53 @@ fn order_label(order: &Order) -> Option<&'static str> {
     match order {
         Order::Command { action, queue, .. } => Some(match action {
             Command::Attack(_) | Command::AttackBuilding(_) if *queue => "Queued attack",
-            Command::Move(_) | Command::Fast(_) | Command::Reverse(_) | Command::AttackMove(_)
-                if *queue =>
-            {
+            Command::Move(_) | Command::Fast(_) | Command::Reverse(_) if *queue => {
                 "Queued waypoint"
             }
             Command::Move(_) => "Move destination",
             Command::Fast(_) => "Fast destination",
             Command::Reverse(_) => "Reverse destination",
-            Command::AttackMove(_) => "Attack move destination",
             Command::Attack(_) | Command::AttackBuilding(_) => "Attack target",
             Command::Garrison(_) if *queue => "Queued garrison",
+            Command::Resupply(_) if *queue => "Queued resupply",
+            Command::Resupply(_) => "Resupply",
+            Command::Refill if *queue => "Queued refill and return",
+            Command::Refill => "Refill and return",
+            Command::Refilling { .. } => return None,
+            Command::AutoRefill(true) => "Auto-refill on",
+            Command::AutoRefill(false) => "Auto-refill off",
             Command::Mount(_) if *queue => "Queued boarding",
             Command::Garrison(_) => "Occupy building",
             Command::Mount(_) => "Board transport",
             Command::Pickup(_) => return None, // Only the host dispatches the transport.
             Command::Ungarrison => "Exit building",
+            Command::Unload if *queue => "Queued unload / exit",
             Command::Unload => "Unload",
             Command::Stop => "Stop",
+            Command::CounterBattery(true) => "Counter-battery on",
+            Command::CounterBattery(false) => "Counter-battery off",
             Command::ReturnFire(true) => "Hold fire",
             Command::ReturnFire(false) => "Fire freely",
+            Command::AttackGround(_) if *queue => "Queued ground fire",
             Command::AttackGround(_) => "Fire on ground",
+            Command::FireAfterUnload(_) => return None,
             Command::SmokeShell(_) => "Smoke shell",
             Command::SmokeGrenade(_) => "Smoke grenade",
             Command::HullSmoke => "Hull smoke",
             Command::UnloadAt(_) => "Fast move and unload",
             Command::Reposition(_) => "Reposition",
             Command::FaceDefense(_) => "Face defence",
+            Command::Face(_) => "Face direction",
             Command::DigIn => "Dig in",
             Command::Sell => "Refund",
             Command::Evacuate => "Evacuate",
         }),
+        Order::MoveFacing { movement, .. } => Some(match movement {
+            Travel::Normal => "Move and face",
+            Travel::Fast => "Fast move and face",
+            Travel::Reverse => "Reverse and face",
+        }),
+        Order::Formation { queue: true, .. } => Some("Queued formation"),
         Order::Formation { .. } => Some("Formation"),
         Order::Disembark(_) => Some("Unload / exit"),
         Order::ToggleFire(_) => Some("Toggle hold fire"),
@@ -279,7 +329,6 @@ impl Mode {
         match self {
             Mode::Fast => Travel::Fast,
             Mode::Reverse => Travel::Reverse,
-            Mode::Attack => Travel::Attack,
             _ => Travel::Normal,
         }
     }
@@ -311,10 +360,24 @@ impl Game {
     pub(super) fn order(&mut self, order: Order) -> bool {
         // A drawn line can already have lost an unreachable slot during
         // preview. Keep the original denominator even if selection changes.
+        let movers = |ids: &[u32]| {
+            ids.iter()
+                .map(|&id| self.state().formation_mover(id, true).map_or(id, |u| u.id))
+                .collect::<HashSet<_>>()
+                .len()
+        };
         let requested = match &order {
+            Order::Command {
+                ids,
+                action: Command::Unload | Command::UnloadAt(_) | Command::AttackGround(_),
+                queue: true,
+            } => movers(ids),
             Order::Command { ids, .. } | Order::Disembark(ids) | Order::ToggleFire(ids) => {
                 ids.len()
             }
+            Order::Formation {
+                slots, queue: true, ..
+            } => movers(&self.selected).max(slots.len()),
             Order::Formation { slots, .. } => self.selected.len().max(slots.len()),
             _ => 1,
         };
@@ -323,6 +386,7 @@ impl Game {
         let tactical = matches!(
             order,
             Order::Formation { .. }
+                | Order::MoveFacing { .. }
                 | Order::Command { .. }
                 | Order::Disembark(_)
                 | Order::ToggleFire(_)
@@ -332,15 +396,32 @@ impl Game {
         let mut queued = false;
         let mut single = None;
         let destination = match &order {
+            Order::MoveFacing {
+                id, dest, queue, ..
+            } => {
+                queued = *queue;
+                single = self.state().formation_mover(*id, *queue).map(|u| u.id);
+                Some(*dest)
+            }
             Order::Command { ids, action, queue } => {
                 queued = *queue && action.queueable();
                 if let [id] = ids.as_slice()
                     && (queued || waypoint(*action).is_some())
                 {
-                    single = Some(*id);
+                    single = if queued
+                        && matches!(
+                            action,
+                            Command::Unload | Command::UnloadAt(_) | Command::AttackGround(_)
+                        ) {
+                        self.state().formation_mover(*id, true).map(|u| u.id)
+                    } else {
+                        Some(*id)
+                    };
                 }
                 match action {
-                    Command::Attack(id) | Command::Mount(id) => self.unit(*id).map(|u| u.pos),
+                    Command::Attack(id) | Command::Mount(id) | Command::Resupply(id) => {
+                        self.unit(*id).map(|u| u.pos)
+                    }
                     Command::AttackBuilding(id) | Command::Garrison(id) => {
                         self.state().building(*id).map(|s| s.pos)
                     }
@@ -348,7 +429,8 @@ impl Game {
                 }
             }
             Order::Buy { pos: p, .. } | Order::Relaunch { pos: p, .. } => Some(*p),
-            Order::Formation { slots, .. } if !slots.is_empty() => {
+            Order::Formation { slots, queue, .. } if !slots.is_empty() => {
+                queued = *queue;
                 // After flank assignment the list follows unit IDs. Pulse a
                 // real destination near the centre, even on a bent line.
                 let center =
@@ -595,7 +677,10 @@ impl Game {
     }
 
     pub(super) fn issue_selection(&mut self, order: Order) {
-        let queue = matches!(order, Order::Command { queue: true, .. });
+        let queue = matches!(
+            order,
+            Order::Command { queue: true, .. } | Order::MoveFacing { queue: true, .. }
+        );
         if self.selected.is_empty() {
             self.order_feedback.reject(None);
             self.message("Select a unit first.");
@@ -762,7 +847,11 @@ impl Game {
             self.finish_target(queue);
             return;
         }
-        self.issue_point(self.point_command(pos, contact), pos, queue);
+        self.issue_point(
+            self.point_command_in_plan(pos, contact, queue || self.gestures.queue_fire),
+            pos,
+            queue,
+        );
     }
 
     pub(super) fn issue_point(
@@ -772,7 +861,17 @@ impl Game {
         queue: bool,
     ) {
         match intent {
-            Ok(order) => self.issue(order, queue),
+            Ok(order) => {
+                let armed = self.mode == Mode::AttackGround
+                    && std::mem::take(&mut self.gestures.queue_fire);
+                self.issue(order, queue || armed);
+                if armed && !queue
+                    || matches!(order, Command::Resupply(_))
+                        && !matches!(self.mode, Mode::Move | Mode::Fast | Mode::Reverse)
+                {
+                    self.reset_travel();
+                }
+            }
             Err(reason) => {
                 self.order_feedback.reject(Some(pos));
                 self.message(reason);
@@ -786,11 +885,70 @@ impl Game {
         pos: Point,
         contact: Option<u32>,
     ) -> Result<Command, &'static str> {
+        self.point_command_in_plan(pos, contact, self.fire_queued())
+    }
+
+    // A queued supply stop can follow a salvo while Shift keeps the
+    // targeting mode armed. Resolve it before treating the click as a shot.
+    pub(super) fn supply_intent(
+        &self,
+        target: &Unit,
+        queued: bool,
+    ) -> Option<Result<Command, &'static str>> {
+        if self.state().phase != Phase::Playing
+            || target.team != self.team()
+            || !self
+                .controlled_selection()
+                .any(|u| u.supply_pair(target).is_some())
+        {
+            return None;
+        }
+        let command = Command::Resupply(target.id);
+        Some(
+            self.controlled_selection()
+                .any(|u| self.state().may_order_in_plan(u, command, queued))
+                .then_some(command)
+                .ok_or("Out of supply"),
+        )
+    }
+
+    fn point_command_in_plan(
+        &self,
+        pos: Point,
+        contact: Option<u32>,
+        queued: bool,
+    ) -> Result<Command, &'static str> {
         if pos.iter().any(|p| p.abs() > self.map().size * 0.5) {
             return Err("Outside the map. Stay inside the brass line.");
         }
+        let clicked = contact.and_then(|id| self.unit(id));
+        if (queued || matches!(self.mode, Mode::Move | Mode::Fast | Mode::Reverse))
+            && let Some(intent) = clicked.and_then(|target| self.supply_intent(target, queued))
+        {
+            return intent;
+        }
+        if matches!(self.mode, Mode::AttackGround | Mode::SmokeShell) {
+            let mut weapons = self.firing_weapons(queued).peekable();
+            if weapons.peek().is_some()
+                && weapons.all(|(_, origin, w)| {
+                    Vec2::from(origin).distance(pos.into()) < w.minimum_range()
+                })
+            {
+                return Err("Inside minimum range");
+            }
+        }
         match self.mode {
-            Mode::AttackGround => return Ok(Command::AttackGround(pos)),
+            Mode::AttackGround => {
+                // Artillery always gets a point so it fires a finite volley.
+                if !self
+                    .controlled_selection()
+                    .any(|u| u.is_battery() || self.state().unloading_shooter(u).is_some())
+                    && let Some(site) = self.building_target(pos)
+                {
+                    return Ok(Command::AttackBuilding(site));
+                }
+                return Ok(Command::AttackGround(pos));
+            }
             Mode::SmokeShell | Mode::SmokeGrenade => {
                 let (action, reason) = if self.mode == Mode::SmokeGrenade {
                     (Command::SmokeGrenade(pos), "Grenade out of range · 35 m")
@@ -799,7 +957,7 @@ impl Game {
                 };
                 return self
                     .controlled_selection()
-                    .any(|u| self.state().may_order(u, action))
+                    .any(|u| self.state().may_order_in_plan(u, action, queued))
                     .then_some(action)
                     .ok_or(reason);
             }
@@ -807,7 +965,6 @@ impl Game {
             Mode::Reposition => return Ok(Command::Reposition(pos)),
             _ => {}
         }
-        let clicked = contact.and_then(|id| self.unit(id));
         let building = self.building_target(pos);
         let infantry = self
             .selected
@@ -820,14 +977,9 @@ impl Game {
             Command::Attack(other.id)
         } else if let Some(other) = clicked
             && catalog().units[other.kind].capacity > 0
-            && infantry
+            && self.controlled_selection().any(Unit::can_board)
         {
             Command::Mount(other.id)
-        } else if let Some(i) = building
-            && self.mode == Mode::Attack
-            && self.state().phase == Phase::Playing
-        {
-            Command::AttackBuilding(i)
         } else if let Some(i) = building
             && let Some(enemy) = self
                 .state()
@@ -856,7 +1008,6 @@ impl Game {
                 Mode::Move => Command::Move(pos),
                 Mode::Fast => Command::Fast(pos),
                 Mode::Reverse => Command::Reverse(pos),
-                Mode::Attack => Command::AttackMove(pos),
                 _ => unreachable!(),
             }
         };
@@ -1147,7 +1298,7 @@ impl Game {
                 {
                     self.selected.clear();
                     self.relaunch = Some(id);
-                    self.mode = Mode::Attack;
+                    self.mode = Mode::Move;
                 }
             }
             _ if !self.can_order() => {}
@@ -1178,6 +1329,7 @@ impl Game {
                 self.selected.clear();
             }
             Action::Roster => self.roster_open = !self.roster_open,
+            Action::ToggleWeapons => self.weapons_folded = !self.weapons_folded,
             Action::Category(c) => {
                 self.category = c;
                 self.page = 0;

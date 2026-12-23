@@ -8,11 +8,12 @@ pub struct PendingShell {
     unit_kind: usize,
     slot: usize,
     kind: ShellKind,
-    pub(super) aim: Point,
+    pub(in crate::battle) aim: Point,
     tick: u32,
-    pub(super) landing: u32,
+    pub(in crate::battle) landing: u32,
     seconds: f32,
     smoke: bool,
+    reported: bool,
 }
 
 impl PendingShell {
@@ -24,7 +25,9 @@ impl PendingShell {
         let from = glam::Vec2::from(self.gun.origin);
         let span = glam::Vec2::from(self.aim) - from;
         let [x, z] = (from + span * t).to_array();
-        if self.gun.team != team && !s.observes_ground(team, [x, z]) {
+        // The first airborne sample is one tick past the muzzle. Never
+        // send a hidden gun's exact launch point as a shell sighting.
+        if self.gun.team != team && (s.tick == self.tick || !s.observes_shell(team, [x, z])) {
             return None;
         }
         let start = s.map().height(self.gun.origin);
@@ -41,6 +44,19 @@ impl PendingShell {
 }
 
 impl State {
+    // Share airborne contacts across the team without granting sight of
+    // the ground below. Counter-battery crews scan out to weapon range.
+    fn observes_shell(&self, team: usize, pos: Point) -> bool {
+        self.units.iter().any(|u| {
+            if u.team != team || !u.present() || u.train() {
+                return false;
+            }
+            let d = distance(u.pos, pos);
+            u.data().ground_sight().is_some_and(|r| d <= r)
+                || u.observes_shells() && d <= u.data().weapons[0].range
+        })
+    }
+
     /// A recon unit can guide any member of its team to a point inside
     /// its ground observation radius, even for fire on empty terrain.
     pub fn recon_guides(&self, team: usize, aim: Point) -> bool {
@@ -65,15 +81,20 @@ impl State {
         let weapon = &data.weapons[slot];
         let kind = ShellKind::from_weapon(&weapon.id).expect("smoke artillery");
         u.path.clear();
-        u.aim += 1;
         u.weapons.resize(data.weapons.len(), WeaponState::default());
-        if !weapon.turret {
+        if u.is_battery() && slot == 0 && !u.prepare_battery(Some(aim)) {
+            return true;
+        }
+        u.aim += 1;
+        if !weapon.turret && !u.is_battery() {
             u.face_primary(aim, heading);
         }
         if !u.track(slot, None, TargetClass::Ground, aim, true) {
             return true;
         }
         u.discharge(slot);
+        // Smoke is a single charge, not an interrupted high-explosive salvo.
+        u.weapons[slot].left = 0;
         u.supply = 0;
         u.shot = Some((self.tick, aim));
         self.launch_shell(i, slot, kind, aim, false, true);
@@ -89,12 +110,12 @@ impl State {
         moving: bool,
         smoke: bool,
     ) {
+        if self.units[i].is_battery() {
+            self.battery_fired(i);
+        }
         let unit = &self.units[i];
         let gun = Gun::at_launch(unit, moving);
-        let weapon = &unit.data().weapons[slot];
-        let profile = weapon.artillery.expect("artillery weapon profile");
-        let fraction = distance(gun.origin, aim) / weapon.range;
-        let spread = profile.spread(fraction, self.recon_guides(gun.team, aim));
+        let spread = self.shell_spread(unit, slot, aim, unit.battery.automatic);
         // Sample once, uniformly by area. Only the host consumes random
         // numbers. Flight, sight, timing and damage share this endpoint.
         let angle = draw(&mut self.rng) * std::f32::consts::TAU;
@@ -114,6 +135,7 @@ impl State {
             landing: self.tick + (seconds * HZ as f32).ceil() as u32,
             seconds,
             smoke,
+            reported: false,
         });
         if self.combat_history.is_some() {
             let seen = self.visible(unit);
@@ -141,6 +163,32 @@ impl State {
             .filter_map(|shell| shell.trace(self, team))
             .take(MAX_COMBAT_EVENTS)
             .collect()
+    }
+
+    pub(in crate::battle) fn observe_incoming(&mut self) {
+        if self.pending_shells.is_empty() {
+            return;
+        }
+        let mut watching = [false; 2];
+        for gun in &self.units {
+            if gun.observes_shells() {
+                watching[gun.team] = true;
+            }
+        }
+        for i in 0..self.pending_shells.len() {
+            let shell = self.pending_shells[i];
+            let team = 1 - shell.gun.team;
+            if !watching[team] || shell.reported {
+                continue;
+            }
+            if shell.trace(self, team).is_none() {
+                continue;
+            }
+            // One sighting identifies the trajectory's fixed start. Never
+            // look up the firing unit again, even if it is still present.
+            self.pending_shells[i].reported = true;
+            self.answer_incoming(team, shell.gun.origin);
+        }
     }
 
     pub(in crate::battle) fn land_shells(&mut self) {
@@ -295,6 +343,37 @@ mod tests {
             ..Default::default()
         });
         s
+    }
+
+    #[test]
+    fn one_sighting_pinpoints_every_shell_family_on_either_side_of_the_crest() {
+        use ShellKind::*;
+        for kind in [Howitzer, Mortar, Rocket, Missile, Plasma, Ion] {
+            let mut s = battery();
+            let origin = [-8017., 8.];
+            s.units[0].pos = origin;
+            s.launch_shell(0, 0, kind, [-1200., 1700.], false, false);
+            let shell = s.pending_shells[0];
+            // The launcher has gone. Only the shell and the observer remain.
+            let defender = &mut s.units[0];
+            defender.team = 1;
+            defender.owner = 1;
+            defender.id = 2;
+            defender.pos = [1000., 0.];
+            defender.battery = Battery::default();
+            defender.battery.counter_battery = true;
+            defender.ammo = vec![3];
+            for tick in [shell.tick + 1, shell.landing - 1] {
+                let mut observed = s.clone();
+                observed.tick = tick;
+                observed.observe_incoming();
+                assert_eq!(
+                    observed.units[0].orders,
+                    [Action::AttackGround(origin)],
+                    "{kind:?} at tick {tick}"
+                );
+            }
+        }
     }
 
     #[test]

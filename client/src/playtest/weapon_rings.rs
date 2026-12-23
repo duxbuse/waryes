@@ -3,7 +3,8 @@ use super::*;
 use bevy::time::TimeUpdateStrategy;
 use std::time::Duration;
 
-const CUTS: [i32; 6] = [0, 195, 270, 345, 450, 570];
+const CUTS: [i32; 7] = [0, 195, 270, 345, 450, 570, 630];
+const END: i32 = 705;
 
 #[derive(Resource)]
 struct Frame(i32);
@@ -28,11 +29,11 @@ pub(super) fn install(app: &mut App, folder: PathBuf) {
             Update,
             (move |mut g: ResMut<Game>, mut frame: ResMut<Frame>| {
                 let f = frame.0;
-                if let Some(scene) = CUTS[..5].iter().position(|&cut| cut == f) {
+                if let Some(scene) = CUTS.iter().position(|&cut| cut == f) {
                     battle = engagement(&mut g, scene);
                     g.feedback = default();
                 }
-                if (0..CUTS[5]).contains(&f) {
+                if (0..END).contains(&f) {
                     for _ in 0..HZ / 30 {
                         battle.step();
                     }
@@ -46,13 +47,11 @@ pub(super) fn install(app: &mut App, folder: PathBuf) {
             Update,
             (move |frame: Res<Frame>, mut commands: Commands, mut exit: MessageWriter<AppExit>| {
                 let f = frame.0 - 1;
-                if f == CUTS[5] + 45 {
+                if f == END + 45 {
                     exit.write(AppExit::Success);
                 }
-                if (0..CUTS[5]).contains(&f)
-                    && (movie
-                        || matches!(f, 10 | 31 | 86 | 181 | 237 | 297 | 385 | 441 | 484 | 527))
-                {
+                let shots = [10, 31, 86, 181, 237, 297, 385, 441, 484, 527, 612, 641, 675];
+                if (0..END).contains(&f) && (movie || shots.contains(&f)) {
                     commands
                         .spawn(Screenshot::primary_window())
                         .observe(save_to_disk(folder.join(format!("rings-{f:03}.png"))));
@@ -66,7 +65,7 @@ fn engagement(g: &mut Game, scene: usize) -> State {
     let wide = scene == 4;
     let sky = scene == 2;
     g.yaw = -0.19;
-    g.zoom = g.zoom_for_width([91., 91., 610., 91., 480.][scene]);
+    g.zoom = g.zoom_for_width([91., 91., 610., 91., 480., 120., 120.][scene]);
     g.focus_point(if wide { [-3330., 805.] } else { [-3486., 806.] });
     let point = |x, y, height| {
         g.ground(g.size * vec2(x, y) + Vec2::Y * height * 0.6 / g.metres_per_pixel())
@@ -76,7 +75,7 @@ fn engagement(g: &mut Game, scene: usize) -> State {
         0.54,
         if sky { 64. } else { 1.6 },
     );
-    let target = point(0.748, 0.365, 1.6);
+    let target = point(if scene >= 3 { 0.59 } else { 0.748 }, 0.365, 1.6);
     let bearing = (Vec2::from(target) - Vec2::from(origin)).to_angle();
     let make = |id: u32, team: usize, name: &str, pos: Point| {
         let kind = catalog().units.iter().position(|u| u.id == name).unwrap();
@@ -109,13 +108,28 @@ fn engagement(g: &mut Game, scene: usize) -> State {
     let source = match scene {
         2 => "sdf_skyfortress_destroyer",
         3 => "sdf_behemoth",
+        5 | 6 => "sdf_tremor_cannon",
         _ => "sdf_bastion_mbt",
     };
-    let tank = make(2, 1, "vanguard_hunter_tank", target);
     let mut gunner = make(1, 0, source, origin);
-    gunner.orders = vec![Command::Attack(tank.id)];
-    s.units = vec![gunner, tank];
-    if scene != 1 {
+    if scene == 5 {
+        let aim = Vec2::from(origin) + Vec2::from_angle(bearing) * 3000.;
+        gunner.orders = vec![Command::AttackGround(aim.into())];
+        s.units = vec![gunner];
+    } else {
+        let enemy = if scene == 6 {
+            // Infantry inside the cannon's minimum range arrive mid-reload.
+            gunner.timers[0] = 15.;
+            gunner.ammo[0] -= 3;
+            "sdf_trooper"
+        } else {
+            "vanguard_hunter_tank"
+        };
+        let defender = make(2, 1, enemy, target);
+        gunner.orders = vec![Command::Attack(defender.id)];
+        s.units = vec![gunner, defender];
+    }
+    if scene < 5 && scene != 1 {
         s.units.push(make(
             3,
             1,
@@ -157,4 +171,38 @@ fn engagement(g: &mut Game, scene: usize) -> State {
     }
     g.selected = vec![s.units[0].id];
     s
+}
+
+#[test]
+fn tremor_rifle_can_track_infantry_while_the_cannon_reloads() {
+    use isle_rules::WeaponPhase;
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    for (scene, armoured) in [(5, false), (6, false), (6, true)] {
+        let mut battle = engagement(&mut g, scene);
+        if armoured {
+            battle.units[1].kind = catalog()
+                .units
+                .iter()
+                .position(|u| u.id == "vanguard_infantry")
+                .unwrap();
+        }
+        for _ in 0..HZ / 4 {
+            battle.step();
+        }
+        let view = battle.for_seat(0);
+        let gun = &view.units[0];
+        if scene == 5 {
+            assert!(matches!(gun.weapon_phase(0), WeaponPhase::Aiming(_)));
+            assert_eq!(gun.weapon_phase(1), WeaponPhase::Idle);
+        } else if armoured {
+            assert!(matches!(
+                gun.weapon_phase(1),
+                WeaponPhase::Held | WeaponPhase::Idle
+            ));
+        } else {
+            assert!(matches!(gun.weapon_phase(0), WeaponPhase::Reloading(_)));
+            assert!(matches!(gun.weapon_phase(1), WeaponPhase::Aiming(_)));
+        }
+    }
 }

@@ -29,9 +29,7 @@ impl State {
             .iter()
             .enumerate()
             .filter(|(_, u)| {
-                u.owner == carrier.owner
-                    && u.orders.last() == Some(&order)
-                    && self.may_order(u, order)
+                u.owner == carrier.owner && u.orders.contains(&order) && self.may_order(u, order)
             })
             .min_by_key(|(_, u)| {
                 (
@@ -84,7 +82,7 @@ impl State {
         let carrier = &self.units[j];
         let order = Mount(carrier.id);
         let Some(i) = self.index(id).filter(|&i| {
-            self.units[i].orders.last() == Some(&order) && self.may_order(&self.units[i], order)
+            self.units[i].orders.contains(&order) && self.may_order(&self.units[i], order)
         }) else {
             self.assign_pickup(j);
             return;

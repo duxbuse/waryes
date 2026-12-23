@@ -40,13 +40,28 @@ fn hint(icon: Icon, u: &Unit, allied: bool) -> (&'static str, String) {
         Icon::Rank => (
             "Veterancy",
             format!(
-                "Rank {}\nTurn {:+.1}%\nMorale recovery {:+.0}%",
+                "Rank {}   ·   Aim time −{:.0}%\nTurn {:+.1}%\nMorale recovery {:+.0}%",
                 u.veterancy + 1,
+                100. - isle_rules::catalog::crew_time(100., u.veterancy),
                 (d.turn_factor(u.veterancy) - 1.) * 100.,
                 (d.recovery_factor(u.veterancy) - 1.) * 100.
             ),
         ),
         Icon::Ammo if !allied => ("Ammunition", "Hidden for enemy units".into()),
+        Icon::Ammo if d.supply_capacity > 0 => (
+            "Supply points",
+            format!(
+                "{} of {} left\nService radius   {} m\n{}",
+                u.supply_points,
+                d.supply_capacity,
+                d.supply_radius(),
+                if d.mobile_supply() {
+                    "Stop at a FOB for 4s to refill."
+                } else {
+                    "Refills trucks and helicopters."
+                }
+            ),
+        ),
         Icon::Ammo if d.weapons.is_empty() => ("Ammunition", "Unarmed".into()),
         Icon::Ammo => (
             "Ammunition",
@@ -68,8 +83,8 @@ fn hint(icon: Icon, u: &Unit, allied: bool) -> (&'static str, String) {
             "Road / field speed",
             format!(
                 "Road {}  ·  Field {} km/h",
-                kmh(d.road * d.speed_factor(u.veterancy)),
-                kmh(d.speed * d.speed_factor(u.veterancy))
+                compact_number(d.road * d.speed_factor(u.veterancy)),
+                compact_number(d.speed * d.speed_factor(u.veterancy))
             ),
         ),
         Icon::Armour => {
@@ -91,14 +106,21 @@ fn hint(icon: Icon, u: &Unit, allied: bool) -> (&'static str, String) {
             ("Sight range", text)
         }
         Icon::Range => {
-            let lines = ["Ground", "Helicopters", "Planes"]
+            let mut lines = ["Ground", "Helicopters", "Planes"]
                 .into_iter()
                 .zip(reach(d))
                 .filter(|(_, m)| *m > 0.)
                 .map(|(name, m)| format!("{name}   {m} m"))
                 .collect::<Vec<_>>();
+            for w in d.weapons.iter().filter(|w| w.artillery.is_some()) {
+                lines.push(format!("Artillery   {}", weapon_range(w)));
+            }
             (
-                "Max weapon range",
+                if d.weapons.iter().any(|w| w.artillery.is_some()) {
+                    "Weapon range"
+                } else {
+                    "Max weapon range"
+                },
                 if lines.is_empty() {
                     "Unarmed".into()
                 } else {
@@ -137,10 +159,47 @@ impl Layout {
         );
     }
 
+    pub(super) fn stat_tooltip(
+        &mut self,
+        g: &Game,
+        x: f32,
+        center_y: f32,
+        title: &str,
+        description: &str,
+    ) {
+        let height = 32. + 20. * description.lines().count() as f32;
+        let shift = details_shift(g).y;
+        let top = (center_y + shift - height * 0.5).clamp(48., g.size.y - height - 8.) - shift;
+        self.block([x - 228., top, 220., height], INK);
+        self.block([x - 10., top, 2., height], GOLD);
+        self.label([x - 216., top + 4., 196., 22.], title, 13., GOLD);
+        for (i, line) in description.lines().enumerate() {
+            self.label(
+                [x - 216., top + 25. + 20. * i as f32, 196., 20.],
+                line,
+                13.,
+                IVORY,
+            );
+        }
+    }
+
+    pub(super) fn highlight_stat(
+        &mut self,
+        cursor: Option<Vec2>,
+        [x, y, width, height]: [f32; 4],
+    ) -> bool {
+        let hot =
+            cursor.is_some_and(|p| p.x >= x && p.x < x + width && p.y >= y && p.y < y + height);
+        if hot {
+            self.block([x, y + 1., width - 1., height - 2.], SELECTED);
+        }
+        hot
+    }
+
     pub(super) fn unit_stats(&mut self, g: &Game, x: f32, u: &Unit) {
         let d = &catalog().units[u.kind];
         let left = x + 11.;
-        self.label([left, 241., 194., 21.], &d.name, 15., IVORY);
+        self.unit_title([left, 241., 194., 21.], u.kind, &d.name, 15., IVORY);
         let health = (u.hp / d.hp).clamp(0., 1.);
         let health_tint = if health < 0.3 { TEAM[1] } else { GREEN };
         let morale_tint = if suppressed(u) || u.routing {
@@ -173,11 +232,8 @@ impl Layout {
             let start = left + offset;
             let meter = matches!(icon, Icon::Health | Icon::Morale);
             let height = if meter { 21. } else { 24. };
-            let hot = cursor.is_some_and(|p| {
-                Rect::new(start - 3., y, start + width - 3., y + height).contains(p)
-            });
+            let hot = self.highlight_stat(cursor, [start - 3., y, width, height]);
             if hot {
-                self.block([start - 3., y + 1., width - 1., height - 2.], SELECTED);
                 hover = Some((icon, y));
             }
             let ink = if meter {
@@ -220,7 +276,9 @@ impl Layout {
             GOLD,
         );
         // A filtered hostile snapshot has no ammunition count.
-        let ammo = if allied {
+        let ammo = if allied && d.supply_capacity > 0 {
+            u.supply_points.to_string()
+        } else if allied {
             u.ammo.iter().sum::<u32>().to_string()
         } else {
             "—".into()
@@ -265,22 +323,12 @@ impl Layout {
         };
         stat(Icon::Range, 98., 336., 99., range, TEAM[0]);
 
+        self.weapon_stats(g, u, cursor);
+
         if let Some((icon, y)) = hover {
             let (title, description) = hint(icon, u, allied);
             let description = g.key_hint(&description);
-            let height = 32. + 20. * description.lines().count() as f32;
-            let top = y + 12. - height * 0.5;
-            self.block([x - 228., top, 220., height], INK);
-            self.block([x - 10., top, 2., height], GOLD);
-            self.label([x - 216., top + 4., 196., 22.], title, 13., GOLD);
-            for (i, line) in description.lines().enumerate() {
-                self.label(
-                    [x - 216., top + 25. + 20. * i as f32, 196., 20.],
-                    line,
-                    13.,
-                    IVORY,
-                );
-            }
+            self.stat_tooltip(g, x, y + 12., title, &description);
         }
     }
 }
@@ -306,6 +354,169 @@ mod tests {
             ..default()
         }];
         g
+    }
+
+    #[test]
+    fn tactical_symbols_appear_beside_names_and_inside_clickable_badges() {
+        for (id, expected) in [
+            ("support_truck", Icon::NatoSupply),
+            ("support_fob", Icon::NatoSupplyBase),
+            ("support_heli", Icon::NatoSupplyLift),
+            ("vanguard_supply_transport", Icon::NatoTransport),
+            ("sdf_bastion_mbt", Icon::NatoArmour),
+            ("sdf_trooper", Icon::NatoInfantry),
+        ] {
+            let mut g = selected(id);
+            g.view.state.units[0].pos = [-8020., 0.];
+            g.zoom = g.zoom_for_width(300.);
+            g.focus_point(g.view.state.units[0].pos);
+            let items = layout(&g);
+            let kind = g.view.state.units[0].kind;
+            let [glyph, title] = items
+                .array_windows()
+                .find(|[i, title]| {
+                    i.icon == Some(expected) && title.content == catalog().units[kind].name
+                })
+                .expect("symbol before the unit name");
+            assert!((0.0..=5.0).contains(&(title.rect.min.x - glyph.rect.max.x)));
+            let [badge, symbol] = items
+                .array_windows()
+                .find(|[i, _]| i.action == Some(Action::Select(1)))
+                .unwrap();
+            assert_eq!(symbol.icon, Some(expected));
+            assert_eq!(badge.content, card_title(kind));
+            assert!(hit(&g, symbol.rect.center()) == badge.action);
+
+            g.zoom = g.zoom_for_width(7600.);
+            let u = &g.view.state.units[0];
+            let centre = crate::field::unit_anchor(&g, u, u.pos);
+            let mut markers = Layout::default();
+            markers.markers(&g);
+            let mut symbols = markers.0.iter().filter(|i| i.icon == Some(expected));
+            let counter = symbols.next().expect("map symbol");
+            assert!(symbols.next().is_none(), "duplicate symbol for {id}");
+            assert!(counter.rect.center().distance(centre) < 0.01, "{id}");
+            assert_eq!(counter.edge, GOLD);
+            assert_eq!(counter.ink, TEAM[u.team]);
+            assert_eq!(g.waypoint(centre), Some(u.id));
+        }
+    }
+
+    #[test]
+    fn selected_tremor_lists_both_weapons_even_while_only_the_cannon_reloads() {
+        let mut g = selected("sdf_tremor_cannon");
+        let u = &mut g.view.state.units[0];
+        u.weapons = vec![default(); 2];
+        u.timers = vec![15., 0.];
+        u.ammo[0] = 18;
+        u.veterancy = 1;
+        let items = layout(&g);
+        assert_eq!(stat_value(&items, Icon::AimTime), Some("8.1s"));
+        assert_eq!(stat_value(&items, Icon::FireRate), Some("30 rpm"));
+        assert_eq!(stat_value(&items, Icon::Suppression), Some("400"));
+        for text in [
+            "Earthshaker Cannon",
+            "80 dmg",
+            "100 pen",
+            "68%",
+            "18/24",
+            "15s",
+            "Heavy Kinetic Rifle (Hull)",
+            "2 dmg",
+            "5 pen",
+            "40%",
+            "1000 m",
+            "10/10",
+            "4s",
+            "0.45s",
+            "400 rpm",
+            "40",
+        ] {
+            assert!(items.iter().any(|i| i.content == text), "missing {text}");
+        }
+    }
+
+    #[test]
+    fn payloads_without_a_listed_rate_use_their_shot_interval() {
+        let g = selected("vanguard_titan_bomber");
+        assert_eq!(stat_value(&layout(&g), Icon::FireRate), Some("1.5 rpm"));
+    }
+
+    #[test]
+    fn every_catalogue_mount_has_a_complete_row_in_both_layouts() {
+        let mut g = selected("sdf_tremor_cannon");
+        for (kind, unit) in catalog().units.iter().enumerate() {
+            let u = &mut g.view.state.units[0];
+            u.kind = kind;
+            u.ammo = unit.weapons.iter().map(|w| w.ammo).collect();
+            for size in [vec2(1280., 720.), vec2(1440., 810.), vec2(1265., 1545.)] {
+                g.size = size;
+                let panel = weapons::area(&g);
+                let mut layout = Layout::default();
+                layout.weapon_stats(&g, &g.view.state.units[0], None);
+                assert_eq!(panel.is_empty(), unit.weapons.is_empty());
+                assert!(panel.intersect(mini(&g)).is_empty());
+                for item in &layout.0 {
+                    let shift = details_shift(&g);
+                    let bounds = Rect::from_corners(item.rect.min + shift, item.rect.max + shift);
+                    assert!(
+                        panel.contains(bounds.min) && panel.contains(bounds.max),
+                        "{} {:?}",
+                        unit.name,
+                        bounds
+                    );
+                }
+                for icon in [
+                    Icon::Damage,
+                    Icon::Penetration,
+                    Icon::Accuracy,
+                    Icon::Range,
+                    Icon::Ammo,
+                    Icon::Reload,
+                    Icon::AimTime,
+                    Icon::FireRate,
+                    Icon::Suppression,
+                ] {
+                    let n = layout.0.iter().filter(|i| i.icon == Some(icon)).count();
+                    assert_eq!(n, unit.weapons.len(), "{} {icon:?}", unit.name);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn folding_the_weapon_list_returns_the_covered_map_to_orders() {
+        let mut g = selected("sdf_behemoth");
+        let panel = weapons::area(&g);
+        let header = panel.min + vec2(90., 12.);
+        let toggle = hit(&g, header).expect("weapons heading");
+        g.perform(toggle);
+        assert!(!panel_at(&g, panel.center()));
+        assert!(!layout(&g).iter().any(|i| i.content == "Behemoth Cannon"));
+        assert!(hit(&g, header) == Some(toggle));
+        g.perform(toggle);
+        assert_eq!(weapons::area(&g), panel);
+    }
+
+    #[test]
+    fn behemoth_card_follows_outer_to_inner_ring_order() {
+        let mut g = selected("sdf_behemoth");
+        for size in [vec2(1280., 720.), vec2(1265., 1545.)] {
+            g.size = size;
+            let items = layout(&g);
+            let guns = &catalog().units[g.view.state.units[0].kind].weapons;
+            let mut last = 0.;
+            for slot in [0, 3, 1, 2, 4] {
+                let r = items
+                    .iter()
+                    .find(|i| i.content.ends_with(&guns[slot].name))
+                    .unwrap()
+                    .rect;
+                assert!(r.min.y > last && r.max.y < size.y);
+                assert!(panel_at(&g, r.center()) && hit(&g, r.center()).is_none());
+                last = r.max.y;
+            }
+        }
     }
 
     #[test]
@@ -339,7 +550,13 @@ mod tests {
         ] {
             g.view.state.units[0].morale = morale;
             let items = layout(&g);
-            assert!(!items.iter().any(|i| i.icon == Some(Icon::Suppression)));
+            // Suppression belongs to the weapons, not a second morale meter.
+            assert!(
+                items
+                    .iter()
+                    .filter(|i| i.icon == Some(Icon::Suppression))
+                    .all(|i| weapons::area(&g).contains(i.rect.center()))
+            );
             assert!(
                 items
                     .iter()
@@ -364,6 +581,10 @@ mod tests {
     fn anti_air_stats_pair_live_and_buying_values_with_their_icons() {
         let g = selected("sdf_manpads");
         let live = layout(&g);
+        assert_eq!(
+            stat_value(&live, Icon::AimTime),
+            Some("Aim  HEL 1s · AIR 3.1s")
+        );
         assert_eq!(stat_value(&live, Icon::Accuracy), Some("30%"));
         assert_eq!(stat_value(&live, Icon::Damage), Some("4 dmg"));
         let mut g = Game::default();
@@ -474,6 +695,70 @@ mod tests {
     }
 
     #[test]
+    fn weapon_icons_and_values_show_passive_hints_in_each_panel_position() {
+        let mut g = selected("sdf_tremor_cannon");
+        for size in [vec2(1280., 720.), vec2(1440., 810.), vec2(1265., 1545.)] {
+            g.size = size;
+            let panel = weapons::area(&g);
+            let plain = layout(&g);
+            for (icon, title) in [
+                (Icon::Damage, "Damage"),
+                (Icon::Penetration, "Penetration"),
+                (Icon::Accuracy, "Accuracy"),
+                (Icon::Range, "Weapon range"),
+                (Icon::Ammo, "Ammunition"),
+                (Icon::Reload, "Reload time"),
+                (Icon::FireRate, "Rate of fire"),
+                (Icon::AimTime, "Aim time"),
+                (Icon::Suppression, "Suppression"),
+            ] {
+                let [glyph, value] = plain
+                    .array_windows()
+                    .find(|[i, _]| i.icon == Some(icon) && panel.contains(i.rect.center()))
+                    .unwrap();
+                for p in [glyph.rect.center(), value.rect.center()] {
+                    g.cursor = Some(p);
+                    let ui = layout(&g);
+                    let tip = ui.iter().find(|i| i.content == title).expect(title);
+                    assert!(tip.rect.max.x < panel.min.x && tip.rect.min.y >= 42.);
+                    assert!(ui.iter().any(|i| i.rect == glyph.rect && i.ink == GOLD));
+                    assert!(hit(&g, p).is_none());
+                }
+                g.cursor = None;
+                assert!(!layout(&g).iter().any(|i| i.content == title));
+            }
+        }
+    }
+
+    #[test]
+    fn weapon_hints_follow_the_hovered_mount_and_its_reload_state() {
+        let mut g = selected("sdf_tremor_cannon");
+        let u = &mut g.view.state.units[0];
+        u.weapons = vec![default(); 2];
+        u.timers = vec![15., 0.];
+        u.ammo[0] = 18;
+        let items = layout(&g);
+        for (value, line) in [
+            ("18/24", "18 of 24 rounds"),
+            ("15s", "Full reload   30s"),
+            ("10/10", "Reloads automatically."),
+            ("400 rpm", "10 shots per burst."),
+        ] {
+            g.cursor = Some(
+                items
+                    .iter()
+                    .find(|i| i.content == value)
+                    .unwrap()
+                    .rect
+                    .center(),
+            );
+            assert!(layout(&g).iter().any(|i| i.content == line), "{value}");
+        }
+        g.weapons_folded = true;
+        assert!(!layout(&g).iter().any(|i| i.content == "Rate of fire"));
+    }
+
+    #[test]
     fn tooltips_distinguish_air_targets_and_keep_enemy_ammo_private() {
         let mut g = selected("sdf_manpads");
         let u = &g.view.state.units[0];
@@ -481,6 +766,16 @@ mod tests {
         assert!(range.contains("Helicopters   2100 m") && range.contains("Planes   750 m"));
         assert!(!range.contains("Ground"));
         assert!(hint(Icon::Optics, u, true).1.contains("Helis 2100 m"));
+        let items = layout(&g);
+        let aim = items
+            .iter()
+            .find(|i| i.icon == Some(Icon::AimTime))
+            .unwrap();
+        g.cursor = Some(aim.rect.center());
+        let times = layout(&g);
+        assert!(times.iter().any(|i| i.content == "Helicopters   1s"));
+        assert!(times.iter().any(|i| i.content == "Planes   3.1s"));
+        g.cursor = None;
         g.selected.clear();
         g.inspected = Some(1);
         let unit = &mut g.view.state.units[0];
@@ -488,10 +783,13 @@ mod tests {
         unit.team = 1;
         unit.ammo = vec![1234];
         let items = layout(&g);
-        let ammo = items.iter().find(|i| i.icon == Some(Icon::Ammo)).unwrap();
-        g.cursor = Some(ammo.rect.center());
-        let hidden = layout(&g);
-        assert!(hidden.iter().any(|i| i.content == "Hidden for enemy units"));
-        assert!(hidden.iter().all(|i| !i.content.contains("1234")));
+        let ammo = items.iter().filter(|i| i.icon == Some(Icon::Ammo));
+        assert_eq!(ammo.clone().count(), 2);
+        for glyph in ammo {
+            g.cursor = Some(glyph.rect.center());
+            let hidden = layout(&g);
+            assert!(hidden.iter().any(|i| i.content == "Hidden for enemy units"));
+            assert!(hidden.iter().all(|i| !i.content.contains("1234")));
+        }
     }
 }

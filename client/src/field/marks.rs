@@ -1,7 +1,7 @@
 //! All moving ground markings share one unlit vertex-colour batch. Reuse
 //! the buffers between frames, including when a long group order ends.
 use super::*;
-use bevy::mesh::VertexAttributeValues;
+use bevy::mesh::{Indices, VertexAttributeValues};
 
 pub(super) const TEAM: [Vec3; 2] = [vec3(0.04, 0.72, 1.65), vec3(1.62, 0.14, 0.06)];
 pub(super) const GOLD: Vec3 = vec3(1.74, 0.87, 0.21);
@@ -12,47 +12,46 @@ pub(super) struct Marks {
     pub eye: Vec3,
     pos: Vec<[f32; 3]>,
     color: Vec<[f32; 4]>,
-    normals: Vec<[f32; 3]>,
+    indices: Vec<u32>,
 }
 
 impl Marks {
     pub fn begin(mesh: &mut Mesh) -> Self {
-        let take3 = |v| {
-            if let Some(VertexAttributeValues::Float32x3(a)) = v {
-                a
-            } else {
-                vec![]
-            }
+        let mut pos = match mesh.remove_attribute(Mesh::ATTRIBUTE_POSITION) {
+            Some(VertexAttributeValues::Float32x3(v)) => v,
+            _ => vec![],
         };
-        let mut pos = take3(mesh.remove_attribute(Mesh::ATTRIBUTE_POSITION));
-        let normals = take3(mesh.remove_attribute(Mesh::ATTRIBUTE_NORMAL));
-        let mut color = if let Some(VertexAttributeValues::Float32x4(a)) =
-            mesh.remove_attribute(Mesh::ATTRIBUTE_COLOR)
-        {
-            a
-        } else {
-            vec![]
+        let mut indices = match mesh.remove_indices() {
+            Some(Indices::U32(v)) => v,
+            _ => vec![],
         };
+        let mut color = match mesh.remove_attribute(Mesh::ATTRIBUTE_COLOR) {
+            Some(VertexAttributeValues::Float32x4(v)) => v,
+            _ => vec![],
+        };
+        indices.clear();
         pos.clear();
         color.clear();
         Self {
             eye: OVERLAY,
             pos,
             color,
-            normals,
+            indices,
         }
     }
-    pub fn finish(mut self, mesh: &mut Mesh) {
-        self.normals.resize(self.pos.len(), [0., 1., 0.]);
+    pub fn finish(self, mesh: &mut Mesh) {
+        // Both overlay materials are unlit and never cast shadows.
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, self.pos);
         mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, self.color);
-        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals);
+        mesh.insert_indices(Indices::U32(self.indices));
     }
     pub fn tri(&mut self, a: Vec3, b: Vec3, c: Vec3, tint: Vec3) {
         self.facet(a, b, c, tint, 1.);
     }
     /// Wreckage uses the blended batch so its faces can fade with the soot.
     pub fn facet(&mut self, a: Vec3, b: Vec3, c: Vec3, tint: Vec3, opacity: f32) {
+        let i = self.pos.len() as u32;
+        self.indices.extend([i, i + 1, i + 2]);
         self.pos.extend([a.to_array(), b.to_array(), c.to_array()]);
         self.color.extend([tint.extend(opacity).to_array(); 3]);
     }
@@ -64,9 +63,12 @@ impl Marks {
         }
         let inner = rgb.extend(opacity).to_array();
         let outer = rgb.extend(0.).to_array();
-        let mut prev = p + x;
+        let center = self.pos.len() as u32;
+        self.pos.push(p.to_array());
+        self.color.push(inner);
         const D: f32 = std::f32::consts::FRAC_1_SQRT_2;
-        for v in [
+        let ring = [
+            x,
             (x + y) * D,
             y,
             (y - x) * D,
@@ -74,18 +76,19 @@ impl Marks {
             -(x + y) * D,
             -y,
             (x - y) * D,
-            x,
-        ] {
-            let next = p + v;
-            self.pos
-                .extend([p.to_array(), prev.to_array(), next.to_array()]);
-            self.color.extend([inner, outer, outer]);
-            prev = next;
+        ];
+        self.pos.extend(ring.map(|v| (p + v).to_array()));
+        self.color.extend([outer; 8]);
+        for i in 0..8 {
+            self.indices
+                .extend([center, center + 1 + i, center + 1 + (i + 1) % 8]);
         }
     }
     pub fn quad(&mut self, a: Vec3, b: Vec3, c: Vec3, d: Vec3, tint: Vec3) {
-        self.tri(a, b, c, tint);
-        self.tri(c, d, a, tint);
+        let i = self.pos.len() as u32;
+        self.indices.extend([i, i + 1, i + 2, i + 2, i + 3, i]);
+        self.pos.extend([a, b, c, d].map(|v| v.to_array()));
+        self.color.extend([tint.extend(1.).to_array(); 4]);
     }
     /// Camera-facing stroke. Projected right vector of this orthographic view.
     pub fn line(&mut self, a: Vec3, b: Vec3, width: f32, tint: Vec3) {
@@ -133,20 +136,36 @@ impl Base {
         // zero-radius inner ring of degenerate triangles.
         let filled = radius == width;
         let n = ((span.end - span.start) * if filled { 12. } else { 32. }).ceil() as usize;
-        let mut l = self.radial(span.start, radius);
-        let mut r = self.radial(span.start, radius - width);
-        for i in 1..=n {
-            let angle = span.start + (span.end - span.start) * (i as f32 / n as f32);
-            let a = self.radial(angle, radius);
-            if filled {
-                m.tri(l, self.p, a, color);
-            } else {
-                let b = self.radial(angle, radius - width);
-                m.quad(l, r, b, a, color);
-                r = b;
-            }
-            l = a;
+        if n == 0 {
+            return;
         }
+        let start = m.pos.len() as u32;
+        if filled {
+            m.pos.push(self.p.to_array());
+        }
+        for i in 0..=n {
+            let angle = span.start + (span.end - span.start) * (i as f32 / n as f32);
+            let outer = m.pos.len() as u32;
+            m.pos.push(self.radial(angle, radius).to_array());
+            if filled {
+                if i > 0 {
+                    m.indices.extend([outer - 1, start, outer]);
+                }
+            } else {
+                m.pos.push(self.radial(angle, radius - width).to_array());
+                if i > 0 {
+                    m.indices.extend([
+                        outer - 2,
+                        outer - 1,
+                        outer + 1,
+                        outer + 1,
+                        outer,
+                        outer - 2,
+                    ]);
+                }
+            }
+        }
+        m.color.resize(m.pos.len(), color.extend(1.).to_array());
     }
     pub fn chevron(self, m: &mut Marks, x: f32, size: f32, color: Vec3) {
         for sign in [-1., 1.] {
@@ -159,38 +178,26 @@ impl Base {
             );
         }
     }
-    pub fn token(self, m: &mut Marks, u: &Unit, selected: bool, distant: bool, pixel: f32) {
+    pub fn garrison(self, m: &mut Marks, team: Vec3) {
+        let outer = Self {
+            p: self.p - m.eye * 0.01,
+            ..self
+        };
+        outer.arc(m, 1.68, 1.68, 0.0..1., INK);
+        m.diamond(self.p, 1.2 * self.x.length(), team);
+    }
+
+    pub fn token(self, m: &mut Marks, u: &Unit, selected: bool, pixel: f32) {
         let team = TEAM[u.team];
         let accent = if selected { GOLD } else { team };
-        if distant {
-            // A screen-sized unit glyph and a dark keyline, distinct from
-            // a physical body. Keep a team's own colour inside selection.
-            let outer = Self {
-                p: self.p - m.eye * 0.01,
-                ..self
-            };
-            outer.arc(m, 1.68, 1.68, 0.0..1., INK);
-            if u.building.is_some() {
-                m.diamond(self.p, 1.2 * self.x.length(), team);
-            } else {
-                // The notch is the back of the symbol.
-                let tip = self.at(1.63, 0.);
-                let tail = self.at(-0.58, 0.);
-                for side in [-1., 1.] {
-                    m.tri(tip, self.at(-1.14, side * 1.12), tail, team);
-                }
-            }
-        } else {
-            self.chevron(m, 3.08, 0.53, accent);
-        }
+        self.chevron(m, 3.08, 0.53, accent);
         let stroke = (1.65 * pixel / self.x.length()).min(0.68);
-        // For a garrison the building outline surrounds the team diamond.
-        if selected && u.building.is_none() {
+        if selected {
             for n in 0..4 {
                 let a = n as f32 * 0.25;
                 self.arc(m, 2.48, stroke, a + 0.035..a + 0.214, accent);
             }
-        } else if !distant {
+        } else {
             self.arc(m, 2.48, stroke, 0.67..0.83, team);
         }
     }
@@ -289,7 +296,62 @@ impl Painter<'_> {
             ink * 2.,
         );
     }
+    pub(super) fn supply_ranges(&mut self) {
+        let g = self.g;
+        let scale = g.scale();
+        for u in &g.state().units {
+            if u.team != g.team() {
+                continue;
+            }
+            let Some(metres) = u.active_supply_radius() else {
+                continue;
+            };
+            let radius = metres * scale;
+            let center = Vec2::from(u.pos) * scale;
+            if !self.visible.inflate(radius).contains(center) {
+                continue;
+            }
+            let segments = (6. * (radius / self.pixel).sqrt()).clamp(32., 192.) as usize;
+            let rim = |i: usize| {
+                center
+                    + Vec2::from_angle(std::f32::consts::TAU * i as f32 / segments as f32) * radius
+            };
+            let width = (self.pixel * 2.).min(radius * 0.3);
+            for i in 0..segments {
+                self.stripe(rim(i), rim(i + 1), width, vec3(2.1, 0.46, 0.035));
+            }
+        }
+    }
+
+    fn artillery_minimums(&mut self) {
+        let g = self.g;
+        if !matches!(g.mode, Mode::AttackGround | Mode::SmokeShell) || !g.can_order() || g.placing()
+        {
+            return;
+        }
+        for (_, origin, w) in g.firing_weapons(g.fire_queued()) {
+            let radius = w.minimum_range() * g.scale();
+            let center = Vec2::from(origin) * g.scale();
+            if radius == 0. || !self.visible.inflate(radius).contains(center) {
+                continue;
+            }
+            let segments =
+                (std::f32::consts::TAU * radius / (18. * self.pixel)).clamp(32., 384.) as usize;
+            let step = std::f32::consts::TAU / segments as f32;
+            let rim = |i: f32| center + Vec2::from_angle(i * step) * radius;
+            for i in 0..segments {
+                self.stripe(
+                    rim(i as f32),
+                    rim(i as f32 + 0.62),
+                    self.pixel * 1.8,
+                    vec3(1.8, 0.19, 0.1),
+                );
+            }
+        }
+    }
+
     pub(super) fn artillery_spread(&mut self) {
+        self.artillery_minimums();
         let Some(aim) = self.g.gestures.artillery else {
             return;
         };
@@ -324,6 +386,19 @@ impl Painter<'_> {
         }
     }
 
+    pub(super) fn facing_arrow(&mut self, p: Vec2, direction: Vec2, color: Vec3) {
+        let along = direction * self.pixel;
+        let across = along.perp();
+        let tip = p + along * 45.;
+        let tail = p + along * 10.;
+        let wing = tip - along * 12.;
+        for (width, ink) in [(5., INK), (2.6, color)] {
+            for end in [tail, wing + across * 8., wing - across * 8.] {
+                self.stripe(tip, end, self.pixel * width, ink);
+            }
+        }
+    }
+
     pub fn objectives(&mut self) {
         let g = self.g;
         let scale = g.scale();
@@ -331,6 +406,14 @@ impl Painter<'_> {
         let s = g.state();
         let width = 1.4 * self.pixel;
         let marker = 7.5 * self.pixel;
+        if let Some(drag) = g.facing_preview() {
+            let color = if drag.queued {
+                vec3(0.21, 1.34, 0.74)
+            } else {
+                GOLD
+            };
+            self.facing_arrow(Vec2::from(drag.origin) * scale, drag.direction, color);
+        }
         if let Some(dir) = g.wall_direction() {
             for u in g
                 .controlled_selection()
@@ -463,7 +546,6 @@ impl Painter<'_> {
                 && dest.abs().max_element() <= map.size * 0.5
             {
                 let ink = match g.mode {
-                    Mode::Attack => vec3(2., 0.26, 0.1),
                     Mode::Reverse => BONE,
                     Mode::Fast => vec3(0.21, 1.34, 0.74),
                     _ => GOLD,
@@ -500,6 +582,90 @@ impl Painter<'_> {
             base.arc(&mut self.ink, 2.1, 0.21, 0.0..1., GOLD);
             base.arc(&mut self.ink, 1.5, 0.26, 0.0..1., GOLD);
         }
+    }
+}
+
+#[test]
+fn orange_supply_rings_match_stocked_friendly_vehicles_and_bases() {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    g.view.state.phase = Phase::Playing;
+    g.zoom = g.zoom_for_width(300.);
+    g.focus_point([0., 0.]);
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all());
+    for (id, team, moving, stock, radius) in [
+        ("support_truck", 0, false, 750, 30.),
+        ("support_truck_small", 0, false, 1, 30.),
+        ("support_truck_heavy", 0, false, 1500, 30.),
+        ("support_truck", 0, false, 0, 0.),
+        ("support_truck", 0, true, 750, 0.),
+        ("support_truck", 1, false, 750, 0.),
+        ("sdf_transport_truck", 0, false, 0, 0.),
+        ("support_heli", 0, false, 750, 30.),
+        ("support_heli_small", 0, false, 500, 30.),
+        ("support_heli_heavy", 0, false, 1500, 30.),
+        ("support_heli", 0, true, 750, 0.),
+        ("support_heli", 0, false, 0, 0.),
+        ("support_heli", 1, false, 750, 0.),
+        ("support_fob", 0, false, 16000, 100.),
+        ("support_fob", 0, false, 0, 0.),
+        ("support_fob", 1, false, 16000, 0.),
+    ] {
+        g.view.state.units = vec![Unit {
+            id: 1,
+            team,
+            kind: catalog().units.iter().position(|u| u.id == id).unwrap(),
+            hp: 5.,
+            supply_points: stock,
+            orders: if moving {
+                vec![Command::Move([80., 0.])]
+            } else {
+                vec![]
+            },
+            ..default()
+        }];
+        let mut painter = Painter::begin(&g, &mut mesh);
+        painter.supply_ranges();
+        assert_eq!(!painter.ink.pos.is_empty(), radius > 0.);
+        for (v, col) in painter.ink.pos.iter().zip(&painter.ink.color) {
+            let p = (Vec3::from(*v) - painter.eye * 0.45).xz();
+            assert!((p.length() - radius * g.scale()).abs() < 2. * painter.pixel);
+            assert!(col[0] > col[1] && col[1] > col[2]);
+        }
+        painter.ink.finish(&mut mesh);
+    }
+}
+
+#[test]
+fn minimum_ring_follows_the_planned_firing_position_even_without_a_valid_aim() {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    g.view.state.phase = Phase::Playing;
+    g.view.state.units = vec![Unit {
+        id: 1,
+        kind: catalog()
+            .units
+            .iter()
+            .position(|u| u.id == "sdf_tremor_cannon")
+            .unwrap(),
+        pos: [-1000., 0.],
+        orders: vec![Command::Move([0., 0.])],
+        hp: 5.,
+        ammo: vec![2, 0],
+        ..default()
+    }];
+    g.selected = vec![1];
+    g.zoom = g.zoom_for_width(10000.);
+    g.focus_point([0., 0.]);
+    g.mode = Mode::AttackGround;
+    g.gestures.queue_fire = true;
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all());
+    let mut painter = Painter::begin(&g, &mut mesh);
+    painter.artillery_spread();
+    assert!(!painter.ink.pos.is_empty());
+    for v in &painter.ink.pos {
+        let at = (Vec3::from(*v) - painter.eye * 0.45).xz();
+        assert!((at.length() - 2000. * g.scale()).abs() < 2. * painter.pixel);
     }
 }
 
@@ -557,7 +723,7 @@ fn clearing_orders_removes_all_old_markings_in_the_same_mesh() {
         let mut painter = Painter::begin(&g, &mut mesh);
         let p = vec2(-10., 0.);
         painter.objectives();
-        painter.unit(&u, p, 4. * painter.pixel, selected);
+        painter.unit(&u, p, selected);
         if selected {
             painter.orders(&u, p);
         }
@@ -623,19 +789,19 @@ fn long_orders_at_street_level_draw_the_visible_section() {
     painter.orders(&u, vec2(-48., -4.));
     let visible = painter
         .ink
-        .pos
+        .indices
         .iter()
-        .filter(|v| v[0].abs() < 150. * g.scale())
+        .filter(|&&i| painter.ink.pos[i as usize][0].abs() < 150. * g.scale())
         .count();
     assert!((240..420).contains(&visible), "visible vertices {visible}");
     assert!(
-        painter.ink.pos.len() < 900,
+        painter.ink.indices.len() < 900,
         "off-screen trail was generated"
     );
 }
 
 #[test]
-fn movement_glyphs_have_symmetric_wings_in_screen_space_at_both_zooms() {
+fn movement_chevrons_follow_travel_and_disappear_at_counter_zoom() {
     let mut g = Game::default();
     g.launch(Room::Practice);
     let pos = g.atlas_position(-40., -13.);
@@ -661,16 +827,19 @@ fn movement_glyphs_have_symmetric_wings_in_screen_space_at_both_zooms() {
             }
             let mut painter = Painter::begin(&g, &mut mesh);
             let p = Vec2::from(pos) * g.scale();
-            painter.unit(&u, p, 4. * painter.pixel, false);
+            painter.unit(&u, p, false);
             let project = |i: usize| {
-                let [x, y, z] = painter.ink.pos[i];
+                let [x, y, z] = painter.ink.pos[painter.ink.indices[i] as usize];
                 vec2(x, z * 0.8 - y * 0.6)
             };
-            let (tip, left, right) = if width < 500. {
-                (0, 1, 7)
-            } else {
-                (36, 37, 40)
-            };
+            if width == 12000. {
+                assert!(
+                    painter.ink.indices.is_empty(),
+                    "the HUD owns the distant counter"
+                );
+                continue;
+            }
+            let (tip, left, right) = (0, 1, 7);
             let (a, b) = (project(tip) - project(left), project(tip) - project(right));
             let axis = (a + b).normalize();
             let expected = (g.project([pos[0] + 10., pos[1] + 5.8]) - g.project(pos)).normalize();
@@ -719,4 +888,88 @@ fn reposition_draws_the_same_extra_boundary_as_buying_a_scout() {
     let purchase = gold(&g);
     assert!(purchase > baseline);
     assert_eq!(reposition, purchase);
+}
+
+#[test]
+fn soft_discs_share_vertices_and_clear_the_previous_frame() {
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all());
+    for count in [2, 1] {
+        let mut marks = Marks::begin(&mut mesh);
+        marks.tri(Vec3::ZERO, Vec3::X, Vec3::Y, INK);
+        for i in 0..count {
+            marks.feather(Vec3::Z * i as f32, Vec3::X, Vec3::Y, GOLD, 0.6);
+        }
+        marks.finish(&mut mesh);
+        assert_eq!(mesh.count_vertices(), 3 + 9 * count);
+        assert!(mesh.attribute(Mesh::ATTRIBUTE_NORMAL).is_none());
+        let indices = mesh.indices().unwrap().iter().collect::<Vec<_>>();
+        assert_eq!(&indices[..3], &[0, 1, 2]);
+        assert_eq!(indices.len(), 3 + 24 * count);
+        for (disc, fan) in indices[3..].as_chunks::<24>().0.iter().enumerate() {
+            let center = 3 + disc * 9;
+            for (i, tri) in fan.as_chunks::<3>().0.iter().enumerate() {
+                assert_eq!(*tri, [center, center + 1 + i, center + 1 + (i + 1) % 8]);
+            }
+        }
+    }
+}
+
+#[test]
+fn arc_segments_share_their_common_edge_and_keep_the_original_winding() {
+    let base = Base::flat(Vec3::ZERO, 1.);
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all());
+    for (width, segments, vertices) in [(1., 3, 5), (0.5, 8, 18)] {
+        let mut marks = Marks::begin(&mut mesh);
+        base.arc(&mut marks, 1., width, 0.0..0.25, GOLD);
+        assert_eq!(marks.pos.len(), vertices);
+        let points = marks
+            .indices
+            .iter()
+            .map(|&i| marks.pos[i as usize])
+            .collect::<Vec<_>>();
+        let mut expected = Vec::new();
+        for i in 0..segments {
+            let angle = |j| j as f32 * 0.25 / segments as f32;
+            let a = base.radial(angle(i), 1.);
+            let b = base.radial(angle(i + 1), 1.);
+            if width == 1. {
+                expected.extend([a, base.p, b]);
+            } else {
+                let c = base.radial(angle(i), 1. - width);
+                let d = base.radial(angle(i + 1), 1. - width);
+                expected.extend([a, c, d, d, b, a]);
+            }
+        }
+        assert_eq!(
+            points,
+            expected.iter().map(|p| p.to_array()).collect::<Vec<_>>()
+        );
+        marks.finish(&mut mesh);
+    }
+}
+
+#[test]
+fn facing_arrow_points_along_the_heading_at_both_zoom_levels() {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    g.view.state.phase = Phase::Playing;
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all());
+    for (width, dir) in [(500., Vec2::X), (16000., -Vec2::Y)] {
+        g.zoom = g.zoom_for_width(width);
+        g.yaw = 0.6;
+        g.focus_point([0., 0.]);
+        let mut painter = Painter::begin(&g, &mut mesh);
+        painter.facing_arrow(Vec2::ZERO, dir, GOLD);
+        let mut reach = 0_f32;
+        for (v, color) in painter.ink.pos.iter().zip(&painter.ink.color) {
+            if *color == GOLD.extend(1.).to_array() {
+                let offset = Vec3::from(*v) - painter.eye * 0.45;
+                let along = offset.xz().dot(dir) / painter.pixel;
+                assert!(along > 8.);
+                reach = reach.max(along);
+            }
+        }
+        assert!((43. ..47.).contains(&reach), "{reach}");
+        painter.ink.finish(&mut mesh);
+    }
 }

@@ -1,0 +1,27 @@
+{
+  "id": "sdf_howitzer_105mm",
+  "name": "105 mm Light Howitzer",
+  "range": 10000,
+  "smokeEffect": {
+    "radius": 40,
+    "duration": 45,
+    "opacityReduction": 1
+  },
+  "artillery": {
+    "blastRadius": 26,
+    "minSpread": 5,
+    "maxSpread": 43
+  },
+  "penetration": 65,
+  "damage": 48,
+  "suppression": 240,
+  "rateOfFire": 40,
+  "accuracy": 0.55,
+  "movingAccuracy": null,
+  "aimTime": 5,
+  "reloadTime": 22,
+  "salvoLength": 3,
+  "supplyCost": 25,
+  "isAntiAir": false,
+  "canTargetGround": true
+}

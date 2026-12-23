@@ -52,9 +52,7 @@ impl State {
             return None;
         }
         let reverse = match u.orders.first()? {
-            Action::Move(_) | Action::Fast(_) | Action::UnloadAt(_) | Action::AttackMove(_) => {
-                false
-            }
+            Action::Move(_) | Action::Fast(_) | Action::UnloadAt(_) => false,
             Action::Reverse(_) => true,
             _ => return None,
         };
@@ -72,7 +70,14 @@ impl State {
             return None;
         };
         let pace = mover.road_mps() * mover.speed_factor(u.veterancy);
-        let ticks = ticks_at_pace(metres, pace, reverse)?.checked_add(u.landing_ticks)?;
+        let pack = match u.battery.position {
+            Emplacement::Fired => u.pack_ticks(),
+            Emplacement::Packing(t) => t,
+            _ => 0,
+        };
+        let ticks = ticks_at_pace(metres, pace, reverse)?
+            .checked_add(u.landing_ticks)?
+            .checked_add(pack)?;
         if u.plane()
             && u.fuel_left(self.tick).saturating_sub(ticks)
                 <= mover.flight_reserve_ticks(u.team, *u.path.last()?, self.map().size)
@@ -122,7 +127,7 @@ mod tests {
             owner: 1,
             team: 1,
             gate: 1,
-            movement: Travel::Attack,
+            movement: Travel::Normal,
             tick: 400 * HZ,
             card,
             pos: s.map().entries[0][1],
@@ -146,7 +151,7 @@ mod tests {
         let arrival = s.delivery_arrival_tick(&d).unwrap();
         let mut u = u.clone();
         u.path = vec![d.pos];
-        u.orders = vec![Action::AttackMove(d.pos)];
+        u.orders = vec![Action::Move(d.pos)];
         assert_eq!(s.remaining_travel_ticks(&u), Some(arrival - d.tick));
         s.tick += 100 * HZ;
         assert_eq!(s.remaining_travel_ticks(&u), None);
@@ -187,7 +192,7 @@ mod tests {
         s.deliver();
         let mut u = s.units[0].clone();
         assert_eq!(s.remaining_travel_ticks(&u), Some(expected));
-        u.orders = vec![Action::AttackMove(dest)];
+        u.orders = vec![Action::Move(dest)];
         assert_eq!(s.remaining_travel_ticks(&u), Some(expected));
         u.orders = vec![Action::Reverse(dest)];
         assert!(s.remaining_travel_ticks(&u).unwrap().abs_diff(2 * expected) <= 1);

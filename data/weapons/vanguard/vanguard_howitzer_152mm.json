@@ -1,0 +1,27 @@
+{
+  "name": "152 mm Howitzer",
+  "range": 20000,
+  "smokeEffect": {
+    "radius": 50,
+    "duration": 45,
+    "opacityReduction": 1
+  },
+  "artillery": {
+    "blastRadius": 37,
+    "minSpread": 7,
+    "maxSpread": 70
+  },
+  "penetration": 100,
+  "damage": 75,
+  "suppression": 400,
+  "rateOfFire": 30,
+  "accuracy": 0.62,
+  "movingAccuracy": null,
+  "aimTime": 7.5,
+  "reloadTime": 34,
+  "salvoLength": 3,
+  "supplyCost": 50,
+  "id": "vanguard_howitzer_152mm",
+  "isAntiAir": false,
+  "canTargetGround": true
+}

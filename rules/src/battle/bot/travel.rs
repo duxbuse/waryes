@@ -16,7 +16,79 @@ fn long_march(mover: &UnitType, metres: f32) -> bool {
     road_mobile(mover) && metres >= 2000.
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Purchase {
+    pub item: Reinforcement,
+    pub station: Option<usize>,
+}
+
 impl State {
+    pub(super) fn purchase_route(
+        &self,
+        owner: usize,
+        card: usize,
+        pos: Point,
+        movement: Travel,
+        stations: &[usize],
+    ) -> Option<(Purchase, u32)> {
+        let unit = self.account(owner).0.cards[card];
+        let order = Reinforcement {
+            card,
+            pos,
+            gate: None,
+            movement,
+        };
+        let road = self.reinforcement_route(self.side(owner), unit, pos, movement);
+        let mut deadline = road.map_or(self.duration(), |(_, tick)| tick);
+        let mut best = road.map(|(gate, _)| Purchase {
+            item: Reinforcement {
+                gate: Some(gate),
+                ..order
+            },
+            station: None,
+        });
+        if unit.rail_eligible() && !stations.is_empty() {
+            let line = freight_line(self.map_id, self.side(owner))?;
+            let mover = &catalog().units[unit.transport.unwrap_or(unit.unit)];
+            for &station in stations {
+                // Estimate the same road detour the CPU will use after unloading.
+                let exit = line.stops[station].exit;
+                let route = if long_march(mover, distance(exit, pos)) {
+                    Travel::Fast
+                } else {
+                    movement
+                };
+                if let Some(r) = self.rail_option_to(
+                    owner,
+                    Reinforcement {
+                        movement: route,
+                        ..order
+                    },
+                    Some(station),
+                ) && r.arrival < deadline
+                {
+                    best = Some(Purchase {
+                        item: order,
+                        station: Some(station),
+                    });
+                    deadline = r.arrival;
+                }
+            }
+        }
+        best.map(|purchase| (purchase, deadline))
+    }
+
+    pub(super) fn order_purchase(
+        &mut self,
+        owner: usize,
+        purchase: Purchase,
+        plan: &mut Plan,
+    ) -> bool {
+        let booked = self.buy_batch(owner, &[purchase.item], purchase.station);
+        plan.report.rail_units += u32::from(booked && purchase.station.is_some());
+        booked
+    }
+
     // Check the nearest gate first. If a second gate cannot win even at
     // top speed in a straight line, skip its path search. Flights use the
     // nearest gate whose air corridor was checked by objectives().
@@ -44,7 +116,7 @@ impl State {
             if metres >= reach {
                 continue;
             }
-            // Attack-move keeps its orders but uses the Fast route at spawn.
+            // Move keeps its orders but uses the Fast route at spawn.
             let route = if long_march(mover, metres) {
                 Travel::Fast
             } else {
@@ -63,10 +135,10 @@ impl State {
 
 impl Unit {
     // Choose the same waypoints as Fast for long vehicle trips without
-    // changing the order. In particular, AttackMove still scans and halts
+    // changing the order. In particular, Move still scans and halts
     // for contacts from the first tick. Short tactical moves stay direct.
     pub(super) fn plan_march(&mut self, map: &maps::Map) {
-        let [Action::AttackMove(dest) | Action::Move(dest)] = self.orders.as_slice() else {
+        let [Action::Move(dest)] = self.orders.as_slice() else {
             return;
         };
         let d = self.data();
@@ -173,7 +245,7 @@ mod tests {
                 card,
                 pos: dest,
                 gate: Some(1),
-                movement: Travel::Attack,
+                movement: Travel::Normal,
             }])
         ));
         s.tick = s.deliveries[0].tick;
@@ -188,10 +260,10 @@ mod tests {
         s.bot(1);
         assert_eq!(
             s.units[0].path, direct,
-            "a human's attack route must not change"
+            "a human's move route must not change"
         );
         s.bot(0);
-        assert_eq!(s.units[0].orders, [Action::AttackMove(dest)]);
+        assert_eq!(s.units[0].orders, [Action::Move(dest)]);
         assert_eq!(s.units[0].path, quick, "bot tank ignored the faster road");
 
         let mut enemy = s.units[0].clone();
@@ -223,14 +295,18 @@ mod tests {
         let m = s.map();
         let mut checked = [false; 2];
         for u in &s.units {
-            if u.can_fly() || u.data().capacity == 0 || s.passengers(u.id) == 0 {
+            if u.can_fly()
+                || u.data().weapons.is_empty()
+                || u.data().capacity == 0
+                || s.passengers(u.id) == 0
+            {
                 continue;
             }
             let Some(&action) = u.orders.first() else {
                 continue;
             };
-            let dest = match action {
-                Action::Move(p) | Action::AttackMove(p) => p,
+            let dest = match (u.owner, action) {
+                (0, Action::Move(p)) | (1, Action::Fast(p)) => p,
                 _ => continue,
             };
             let d = u.data();

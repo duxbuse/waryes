@@ -78,7 +78,10 @@ impl Air {
         use models::Kind::*;
         let vent = match role(u) {
             Battery if motion::dismounted_gun(u) => return,
-            Titan | Carrier | TrackedAA | Battery => vec3(-1.52, 1.55, 0.42),
+            Behemoth => vec3(-1.72, 1.35, 0.58),
+            Hunter | HunterCommand | HunterLaser | MissileTank => vec3(-1.63, 0.88, 0.55),
+            Titan | BastionCommand | BastionHunter | BastionRotary | BastionSiege | Carrier
+            | TrackedAA | Battery => vec3(-1.52, 1.55, 0.42),
             Guard | Support | Radar | Array => vec3(-1.68, 0.65, 0.52),
             Base => vec3(1.85, 1.52, -1.45),
             _ => return,

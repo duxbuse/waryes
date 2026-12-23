@@ -1,5 +1,6 @@
 use super::*;
 use std::collections::BTreeMap;
+use travel::Purchase;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Loss {
@@ -109,11 +110,12 @@ impl State {
             flag,
             style,
             Budget {
+                stations: &Plan::default().rail_stations(self, owner),
                 credit: self.account(owner).1,
                 air_slot,
             },
         )
-        .map(|r| r.card)
+        .map(|r| r.item.card)
     }
 
     fn choose_card(
@@ -122,8 +124,12 @@ impl State {
         j: usize,
         flag: &Objective,
         style: PlayStyle,
-        Budget { credit, air_slot }: Budget,
-    ) -> Option<Reinforcement> {
+        Budget {
+            credit,
+            air_slot,
+            stations,
+        }: Budget<'_>,
+    ) -> Option<Purchase> {
         let team = self.side(owner);
         let (deck, _, stock) = self.account(owner);
         let dest = self.map().zones[j].pos;
@@ -171,6 +177,7 @@ impl State {
             ) {
                 // Batteries can support several flags from outside the zone.
                 // Keep buying them alongside the infantry that provides vision.
+                _ if role == "ART" && r.deployed >= 2 => 0.25,
                 _ if style == PlayStyle::InfantrySupport && role == "ART" => 3.,
                 (0, Some(0)) => 1.45,
                 (0, Some(_)) => 1.2,
@@ -184,7 +191,13 @@ impl State {
             let value =
                 demand.sqrt() * (1. + c.cost() as f32 / 600. + 0.05 * stock[i].min(3) as f32);
             let pos = self.field_position(team, Role::of(unit), unit, j, flag, dest);
-            let minimum = distance(self.nearest_entry(team, pos), pos) / c.top_speed_mps();
+            let pos = self.battery_site(team, unit, None, pos, Some(dest));
+            // A train may outrun even a straight-line drive from the nearest gate.
+            let minimum = if !stations.is_empty() && c.rail_eligible() {
+                0.
+            } else {
+                distance(self.nearest_entry(team, pos), pos) / c.top_speed_mps()
+            };
             let ceiling = value / (1. + urgency * minimum / 600.);
             candidates.push((ceiling, i, value, pos));
         }
@@ -204,29 +217,26 @@ impl State {
             {
                 Travel::Fast
             } else {
-                Travel::Attack
+                Travel::Normal
             };
-            let Some((gate, arrival)) = self.reinforcement_route(team, *c, pos, movement) else {
+            let Some((purchase, arrival)) = self.purchase_route(owner, i, pos, movement, stations)
+            else {
                 continue;
             };
             let eta = (arrival - self.tick) as f32 / HZ as f32;
 
             let score = value / (1. + urgency * eta / 600.);
-            if score > high || score == high && best.is_some_and(|r: Reinforcement| i < r.card) {
+            if score > high || score == high && best.is_some_and(|r: Purchase| i < r.item.card) {
                 high = score;
-                best = Some(Reinforcement {
-                    card: i,
-                    gate: Some(gate),
-                    pos,
-                    movement,
-                });
+                best = Some(purchase);
             }
         }
         best
     }
 }
 
-struct Budget {
+struct Budget<'a> {
+    stations: &'a [usize],
     credit: u32,
     air_slot: bool,
 }
@@ -240,7 +250,7 @@ impl Plan {
         flag: &Objective,
         style: PlayStyle,
         air_slot: bool,
-    ) -> Option<Reinforcement> {
+    ) -> Option<Purchase> {
         let (deck, funds, _) = s.account(owner);
         let calm = !self.emergency(s, s.side(owner))
             && flag.contacts == 0
@@ -259,12 +269,22 @@ impl Plan {
         } else {
             available
         };
-        let Some(request) = s.choose_card(owner, j, flag, style, Budget { credit, air_slot })
-        else {
+        let stations = &self.rail_stations(s, owner);
+        let Some(request) = s.choose_card(
+            owner,
+            j,
+            flag,
+            style,
+            Budget {
+                credit,
+                air_slot,
+                stations,
+            },
+        ) else {
             self.saving = None;
             return None;
         };
-        let index = request.card;
+        let index = request.item.card;
         let card = deck.cards[index];
         let role = catalog().units[card.unit].category.as_str();
         if card.cost() > available {
@@ -282,6 +302,7 @@ impl Plan {
                 flag,
                 style,
                 Budget {
+                    stations,
                     credit: available,
                     air_slot,
                 },
@@ -353,12 +374,65 @@ mod tests {
     }
 
     #[test]
+    fn cpu_avoids_a_recently_ambushed_platform_then_reconsiders_it() {
+        let mut s = truck_only();
+        s.phase = Phase::Playing;
+        let stop = &freight_line(s.map_id, 0).unwrap().stops[0];
+        s.zones[stop.flag].owner = Some(0);
+        let mut plan = Plan::default();
+        let ambush = Contact {
+            pos: stop.exit,
+            direct_range: 500.,
+            confidence: 1.,
+            ..Default::default()
+        };
+        plan.risks(0, &[ambush]);
+        assert!(plan.rail_stations(&s, 0).is_empty());
+        s.tick = 10 * HZ;
+        plan.risks(s.tick, &[]);
+        assert!(plan.rail_stations(&s, 0).is_empty());
+        s.tick = 30 * HZ;
+        assert_eq!(plan.rail_stations(&s, 0), [0]);
+        s.zones[stop.flag].contested = true;
+        assert!(plan.rail_stations(&s, 0).is_empty());
+    }
+
+    #[test]
+    fn a_train_can_beat_the_match_clock_when_every_gate_is_backed_up() {
+        let mut s = truck_only();
+        s.phase = Phase::Playing;
+        let stop = &freight_line(s.map_id, 0).unwrap().stops[0];
+        s.zones[stop.flag].owner = Some(0);
+        for gate in 0..3 {
+            s.deliveries.push(Delivery {
+                gate,
+                tick: s.duration(),
+                ..Default::default()
+            });
+        }
+        assert_eq!(
+            s.support_card(
+                0,
+                stop.flag,
+                &Objective::default(),
+                PlayStyle::Mechanized,
+                false
+            ),
+            Some(0)
+        );
+        s.bot(0);
+        assert_eq!(s.train_for(0).unwrap().depart, Some(s.tick));
+        assert_eq!(s.deliveries.len(), 3);
+    }
+
+    #[test]
     fn a_filled_queue_can_make_a_farther_gate_faster() {
         let mut s = truck_only();
         let request = |s: &State| {
             Plan::default()
                 .purchase(s, 0, 5, &Objective::default(), PlayStyle::Mechanized, false)
                 .unwrap()
+                .item
         };
         assert_eq!(request(&s).gate, Some(1));
         s.deliveries.push(Delivery {
@@ -530,14 +604,14 @@ mod tests {
         let mut plan = Plan::default();
         assert_eq!(
             plan.purchase(&s, 0, 0, &flag, PlayStyle::TankPush, false)
-                .map(|r| r.card),
+                .map(|r| r.item.card),
             None
         );
         assert_eq!(plan.saving, Some(tank));
         s.credits[0] += 2 * INCOME;
         assert_eq!(
             plan.purchase(&s, 0, 0, &flag, PlayStyle::TankPush, false)
-                .map(|r| r.card),
+                .map(|r| r.item.card),
             Some(tank)
         );
     }

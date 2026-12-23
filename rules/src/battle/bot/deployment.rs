@@ -16,6 +16,7 @@ pub(super) fn stage_columns(s: &State, owner: usize, batch: &mut [(usize, Point)
         .filter(|u| u.team == team && u.present() && !u.can_fly())
         .map(|u| u.pos)
         .collect();
+    let mut guns = s.gun_sites(team, None);
     let mut vehicles = Vec::new();
     for (slot, &(i, pos)) in batch.iter().enumerate() {
         let card = deck.cards[i];
@@ -24,17 +25,40 @@ pub(super) fn stage_columns(s: &State, owner: usize, batch: &mut [(usize, Point)
             vehicles.push((slot, mover.road));
         } else if !mover.can_fly() {
             occupied.push(pos);
+            if catalog().units[card.unit].deployment.is_some() {
+                guns.push(pos);
+            }
         }
     }
     vehicles.sort_by(|a, b| b.1.total_cmp(&a.1));
     for (slot, _) in vehicles {
         let (i, pos) = &mut batch[slot];
         // Keep the legal role position if the map offers no usable road.
-        if let Some(p) = road_slot(s, owner, *i, *pos, &occupied) {
+        if let Some(p) = road_slot(s, owner, *i, *pos, &occupied, &guns) {
             *pos = p;
         }
         occupied.push(*pos);
+        if catalog().units[deck.cards[*i].unit].deployment.is_some() {
+            guns.push(*pos);
+        }
     }
+}
+
+// Leave the road open, with a pull-off inside the base's service area.
+pub(super) fn fob_site(s: &State, owner: usize, card: usize, line: Point) -> Option<Point> {
+    let team = s.side(owner);
+    let occupied: Vec<_> = s
+        .units
+        .iter()
+        .filter(|u| u.team == team && u.present() && !u.can_fly())
+        .map(|u| u.pos)
+        .collect();
+    let road = road_slot(s, owner, card, line, &occupied, &[]);
+    road.into_iter()
+        .flat_map(|[x, z]| [[x, z + GAP], [x, z - GAP]])
+        .chain([line])
+        .chain(s.map().entries[team].iter().copied())
+        .find(|&p| s.deployable(owner, card, p) && occupied.iter().all(|&q| distance(p, q) >= GAP))
 }
 
 fn road_slot(
@@ -43,13 +67,14 @@ fn road_slot(
     card: usize,
     mut line: Point,
     occupied: &[Point],
+    guns: &[Point],
 ) -> Option<Point> {
     let map = s.map();
     let back = sign(s.side(owner));
     let unit = &catalog().units[s.account(owner).0.cards[card].unit];
     // Keep the battery's standoff. Other columns use the legal front,
     // including the card's forward deployment allowance.
-    if unit.category != "ART" {
+    if unit.category != "ART" && unit.id != "support_fob" {
         line[0] = s.deployment_edge(owner, card);
     }
     let highways = map.roads.iter().map(|r| (r, 0.));
@@ -82,7 +107,9 @@ fn road_slot(
                 ((unit.commander || !map.zones.iter().any(|z| inside(p, z.pos, z.size)))
                     && s.deployable(owner, card, p)
                     && map.paved(p)
-                    && occupied.iter().all(|&q| distance(p, q) >= GAP))
+                    && occupied.iter().all(|&q| distance(p, q) >= GAP)
+                    && (unit.deployment.is_none()
+                        || guns.iter().all(|&q| distance(p, q) >= support::GUN_GAP)))
                 .then(|| (distance(p, line) + penalty, p))
             })
         })

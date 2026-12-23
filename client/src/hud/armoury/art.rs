@@ -86,7 +86,11 @@ impl WeaponArt {
             | "sdf_long_barrel_cannon"
             | "sdf_siege_mortar"
             | "sdf_behemoth_cannon" => Cannon,
-            "sdf_howitzer_155mm" | "sdf_bombast_cannon" => Howitzer,
+            "sdf_howitzer_155mm"
+            | "sdf_bombast_cannon"
+            | "sdf_howitzer_105mm"
+            | "vanguard_howitzer_100mm"
+            | "vanguard_howitzer_152mm" => Howitzer,
             "sdf_rotary_cannon_tank"
             | "sdf_rotary_cannon_air"
             | "vanguard_rotary_assault_cannon" => Rotary,

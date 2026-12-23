@@ -19,6 +19,11 @@ pub(super) enum PhasePlan {
 pub struct Report {
     pub(super) phase: PhasePlan,
     projected: [u32; 2],
+    pub(super) personal_smoke: u32,
+    pub(super) smoke_missions: u32,
+    pub(super) battery_moves: u32,
+    pub(super) lane_changes: u32,
+    pub(super) rail_units: u32,
     pub(super) changes: u32,
     pub(super) reassignments: u32,
     pub(super) groups_formed: u32,
@@ -52,6 +57,7 @@ pub(super) struct Plan {
     review: u32,
     contests: Vec<Contest>,
     sightings: Vec<(u32, Contact)>,
+    pub screens: Vec<(Point, u32)>,
     pub recovering: Vec<u32>,
     pub paused: Vec<u32>,
     pub releasing: Vec<u32>,
@@ -90,6 +96,28 @@ impl State {
 }
 
 impl Plan {
+    pub fn rail_stations(&self, s: &State, owner: usize) -> Vec<usize> {
+        if s.phase != Phase::Playing || s.train_for(owner).is_some_and(|t| !t.can_load()) {
+            return Vec::new();
+        }
+        let team = s.side(owner);
+        let line = freight_line(s.map_id, team).unwrap();
+        // A captured flag doesn't make the platform safe. Avoid unloading
+        // under direct fire, including a recently spotted ambush.
+        (0..s.connected_stops(team))
+            .filter(|&i| {
+                let stop = &line.stops[i];
+                !self.sightings.iter().any(|(when, c)| {
+                    s.tick.saturating_sub(*when) < 30 * HZ
+                        && [stop.platform, stop.exit].into_iter().any(|p| {
+                            distance(c.pos, p) <= c.direct_range
+                                && (c.airborne || s.clear_sight(c.pos, p))
+                        })
+                })
+            })
+            .collect()
+    }
+
     pub fn defending(&self) -> bool {
         matches!(
             self.report.phase,

@@ -32,7 +32,7 @@ impl Unit {
         } else {
             target
         };
-        // A pass must never consume a suspended attack-move waypoint.
+        // A pass must never consume a suspended move waypoint.
         self.flight_step(size, Some(goal), true);
     }
 

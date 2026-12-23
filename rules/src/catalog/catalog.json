@@ -35,19 +35,21 @@
       "id": "sdf_barrage_launcher",
       "name": "Barrage Launcher",
       "category": "ART",
-      "tags": [],
-      "cost": 120,
+      "tags": [
+        "tracked"
+      ],
+      "cost": 205,
       "forward": 0,
-      "hp": 7,
+      "hp": 10,
       "road": 91,
       "speed": 50,
       "rotation": 8,
       "turret_deg_per_sec": 18,
       "armor": [
+        65,
         40,
-        30,
-        15,
-        10
+        25,
+        20
       ],
       "optics": "Normal",
       "stealth_rating": "Poor",
@@ -61,26 +63,31 @@
       "transport_size": 1,
       "model_count": 1,
       "veterancy_bonus": 0.1,
+      "deployment": {
+        "setup": 5,
+        "pack": 3
+      },
       "weapons": [
         {
           "id": "sdf_barrage_missile",
           "name": "Storm Eagle Rocket",
           "range": 25000,
-          "accuracy": 0.35,
+          "accuracy": 0.6,
           "moving_accuracy": null,
           "artillery": {
-            "blastRadius": 45,
+            "blastRadius": 56,
             "minSpread": 14,
-            "maxSpread": 135
+            "maxSpread": 86
           },
-          "damage": 200,
+          "damage": 105,
           "penetration": 80,
           "suppression": 500,
-          "rate": 4,
-          "reload": 10,
-          "aim": 6,
+          "rate": 60,
+          "reload": 45,
+          "aim": 7.5,
           "salvo_length": 4,
-          "ammo": 10,
+          "ammo": 16,
+          "supply_cost": 125,
           "count": 1,
           "turret": true,
           "air": false,
@@ -101,6 +108,7 @@
           "aim": 0.5,
           "salvo_length": 10,
           "ammo": 10,
+          "supply_cost": 5,
           "count": 1,
           "turret": true,
           "air": false,
@@ -154,6 +162,7 @@
           "aim": 2,
           "salvo_length": 1,
           "ammo": 10,
+          "supply_cost": 25,
           "count": 1,
           "turret": true,
           "air": false,
@@ -207,6 +216,7 @@
           "aim": 2,
           "salvo_length": 1,
           "ammo": 10,
+          "supply_cost": 25,
           "count": 1,
           "turret": true,
           "air": false,
@@ -227,6 +237,7 @@
           "aim": 0.5,
           "salvo_length": 10,
           "ammo": 10,
+          "supply_cost": 5,
           "count": 1,
           "turret": true,
           "air": false,
@@ -280,6 +291,7 @@
           "aim": 2.5,
           "salvo_length": 1,
           "ammo": 10,
+          "supply_cost": 25,
           "count": 1,
           "turret": true,
           "air": false,
@@ -300,6 +312,7 @@
           "aim": 0.5,
           "salvo_length": 10,
           "ammo": 10,
+          "supply_cost": 5,
           "count": 1,
           "turret": true,
           "air": false,
@@ -353,6 +366,7 @@
           "aim": 0.5,
           "salvo_length": 40,
           "ammo": 20,
+          "supply_cost": 15,
           "count": 1,
           "turret": true,
           "air": true,
@@ -373,6 +387,7 @@
           "aim": 0.5,
           "salvo_length": 10,
           "ammo": 10,
+          "supply_cost": 5,
           "count": 1,
           "turret": true,
           "air": false,
@@ -415,22 +430,23 @@
         {
           "id": "sdf_siege_mortar",
           "name": "Demolisher Cannon",
-          "range": 1500,
-          "accuracy": 0.4,
+          "range": 5000,
+          "accuracy": 0.6,
           "moving_accuracy": null,
           "artillery": {
-            "blastRadius": 25,
+            "blastRadius": 35,
             "minSpread": 3,
             "maxSpread": 22
           },
           "damage": 100,
           "penetration": 180,
           "suppression": 500,
-          "rate": 2,
-          "reload": 10,
-          "aim": 3,
+          "rate": 8,
+          "reload": 7.5,
+          "aim": 2.5,
           "salvo_length": 1,
           "ammo": 10,
+          "supply_cost": 35,
           "count": 1,
           "turret": true,
           "air": false,
@@ -455,6 +471,7 @@
           "aim": 0.5,
           "salvo_length": 10,
           "ammo": 10,
+          "supply_cost": 5,
           "count": 1,
           "turret": true,
           "air": false,
@@ -508,6 +525,7 @@
           "aim": 3,
           "salvo_length": 1,
           "ammo": 10,
+          "supply_cost": 50,
           "count": 1,
           "turret": true,
           "air": false,
@@ -517,22 +535,23 @@
         {
           "id": "sdf_siege_mortar",
           "name": "Demolisher Cannon",
-          "range": 1500,
-          "accuracy": 0.4,
+          "range": 5000,
+          "accuracy": 0.6,
           "moving_accuracy": null,
           "artillery": {
-            "blastRadius": 25,
+            "blastRadius": 35,
             "minSpread": 3,
             "maxSpread": 22
           },
           "damage": 100,
           "penetration": 180,
           "suppression": 500,
-          "rate": 2,
-          "reload": 10,
-          "aim": 3,
+          "rate": 8,
+          "reload": 7.5,
+          "aim": 2.5,
           "salvo_length": 1,
           "ammo": 10,
+          "supply_cost": 35,
           "count": 1,
           "turret": true,
           "air": false,
@@ -557,6 +576,7 @@
           "aim": 0.5,
           "salvo_length": 6,
           "ammo": 10,
+          "supply_cost": 5,
           "count": 1,
           "turret": true,
           "air": true,
@@ -577,6 +597,7 @@
           "aim": 2.5,
           "salvo_length": 1,
           "ammo": 10,
+          "supply_cost": 20,
           "count": 2,
           "turret": true,
           "air": false,
@@ -597,6 +618,7 @@
           "aim": 0.5,
           "salvo_length": 10,
           "ammo": 10,
+          "supply_cost": 5,
           "count": 3,
           "turret": true,
           "air": false,
@@ -650,6 +672,7 @@
           "aim": 1,
           "salvo_length": 6,
           "ammo": 10,
+          "supply_cost": 4,
           "count": 1,
           "turret": true,
           "air": false,
@@ -670,6 +693,7 @@
           "aim": 0.5,
           "salvo_length": 10,
           "ammo": 10,
+          "supply_cost": 5,
           "count": 1,
           "turret": true,
           "air": false,
@@ -723,6 +747,7 @@
           "aim": 0.5,
           "salvo_length": 8,
           "ammo": 15,
+          "supply_cost": 3,
           "count": 1,
           "turret": true,
           "air": false,
@@ -776,6 +801,7 @@
           "aim": 1,
           "salvo_length": 6,
           "ammo": 10,
+          "supply_cost": 4,
           "count": 1,
           "turret": true,
           "air": false,
@@ -796,6 +822,7 @@
           "aim": 0.5,
           "salvo_length": 10,
           "ammo": 10,
+          "supply_cost": 5,
           "count": 1,
           "turret": true,
           "air": false,
@@ -816,6 +843,7 @@
           "aim": 1.5,
           "salvo_length": 1,
           "ammo": 3,
+          "supply_cost": 20,
           "count": 1,
           "turret": true,
           "air": false,
@@ -872,6 +900,7 @@
           "aim": 4.2,
           "salvo_length": 1,
           "ammo": 6,
+          "supply_cost": 65,
           "count": 1,
           "turret": true,
           "air": true,
@@ -928,6 +957,7 @@
           "aim": 1,
           "salvo_length": 5,
           "ammo": 15,
+          "supply_cost": 2,
           "count": 1,
           "turret": true,
           "air": false,
@@ -981,6 +1011,7 @@
           "aim": 1,
           "salvo_length": 5,
           "ammo": 15,
+          "supply_cost": 2,
           "count": 1,
           "turret": true,
           "air": false,
@@ -1033,6 +1064,7 @@
           "aim": 1,
           "salvo_length": 5,
           "ammo": 20,
+          "supply_cost": 2,
           "count": 4,
           "turret": false,
           "air": false,
@@ -1088,6 +1120,7 @@
           "aim": 1,
           "salvo_length": 5,
           "ammo": 20,
+          "supply_cost": 2,
           "count": 6,
           "turret": false,
           "air": false,
@@ -1108,6 +1141,7 @@
           "aim": 0.5,
           "salvo_length": 10,
           "ammo": 6,
+          "supply_cost": 15,
           "count": 2,
           "turret": false,
           "air": false,
@@ -1163,6 +1197,7 @@
           "aim": 1,
           "salvo_length": 5,
           "ammo": 20,
+          "supply_cost": 2,
           "count": 6,
           "turret": false,
           "air": false,
@@ -1183,6 +1218,7 @@
           "aim": 0.5,
           "salvo_length": 10,
           "ammo": 6,
+          "supply_cost": 15,
           "count": 2,
           "turret": false,
           "air": false,
@@ -1240,6 +1276,7 @@
           "aim": 4.2,
           "salvo_length": 1,
           "ammo": 4,
+          "supply_cost": 65,
           "count": 1,
           "turret": true,
           "air": true,
@@ -1293,6 +1330,7 @@
           "aim": 1,
           "salvo_length": 2,
           "ammo": 20,
+          "supply_cost": 20,
           "count": 1,
           "turret": false,
           "air": false,
@@ -1313,6 +1351,7 @@
           "aim": 1.5,
           "salvo_length": 1,
           "ammo": 10,
+          "supply_cost": 75,
           "count": 2,
           "turret": false,
           "air": false,
@@ -1366,6 +1405,7 @@
           "aim": 0.5,
           "salvo_length": 40,
           "ammo": 20,
+          "supply_cost": 15,
           "count": 2,
           "turret": false,
           "air": true,
@@ -1386,6 +1426,7 @@
           "aim": 0.5,
           "salvo_length": 10,
           "ammo": 10,
+          "supply_cost": 5,
           "count": 1,
           "turret": false,
           "air": false,
@@ -1402,7 +1443,7 @@
         "artillery",
         "towed"
       ],
-      "cost": 55,
+      "cost": 65,
       "forward": 0,
       "hp": 5,
       "road": 7.8,
@@ -1423,10 +1464,15 @@
       "covered_stealth": 0.48,
       "aura": 0,
       "capacity": 0,
-      "can_be_transported": false,
+      "can_be_transported": true,
       "transport_size": 2,
       "model_count": 1,
       "veterancy_bonus": 0.1,
+      "deployment": {
+        "setup": 3,
+        "pack": 5.25,
+        "hitch": 2.5
+      },
       "weapons": [
         {
           "id": "sdf_bombast_cannon",
@@ -1439,14 +1485,15 @@
             "minSpread": 6,
             "maxSpread": 60
           },
-          "damage": 80,
-          "penetration": 150,
+          "damage": 65,
+          "penetration": 105,
           "suppression": 300,
-          "rate": 4,
-          "reload": 8,
-          "aim": 2.5,
-          "salvo_length": 1,
+          "rate": 30,
+          "reload": 28,
+          "aim": 5.25,
+          "salvo_length": 3,
           "ammo": 15,
+          "supply_cost": 35,
           "count": 1,
           "turret": true,
           "air": false,
@@ -1463,7 +1510,10 @@
       "id": "sdf_field_gun_heavy_lascannon",
       "name": "Field Gun Heavy Lascannon",
       "category": "ART",
-      "tags": [],
+      "tags": [
+        "artillery",
+        "towed"
+      ],
       "cost": 50,
       "forward": 0,
       "hp": 15,
@@ -1485,10 +1535,15 @@
       "covered_stealth": 0.48,
       "aura": 0,
       "capacity": 0,
-      "can_be_transported": false,
+      "can_be_transported": true,
       "transport_size": 1,
       "model_count": 1,
       "veterancy_bonus": 0.1,
+      "deployment": {
+        "setup": 3,
+        "pack": 4.5,
+        "hitch": 2.5
+      },
       "weapons": [
         {
           "id": "sdf_heavy_laser_cannon_tripod",
@@ -1501,9 +1556,10 @@
           "suppression": 30,
           "rate": 6,
           "reload": 6,
-          "aim": 2.5,
+          "aim": 5,
           "salvo_length": 1,
           "ammo": 10,
+          "supply_cost": 20,
           "count": 2,
           "turret": true,
           "air": false,
@@ -1557,6 +1613,7 @@
           "aim": 1,
           "salvo_length": 6,
           "ammo": 10,
+          "supply_cost": 4,
           "count": 1,
           "turret": false,
           "air": true,
@@ -1614,6 +1671,7 @@
           "aim": 1.8,
           "salvo_length": 1,
           "ammo": 3,
+          "supply_cost": 100,
           "count": 1,
           "turret": true,
           "air": true,
@@ -1666,6 +1724,7 @@
           "aim": 1,
           "salvo_length": 25,
           "ammo": 10,
+          "supply_cost": 8,
           "count": 1,
           "turret": false,
           "air": false,
@@ -1718,6 +1777,7 @@
           "aim": 1,
           "salvo_length": 25,
           "ammo": 10,
+          "supply_cost": 8,
           "count": 1,
           "turret": false,
           "air": false,
@@ -1770,6 +1830,7 @@
           "aim": 2.5,
           "salvo_length": 1,
           "ammo": 10,
+          "supply_cost": 20,
           "count": 1,
           "turret": false,
           "air": false,
@@ -1824,6 +1885,7 @@
           "aim": 1.5,
           "salvo_length": 1,
           "ammo": 6,
+          "supply_cost": 20,
           "count": 2,
           "turret": false,
           "air": false,
@@ -1878,11 +1940,83 @@
           "aim": 1.5,
           "salvo_length": 1,
           "ammo": 6,
+          "supply_cost": 20,
           "count": 2,
           "turret": false,
           "air": false,
           "ground": true,
           "smoke": null
+        }
+      ]
+    },
+    {
+      "id": "sdf_light_howitzer",
+      "name": "Kestrel 105 mm Howitzer",
+      "category": "ART",
+      "tags": [
+        "artillery",
+        "towed"
+      ],
+      "cost": 40,
+      "forward": 0,
+      "hp": 5,
+      "road": 7.8,
+      "speed": 4,
+      "rotation": 4,
+      "turret_deg_per_sec": 24,
+      "armor": [
+        6,
+        3,
+        0,
+        0
+      ],
+      "optics": "Normal",
+      "stealth_rating": "Medium",
+      "sight": 1500,
+      "stealth": 0.25,
+      "commander": false,
+      "covered_stealth": 0.48,
+      "aura": 0,
+      "capacity": 0,
+      "can_be_transported": true,
+      "transport_size": 2,
+      "model_count": 1,
+      "veterancy_bonus": 0.1,
+      "deployment": {
+        "setup": 2.5,
+        "pack": 4.5,
+        "hitch": 2.5
+      },
+      "weapons": [
+        {
+          "id": "sdf_howitzer_105mm",
+          "name": "105 mm Light Howitzer",
+          "range": 10000,
+          "accuracy": 0.55,
+          "moving_accuracy": null,
+          "artillery": {
+            "blastRadius": 26,
+            "minSpread": 5,
+            "maxSpread": 43
+          },
+          "damage": 48,
+          "penetration": 65,
+          "suppression": 240,
+          "rate": 40,
+          "reload": 22,
+          "aim": 5,
+          "salvo_length": 3,
+          "ammo": 18,
+          "supply_cost": 25,
+          "count": 1,
+          "turret": true,
+          "air": false,
+          "ground": true,
+          "smoke": {
+            "radius": 40,
+            "duration": 45,
+            "opacity": 1
+          }
         }
       ]
     },
@@ -1935,6 +2069,7 @@
           "aim": 1,
           "salvo_length": 1,
           "ammo": 3,
+          "supply_cost": 40,
           "count": 1,
           "turret": false,
           "air": true,
@@ -1993,6 +2128,7 @@
           "aim": 1,
           "salvo_length": 1,
           "ammo": 3,
+          "supply_cost": 40,
           "count": 1,
           "turret": false,
           "air": true,
@@ -2050,6 +2186,7 @@
           "aim": 1,
           "salvo_length": 1,
           "ammo": 3,
+          "supply_cost": 40,
           "count": 1,
           "turret": false,
           "air": true,
@@ -2102,6 +2239,7 @@
           "aim": 1.5,
           "salvo_length": 5,
           "ammo": 20,
+          "supply_cost": 2,
           "count": 8,
           "turret": false,
           "air": false,
@@ -2154,6 +2292,7 @@
           "aim": 1.5,
           "salvo_length": 5,
           "ammo": 20,
+          "supply_cost": 2,
           "count": 8,
           "turret": false,
           "air": false,
@@ -2193,6 +2332,10 @@
       "transport_size": 1,
       "model_count": 2,
       "veterancy_bonus": 0.1,
+      "deployment": {
+        "setup": 1.5,
+        "pack": 2
+      },
       "weapons": [
         {
           "id": "sdf_infantry_mortar",
@@ -2205,14 +2348,15 @@
             "minSpread": 4,
             "maxSpread": 40
           },
-          "damage": 100,
-          "penetration": 180,
-          "suppression": 500,
-          "rate": 2,
-          "reload": 10,
-          "aim": 3,
-          "salvo_length": 1,
+          "damage": 36,
+          "penetration": 45,
+          "suppression": 215,
+          "rate": 50,
+          "reload": 17,
+          "aim": 2,
+          "salvo_length": 3,
           "ammo": 12,
+          "supply_cost": 10,
           "count": 1,
           "turret": false,
           "air": false,
@@ -2237,6 +2381,7 @@
           "aim": 1,
           "salvo_length": 5,
           "ammo": 20,
+          "supply_cost": 2,
           "count": 2,
           "turret": false,
           "air": false,
@@ -2292,6 +2437,7 @@
           "aim": 1.2,
           "salvo_length": 1,
           "ammo": 6,
+          "supply_cost": 80,
           "count": 1,
           "turret": false,
           "air": true,
@@ -2347,6 +2493,7 @@
           "aim": 1.2,
           "salvo_length": 1,
           "ammo": 8,
+          "supply_cost": 80,
           "count": 1,
           "turret": false,
           "air": true,
@@ -2400,6 +2547,7 @@
           "aim": 0.5,
           "salvo_length": 6,
           "ammo": 10,
+          "supply_cost": 5,
           "count": 2,
           "turret": false,
           "air": true,
@@ -2420,6 +2568,7 @@
           "aim": 2,
           "salvo_length": 1,
           "ammo": 10,
+          "supply_cost": 20,
           "count": 4,
           "turret": false,
           "air": true,
@@ -2473,6 +2622,7 @@
           "aim": 0.5,
           "salvo_length": 6,
           "ammo": 10,
+          "supply_cost": 5,
           "count": 2,
           "turret": false,
           "air": true,
@@ -2493,6 +2643,7 @@
           "aim": 0.5,
           "salvo_length": 1,
           "ammo": 10,
+          "supply_cost": 30,
           "count": 2,
           "turret": false,
           "air": false,
@@ -2546,6 +2697,7 @@
           "aim": 0.5,
           "salvo_length": 6,
           "ammo": 10,
+          "supply_cost": 5,
           "count": 2,
           "turret": false,
           "air": true,
@@ -2566,6 +2718,7 @@
           "aim": 0.5,
           "salvo_length": 2,
           "ammo": 10,
+          "supply_cost": 10,
           "count": 3,
           "turret": false,
           "air": true,
@@ -2619,6 +2772,7 @@
           "aim": 0.5,
           "salvo_length": 6,
           "ammo": 10,
+          "supply_cost": 5,
           "count": 2,
           "turret": false,
           "air": true,
@@ -2639,6 +2793,7 @@
           "aim": 1.5,
           "salvo_length": 1,
           "ammo": 10,
+          "supply_cost": 75,
           "count": 4,
           "turret": false,
           "air": false,
@@ -2695,6 +2850,7 @@
           "aim": 10,
           "salvo_length": 1,
           "ammo": 1,
+          "supply_cost": 500,
           "count": 1,
           "turret": false,
           "air": false,
@@ -2747,6 +2903,7 @@
           "aim": 2,
           "salvo_length": 1,
           "ammo": 5,
+          "supply_cost": 10,
           "count": 3,
           "turret": false,
           "air": true,
@@ -2767,6 +2924,7 @@
           "aim": 1,
           "salvo_length": 5,
           "ammo": 20,
+          "supply_cost": 2,
           "count": 3,
           "turret": false,
           "air": false,
@@ -2851,6 +3009,7 @@
           "aim": 1,
           "salvo_length": 6,
           "ammo": 10,
+          "supply_cost": 4,
           "count": 1,
           "turret": true,
           "air": true,
@@ -2904,6 +3063,7 @@
           "aim": 1,
           "salvo_length": 1,
           "ammo": 10,
+          "supply_cost": 60,
           "count": 1,
           "turret": false,
           "air": false,
@@ -2924,6 +3084,7 @@
           "aim": 0.5,
           "salvo_length": 6,
           "ammo": 10,
+          "supply_cost": 5,
           "count": 1,
           "turret": false,
           "air": true,
@@ -2944,6 +3105,7 @@
           "aim": 0.5,
           "salvo_length": 10,
           "ammo": 10,
+          "supply_cost": 5,
           "count": 2,
           "turret": false,
           "air": false,
@@ -2997,6 +3159,7 @@
           "aim": 0.5,
           "salvo_length": 6,
           "ammo": 10,
+          "supply_cost": 5,
           "count": 3,
           "turret": false,
           "air": true,
@@ -3017,6 +3180,7 @@
           "aim": 1.5,
           "salvo_length": 1,
           "ammo": 10,
+          "supply_cost": 75,
           "count": 8,
           "turret": false,
           "air": false,
@@ -3037,6 +3201,7 @@
           "aim": 0.5,
           "salvo_length": 10,
           "ammo": 10,
+          "supply_cost": 5,
           "count": 1,
           "turret": false,
           "air": false,
@@ -3093,6 +3258,7 @@
           "aim": 1.25,
           "salvo_length": 1,
           "ammo": 90,
+          "supply_cost": 10,
           "count": 1,
           "turret": true,
           "air": true,
@@ -3148,6 +3314,7 @@
           "aim": 1.25,
           "salvo_length": 1,
           "ammo": 60,
+          "supply_cost": 10,
           "count": 1,
           "turret": false,
           "air": true,
@@ -3203,6 +3370,7 @@
           "aim": 3,
           "salvo_length": 1,
           "ammo": 10,
+          "supply_cost": 5,
           "count": 1,
           "turret": false,
           "air": false,
@@ -3223,6 +3391,7 @@
           "aim": 1,
           "salvo_length": 5,
           "ammo": 20,
+          "supply_cost": 2,
           "count": 1,
           "turret": false,
           "air": false,
@@ -3275,6 +3444,7 @@
           "aim": 0.5,
           "salvo_length": 10,
           "ammo": 20,
+          "supply_cost": 5,
           "count": 8,
           "turret": false,
           "air": false,
@@ -3327,6 +3497,7 @@
           "aim": 0.5,
           "salvo_length": 10,
           "ammo": 20,
+          "supply_cost": 5,
           "count": 8,
           "turret": false,
           "air": false,
@@ -3379,6 +3550,7 @@
           "aim": 0.5,
           "salvo_length": 10,
           "ammo": 20,
+          "supply_cost": 5,
           "count": 8,
           "turret": false,
           "air": false,
@@ -3433,6 +3605,7 @@
           "aim": 1.5,
           "salvo_length": 1,
           "ammo": 4,
+          "supply_cost": 65,
           "count": 1,
           "turret": true,
           "air": true,
@@ -3476,19 +3649,21 @@
       "id": "sdf_tremor_cannon",
       "name": "Tremor Cannon",
       "category": "ART",
-      "tags": [],
-      "cost": 100,
+      "tags": [
+        "tracked"
+      ],
+      "cost": 185,
       "forward": 0,
-      "hp": 7,
+      "hp": 10,
       "road": 91,
       "speed": 50,
       "rotation": 8,
       "turret_deg_per_sec": 18,
       "armor": [
+        65,
         40,
-        30,
-        15,
-        10
+        25,
+        20
       ],
       "optics": "Normal",
       "stealth_rating": "Poor",
@@ -3502,26 +3677,31 @@
       "transport_size": 1,
       "model_count": 1,
       "veterancy_bonus": 0.1,
+      "deployment": {
+        "setup": 4.5,
+        "pack": 2.25
+      },
       "weapons": [
         {
           "id": "sdf_howitzer_155mm",
           "name": "Earthshaker Cannon",
           "range": 20000,
-          "accuracy": 0.3,
+          "accuracy": 0.68,
           "moving_accuracy": null,
           "artillery": {
-            "blastRadius": 40,
+            "blastRadius": 48,
             "minSpread": 8,
-            "maxSpread": 90
+            "maxSpread": 62
           },
           "damage": 80,
           "penetration": 100,
           "suppression": 400,
-          "rate": 3,
-          "reload": 12,
-          "aim": 8,
-          "salvo_length": 1,
-          "ammo": 10,
+          "rate": 30,
+          "reload": 30,
+          "aim": 9,
+          "salvo_length": 3,
+          "ammo": 24,
+          "supply_cost": 50,
           "count": 1,
           "turret": true,
           "air": false,
@@ -3546,6 +3726,7 @@
           "aim": 0.5,
           "salvo_length": 10,
           "ammo": 10,
+          "supply_cost": 5,
           "count": 1,
           "turret": true,
           "air": false,
@@ -3598,6 +3779,7 @@
           "aim": 1,
           "salvo_length": 5,
           "ammo": 20,
+          "supply_cost": 2,
           "count": 7,
           "turret": false,
           "air": false,
@@ -3618,6 +3800,7 @@
           "aim": 1.5,
           "salvo_length": 1,
           "ammo": 5,
+          "supply_cost": 20,
           "count": 1,
           "turret": false,
           "air": false,
@@ -3670,6 +3853,7 @@
           "aim": 1,
           "salvo_length": 5,
           "ammo": 20,
+          "supply_cost": 2,
           "count": 7,
           "turret": false,
           "air": false,
@@ -3690,6 +3874,7 @@
           "aim": 1.5,
           "salvo_length": 1,
           "ammo": 5,
+          "supply_cost": 20,
           "count": 1,
           "turret": false,
           "air": false,
@@ -3742,6 +3927,7 @@
           "aim": 1,
           "salvo_length": 5,
           "ammo": 20,
+          "supply_cost": 2,
           "count": 7,
           "turret": false,
           "air": false,
@@ -3762,6 +3948,7 @@
           "aim": 1.5,
           "salvo_length": 1,
           "ammo": 5,
+          "supply_cost": 20,
           "count": 1,
           "turret": false,
           "air": false,
@@ -3776,20 +3963,21 @@
       "category": "ART",
       "tags": [
         "missile",
-        "heavy_artillery"
+        "heavy_artillery",
+        "tracked"
       ],
-      "cost": 120,
+      "cost": 235,
       "forward": 0,
-      "hp": 6,
+      "hp": 10,
       "road": 78,
       "speed": 40,
       "rotation": 6,
       "turret_deg_per_sec": 20,
       "armor": [
+        65,
+        40,
         25,
-        15,
-        10,
-        10
+        20
       ],
       "optics": "Normal",
       "stealth_rating": "None",
@@ -3803,26 +3991,31 @@
       "transport_size": 3,
       "model_count": 1,
       "veterancy_bonus": 0.1,
+      "deployment": {
+        "setup": 5,
+        "pack": 3
+      },
       "weapons": [
         {
           "id": "sdf_vortex_missile_launcher",
           "name": "Vortex Missile Launcher",
-          "range": 35000,
-          "accuracy": 0.7,
+          "range": 40000,
+          "accuracy": 0.67,
           "moving_accuracy": null,
           "artillery": {
             "blastRadius": 60,
             "minSpread": 6,
-            "maxSpread": 66
+            "maxSpread": 60
           },
-          "damage": 200,
+          "damage": 140,
           "penetration": 300,
           "suppression": 600,
-          "rate": 1,
-          "reload": 20,
-          "aim": 5,
+          "rate": 40,
+          "reload": 80,
+          "aim": 10,
           "salvo_length": 4,
-          "ammo": 4,
+          "ammo": 8,
+          "supply_cost": 200,
           "count": 1,
           "turret": true,
           "air": false,
@@ -3876,6 +4069,7 @@
           "aim": 0.5,
           "salvo_length": 8,
           "ammo": 15,
+          "supply_cost": 3,
           "count": 1,
           "turret": true,
           "air": false,
@@ -3929,6 +4123,7 @@
           "aim": 1,
           "salvo_length": 6,
           "ammo": 10,
+          "supply_cost": 4,
           "count": 1,
           "turret": true,
           "air": true,
@@ -3949,6 +4144,7 @@
           "aim": 0.5,
           "salvo_length": 8,
           "ammo": 15,
+          "supply_cost": 3,
           "count": 1,
           "turret": true,
           "air": false,
@@ -4002,6 +4198,7 @@
           "aim": 1,
           "salvo_length": 6,
           "ammo": 10,
+          "supply_cost": 4,
           "count": 1,
           "turret": true,
           "air": true,
@@ -4022,6 +4219,7 @@
           "aim": 1.5,
           "salvo_length": 1,
           "ammo": 3,
+          "supply_cost": 20,
           "count": 1,
           "turret": true,
           "air": false,
@@ -4042,6 +4240,7 @@
           "aim": 0.5,
           "salvo_length": 8,
           "ammo": 15,
+          "supply_cost": 3,
           "count": 1,
           "turret": true,
           "air": false,
@@ -4081,11 +4280,12 @@
       "transport_size": 1,
       "model_count": 1,
       "veterancy_bonus": 0.1,
+      "supply_capacity": 16000,
       "weapons": []
     },
     {
       "id": "support_heli",
-      "name": "Resupply Helicopter",
+      "name": "Medium Resupply Helicopter",
       "category": "LOG",
       "tags": [
         "resupply",
@@ -4116,11 +4316,84 @@
       "transport_size": 1,
       "model_count": 1,
       "veterancy_bonus": 0.1,
+      "supply_capacity": 750,
+      "weapons": []
+    },
+    {
+      "id": "support_heli_heavy",
+      "name": "Heavy Resupply Helicopter",
+      "category": "LOG",
+      "tags": [
+        "resupply",
+        "helicopter"
+      ],
+      "cost": 185,
+      "forward": 0,
+      "hp": 8,
+      "road": 190,
+      "speed": 190,
+      "rotation": 5,
+      "armor": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "optics": "Poor",
+      "stealth_rating": "None",
+      "sight": 1200,
+      "stealth": 0,
+      "commander": false,
+      "covered_stealth": 0.08,
+      "helicopter": true,
+      "aura": 0,
+      "capacity": 0,
+      "can_be_transported": false,
+      "transport_size": 1,
+      "model_count": 1,
+      "veterancy_bonus": 0.1,
+      "supply_capacity": 1500,
+      "weapons": []
+    },
+    {
+      "id": "support_heli_small",
+      "name": "Small Resupply Helicopter",
+      "category": "LOG",
+      "tags": [
+        "resupply",
+        "helicopter"
+      ],
+      "cost": 70,
+      "forward": 0,
+      "hp": 4,
+      "road": 260,
+      "speed": 260,
+      "rotation": 5,
+      "armor": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "optics": "Poor",
+      "stealth_rating": "None",
+      "sight": 1200,
+      "stealth": 0,
+      "commander": false,
+      "covered_stealth": 0.08,
+      "helicopter": true,
+      "aura": 0,
+      "capacity": 0,
+      "can_be_transported": false,
+      "transport_size": 1,
+      "model_count": 1,
+      "veterancy_bonus": 0.1,
+      "supply_capacity": 500,
       "weapons": []
     },
     {
       "id": "support_truck",
-      "name": "Resupply Truck",
+      "name": "Medium Resupply Truck",
       "category": "LOG",
       "tags": [
         "resupply"
@@ -4149,6 +4422,75 @@
       "transport_size": 1,
       "model_count": 1,
       "veterancy_bonus": 0.1,
+      "supply_capacity": 750,
+      "weapons": []
+    },
+    {
+      "id": "support_truck_heavy",
+      "name": "Heavy Resupply Truck",
+      "category": "LOG",
+      "tags": [
+        "resupply"
+      ],
+      "cost": 100,
+      "forward": 0,
+      "hp": 10,
+      "road": 85,
+      "speed": 40,
+      "rotation": 5,
+      "armor": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "optics": "Poor",
+      "stealth_rating": "None",
+      "sight": 1200,
+      "stealth": 0,
+      "commander": false,
+      "covered_stealth": 0.08,
+      "aura": 0,
+      "capacity": 0,
+      "can_be_transported": false,
+      "transport_size": 1,
+      "model_count": 1,
+      "veterancy_bonus": 0.1,
+      "supply_capacity": 1500,
+      "weapons": []
+    },
+    {
+      "id": "support_truck_small",
+      "name": "Small Resupply Truck",
+      "category": "LOG",
+      "tags": [
+        "resupply"
+      ],
+      "cost": 35,
+      "forward": 0,
+      "hp": 6,
+      "road": 110,
+      "speed": 60,
+      "rotation": 5,
+      "armor": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "optics": "Poor",
+      "stealth_rating": "None",
+      "sight": 1200,
+      "stealth": 0,
+      "commander": false,
+      "covered_stealth": 0.08,
+      "aura": 0,
+      "capacity": 0,
+      "can_be_transported": false,
+      "transport_size": 1,
+      "model_count": 1,
+      "veterancy_bonus": 0.1,
+      "supply_capacity": 500,
       "weapons": []
     },
     {
@@ -4196,6 +4538,7 @@
           "aim": 0.5,
           "salvo_length": 6,
           "ammo": 20,
+          "supply_cost": 4,
           "count": 1,
           "turret": true,
           "air": true,
@@ -4249,6 +4592,7 @@
           "aim": 0.5,
           "salvo_length": 10,
           "ammo": 15,
+          "supply_cost": 5,
           "count": 1,
           "turret": true,
           "air": true,
@@ -4302,6 +4646,7 @@
           "aim": 0.5,
           "salvo_length": 6,
           "ammo": 20,
+          "supply_cost": 4,
           "count": 1,
           "turret": true,
           "air": true,
@@ -4322,6 +4667,7 @@
           "aim": 1.5,
           "salvo_length": 1,
           "ammo": 3,
+          "supply_cost": 20,
           "count": 1,
           "turret": true,
           "air": false,
@@ -4342,6 +4688,7 @@
           "aim": 0.5,
           "salvo_length": 10,
           "ammo": 15,
+          "supply_cost": 5,
           "count": 1,
           "turret": true,
           "air": true,
@@ -4398,6 +4745,7 @@
           "aim": 1,
           "salvo_length": 5,
           "ammo": 15,
+          "supply_cost": 2,
           "count": 1,
           "turret": true,
           "air": false,
@@ -4451,6 +4799,7 @@
           "aim": 1,
           "salvo_length": 5,
           "ammo": 15,
+          "supply_cost": 2,
           "count": 1,
           "turret": true,
           "air": false,
@@ -4503,6 +4852,7 @@
           "aim": 0.8,
           "salvo_length": 3,
           "ammo": 20,
+          "supply_cost": 3,
           "count": 4,
           "turret": false,
           "air": false,
@@ -4555,6 +4905,7 @@
           "aim": 0.5,
           "salvo_length": 6,
           "ammo": 20,
+          "supply_cost": 4,
           "count": 5,
           "turret": false,
           "air": true,
@@ -4607,6 +4958,7 @@
           "aim": 0,
           "salvo_length": 1,
           "ammo": 20,
+          "supply_cost": 0,
           "count": 5,
           "turret": false,
           "air": false,
@@ -4660,6 +5012,7 @@
           "aim": 1.5,
           "salvo_length": 2,
           "ammo": 10,
+          "supply_cost": 25,
           "count": 2,
           "turret": true,
           "air": false,
@@ -4680,6 +5033,7 @@
           "aim": 0.5,
           "salvo_length": 20,
           "ammo": 10,
+          "supply_cost": 10,
           "count": 1,
           "turret": true,
           "air": true,
@@ -4700,6 +5054,7 @@
           "aim": 0.5,
           "salvo_length": 6,
           "ammo": 20,
+          "supply_cost": 4,
           "count": 1,
           "turret": true,
           "air": true,
@@ -4753,6 +5108,7 @@
           "aim": 0.5,
           "salvo_length": 10,
           "ammo": 15,
+          "supply_cost": 5,
           "count": 1,
           "turret": true,
           "air": true,
@@ -4806,6 +5162,7 @@
           "aim": 0.5,
           "salvo_length": 20,
           "ammo": 10,
+          "supply_cost": 10,
           "count": 1,
           "turret": true,
           "air": true,
@@ -4826,6 +5183,7 @@
           "aim": 0.5,
           "salvo_length": 10,
           "ammo": 15,
+          "supply_cost": 5,
           "count": 1,
           "turret": true,
           "air": true,
@@ -4879,6 +5237,7 @@
           "aim": 0.5,
           "salvo_length": 20,
           "ammo": 10,
+          "supply_cost": 10,
           "count": 1,
           "turret": true,
           "air": true,
@@ -4899,6 +5258,7 @@
           "aim": 1.5,
           "salvo_length": 1,
           "ammo": 3,
+          "supply_cost": 20,
           "count": 1,
           "turret": true,
           "air": false,
@@ -4919,6 +5279,7 @@
           "aim": 0.5,
           "salvo_length": 10,
           "ammo": 15,
+          "supply_cost": 5,
           "count": 1,
           "turret": true,
           "air": true,
@@ -4971,6 +5332,7 @@
           "aim": 0.5,
           "salvo_length": 10,
           "ammo": 10,
+          "supply_cost": 5,
           "count": 4,
           "turret": false,
           "air": false,
@@ -4991,6 +5353,7 @@
           "aim": 0.8,
           "salvo_length": 3,
           "ammo": 20,
+          "supply_cost": 3,
           "count": 1,
           "turret": false,
           "air": false,
@@ -5043,6 +5406,7 @@
           "aim": 0.5,
           "salvo_length": 10,
           "ammo": 10,
+          "supply_cost": 5,
           "count": 4,
           "turret": false,
           "air": false,
@@ -5063,6 +5427,7 @@
           "aim": 0.8,
           "salvo_length": 3,
           "ammo": 20,
+          "supply_cost": 3,
           "count": 1,
           "turret": false,
           "air": false,
@@ -5115,6 +5480,7 @@
           "aim": 2,
           "salvo_length": 1,
           "ammo": 10,
+          "supply_cost": 12,
           "count": 4,
           "turret": false,
           "air": false,
@@ -5135,6 +5501,7 @@
           "aim": 0.8,
           "salvo_length": 3,
           "ammo": 20,
+          "supply_cost": 3,
           "count": 1,
           "turret": false,
           "air": false,
@@ -5187,6 +5554,7 @@
           "aim": 2,
           "salvo_length": 1,
           "ammo": 10,
+          "supply_cost": 12,
           "count": 4,
           "turret": false,
           "air": false,
@@ -5207,6 +5575,7 @@
           "aim": 0.8,
           "salvo_length": 3,
           "ammo": 20,
+          "supply_cost": 3,
           "count": 1,
           "turret": false,
           "air": false,
@@ -5262,6 +5631,7 @@
           "aim": 2,
           "salvo_length": 1,
           "ammo": 15,
+          "supply_cost": 25,
           "count": 1,
           "turret": true,
           "air": false,
@@ -5317,6 +5687,7 @@
           "aim": 2,
           "salvo_length": 1,
           "ammo": 20,
+          "supply_cost": 25,
           "count": 1,
           "turret": true,
           "air": false,
@@ -5337,6 +5708,7 @@
           "aim": 0.5,
           "salvo_length": 10,
           "ammo": 15,
+          "supply_cost": 5,
           "count": 1,
           "turret": true,
           "air": true,
@@ -5390,6 +5762,7 @@
           "aim": 2.5,
           "salvo_length": 2,
           "ammo": 10,
+          "supply_cost": 25,
           "count": 1,
           "turret": true,
           "air": false,
@@ -5442,6 +5815,7 @@
           "aim": 0.8,
           "salvo_length": 3,
           "ammo": 20,
+          "supply_cost": 3,
           "count": 2,
           "turret": false,
           "air": false,
@@ -5462,6 +5836,7 @@
           "aim": 1.5,
           "salvo_length": 1,
           "ammo": 5,
+          "supply_cost": 20,
           "count": 1,
           "turret": false,
           "air": false,
@@ -5514,6 +5889,7 @@
           "aim": 0.8,
           "salvo_length": 3,
           "ammo": 20,
+          "supply_cost": 3,
           "count": 2,
           "turret": false,
           "air": false,
@@ -5534,6 +5910,7 @@
           "aim": 1,
           "salvo_length": 1,
           "ammo": 10,
+          "supply_cost": 5,
           "count": 1,
           "turret": false,
           "air": false,
@@ -5586,6 +5963,7 @@
           "aim": 0.8,
           "salvo_length": 3,
           "ammo": 20,
+          "supply_cost": 3,
           "count": 2,
           "turret": false,
           "air": false,
@@ -5606,6 +5984,7 @@
           "aim": 1,
           "salvo_length": 1,
           "ammo": 10,
+          "supply_cost": 5,
           "count": 1,
           "turret": false,
           "air": false,
@@ -5658,6 +6037,7 @@
           "aim": 0.8,
           "salvo_length": 3,
           "ammo": 20,
+          "supply_cost": 3,
           "count": 2,
           "turret": false,
           "air": false,
@@ -5678,6 +6058,7 @@
           "aim": 1,
           "salvo_length": 2,
           "ammo": 20,
+          "supply_cost": 4,
           "count": 1,
           "turret": false,
           "air": false,
@@ -5730,6 +6111,7 @@
           "aim": 0.8,
           "salvo_length": 3,
           "ammo": 20,
+          "supply_cost": 3,
           "count": 2,
           "turret": false,
           "air": false,
@@ -5750,6 +6132,7 @@
           "aim": 1,
           "salvo_length": 2,
           "ammo": 20,
+          "supply_cost": 4,
           "count": 1,
           "turret": false,
           "air": false,
@@ -5802,6 +6185,7 @@
           "aim": 0.8,
           "salvo_length": 3,
           "ammo": 20,
+          "supply_cost": 3,
           "count": 2,
           "turret": false,
           "air": false,
@@ -5822,6 +6206,7 @@
           "aim": 1.5,
           "salvo_length": 1,
           "ammo": 5,
+          "supply_cost": 20,
           "count": 1,
           "turret": false,
           "air": false,
@@ -5874,6 +6259,7 @@
           "aim": 0.8,
           "salvo_length": 3,
           "ammo": 20,
+          "supply_cost": 3,
           "count": 2,
           "turret": false,
           "air": false,
@@ -5894,6 +6280,7 @@
           "aim": 1.5,
           "salvo_length": 1,
           "ammo": 5,
+          "supply_cost": 20,
           "count": 1,
           "turret": false,
           "air": false,
@@ -5907,9 +6294,10 @@
       "name": "Ion Battery",
       "category": "ART",
       "tags": [
-        "artillery"
+        "artillery",
+        "towed"
       ],
-      "cost": 130,
+      "cost": 100,
       "forward": 0,
       "hp": 6,
       "road": 7.8,
@@ -5930,10 +6318,15 @@
       "covered_stealth": 0.25,
       "aura": 0,
       "capacity": 0,
-      "can_be_transported": false,
+      "can_be_transported": true,
       "transport_size": 2,
       "model_count": 1,
       "veterancy_bonus": 0.1,
+      "deployment": {
+        "setup": 4.5,
+        "pack": 6,
+        "hitch": 2.5
+      },
       "weapons": [
         {
           "id": "vanguard_ion_cannon_heavy",
@@ -5949,11 +6342,12 @@
           "damage": 80,
           "penetration": 120,
           "suppression": 400,
-          "rate": 2,
-          "reload": 12,
-          "aim": 3,
-          "salvo_length": 1,
+          "rate": 24,
+          "reload": 32,
+          "aim": 6,
+          "salvo_length": 3,
           "ammo": 8,
+          "supply_cost": 65,
           "count": 1,
           "turret": true,
           "air": false,
@@ -6007,6 +6401,7 @@
           "aim": 0.5,
           "salvo_length": 15,
           "ammo": 20,
+          "supply_cost": 8,
           "count": 1,
           "turret": true,
           "air": true,
@@ -6027,6 +6422,7 @@
           "aim": 0,
           "salvo_length": 1,
           "ammo": 20,
+          "supply_cost": 0,
           "count": 1,
           "turret": false,
           "air": false,
@@ -6080,6 +6476,7 @@
           "aim": 1.5,
           "salvo_length": 1,
           "ammo": 10,
+          "supply_cost": 15,
           "count": 1,
           "turret": true,
           "air": false,
@@ -6100,6 +6497,7 @@
           "aim": 0,
           "salvo_length": 1,
           "ammo": 20,
+          "supply_cost": 0,
           "count": 1,
           "turret": false,
           "air": false,
@@ -6152,6 +6550,7 @@
           "aim": 0.3,
           "salvo_length": 3,
           "ammo": 20,
+          "supply_cost": 1,
           "count": 5,
           "turret": false,
           "air": false,
@@ -6172,6 +6571,7 @@
           "aim": 0.1,
           "salvo_length": 1,
           "ammo": 20,
+          "supply_cost": 0,
           "count": 5,
           "turret": false,
           "air": false,
@@ -6224,6 +6624,7 @@
           "aim": 0.3,
           "salvo_length": 3,
           "ammo": 20,
+          "supply_cost": 1,
           "count": 5,
           "turret": false,
           "air": false,
@@ -6244,6 +6645,7 @@
           "aim": 0.1,
           "salvo_length": 1,
           "ammo": 20,
+          "supply_cost": 0,
           "count": 5,
           "turret": false,
           "air": false,
@@ -6297,11 +6699,83 @@
           "aim": 0.5,
           "salvo_length": 6,
           "ammo": 10,
+          "supply_cost": 4,
           "count": 1,
           "turret": false,
           "air": true,
           "ground": true,
           "smoke": null
+        }
+      ]
+    },
+    {
+      "id": "vanguard_light_howitzer",
+      "name": "Harrier 100 mm Howitzer",
+      "category": "ART",
+      "tags": [
+        "artillery",
+        "towed"
+      ],
+      "cost": 45,
+      "forward": 0,
+      "hp": 5,
+      "road": 7.8,
+      "speed": 4,
+      "rotation": 4,
+      "turret_deg_per_sec": 24,
+      "armor": [
+        6,
+        3,
+        0,
+        0
+      ],
+      "optics": "Normal",
+      "stealth_rating": "Medium",
+      "sight": 1500,
+      "stealth": 0.25,
+      "commander": false,
+      "covered_stealth": 0.48,
+      "aura": 0,
+      "capacity": 0,
+      "can_be_transported": true,
+      "transport_size": 2,
+      "model_count": 1,
+      "veterancy_bonus": 0.1,
+      "deployment": {
+        "setup": 2.5,
+        "pack": 4.5,
+        "hitch": 2.5
+      },
+      "weapons": [
+        {
+          "id": "vanguard_howitzer_100mm",
+          "name": "100 mm Light Howitzer",
+          "range": 10000,
+          "accuracy": 0.55,
+          "moving_accuracy": null,
+          "artillery": {
+            "blastRadius": 26,
+            "minSpread": 5,
+            "maxSpread": 43
+          },
+          "damage": 45,
+          "penetration": 65,
+          "suppression": 240,
+          "rate": 40,
+          "reload": 22,
+          "aim": 5,
+          "salvo_length": 3,
+          "ammo": 18,
+          "supply_cost": 25,
+          "count": 1,
+          "turret": true,
+          "air": false,
+          "ground": true,
+          "smoke": {
+            "radius": 40,
+            "duration": 45,
+            "opacity": 1
+          }
         }
       ]
     },
@@ -6354,6 +6828,7 @@
           "aim": 1,
           "salvo_length": 1,
           "ammo": 3,
+          "supply_cost": 40,
           "count": 1,
           "turret": false,
           "air": true,
@@ -6412,6 +6887,7 @@
           "aim": 1,
           "salvo_length": 1,
           "ammo": 3,
+          "supply_cost": 40,
           "count": 1,
           "turret": false,
           "air": true,
@@ -6469,6 +6945,7 @@
           "aim": 1,
           "salvo_length": 1,
           "ammo": 3,
+          "supply_cost": 40,
           "count": 1,
           "turret": false,
           "air": true,
@@ -6525,6 +7002,7 @@
           "aim": 1.2,
           "salvo_length": 2,
           "ammo": 8,
+          "supply_cost": 50,
           "count": 2,
           "turret": true,
           "air": true,
@@ -6545,6 +7023,7 @@
           "aim": 0.5,
           "salvo_length": 10,
           "ammo": 15,
+          "supply_cost": 5,
           "count": 1,
           "turret": true,
           "air": true,
@@ -6600,6 +7079,7 @@
           "aim": 0.8,
           "salvo_length": 3,
           "ammo": 20,
+          "supply_cost": 3,
           "count": 2,
           "turret": false,
           "air": false,
@@ -6616,7 +7096,7 @@
         "artillery",
         "indirect_fire"
       ],
-      "cost": 55,
+      "cost": 40,
       "forward": 0,
       "hp": 5,
       "road": 12,
@@ -6640,6 +7120,10 @@
       "transport_size": 1,
       "model_count": 1,
       "veterancy_bonus": 0.1,
+      "deployment": {
+        "setup": 1.5,
+        "pack": 2
+      },
       "weapons": [
         {
           "id": "vanguard_plasma_mortar_weapon",
@@ -6652,14 +7136,15 @@
             "minSpread": 5,
             "maxSpread": 45
           },
-          "damage": 30,
+          "damage": 35,
           "penetration": 40,
-          "suppression": 300,
-          "rate": 3,
-          "reload": 8,
-          "aim": 2.5,
-          "salvo_length": 1,
+          "suppression": 225,
+          "rate": 50,
+          "reload": 16,
+          "aim": 2,
+          "salvo_length": 3,
           "ammo": 10,
+          "supply_cost": 10,
           "count": 1,
           "turret": false,
           "air": false,
@@ -6684,6 +7169,7 @@
           "aim": 0.3,
           "salvo_length": 3,
           "ammo": 20,
+          "supply_cost": 1,
           "count": 2,
           "turret": false,
           "air": false,
@@ -6741,6 +7227,7 @@
           "aim": 4.2,
           "salvo_length": 1,
           "ammo": 4,
+          "supply_cost": 65,
           "count": 1,
           "turret": true,
           "air": true,
@@ -6794,6 +7281,7 @@
           "aim": 0.5,
           "salvo_length": 15,
           "ammo": 20,
+          "supply_cost": 8,
           "count": 1,
           "turret": false,
           "air": true,
@@ -6814,6 +7302,7 @@
           "aim": 0.5,
           "salvo_length": 18,
           "ammo": 20,
+          "supply_cost": 10,
           "count": 2,
           "turret": false,
           "air": false,
@@ -6834,6 +7323,7 @@
           "aim": 1.5,
           "salvo_length": 1,
           "ammo": 10,
+          "supply_cost": 15,
           "count": 1,
           "turret": false,
           "air": false,
@@ -6887,6 +7377,7 @@
           "aim": 1,
           "salvo_length": 2,
           "ammo": 10,
+          "supply_cost": 20,
           "count": 1,
           "turret": false,
           "air": true,
@@ -6907,6 +7398,7 @@
           "aim": 1.2,
           "salvo_length": 1,
           "ammo": 10,
+          "supply_cost": 8,
           "count": 2,
           "turret": false,
           "air": false,
@@ -6927,6 +7419,7 @@
           "aim": 1,
           "salvo_length": 1,
           "ammo": 10,
+          "supply_cost": 20,
           "count": 4,
           "turret": false,
           "air": true,
@@ -6979,6 +7472,7 @@
           "aim": 0.8,
           "salvo_length": 3,
           "ammo": 20,
+          "supply_cost": 3,
           "count": 5,
           "turret": false,
           "air": false,
@@ -7035,6 +7529,7 @@
           "aim": 0.8,
           "salvo_length": 3,
           "ammo": 15,
+          "supply_cost": 3,
           "count": 1,
           "turret": false,
           "air": false,
@@ -7090,6 +7585,7 @@
           "aim": 2.5,
           "salvo_length": 1,
           "ammo": 10,
+          "supply_cost": 5,
           "count": 2,
           "turret": false,
           "air": false,
@@ -7110,6 +7606,7 @@
           "aim": 0.3,
           "salvo_length": 3,
           "ammo": 15,
+          "supply_cost": 1,
           "count": 2,
           "turret": false,
           "air": false,
@@ -7197,6 +7694,7 @@
           "aim": 4.2,
           "salvo_length": 1,
           "ammo": 6,
+          "supply_cost": 65,
           "count": 1,
           "turret": true,
           "air": true,
@@ -7250,6 +7748,7 @@
           "aim": 1,
           "salvo_length": 2,
           "ammo": 10,
+          "supply_cost": 20,
           "count": 1,
           "turret": false,
           "air": true,
@@ -7270,6 +7769,7 @@
           "aim": 0.5,
           "salvo_length": 4,
           "ammo": 10,
+          "supply_cost": 12,
           "count": 1,
           "turret": false,
           "air": true,
@@ -7323,6 +7823,7 @@
           "aim": 0.5,
           "salvo_length": 10,
           "ammo": 15,
+          "supply_cost": 5,
           "count": 1,
           "turret": true,
           "air": true,
@@ -7376,6 +7877,7 @@
           "aim": 0.6,
           "salvo_length": 4,
           "ammo": 20,
+          "supply_cost": 2,
           "count": 1,
           "turret": true,
           "air": false,
@@ -7429,6 +7931,7 @@
           "aim": 0.5,
           "salvo_length": 10,
           "ammo": 10,
+          "supply_cost": 5,
           "count": 1,
           "turret": true,
           "air": false,
@@ -7482,6 +7985,7 @@
           "aim": 1.5,
           "salvo_length": 1,
           "ammo": 10,
+          "supply_cost": 15,
           "count": 1,
           "turret": true,
           "air": false,
@@ -7536,6 +8040,7 @@
           "aim": 1.5,
           "salvo_length": 1,
           "ammo": 4,
+          "supply_cost": 65,
           "count": 1,
           "turret": true,
           "air": true,
@@ -7591,6 +8096,7 @@
           "aim": 1.2,
           "salvo_length": 1,
           "ammo": 6,
+          "supply_cost": 80,
           "count": 1,
           "turret": false,
           "air": true,
@@ -7646,6 +8152,7 @@
           "aim": 1.2,
           "salvo_length": 1,
           "ammo": 8,
+          "supply_cost": 80,
           "count": 1,
           "turret": false,
           "air": true,
@@ -7699,6 +8206,7 @@
           "aim": 0.5,
           "salvo_length": 15,
           "ammo": 20,
+          "supply_cost": 8,
           "count": 1,
           "turret": false,
           "air": true,
@@ -7719,6 +8227,7 @@
           "aim": 1.5,
           "salvo_length": 2,
           "ammo": 10,
+          "supply_cost": 15,
           "count": 1,
           "turret": false,
           "air": true,
@@ -7772,6 +8281,7 @@
           "aim": 1,
           "salvo_length": 2,
           "ammo": 10,
+          "supply_cost": 20,
           "count": 1,
           "turret": false,
           "air": true,
@@ -7792,6 +8302,7 @@
           "aim": 1.2,
           "salvo_length": 2,
           "ammo": 10,
+          "supply_cost": 50,
           "count": 1,
           "turret": false,
           "air": true,
@@ -7848,9 +8359,100 @@
           "aim": 1.25,
           "salvo_length": 1,
           "ammo": 90,
+          "supply_cost": 10,
           "count": 1,
           "turret": true,
           "air": true,
+          "ground": true,
+          "smoke": null
+        }
+      ]
+    },
+    {
+      "id": "vanguard_thunderhead",
+      "name": "Thunderhead 152 mm",
+      "category": "ART",
+      "tags": [
+        "tracked"
+      ],
+      "cost": 180,
+      "forward": 0,
+      "hp": 10,
+      "road": 85,
+      "speed": 52,
+      "rotation": 8,
+      "turret_deg_per_sec": 20,
+      "armor": [
+        65,
+        40,
+        25,
+        20
+      ],
+      "optics": "Normal",
+      "stealth_rating": "Poor",
+      "sight": 1500,
+      "stealth": 0.08,
+      "commander": false,
+      "covered_stealth": 0.25,
+      "aura": 0,
+      "capacity": 0,
+      "can_be_transported": false,
+      "transport_size": 1,
+      "model_count": 1,
+      "veterancy_bonus": 0.1,
+      "deployment": {
+        "setup": 4,
+        "pack": 2.25
+      },
+      "weapons": [
+        {
+          "id": "vanguard_howitzer_152mm",
+          "name": "152 mm Howitzer",
+          "range": 20000,
+          "accuracy": 0.62,
+          "moving_accuracy": null,
+          "artillery": {
+            "blastRadius": 37,
+            "minSpread": 7,
+            "maxSpread": 70
+          },
+          "damage": 75,
+          "penetration": 100,
+          "suppression": 400,
+          "rate": 30,
+          "reload": 34,
+          "aim": 7.5,
+          "salvo_length": 3,
+          "ammo": 24,
+          "supply_cost": 50,
+          "count": 1,
+          "turret": true,
+          "air": false,
+          "ground": true,
+          "smoke": {
+            "radius": 50,
+            "duration": 45,
+            "opacity": 1
+          }
+        },
+        {
+          "id": "vanguard_light_pulse_turret",
+          "name": "Light Pulse Turret",
+          "range": 400,
+          "accuracy": 0.5,
+          "moving_accuracy": 0.2,
+          "damage": 1,
+          "penetration": 5,
+          "suppression": 8,
+          "rate": 80,
+          "reload": 2,
+          "aim": 0.6,
+          "salvo_length": 4,
+          "ammo": 20,
+          "supply_cost": 2,
+          "count": 1,
+          "turret": true,
+          "air": false,
           "ground": true,
           "smoke": null
         }
@@ -7901,6 +8503,7 @@
           "aim": 1,
           "salvo_length": 6,
           "ammo": 10,
+          "supply_cost": 200,
           "count": 2,
           "turret": false,
           "air": false,
@@ -7954,6 +8557,7 @@
           "aim": 2,
           "salvo_length": 2,
           "ammo": 20,
+          "supply_cost": 100,
           "count": 1,
           "turret": false,
           "air": true,
@@ -7974,6 +8578,7 @@
           "aim": 1,
           "salvo_length": 2,
           "ammo": 10,
+          "supply_cost": 20,
           "count": 2,
           "turret": false,
           "air": true,
@@ -7994,6 +8599,7 @@
           "aim": 0.5,
           "salvo_length": 10,
           "ammo": 20,
+          "supply_cost": 5,
           "count": 4,
           "turret": false,
           "air": true,
@@ -8049,6 +8655,7 @@
           "aim": 1.25,
           "salvo_length": 1,
           "ammo": 60,
+          "supply_cost": 10,
           "count": 1,
           "turret": false,
           "air": true,
@@ -8106,6 +8713,7 @@
           "aim": 1.8,
           "salvo_length": 1,
           "ammo": 3,
+          "supply_cost": 100,
           "count": 1,
           "turret": true,
           "air": true,
@@ -8223,7 +8831,7 @@
       },
       "roster": [
         {
-          "unit": 50,
+          "unit": 51,
           "max_cards": 4,
           "availability": [
             8,
@@ -8232,11 +8840,11 @@
           ],
           "transports": [
             22,
-            54
+            55
           ]
         },
         {
-          "unit": 51,
+          "unit": 52,
           "max_cards": 2,
           "availability": [
             6,
@@ -8248,7 +8856,7 @@
           ]
         },
         {
-          "unit": 57,
+          "unit": 58,
           "max_cards": 2,
           "availability": [
             12,
@@ -8257,7 +8865,7 @@
           ],
           "transports": [
             22,
-            43
+            44
           ]
         },
         {
@@ -8269,8 +8877,8 @@
             3
           ],
           "transports": [
-            43,
-            54
+            44,
+            55
           ]
         },
         {
@@ -8282,12 +8890,12 @@
             0
           ],
           "transports": [
-            43,
-            54
+            44,
+            55
           ]
         },
         {
-          "unit": 42,
+          "unit": 43,
           "max_cards": 3,
           "availability": [
             12,
@@ -8295,8 +8903,8 @@
             0
           ],
           "transports": [
-            43,
-            54
+            44,
+            55
           ]
         },
         {
@@ -8308,8 +8916,8 @@
             0
           ],
           "transports": [
-            43,
-            54
+            44,
+            55
           ]
         },
         {
@@ -8321,12 +8929,12 @@
             0
           ],
           "transports": [
-            43,
-            54
+            44,
+            55
           ]
         },
         {
-          "unit": 34,
+          "unit": 35,
           "max_cards": 2,
           "availability": [
             3,
@@ -8334,11 +8942,11 @@
             0
           ],
           "transports": [
-            54
+            55
           ]
         },
         {
-          "unit": 49,
+          "unit": 50,
           "max_cards": 4,
           "availability": [
             2,
@@ -8346,8 +8954,8 @@
             1
           ],
           "transports": [
-            43,
-            54
+            44,
+            55
           ]
         },
         {
@@ -8359,8 +8967,8 @@
             3
           ],
           "transports": [
-            43,
-            54,
+            44,
+            55,
             22
           ]
         },
@@ -8385,7 +8993,7 @@
           "transports": []
         },
         {
-          "unit": 39,
+          "unit": 40,
           "max_cards": 4,
           "availability": [
             2,
@@ -8395,18 +9003,8 @@
           "transports": []
         },
         {
-          "unit": 38,
+          "unit": 39,
           "max_cards": 3,
-          "availability": [
-            2,
-            1,
-            0
-          ],
-          "transports": []
-        },
-        {
-          "unit": 45,
-          "max_cards": 2,
           "availability": [
             2,
             1,
@@ -8425,7 +9023,17 @@
           "transports": []
         },
         {
-          "unit": 44,
+          "unit": 47,
+          "max_cards": 2,
+          "availability": [
+            2,
+            1,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 45,
           "max_cards": 4,
           "availability": [
             4,
@@ -8435,7 +9043,7 @@
           "transports": []
         },
         {
-          "unit": 47,
+          "unit": 48,
           "max_cards": 1,
           "availability": [
             6,
@@ -8455,7 +9063,7 @@
           "transports": []
         },
         {
-          "unit": 40,
+          "unit": 41,
           "max_cards": 3,
           "availability": [
             2,
@@ -8465,7 +9073,7 @@
           "transports": []
         },
         {
-          "unit": 37,
+          "unit": 38,
           "max_cards": 3,
           "availability": [
             2,
@@ -8475,7 +9083,7 @@
           "transports": []
         },
         {
-          "unit": 59,
+          "unit": 60,
           "max_cards": 1,
           "availability": [
             2,
@@ -8515,7 +9123,7 @@
           "transports": []
         },
         {
-          "unit": 48,
+          "unit": 49,
           "max_cards": 2,
           "availability": [
             6,
@@ -8523,8 +9131,8 @@
             3
           ],
           "transports": [
-            43,
-            54
+            44,
+            55
           ]
         },
         {
@@ -8538,7 +9146,7 @@
           "transports": []
         },
         {
-          "unit": 53,
+          "unit": 54,
           "max_cards": 2,
           "availability": [
             3,
@@ -8558,7 +9166,7 @@
           "transports": []
         },
         {
-          "unit": 29,
+          "unit": 30,
           "max_cards": 2,
           "availability": [
             8,
@@ -8566,12 +9174,12 @@
             4
           ],
           "transports": [
-            43,
-            54
+            44,
+            55
           ]
         },
         {
-          "unit": 30,
+          "unit": 31,
           "max_cards": 1,
           "availability": [
             10,
@@ -8579,12 +9187,12 @@
             0
           ],
           "transports": [
-            43,
-            54
+            44,
+            55
           ]
         },
         {
-          "unit": 31,
+          "unit": 32,
           "max_cards": 1,
           "availability": [
             0,
@@ -8592,12 +9200,12 @@
             6
           ],
           "transports": [
-            43,
-            54
+            44,
+            55
           ]
         },
         {
-          "unit": 35,
+          "unit": 36,
           "max_cards": 2,
           "availability": [
             3,
@@ -8617,7 +9225,7 @@
           "transports": []
         },
         {
-          "unit": 36,
+          "unit": 37,
           "max_cards": 1,
           "availability": [
             2,
@@ -8637,10 +9245,60 @@
           "transports": []
         },
         {
+          "unit": 70,
+          "max_cards": 1,
+          "availability": [
+            12,
+            0,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 68,
+          "max_cards": 1,
+          "availability": [
+            8,
+            0,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 69,
+          "max_cards": 1,
+          "availability": [
+            4,
+            0,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 67,
+          "max_cards": 1,
+          "availability": [
+            12,
+            0,
+            0
+          ],
+          "transports": []
+        },
+        {
           "unit": 65,
           "max_cards": 1,
           "availability": [
-            3,
+            8,
+            0,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 66,
+          "max_cards": 1,
+          "availability": [
+            4,
             0,
             0
           ],
@@ -8650,21 +9308,23 @@
           "unit": 64,
           "max_cards": 1,
           "availability": [
-            2,
+            1,
             0,
             0
           ],
           "transports": []
         },
         {
-          "unit": 63,
+          "unit": 29,
           "max_cards": 1,
           "availability": [
-            1,
-            0,
-            0
+            4,
+            3,
+            2
           ],
-          "transports": []
+          "transports": [
+            55
+          ]
         }
       ]
     },
@@ -8788,7 +9448,7 @@
           "transports": []
         },
         {
-          "unit": 56,
+          "unit": 57,
           "max_cards": 2,
           "availability": [
             12,
@@ -8798,11 +9458,11 @@
           "transports": [
             0,
             9,
-            54
+            55
           ]
         },
         {
-          "unit": 58,
+          "unit": 59,
           "max_cards": 2,
           "availability": [
             8,
@@ -8815,7 +9475,7 @@
           ]
         },
         {
-          "unit": 50,
+          "unit": 51,
           "max_cards": 2,
           "availability": [
             6,
@@ -8828,7 +9488,7 @@
           ]
         },
         {
-          "unit": 52,
+          "unit": 53,
           "max_cards": 1,
           "availability": [
             4,
@@ -8841,7 +9501,7 @@
           ]
         },
         {
-          "unit": 32,
+          "unit": 33,
           "max_cards": 4,
           "availability": [
             16,
@@ -8849,7 +9509,7 @@
             0
           ],
           "transports": [
-            54
+            55
           ]
         },
         {
@@ -8862,7 +9522,7 @@
           ],
           "transports": [
             9,
-            54
+            55
           ]
         },
         {
@@ -8879,7 +9539,7 @@
           ]
         },
         {
-          "unit": 47,
+          "unit": 48,
           "max_cards": 3,
           "availability": [
             4,
@@ -8889,7 +9549,7 @@
           "transports": []
         },
         {
-          "unit": 55,
+          "unit": 56,
           "max_cards": 1,
           "availability": [
             3,
@@ -8899,7 +9559,7 @@
           "transports": []
         },
         {
-          "unit": 44,
+          "unit": 45,
           "max_cards": 2,
           "availability": [
             4,
@@ -8909,7 +9569,7 @@
           "transports": []
         },
         {
-          "unit": 40,
+          "unit": 41,
           "max_cards": 2,
           "availability": [
             2,
@@ -8919,7 +9579,7 @@
           "transports": []
         },
         {
-          "unit": 37,
+          "unit": 38,
           "max_cards": 2,
           "availability": [
             2,
@@ -8992,7 +9652,7 @@
           "transports": []
         },
         {
-          "unit": 48,
+          "unit": 49,
           "max_cards": 2,
           "availability": [
             6,
@@ -9015,7 +9675,7 @@
           "transports": []
         },
         {
-          "unit": 53,
+          "unit": 54,
           "max_cards": 2,
           "availability": [
             3,
@@ -9035,7 +9695,7 @@
           "transports": []
         },
         {
-          "unit": 29,
+          "unit": 30,
           "max_cards": 2,
           "availability": [
             8,
@@ -9048,7 +9708,7 @@
           ]
         },
         {
-          "unit": 30,
+          "unit": 31,
           "max_cards": 1,
           "availability": [
             10,
@@ -9061,7 +9721,7 @@
           ]
         },
         {
-          "unit": 31,
+          "unit": 32,
           "max_cards": 1,
           "availability": [
             0,
@@ -9074,10 +9734,60 @@
           ]
         },
         {
+          "unit": 70,
+          "max_cards": 1,
+          "availability": [
+            12,
+            0,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 68,
+          "max_cards": 1,
+          "availability": [
+            8,
+            0,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 69,
+          "max_cards": 1,
+          "availability": [
+            4,
+            0,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 67,
+          "max_cards": 1,
+          "availability": [
+            12,
+            0,
+            0
+          ],
+          "transports": []
+        },
+        {
           "unit": 65,
           "max_cards": 1,
           "availability": [
-            3,
+            8,
+            0,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 66,
+          "max_cards": 1,
+          "availability": [
+            4,
             0,
             0
           ],
@@ -9087,21 +9797,36 @@
           "unit": 64,
           "max_cards": 1,
           "availability": [
-            2,
+            1,
             0,
             0
           ],
           "transports": []
         },
         {
-          "unit": 63,
+          "unit": 35,
+          "max_cards": 2,
+          "availability": [
+            4,
+            3,
+            2
+          ],
+          "transports": [
+            55,
+            0
+          ]
+        },
+        {
+          "unit": 29,
           "max_cards": 1,
           "availability": [
-            1,
-            0,
-            0
+            4,
+            3,
+            2
           ],
-          "transports": []
+          "transports": [
+            55
+          ]
         }
       ]
     },
@@ -9182,12 +9907,12 @@
             3
           ],
           "transports": [
-            54,
+            55,
             0
           ]
         },
         {
-          "unit": 55,
+          "unit": 56,
           "max_cards": 6,
           "availability": [
             3,
@@ -9207,7 +9932,7 @@
           "transports": []
         },
         {
-          "unit": 59,
+          "unit": 60,
           "max_cards": 1,
           "availability": [
             4,
@@ -9224,7 +9949,10 @@
             4,
             3
           ],
-          "transports": []
+          "transports": [
+            55,
+            0
+          ]
         },
         {
           "unit": 21,
@@ -9234,10 +9962,13 @@
             2,
             0
           ],
-          "transports": []
+          "transports": [
+            55,
+            0
+          ]
         },
         {
-          "unit": 34,
+          "unit": 35,
           "max_cards": 4,
           "availability": [
             3,
@@ -9246,11 +9977,11 @@
           ],
           "transports": [
             0,
-            54
+            55
           ]
         },
         {
-          "unit": 32,
+          "unit": 33,
           "max_cards": 5,
           "availability": [
             18,
@@ -9258,11 +9989,11 @@
             0
           ],
           "transports": [
-            54
+            55
           ]
         },
         {
-          "unit": 56,
+          "unit": 57,
           "max_cards": 2,
           "availability": [
             12,
@@ -9271,11 +10002,11 @@
           ],
           "transports": [
             9,
-            54
+            55
           ]
         },
         {
-          "unit": 58,
+          "unit": 59,
           "max_cards": 2,
           "availability": [
             8,
@@ -9288,7 +10019,7 @@
           ]
         },
         {
-          "unit": 50,
+          "unit": 51,
           "max_cards": 2,
           "availability": [
             6,
@@ -9297,7 +10028,7 @@
           ],
           "transports": [
             8,
-            54
+            55
           ]
         },
         {
@@ -9310,7 +10041,7 @@
           ],
           "transports": [
             9,
-            54
+            55
           ]
         },
         {
@@ -9335,7 +10066,7 @@
           ],
           "transports": [
             0,
-            54
+            55
           ]
         },
         {
@@ -9349,7 +10080,7 @@
           "transports": [
             9,
             0,
-            54
+            55
           ]
         },
         {
@@ -9363,11 +10094,11 @@
           "transports": [
             9,
             0,
-            54
+            55
           ]
         },
         {
-          "unit": 42,
+          "unit": 43,
           "max_cards": 3,
           "availability": [
             6,
@@ -9376,11 +10107,11 @@
           ],
           "transports": [
             0,
-            54
+            55
           ]
         },
         {
-          "unit": 49,
+          "unit": 50,
           "max_cards": 3,
           "availability": [
             4,
@@ -9388,7 +10119,7 @@
             2
           ],
           "transports": [
-            54
+            55
           ]
         },
         {
@@ -9412,7 +10143,7 @@
           "transports": []
         },
         {
-          "unit": 44,
+          "unit": 45,
           "max_cards": 2,
           "availability": [
             4,
@@ -9422,7 +10153,7 @@
           "transports": []
         },
         {
-          "unit": 47,
+          "unit": 48,
           "max_cards": 2,
           "availability": [
             6,
@@ -9432,7 +10163,7 @@
           "transports": []
         },
         {
-          "unit": 41,
+          "unit": 42,
           "max_cards": 1,
           "availability": [
             3,
@@ -9472,7 +10203,7 @@
           "transports": []
         },
         {
-          "unit": 48,
+          "unit": 49,
           "max_cards": 2,
           "availability": [
             6,
@@ -9481,7 +10212,7 @@
           ],
           "transports": [
             0,
-            54
+            55
           ]
         },
         {
@@ -9495,7 +10226,7 @@
           "transports": []
         },
         {
-          "unit": 53,
+          "unit": 54,
           "max_cards": 2,
           "availability": [
             3,
@@ -9515,7 +10246,7 @@
           "transports": []
         },
         {
-          "unit": 29,
+          "unit": 30,
           "max_cards": 2,
           "availability": [
             8,
@@ -9524,11 +10255,11 @@
           ],
           "transports": [
             0,
-            54
+            55
           ]
         },
         {
-          "unit": 30,
+          "unit": 31,
           "max_cards": 1,
           "availability": [
             10,
@@ -9537,11 +10268,11 @@
           ],
           "transports": [
             0,
-            54
+            55
           ]
         },
         {
-          "unit": 31,
+          "unit": 32,
           "max_cards": 1,
           "availability": [
             0,
@@ -9550,14 +10281,64 @@
           ],
           "transports": [
             0,
-            54
+            55
           ]
+        },
+        {
+          "unit": 70,
+          "max_cards": 1,
+          "availability": [
+            12,
+            0,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 68,
+          "max_cards": 1,
+          "availability": [
+            8,
+            0,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 69,
+          "max_cards": 1,
+          "availability": [
+            4,
+            0,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 67,
+          "max_cards": 1,
+          "availability": [
+            12,
+            0,
+            0
+          ],
+          "transports": []
         },
         {
           "unit": 65,
           "max_cards": 1,
           "availability": [
-            3,
+            8,
+            0,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 66,
+          "max_cards": 1,
+          "availability": [
+            4,
             0,
             0
           ],
@@ -9567,21 +10348,23 @@
           "unit": 64,
           "max_cards": 1,
           "availability": [
-            2,
+            1,
             0,
             0
           ],
           "transports": []
         },
         {
-          "unit": 63,
-          "max_cards": 1,
+          "unit": 29,
+          "max_cards": 2,
           "availability": [
-            1,
-            0,
-            0
+            4,
+            3,
+            2
           ],
-          "transports": []
+          "transports": [
+            55
+          ]
         }
       ]
     },
@@ -9656,7 +10439,7 @@
       },
       "roster": [
         {
-          "unit": 52,
+          "unit": 53,
           "max_cards": 2,
           "availability": [
             6,
@@ -9665,26 +10448,11 @@
           ],
           "transports": [
             8,
-            62
+            63
           ]
         },
         {
-          "unit": 56,
-          "max_cards": 4,
-          "availability": [
-            12,
-            8,
-            4
-          ],
-          "transports": [
-            8,
-            60,
-            0,
-            54
-          ]
-        },
-        {
-          "unit": 58,
+          "unit": 57,
           "max_cards": 4,
           "availability": [
             12,
@@ -9694,19 +10462,22 @@
           "transports": [
             8,
             61,
-            62
+            0,
+            55
           ]
         },
         {
-          "unit": 32,
-          "max_cards": 2,
+          "unit": 59,
+          "max_cards": 4,
           "availability": [
+            12,
             8,
-            0,
-            0
+            4
           ],
           "transports": [
-            54
+            8,
+            62,
+            63
           ]
         },
         {
@@ -9718,7 +10489,19 @@
             0
           ],
           "transports": [
-            60,
+            55
+          ]
+        },
+        {
+          "unit": 34,
+          "max_cards": 2,
+          "availability": [
+            8,
+            0,
+            0
+          ],
+          "transports": [
+            61,
             0
           ]
         },
@@ -9731,9 +10514,9 @@
             2
           ],
           "transports": [
-            60,
+            61,
             0,
-            54
+            55
           ]
         },
         {
@@ -9746,7 +10529,7 @@
           ],
           "transports": [
             8,
-            61
+            62
           ]
         },
         {
@@ -9758,9 +10541,9 @@
             2
           ],
           "transports": [
-            60,
+            61,
             0,
-            54
+            55
           ]
         },
         {
@@ -9773,7 +10556,7 @@
           ],
           "transports": [
             8,
-            61
+            62
           ]
         },
         {
@@ -9786,7 +10569,7 @@
           ],
           "transports": [
             8,
-            61
+            62
           ]
         },
         {
@@ -9813,14 +10596,24 @@
           "unit": 4,
           "max_cards": 1,
           "availability": [
-            1,
+            3,
             0,
             0
           ],
           "transports": []
         },
         {
-          "unit": 44,
+          "unit": 6,
+          "max_cards": 1,
+          "availability": [
+            4,
+            3,
+            2
+          ],
+          "transports": []
+        },
+        {
+          "unit": 45,
           "max_cards": 2,
           "availability": [
             3,
@@ -9830,7 +10623,7 @@
           "transports": []
         },
         {
-          "unit": 47,
+          "unit": 48,
           "max_cards": 3,
           "availability": [
             4,
@@ -9847,10 +10640,13 @@
             3,
             2
           ],
-          "transports": []
+          "transports": [
+            55,
+            0
+          ]
         },
         {
-          "unit": 55,
+          "unit": 56,
           "max_cards": 2,
           "availability": [
             3,
@@ -9870,7 +10666,7 @@
           "transports": []
         },
         {
-          "unit": 37,
+          "unit": 38,
           "max_cards": 2,
           "availability": [
             2,
@@ -9913,7 +10709,7 @@
           "transports": []
         },
         {
-          "unit": 48,
+          "unit": 49,
           "max_cards": 2,
           "availability": [
             6,
@@ -9936,7 +10732,7 @@
           "transports": []
         },
         {
-          "unit": 53,
+          "unit": 54,
           "max_cards": 2,
           "availability": [
             3,
@@ -9956,7 +10752,7 @@
           "transports": []
         },
         {
-          "unit": 29,
+          "unit": 30,
           "max_cards": 2,
           "availability": [
             8,
@@ -9969,7 +10765,7 @@
           ]
         },
         {
-          "unit": 30,
+          "unit": 31,
           "max_cards": 1,
           "availability": [
             10,
@@ -9982,7 +10778,7 @@
           ]
         },
         {
-          "unit": 31,
+          "unit": 32,
           "max_cards": 1,
           "availability": [
             0,
@@ -9995,7 +10791,7 @@
           ]
         },
         {
-          "unit": 35,
+          "unit": 36,
           "max_cards": 1,
           "availability": [
             2,
@@ -10005,10 +10801,60 @@
           "transports": []
         },
         {
+          "unit": 70,
+          "max_cards": 1,
+          "availability": [
+            12,
+            0,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 68,
+          "max_cards": 1,
+          "availability": [
+            8,
+            0,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 69,
+          "max_cards": 1,
+          "availability": [
+            4,
+            0,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 67,
+          "max_cards": 1,
+          "availability": [
+            12,
+            0,
+            0
+          ],
+          "transports": []
+        },
+        {
           "unit": 65,
           "max_cards": 1,
           "availability": [
-            3,
+            8,
+            0,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 66,
+          "max_cards": 1,
+          "availability": [
+            4,
             0,
             0
           ],
@@ -10018,21 +10864,36 @@
           "unit": 64,
           "max_cards": 1,
           "availability": [
-            2,
+            1,
             0,
             0
           ],
           "transports": []
         },
         {
-          "unit": 63,
+          "unit": 35,
+          "max_cards": 2,
+          "availability": [
+            4,
+            3,
+            2
+          ],
+          "transports": [
+            55,
+            0
+          ]
+        },
+        {
+          "unit": 29,
           "max_cards": 1,
           "availability": [
-            1,
-            0,
-            0
+            4,
+            3,
+            2
           ],
-          "transports": []
+          "transports": [
+            55
+          ]
         }
       ]
     },
@@ -10105,7 +10966,7 @@
       },
       "roster": [
         {
-          "unit": 70,
+          "unit": 75,
           "max_cards": 2,
           "availability": [
             2,
@@ -10115,7 +10976,7 @@
           "transports": []
         },
         {
-          "unit": 103,
+          "unit": 109,
           "max_cards": 1,
           "availability": [
             4,
@@ -10123,12 +10984,12 @@
             1
           ],
           "transports": [
-            110,
-            114
+            116,
+            120
           ]
         },
         {
-          "unit": 107,
+          "unit": 113,
           "max_cards": 4,
           "availability": [
             4,
@@ -10136,12 +10997,12 @@
             2
           ],
           "transports": [
-            110,
-            66
+            116,
+            71
           ]
         },
         {
-          "unit": 109,
+          "unit": 115,
           "max_cards": 4,
           "availability": [
             4,
@@ -10149,12 +11010,12 @@
             2
           ],
           "transports": [
-            110,
-            66
+            116,
+            71
           ]
         },
         {
-          "unit": 85,
+          "unit": 90,
           "max_cards": 1,
           "availability": [
             8,
@@ -10162,7 +11023,19 @@
             4
           ],
           "transports": [
-            67
+            72
+          ]
+        },
+        {
+          "unit": 96,
+          "max_cards": 1,
+          "availability": [
+            4,
+            3,
+            2
+          ],
+          "transports": [
+            116
           ]
         },
         {
@@ -10174,11 +11047,12 @@
             2
           ],
           "transports": [
-            110
+            72,
+            116
           ]
         },
         {
-          "unit": 86,
+          "unit": 93,
           "max_cards": 1,
           "availability": [
             4,
@@ -10186,25 +11060,12 @@
             2
           ],
           "transports": [
-            67,
-            110
+            72,
+            116
           ]
         },
         {
-          "unit": 88,
-          "max_cards": 1,
-          "availability": [
-            4,
-            3,
-            2
-          ],
-          "transports": [
-            67,
-            110
-          ]
-        },
-        {
-          "unit": 96,
+          "unit": 101,
           "max_cards": 4,
           "availability": [
             6,
@@ -10212,12 +11073,12 @@
             2
           ],
           "transports": [
-            110,
-            67
+            116,
+            72
           ]
         },
         {
-          "unit": 115,
+          "unit": 121,
           "max_cards": 4,
           "availability": [
             6,
@@ -10227,18 +11088,8 @@
           "transports": []
         },
         {
-          "unit": 117,
+          "unit": 123,
           "max_cards": 2,
-          "availability": [
-            4,
-            3,
-            2
-          ],
-          "transports": []
-        },
-        {
-          "unit": 102,
-          "max_cards": 4,
           "availability": [
             4,
             3,
@@ -10248,6 +11099,16 @@
         },
         {
           "unit": 108,
+          "max_cards": 4,
+          "availability": [
+            4,
+            3,
+            2
+          ],
+          "transports": []
+        },
+        {
+          "unit": 114,
           "max_cards": 2,
           "availability": [
             4,
@@ -10257,7 +11118,7 @@
           "transports": []
         },
         {
-          "unit": 120,
+          "unit": 126,
           "max_cards": 3,
           "availability": [
             2,
@@ -10267,7 +11128,7 @@
           "transports": []
         },
         {
-          "unit": 121,
+          "unit": 127,
           "max_cards": 3,
           "availability": [
             2,
@@ -10277,7 +11138,7 @@
           "transports": []
         },
         {
-          "unit": 83,
+          "unit": 88,
           "max_cards": 1,
           "availability": [
             3,
@@ -10287,7 +11148,7 @@
           "transports": []
         },
         {
-          "unit": 72,
+          "unit": 77,
           "max_cards": 1,
           "availability": [
             4,
@@ -10297,7 +11158,7 @@
           "transports": []
         },
         {
-          "unit": 116,
+          "unit": 122,
           "max_cards": 3,
           "availability": [
             6,
@@ -10307,32 +11168,12 @@
           "transports": []
         },
         {
-          "unit": 84,
+          "unit": 89,
           "max_cards": 1,
           "availability": [
             3,
             2,
             1
-          ],
-          "transports": []
-        },
-        {
-          "unit": 106,
-          "max_cards": 3,
-          "availability": [
-            2,
-            1,
-            0
-          ],
-          "transports": []
-        },
-        {
-          "unit": 105,
-          "max_cards": 3,
-          "availability": [
-            2,
-            1,
-            0
           ],
           "transports": []
         },
@@ -10347,7 +11188,27 @@
           "transports": []
         },
         {
-          "unit": 71,
+          "unit": 111,
+          "max_cards": 3,
+          "availability": [
+            2,
+            1,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 118,
+          "max_cards": 3,
+          "availability": [
+            2,
+            1,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 76,
           "max_cards": 2,
           "availability": [
             3,
@@ -10355,12 +11216,12 @@
             3
           ],
           "transports": [
-            67,
-            66
+            72,
+            71
           ]
         },
         {
-          "unit": 82,
+          "unit": 87,
           "max_cards": 2,
           "availability": [
             1,
@@ -10370,7 +11231,7 @@
           "transports": []
         },
         {
-          "unit": 125,
+          "unit": 132,
           "max_cards": 2,
           "availability": [
             6,
@@ -10378,12 +11239,12 @@
             3
           ],
           "transports": [
-            67,
-            66
+            72,
+            71
           ]
         },
         {
-          "unit": 122,
+          "unit": 128,
           "max_cards": 2,
           "availability": [
             4,
@@ -10393,7 +11254,7 @@
           "transports": []
         },
         {
-          "unit": 111,
+          "unit": 117,
           "max_cards": 2,
           "availability": [
             4,
@@ -10403,7 +11264,7 @@
           "transports": []
         },
         {
-          "unit": 126,
+          "unit": 133,
           "max_cards": 2,
           "availability": [
             2,
@@ -10413,7 +11274,7 @@
           "transports": []
         },
         {
-          "unit": 98,
+          "unit": 104,
           "max_cards": 2,
           "availability": [
             8,
@@ -10421,12 +11282,12 @@
             4
           ],
           "transports": [
-            67,
-            66
+            72,
+            71
           ]
         },
         {
-          "unit": 99,
+          "unit": 105,
           "max_cards": 1,
           "availability": [
             10,
@@ -10434,12 +11295,12 @@
             0
           ],
           "transports": [
-            67,
-            66
+            72,
+            71
           ]
         },
         {
-          "unit": 100,
+          "unit": 106,
           "max_cards": 1,
           "availability": [
             0,
@@ -10447,16 +11308,46 @@
             6
           ],
           "transports": [
-            67,
-            66
+            72,
+            71
           ]
         },
         {
-          "unit": 118,
+          "unit": 124,
           "max_cards": 1,
           "availability": [
             2,
             1,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 74,
+          "max_cards": 1,
+          "availability": [
+            2,
+            2,
+            2
+          ],
+          "transports": []
+        },
+        {
+          "unit": 70,
+          "max_cards": 1,
+          "availability": [
+            12,
+            0,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 68,
+          "max_cards": 1,
+          "availability": [
+            8,
+            0,
             0
           ],
           "transports": []
@@ -10465,9 +11356,19 @@
           "unit": 69,
           "max_cards": 1,
           "availability": [
-            2,
-            2,
-            2
+            4,
+            0,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 67,
+          "max_cards": 1,
+          "availability": [
+            12,
+            0,
+            0
           ],
           "transports": []
         },
@@ -10475,7 +11376,17 @@
           "unit": 65,
           "max_cards": 1,
           "availability": [
-            3,
+            8,
+            0,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 66,
+          "max_cards": 1,
+          "availability": [
+            4,
             0,
             0
           ],
@@ -10485,21 +11396,24 @@
           "unit": 64,
           "max_cards": 1,
           "availability": [
-            2,
+            1,
             0,
             0
           ],
           "transports": []
         },
         {
-          "unit": 63,
+          "unit": 103,
           "max_cards": 1,
           "availability": [
-            1,
-            0,
-            0
+            4,
+            3,
+            2
           ],
-          "transports": []
+          "transports": [
+            120,
+            71
+          ]
         }
       ]
     },
@@ -10567,231 +11481,32 @@
       },
       "roster": [
         {
-          "unit": 70,
+          "unit": 75,
           "max_cards": 2,
           "availability": [
             2,
             2,
             2
+          ],
+          "transports": []
+        },
+        {
+          "unit": 123,
+          "max_cards": 2,
+          "availability": [
+            12,
+            8,
+            0
           ],
           "transports": []
         },
         {
           "unit": 117,
-          "max_cards": 2,
-          "availability": [
-            12,
-            8,
-            0
-          ],
-          "transports": []
-        },
-        {
-          "unit": 111,
           "max_cards": 1,
           "availability": [
             6,
             4,
             2
-          ],
-          "transports": []
-        },
-        {
-          "unit": 103,
-          "max_cards": 1,
-          "availability": [
-            6,
-            4,
-            2
-          ],
-          "transports": [
-            66,
-            114
-          ]
-        },
-        {
-          "unit": 72,
-          "max_cards": 2,
-          "availability": [
-            8,
-            6,
-            4
-          ],
-          "transports": []
-        },
-        {
-          "unit": 73,
-          "max_cards": 2,
-          "availability": [
-            8,
-            6,
-            4
-          ],
-          "transports": []
-        },
-        {
-          "unit": 85,
-          "max_cards": 1,
-          "availability": [
-            12,
-            9,
-            6
-          ],
-          "transports": [
-            66,
-            75
-          ]
-        },
-        {
-          "unit": 90,
-          "max_cards": 1,
-          "availability": [
-            6,
-            5,
-            4
-          ],
-          "transports": [
-            76,
-            77
-          ]
-        },
-        {
-          "unit": 86,
-          "max_cards": 1,
-          "availability": [
-            8,
-            6,
-            4
-          ],
-          "transports": [
-            66,
-            75
-          ]
-        },
-        {
-          "unit": 87,
-          "max_cards": 1,
-          "availability": [
-            6,
-            5,
-            4
-          ],
-          "transports": [
-            76,
-            77
-          ]
-        },
-        {
-          "unit": 88,
-          "max_cards": 1,
-          "availability": [
-            8,
-            6,
-            4
-          ],
-          "transports": [
-            66
-          ]
-        },
-        {
-          "unit": 89,
-          "max_cards": 1,
-          "availability": [
-            6,
-            5,
-            4
-          ],
-          "transports": [
-            76,
-            77
-          ]
-        },
-        {
-          "unit": 78,
-          "max_cards": 1,
-          "availability": [
-            12,
-            9,
-            6
-          ],
-          "transports": [
-            75,
-            66,
-            114
-          ]
-        },
-        {
-          "unit": 80,
-          "max_cards": 1,
-          "availability": [
-            6,
-            4,
-            3
-          ],
-          "transports": [
-            66
-          ]
-        },
-        {
-          "unit": 107,
-          "max_cards": 1,
-          "availability": [
-            4,
-            3,
-            2
-          ],
-          "transports": [
-            114,
-            66
-          ]
-        },
-        {
-          "unit": 94,
-          "max_cards": 2,
-          "availability": [
-            6,
-            4,
-            3
-          ],
-          "transports": []
-        },
-        {
-          "unit": 93,
-          "max_cards": 1,
-          "availability": [
-            6,
-            4,
-            3
-          ],
-          "transports": []
-        },
-        {
-          "unit": 83,
-          "max_cards": 1,
-          "availability": [
-            6,
-            4,
-            3
-          ],
-          "transports": []
-        },
-        {
-          "unit": 106,
-          "max_cards": 2,
-          "availability": [
-            2,
-            1,
-            0
-          ],
-          "transports": []
-        },
-        {
-          "unit": 124,
-          "max_cards": 1,
-          "availability": [
-            1,
-            1,
-            0
           ],
           "transports": []
         },
@@ -10799,17 +11514,216 @@
           "unit": 109,
           "max_cards": 1,
           "availability": [
+            6,
+            4,
+            2
+          ],
+          "transports": [
+            71,
+            120
+          ]
+        },
+        {
+          "unit": 77,
+          "max_cards": 2,
+          "availability": [
+            8,
+            6,
+            4
+          ],
+          "transports": []
+        },
+        {
+          "unit": 78,
+          "max_cards": 2,
+          "availability": [
+            8,
+            6,
+            4
+          ],
+          "transports": []
+        },
+        {
+          "unit": 90,
+          "max_cards": 1,
+          "availability": [
+            12,
+            9,
+            6
+          ],
+          "transports": [
+            71,
+            80
+          ]
+        },
+        {
+          "unit": 95,
+          "max_cards": 1,
+          "availability": [
+            6,
+            5,
+            4
+          ],
+          "transports": [
+            81,
+            82
+          ]
+        },
+        {
+          "unit": 91,
+          "max_cards": 1,
+          "availability": [
+            8,
+            6,
+            4
+          ],
+          "transports": [
+            71,
+            80
+          ]
+        },
+        {
+          "unit": 92,
+          "max_cards": 1,
+          "availability": [
+            6,
+            5,
+            4
+          ],
+          "transports": [
+            81,
+            82
+          ]
+        },
+        {
+          "unit": 93,
+          "max_cards": 1,
+          "availability": [
+            8,
+            6,
+            4
+          ],
+          "transports": [
+            71
+          ]
+        },
+        {
+          "unit": 94,
+          "max_cards": 1,
+          "availability": [
+            6,
+            5,
+            4
+          ],
+          "transports": [
+            81,
+            82
+          ]
+        },
+        {
+          "unit": 83,
+          "max_cards": 1,
+          "availability": [
+            12,
+            9,
+            6
+          ],
+          "transports": [
+            80,
+            71,
+            120
+          ]
+        },
+        {
+          "unit": 85,
+          "max_cards": 1,
+          "availability": [
+            6,
+            4,
+            3
+          ],
+          "transports": [
+            71
+          ]
+        },
+        {
+          "unit": 113,
+          "max_cards": 1,
+          "availability": [
+            4,
+            3,
+            2
+          ],
+          "transports": [
+            120,
+            71
+          ]
+        },
+        {
+          "unit": 99,
+          "max_cards": 2,
+          "availability": [
+            6,
+            4,
+            3
+          ],
+          "transports": []
+        },
+        {
+          "unit": 98,
+          "max_cards": 1,
+          "availability": [
+            6,
+            4,
+            3
+          ],
+          "transports": []
+        },
+        {
+          "unit": 88,
+          "max_cards": 1,
+          "availability": [
+            6,
+            4,
+            3
+          ],
+          "transports": []
+        },
+        {
+          "unit": 112,
+          "max_cards": 2,
+          "availability": [
+            2,
+            1,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 131,
+          "max_cards": 1,
+          "availability": [
+            1,
+            1,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 115,
+          "max_cards": 1,
+          "availability": [
             2,
             1,
             1
           ],
           "transports": [
-            114,
-            66
+            120,
+            71
           ]
         },
         {
-          "unit": 84,
+          "unit": 89,
           "max_cards": 1,
           "availability": [
             4,
@@ -10819,7 +11733,7 @@
           "transports": []
         },
         {
-          "unit": 101,
+          "unit": 107,
           "max_cards": 2,
           "availability": [
             3,
@@ -10829,7 +11743,7 @@
           "transports": []
         },
         {
-          "unit": 105,
+          "unit": 111,
           "max_cards": 1,
           "availability": [
             2,
@@ -10839,7 +11753,7 @@
           "transports": []
         },
         {
-          "unit": 123,
+          "unit": 130,
           "max_cards": 1,
           "availability": [
             1,
@@ -10849,7 +11763,7 @@
           "transports": []
         },
         {
-          "unit": 121,
+          "unit": 127,
           "max_cards": 2,
           "availability": [
             2,
@@ -10859,7 +11773,7 @@
           "transports": []
         },
         {
-          "unit": 112,
+          "unit": 118,
           "max_cards": 1,
           "availability": [
             1,
@@ -10869,7 +11783,7 @@
           "transports": []
         },
         {
-          "unit": 71,
+          "unit": 76,
           "max_cards": 2,
           "availability": [
             3,
@@ -10877,12 +11791,12 @@
             3
           ],
           "transports": [
-            67,
-            66
+            72,
+            71
           ]
         },
         {
-          "unit": 82,
+          "unit": 87,
           "max_cards": 2,
           "availability": [
             1,
@@ -10892,7 +11806,7 @@
           "transports": []
         },
         {
-          "unit": 125,
+          "unit": 132,
           "max_cards": 2,
           "availability": [
             6,
@@ -10900,12 +11814,12 @@
             3
           ],
           "transports": [
-            67,
-            66
+            72,
+            71
           ]
         },
         {
-          "unit": 122,
+          "unit": 128,
           "max_cards": 2,
           "availability": [
             4,
@@ -10915,7 +11829,7 @@
           "transports": []
         },
         {
-          "unit": 126,
+          "unit": 133,
           "max_cards": 2,
           "availability": [
             2,
@@ -10925,7 +11839,7 @@
           "transports": []
         },
         {
-          "unit": 98,
+          "unit": 104,
           "max_cards": 2,
           "availability": [
             8,
@@ -10933,12 +11847,12 @@
             4
           ],
           "transports": [
-            67,
-            66
+            72,
+            71
           ]
         },
         {
-          "unit": 99,
+          "unit": 105,
           "max_cards": 1,
           "availability": [
             10,
@@ -10946,12 +11860,12 @@
             0
           ],
           "transports": [
-            67,
-            66
+            72,
+            71
           ]
         },
         {
-          "unit": 100,
+          "unit": 106,
           "max_cards": 1,
           "availability": [
             0,
@@ -10959,15 +11873,65 @@
             6
           ],
           "transports": [
-            67,
-            66
+            72,
+            71
           ]
+        },
+        {
+          "unit": 70,
+          "max_cards": 1,
+          "availability": [
+            12,
+            0,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 68,
+          "max_cards": 1,
+          "availability": [
+            8,
+            0,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 69,
+          "max_cards": 1,
+          "availability": [
+            4,
+            0,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 67,
+          "max_cards": 1,
+          "availability": [
+            12,
+            0,
+            0
+          ],
+          "transports": []
         },
         {
           "unit": 65,
           "max_cards": 1,
           "availability": [
-            3,
+            8,
+            0,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 66,
+          "max_cards": 1,
+          "availability": [
+            4,
             0,
             0
           ],
@@ -10977,19 +11941,32 @@
           "unit": 64,
           "max_cards": 1,
           "availability": [
-            2,
+            1,
             0,
             0
           ],
           "transports": []
         },
         {
-          "unit": 63,
+          "unit": 103,
           "max_cards": 1,
           "availability": [
-            1,
-            0,
-            0
+            4,
+            3,
+            2
+          ],
+          "transports": [
+            120,
+            71
+          ]
+        },
+        {
+          "unit": 129,
+          "max_cards": 1,
+          "availability": [
+            3,
+            2,
+            1
           ],
           "transports": []
         }
@@ -11062,7 +12039,7 @@
       },
       "roster": [
         {
-          "unit": 70,
+          "unit": 75,
           "max_cards": 2,
           "availability": [
             2,
@@ -11072,7 +12049,7 @@
           "transports": []
         },
         {
-          "unit": 103,
+          "unit": 109,
           "max_cards": 2,
           "availability": [
             6,
@@ -11080,19 +12057,74 @@
             2
           ],
           "transports": [
-            66,
-            114
+            71,
+            120
           ]
         },
         {
-          "unit": 92,
+          "unit": 97,
           "max_cards": 1,
           "availability": [
             3,
             2,
             1
           ],
-          "transports": []
+          "transports": [
+            120,
+            71
+          ]
+        },
+        {
+          "unit": 90,
+          "max_cards": 1,
+          "availability": [
+            12,
+            8,
+            0
+          ],
+          "transports": [
+            71,
+            72
+          ]
+        },
+        {
+          "unit": 95,
+          "max_cards": 1,
+          "availability": [
+            6,
+            4,
+            3
+          ],
+          "transports": [
+            73,
+            119
+          ]
+        },
+        {
+          "unit": 93,
+          "max_cards": 1,
+          "availability": [
+            12,
+            8,
+            0
+          ],
+          "transports": [
+            71,
+            119
+          ]
+        },
+        {
+          "unit": 91,
+          "max_cards": 1,
+          "availability": [
+            12,
+            8,
+            0
+          ],
+          "transports": [
+            71,
+            119
+          ]
         },
         {
           "unit": 85,
@@ -11103,64 +12135,12 @@
             0
           ],
           "transports": [
-            66,
-            67
+            71,
+            119
           ]
         },
         {
-          "unit": 90,
-          "max_cards": 1,
-          "availability": [
-            6,
-            4,
-            3
-          ],
-          "transports": [
-            68,
-            113
-          ]
-        },
-        {
-          "unit": 88,
-          "max_cards": 1,
-          "availability": [
-            12,
-            8,
-            0
-          ],
-          "transports": [
-            66,
-            113
-          ]
-        },
-        {
-          "unit": 86,
-          "max_cards": 1,
-          "availability": [
-            12,
-            8,
-            0
-          ],
-          "transports": [
-            66,
-            113
-          ]
-        },
-        {
-          "unit": 80,
-          "max_cards": 1,
-          "availability": [
-            12,
-            8,
-            0
-          ],
-          "transports": [
-            66,
-            113
-          ]
-        },
-        {
-          "unit": 78,
+          "unit": 83,
           "max_cards": 1,
           "availability": [
             8,
@@ -11168,90 +12148,27 @@
             4
           ],
           "transports": [
-            66,
-            113
-          ]
-        },
-        {
-          "unit": 96,
-          "max_cards": 2,
-          "availability": [
-            12,
-            8,
-            0
-          ],
-          "transports": [
-            67,
-            66
-          ]
-        },
-        {
-          "unit": 83,
-          "max_cards": 2,
-          "availability": [
-            6,
-            4,
-            3
-          ],
-          "transports": []
-        },
-        {
-          "unit": 84,
-          "max_cards": 1,
-          "availability": [
-            6,
-            4,
-            3
-          ],
-          "transports": []
-        },
-        {
-          "unit": 93,
-          "max_cards": 1,
-          "availability": [
-            6,
-            4,
-            3
-          ],
-          "transports": []
-        },
-        {
-          "unit": 94,
-          "max_cards": 1,
-          "availability": [
-            6,
-            4,
-            3
-          ],
-          "transports": []
-        },
-        {
-          "unit": 115,
-          "max_cards": 2,
-          "availability": [
-            12,
-            8,
-            0
-          ],
-          "transports": []
-        },
-        {
-          "unit": 107,
-          "max_cards": 2,
-          "availability": [
-            4,
-            3,
-            2
-          ],
-          "transports": [
-            114,
-            66
+            71,
+            119
           ]
         },
         {
           "unit": 101,
           "max_cards": 2,
           "availability": [
+            12,
+            8,
+            0
+          ],
+          "transports": [
+            72,
+            71
+          ]
+        },
+        {
+          "unit": 88,
+          "max_cards": 2,
+          "availability": [
             6,
             4,
             3
@@ -11259,71 +12176,38 @@
           "transports": []
         },
         {
-          "unit": 120,
-          "max_cards": 2,
-          "availability": [
-            2,
-            1,
-            0
-          ],
-          "transports": []
-        },
-        {
-          "unit": 112,
+          "unit": 89,
           "max_cards": 1,
           "availability": [
-            2,
-            1,
-            0
-          ],
-          "transports": []
-        },
-        {
-          "unit": 72,
-          "max_cards": 1,
-          "availability": [
-            8,
             6,
-            4
+            4,
+            3
           ],
           "transports": []
         },
         {
-          "unit": 73,
+          "unit": 98,
           "max_cards": 1,
           "availability": [
-            8,
             6,
-            4
+            4,
+            3
           ],
           "transports": []
         },
         {
-          "unit": 108,
+          "unit": 99,
+          "max_cards": 1,
+          "availability": [
+            6,
+            4,
+            3
+          ],
+          "transports": []
+        },
+        {
+          "unit": 121,
           "max_cards": 2,
-          "availability": [
-            4,
-            3,
-            2
-          ],
-          "transports": []
-        },
-        {
-          "unit": 109,
-          "max_cards": 1,
-          "availability": [
-            4,
-            3,
-            2
-          ],
-          "transports": [
-            114,
-            66
-          ]
-        },
-        {
-          "unit": 116,
-          "max_cards": 1,
           "availability": [
             12,
             8,
@@ -11332,100 +12216,25 @@
           "transports": []
         },
         {
-          "unit": 117,
-          "max_cards": 1,
-          "availability": [
-            6,
-            4,
-            3
-          ],
-          "transports": []
-        },
-        {
-          "unit": 106,
-          "max_cards": 2,
-          "availability": [
-            2,
-            1,
-            0
-          ],
-          "transports": []
-        },
-        {
-          "unit": 124,
-          "max_cards": 1,
-          "availability": [
-            2,
-            1,
-            0
-          ],
-          "transports": []
-        },
-        {
-          "unit": 81,
-          "max_cards": 1,
-          "availability": [
-            6,
-            3,
-            1
-          ],
-          "transports": [
-            68
-          ]
-        },
-        {
-          "unit": 71,
-          "max_cards": 2,
-          "availability": [
-            3,
-            3,
-            3
-          ],
-          "transports": [
-            67,
-            66
-          ]
-        },
-        {
-          "unit": 82,
-          "max_cards": 2,
-          "availability": [
-            1,
-            1,
-            1
-          ],
-          "transports": []
-        },
-        {
-          "unit": 125,
-          "max_cards": 2,
-          "availability": [
-            6,
-            4,
-            3
-          ],
-          "transports": [
-            67,
-            66
-          ]
-        },
-        {
-          "unit": 122,
+          "unit": 113,
           "max_cards": 2,
           "availability": [
             4,
             3,
             2
           ],
-          "transports": []
+          "transports": [
+            120,
+            71
+          ]
         },
         {
-          "unit": 111,
+          "unit": 107,
           "max_cards": 2,
           "availability": [
+            6,
             4,
-            3,
-            2
+            3
           ],
           "transports": []
         },
@@ -11435,48 +12244,9 @@
           "availability": [
             2,
             1,
-            1
-          ],
-          "transports": []
-        },
-        {
-          "unit": 98,
-          "max_cards": 2,
-          "availability": [
-            8,
-            6,
-            4
-          ],
-          "transports": [
-            67,
-            66
-          ]
-        },
-        {
-          "unit": 99,
-          "max_cards": 1,
-          "availability": [
-            10,
-            0,
             0
           ],
-          "transports": [
-            67,
-            66
-          ]
-        },
-        {
-          "unit": 100,
-          "max_cards": 1,
-          "availability": [
-            0,
-            0,
-            6
-          ],
-          "transports": [
-            67,
-            66
-          ]
+          "transports": []
         },
         {
           "unit": 118,
@@ -11489,7 +12259,217 @@
           "transports": []
         },
         {
-          "unit": 69,
+          "unit": 77,
+          "max_cards": 1,
+          "availability": [
+            8,
+            6,
+            4
+          ],
+          "transports": []
+        },
+        {
+          "unit": 78,
+          "max_cards": 1,
+          "availability": [
+            8,
+            6,
+            4
+          ],
+          "transports": []
+        },
+        {
+          "unit": 114,
+          "max_cards": 2,
+          "availability": [
+            4,
+            3,
+            2
+          ],
+          "transports": []
+        },
+        {
+          "unit": 115,
+          "max_cards": 1,
+          "availability": [
+            4,
+            3,
+            2
+          ],
+          "transports": [
+            120,
+            71
+          ]
+        },
+        {
+          "unit": 122,
+          "max_cards": 1,
+          "availability": [
+            12,
+            8,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 123,
+          "max_cards": 1,
+          "availability": [
+            6,
+            4,
+            3
+          ],
+          "transports": []
+        },
+        {
+          "unit": 112,
+          "max_cards": 2,
+          "availability": [
+            2,
+            1,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 131,
+          "max_cards": 1,
+          "availability": [
+            2,
+            1,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 86,
+          "max_cards": 1,
+          "availability": [
+            6,
+            3,
+            1
+          ],
+          "transports": [
+            73
+          ]
+        },
+        {
+          "unit": 76,
+          "max_cards": 2,
+          "availability": [
+            3,
+            3,
+            3
+          ],
+          "transports": [
+            72,
+            71
+          ]
+        },
+        {
+          "unit": 87,
+          "max_cards": 2,
+          "availability": [
+            1,
+            1,
+            1
+          ],
+          "transports": []
+        },
+        {
+          "unit": 132,
+          "max_cards": 2,
+          "availability": [
+            6,
+            4,
+            3
+          ],
+          "transports": [
+            72,
+            71
+          ]
+        },
+        {
+          "unit": 128,
+          "max_cards": 2,
+          "availability": [
+            4,
+            3,
+            2
+          ],
+          "transports": []
+        },
+        {
+          "unit": 117,
+          "max_cards": 2,
+          "availability": [
+            4,
+            3,
+            2
+          ],
+          "transports": []
+        },
+        {
+          "unit": 133,
+          "max_cards": 2,
+          "availability": [
+            2,
+            1,
+            1
+          ],
+          "transports": []
+        },
+        {
+          "unit": 104,
+          "max_cards": 2,
+          "availability": [
+            8,
+            6,
+            4
+          ],
+          "transports": [
+            72,
+            71
+          ]
+        },
+        {
+          "unit": 105,
+          "max_cards": 1,
+          "availability": [
+            10,
+            0,
+            0
+          ],
+          "transports": [
+            72,
+            71
+          ]
+        },
+        {
+          "unit": 106,
+          "max_cards": 1,
+          "availability": [
+            0,
+            0,
+            6
+          ],
+          "transports": [
+            72,
+            71
+          ]
+        },
+        {
+          "unit": 124,
+          "max_cards": 1,
+          "availability": [
+            2,
+            1,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 74,
           "max_cards": 1,
           "availability": [
             2,
@@ -11499,10 +12479,60 @@
           "transports": []
         },
         {
+          "unit": 70,
+          "max_cards": 1,
+          "availability": [
+            12,
+            0,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 68,
+          "max_cards": 1,
+          "availability": [
+            8,
+            0,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 69,
+          "max_cards": 1,
+          "availability": [
+            4,
+            0,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 67,
+          "max_cards": 1,
+          "availability": [
+            12,
+            0,
+            0
+          ],
+          "transports": []
+        },
+        {
           "unit": 65,
           "max_cards": 1,
           "availability": [
-            3,
+            8,
+            0,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 66,
+          "max_cards": 1,
+          "availability": [
+            4,
             0,
             0
           ],
@@ -11512,19 +12542,32 @@
           "unit": 64,
           "max_cards": 1,
           "availability": [
-            2,
+            1,
             0,
             0
           ],
           "transports": []
         },
         {
-          "unit": 63,
+          "unit": 103,
           "max_cards": 1,
           "availability": [
-            1,
-            0,
-            0
+            4,
+            3,
+            2
+          ],
+          "transports": [
+            120,
+            71
+          ]
+        },
+        {
+          "unit": 129,
+          "max_cards": 1,
+          "availability": [
+            3,
+            2,
+            1
           ],
           "transports": []
         }
@@ -11573,8 +12616,8 @@
           3
         ],
         "ART": [
-          3,
-          4
+          1,
+          2
         ],
         "AIR": [
           1,
@@ -11598,7 +12641,7 @@
       },
       "roster": [
         {
-          "unit": 70,
+          "unit": 75,
           "max_cards": 2,
           "availability": [
             2,
@@ -11608,7 +12651,7 @@
           "transports": []
         },
         {
-          "unit": 103,
+          "unit": 109,
           "max_cards": 1,
           "availability": [
             6,
@@ -11616,12 +12659,12 @@
             2
           ],
           "transports": [
-            113,
-            114
+            119,
+            120
           ]
         },
         {
-          "unit": 96,
+          "unit": 101,
           "max_cards": 4,
           "availability": [
             12,
@@ -11629,12 +12672,12 @@
             0
           ],
           "transports": [
-            113,
-            67
+            119,
+            72
           ]
         },
         {
-          "unit": 95,
+          "unit": 100,
           "max_cards": 2,
           "availability": [
             6,
@@ -11642,11 +12685,11 @@
             3
           ],
           "transports": [
-            113
+            119
           ]
         },
         {
-          "unit": 86,
+          "unit": 91,
           "max_cards": 2,
           "availability": [
             12,
@@ -11654,12 +12697,12 @@
             0
           ],
           "transports": [
-            113,
-            66
+            119,
+            71
           ]
         },
         {
-          "unit": 78,
+          "unit": 83,
           "max_cards": 1,
           "availability": [
             12,
@@ -11667,12 +12710,12 @@
             0
           ],
           "transports": [
-            113,
-            66
+            119,
+            71
           ]
         },
         {
-          "unit": 85,
+          "unit": 90,
           "max_cards": 2,
           "availability": [
             12,
@@ -11680,12 +12723,12 @@
             0
           ],
           "transports": [
-            113,
-            67
+            119,
+            72
           ]
         },
         {
-          "unit": 88,
+          "unit": 93,
           "max_cards": 2,
           "availability": [
             12,
@@ -11693,12 +12736,12 @@
             0
           ],
           "transports": [
-            113,
-            66
+            119,
+            71
           ]
         },
         {
-          "unit": 102,
+          "unit": 108,
           "max_cards": 4,
           "availability": [
             4,
@@ -11708,7 +12751,7 @@
           "transports": []
         },
         {
-          "unit": 116,
+          "unit": 122,
           "max_cards": 4,
           "availability": [
             6,
@@ -11718,7 +12761,7 @@
           "transports": []
         },
         {
-          "unit": 108,
+          "unit": 114,
           "max_cards": 3,
           "availability": [
             4,
@@ -11728,8 +12771,118 @@
           "transports": []
         },
         {
-          "unit": 105,
+          "unit": 111,
           "max_cards": 4,
+          "availability": [
+            2,
+            1,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 118,
+          "max_cards": 2,
+          "availability": [
+            2,
+            1,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 89,
+          "max_cards": 1,
+          "availability": [
+            6,
+            4,
+            3
+          ],
+          "transports": []
+        },
+        {
+          "unit": 107,
+          "max_cards": 1,
+          "availability": [
+            12,
+            8,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 77,
+          "max_cards": 2,
+          "availability": [
+            8,
+            6,
+            4
+          ],
+          "transports": []
+        },
+        {
+          "unit": 78,
+          "max_cards": 2,
+          "availability": [
+            8,
+            6,
+            4
+          ],
+          "transports": []
+        },
+        {
+          "unit": 98,
+          "max_cards": 1,
+          "availability": [
+            6,
+            4,
+            3
+          ],
+          "transports": []
+        },
+        {
+          "unit": 121,
+          "max_cards": 3,
+          "availability": [
+            6,
+            4,
+            3
+          ],
+          "transports": []
+        },
+        {
+          "unit": 123,
+          "max_cards": 2,
+          "availability": [
+            6,
+            4,
+            3
+          ],
+          "transports": []
+        },
+        {
+          "unit": 88,
+          "max_cards": 1,
+          "availability": [
+            6,
+            4,
+            3
+          ],
+          "transports": []
+        },
+        {
+          "unit": 126,
+          "max_cards": 2,
+          "availability": [
+            2,
+            1,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 127,
+          "max_cards": 2,
           "availability": [
             2,
             1,
@@ -11748,62 +12901,71 @@
           "transports": []
         },
         {
-          "unit": 84,
+          "unit": 131,
           "max_cards": 1,
           "availability": [
-            6,
-            4,
-            3
-          ],
-          "transports": []
-        },
-        {
-          "unit": 101,
-          "max_cards": 1,
-          "availability": [
-            12,
-            8,
+            2,
+            1,
             0
           ],
           "transports": []
         },
         {
-          "unit": 72,
-          "max_cards": 2,
-          "availability": [
-            8,
-            6,
-            4
-          ],
-          "transports": []
-        },
-        {
-          "unit": 73,
-          "max_cards": 2,
-          "availability": [
-            8,
-            6,
-            4
-          ],
-          "transports": []
-        },
-        {
-          "unit": 93,
+          "unit": 84,
           "max_cards": 1,
           "availability": [
-            6,
             4,
+            2,
+            1
+          ],
+          "transports": [
+            119
+          ]
+        },
+        {
+          "unit": 76,
+          "max_cards": 2,
+          "availability": [
+            3,
+            3,
             3
+          ],
+          "transports": [
+            72,
+            71,
+            102
+          ]
+        },
+        {
+          "unit": 87,
+          "max_cards": 2,
+          "availability": [
+            1,
+            1,
+            1
           ],
           "transports": []
         },
         {
-          "unit": 115,
-          "max_cards": 3,
+          "unit": 132,
+          "max_cards": 2,
           "availability": [
             6,
             4,
             3
+          ],
+          "transports": [
+            72,
+            71
+          ]
+        },
+        {
+          "unit": 128,
+          "max_cards": 2,
+          "availability": [
+            4,
+            3,
+            2
           ],
           "transports": []
         },
@@ -11811,115 +12973,6 @@
           "unit": 117,
           "max_cards": 2,
           "availability": [
-            6,
-            4,
-            3
-          ],
-          "transports": []
-        },
-        {
-          "unit": 83,
-          "max_cards": 1,
-          "availability": [
-            6,
-            4,
-            3
-          ],
-          "transports": []
-        },
-        {
-          "unit": 120,
-          "max_cards": 2,
-          "availability": [
-            2,
-            1,
-            0
-          ],
-          "transports": []
-        },
-        {
-          "unit": 121,
-          "max_cards": 2,
-          "availability": [
-            2,
-            1,
-            0
-          ],
-          "transports": []
-        },
-        {
-          "unit": 106,
-          "max_cards": 2,
-          "availability": [
-            2,
-            1,
-            0
-          ],
-          "transports": []
-        },
-        {
-          "unit": 124,
-          "max_cards": 1,
-          "availability": [
-            2,
-            1,
-            0
-          ],
-          "transports": []
-        },
-        {
-          "unit": 79,
-          "max_cards": 1,
-          "availability": [
-            4,
-            2,
-            1
-          ],
-          "transports": [
-            113
-          ]
-        },
-        {
-          "unit": 71,
-          "max_cards": 2,
-          "availability": [
-            3,
-            3,
-            3
-          ],
-          "transports": [
-            67,
-            66,
-            97
-          ]
-        },
-        {
-          "unit": 82,
-          "max_cards": 2,
-          "availability": [
-            1,
-            1,
-            1
-          ],
-          "transports": []
-        },
-        {
-          "unit": 125,
-          "max_cards": 2,
-          "availability": [
-            6,
-            4,
-            3
-          ],
-          "transports": [
-            67,
-            66
-          ]
-        },
-        {
-          "unit": 122,
-          "max_cards": 2,
-          "availability": [
             4,
             3,
             2
@@ -11927,70 +12980,11 @@
           "transports": []
         },
         {
-          "unit": 111,
-          "max_cards": 2,
-          "availability": [
-            4,
-            3,
-            2
-          ],
-          "transports": []
-        },
-        {
-          "unit": 126,
+          "unit": 133,
           "max_cards": 2,
           "availability": [
             2,
             1,
-            1
-          ],
-          "transports": []
-        },
-        {
-          "unit": 98,
-          "max_cards": 2,
-          "availability": [
-            8,
-            6,
-            4
-          ],
-          "transports": [
-            67,
-            66
-          ]
-        },
-        {
-          "unit": 99,
-          "max_cards": 1,
-          "availability": [
-            10,
-            0,
-            0
-          ],
-          "transports": [
-            67,
-            66
-          ]
-        },
-        {
-          "unit": 100,
-          "max_cards": 1,
-          "availability": [
-            0,
-            0,
-            6
-          ],
-          "transports": [
-            67,
-            66
-          ]
-        },
-        {
-          "unit": 118,
-          "max_cards": 2,
-          "availability": [
-            3,
-            2,
             1
           ],
           "transports": []
@@ -11999,6 +12993,55 @@
           "unit": 104,
           "max_cards": 2,
           "availability": [
+            8,
+            6,
+            4
+          ],
+          "transports": [
+            72,
+            71
+          ]
+        },
+        {
+          "unit": 105,
+          "max_cards": 1,
+          "availability": [
+            10,
+            0,
+            0
+          ],
+          "transports": [
+            72,
+            71
+          ]
+        },
+        {
+          "unit": 106,
+          "max_cards": 1,
+          "availability": [
+            0,
+            0,
+            6
+          ],
+          "transports": [
+            72,
+            71
+          ]
+        },
+        {
+          "unit": 124,
+          "max_cards": 2,
+          "availability": [
+            3,
+            2,
+            1
+          ],
+          "transports": []
+        },
+        {
+          "unit": 110,
+          "max_cards": 2,
+          "availability": [
             2,
             1,
             1
@@ -12006,7 +13049,7 @@
           "transports": []
         },
         {
-          "unit": 119,
+          "unit": 125,
           "max_cards": 1,
           "availability": [
             2,
@@ -12016,7 +13059,7 @@
           "transports": []
         },
         {
-          "unit": 69,
+          "unit": 74,
           "max_cards": 1,
           "availability": [
             2,
@@ -12026,10 +13069,60 @@
           "transports": []
         },
         {
+          "unit": 70,
+          "max_cards": 1,
+          "availability": [
+            12,
+            0,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 68,
+          "max_cards": 1,
+          "availability": [
+            8,
+            0,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 69,
+          "max_cards": 1,
+          "availability": [
+            4,
+            0,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 67,
+          "max_cards": 1,
+          "availability": [
+            12,
+            0,
+            0
+          ],
+          "transports": []
+        },
+        {
           "unit": 65,
           "max_cards": 1,
           "availability": [
-            3,
+            8,
+            0,
+            0
+          ],
+          "transports": []
+        },
+        {
+          "unit": 66,
+          "max_cards": 1,
+          "availability": [
+            4,
             0,
             0
           ],
@@ -12039,21 +13132,24 @@
           "unit": 64,
           "max_cards": 1,
           "availability": [
-            2,
+            1,
             0,
             0
           ],
           "transports": []
         },
         {
-          "unit": 63,
+          "unit": 103,
           "max_cards": 1,
           "availability": [
-            1,
-            0,
-            0
+            4,
+            3,
+            2
           ],
-          "transports": []
+          "transports": [
+            120,
+            71
+          ]
         }
       ]
     }
@@ -12136,13 +13232,13 @@
       "division": 3,
       "cards": [
         {
-          "unit": 58,
+          "unit": 59,
           "quantity": 12,
           "transport": 8,
           "veterancy": 0
         },
         {
-          "unit": 56,
+          "unit": 57,
           "quantity": 12,
           "transport": 8,
           "veterancy": 0
@@ -12154,7 +13250,7 @@
           "veterancy": 1
         },
         {
-          "unit": 44,
+          "unit": 45,
           "quantity": 3,
           "transport": null,
           "veterancy": 1
@@ -12163,10 +13259,10 @@
           "unit": 5,
           "quantity": 3,
           "transport": null,
-          "veterancy": 0
+          "veterancy": 1
         },
         {
-          "unit": 47,
+          "unit": 48,
           "quantity": 4,
           "transport": null,
           "veterancy": 0
@@ -12178,9 +13274,9 @@
           "veterancy": 0
         },
         {
-          "unit": 58,
+          "unit": 59,
           "quantity": 12,
-          "transport": 62,
+          "transport": 63,
           "veterancy": 0
         },
         {
@@ -12190,46 +13286,46 @@
           "veterancy": 0
         },
         {
-          "unit": 52,
+          "unit": 53,
           "quantity": 4,
           "transport": 8,
           "veterancy": 1
         },
         {
-          "unit": 58,
-          "quantity": 12,
-          "transport": 8,
+          "unit": 35,
+          "quantity": 3,
+          "transport": 55,
           "veterancy": 0
         },
         {
           "unit": 28,
           "quantity": 4,
+          "transport": 62,
+          "veterancy": 0
+        },
+        {
+          "unit": 34,
+          "quantity": 8,
           "transport": 61,
           "veterancy": 0
         },
         {
-          "unit": 33,
-          "quantity": 8,
-          "transport": 60,
-          "veterancy": 0
-        },
-        {
-          "unit": 44,
+          "unit": 45,
           "quantity": 3,
           "transport": null,
           "veterancy": 1
         },
         {
           "unit": 4,
-          "quantity": 1,
+          "quantity": 3,
           "transport": null,
           "veterancy": 0
         },
         {
-          "unit": 3,
-          "quantity": 4,
+          "unit": 6,
+          "quantity": 3,
           "transport": null,
-          "veterancy": 0
+          "veterancy": 1
         },
         {
           "unit": 11,
@@ -12244,27 +13340,27 @@
           "veterancy": 0
         },
         {
-          "unit": 55,
+          "unit": 56,
           "quantity": 3,
           "transport": null,
           "veterancy": 1
         },
         {
-          "unit": 55,
+          "unit": 56,
           "quantity": 3,
           "transport": null,
           "veterancy": 1
         },
         {
           "unit": 20,
-          "quantity": 4,
-          "transport": null,
-          "veterancy": 0
+          "quantity": 3,
+          "transport": 55,
+          "veterancy": 1
         },
         {
-          "unit": 20,
+          "unit": 29,
           "quantity": 3,
-          "transport": null,
+          "transport": 55,
           "veterancy": 1
         },
         {
@@ -12280,13 +13376,13 @@
           "veterancy": 1
         },
         {
-          "unit": 37,
+          "unit": 38,
           "quantity": 2,
           "transport": null,
           "veterancy": 1
         },
         {
-          "unit": 35,
+          "unit": 36,
           "quantity": 2,
           "transport": null,
           "veterancy": 0
@@ -12298,7 +13394,7 @@
           "veterancy": 1
         },
         {
-          "unit": 29,
+          "unit": 30,
           "quantity": 8,
           "transport": 0,
           "veterancy": 0
@@ -12322,9 +13418,15 @@
           "veterancy": 0
         },
         {
-          "unit": 14,
-          "quantity": 3,
-          "transport": 8,
+          "unit": 68,
+          "quantity": 8,
+          "transport": null,
+          "veterancy": 0
+        },
+        {
+          "unit": 64,
+          "quantity": 1,
+          "transport": null,
           "veterancy": 0
         }
       ],
@@ -12337,13 +13439,13 @@
       "division": 1,
       "cards": [
         {
-          "unit": 52,
+          "unit": 53,
           "quantity": 3,
           "transport": 10,
           "veterancy": 1
         },
         {
-          "unit": 56,
+          "unit": 57,
           "quantity": 12,
           "transport": 0,
           "veterancy": 0
@@ -12355,13 +13457,13 @@
           "veterancy": 0
         },
         {
-          "unit": 44,
+          "unit": 45,
           "quantity": 3,
           "transport": null,
           "veterancy": 1
         },
         {
-          "unit": 47,
+          "unit": 48,
           "quantity": 4,
           "transport": null,
           "veterancy": 0
@@ -12385,7 +13487,7 @@
           "veterancy": 0
         },
         {
-          "unit": 58,
+          "unit": 59,
           "quantity": 6,
           "transport": 10,
           "veterancy": 1
@@ -12421,10 +13523,10 @@
           "veterancy": 0
         },
         {
-          "unit": 3,
-          "quantity": 4,
-          "transport": null,
-          "veterancy": 1
+          "unit": 35,
+          "quantity": 3,
+          "transport": 55,
+          "veterancy": 0
         },
         {
           "unit": 5,
@@ -12433,7 +13535,7 @@
           "veterancy": 0
         },
         {
-          "unit": 44,
+          "unit": 45,
           "quantity": 4,
           "transport": null,
           "veterancy": 0
@@ -12451,7 +13553,7 @@
           "veterancy": 0
         },
         {
-          "unit": 55,
+          "unit": 56,
           "quantity": 3,
           "transport": null,
           "veterancy": 0
@@ -12475,19 +13577,19 @@
           "veterancy": 0
         },
         {
-          "unit": 37,
+          "unit": 38,
           "quantity": 2,
           "transport": null,
           "veterancy": 0
         },
         {
-          "unit": 40,
+          "unit": 41,
           "quantity": 2,
           "transport": null,
           "veterancy": 0
         },
         {
-          "unit": 29,
+          "unit": 30,
           "quantity": 8,
           "transport": 8,
           "veterancy": 0
@@ -12511,15 +13613,21 @@
           "veterancy": 0
         },
         {
-          "unit": 2,
-          "quantity": 1,
+          "unit": 14,
+          "quantity": 3,
+          "transport": 8,
+          "veterancy": 0
+        },
+        {
+          "unit": 68,
+          "quantity": 8,
           "transport": null,
           "veterancy": 0
         },
         {
-          "unit": 14,
-          "quantity": 3,
-          "transport": 8,
+          "unit": 64,
+          "quantity": 1,
+          "transport": null,
           "veterancy": 0
         }
       ],
@@ -12532,22 +13640,22 @@
       "division": 2,
       "cards": [
         {
-          "unit": 50,
+          "unit": 51,
           "quantity": 4,
           "transport": 8,
           "veterancy": 1
         },
         {
-          "unit": 49,
+          "unit": 50,
           "quantity": 3,
-          "transport": 54,
+          "transport": 55,
           "veterancy": 1
         },
         {
-          "unit": 55,
-          "quantity": 3,
+          "unit": 56,
+          "quantity": 2,
           "transport": null,
-          "veterancy": 0
+          "veterancy": 1
         },
         {
           "unit": 1,
@@ -12556,27 +13664,27 @@
           "veterancy": 1
         },
         {
-          "unit": 27,
-          "quantity": 6,
-          "transport": 54,
+          "unit": 26,
+          "quantity": 3,
+          "transport": 0,
           "veterancy": 0
         },
         {
-          "unit": 44,
-          "quantity": 4,
+          "unit": 45,
+          "quantity": 3,
           "transport": null,
-          "veterancy": 0
+          "veterancy": 1
         },
         {
           "unit": 6,
-          "quantity": 6,
+          "quantity": 3,
           "transport": null,
-          "veterancy": 0
+          "veterancy": 2
         },
         {
           "unit": 24,
           "quantity": 8,
-          "transport": 54,
+          "transport": 9,
           "veterancy": 0
         },
         {
@@ -12586,13 +13694,13 @@
           "veterancy": 1
         },
         {
-          "unit": 34,
-          "quantity": 3,
-          "transport": 54,
-          "veterancy": 0
+          "unit": 35,
+          "quantity": 2,
+          "transport": 55,
+          "veterancy": 1
         },
         {
-          "unit": 56,
+          "unit": 57,
           "quantity": 12,
           "transport": 9,
           "veterancy": 0
@@ -12604,21 +13712,21 @@
           "veterancy": 1
         },
         {
-          "unit": 49,
+          "unit": 50,
           "quantity": 3,
-          "transport": 54,
+          "transport": 55,
           "veterancy": 1
         },
         {
-          "unit": 49,
+          "unit": 50,
           "quantity": 2,
-          "transport": 54,
+          "transport": 55,
           "veterancy": 2
         },
         {
-          "unit": 48,
+          "unit": 49,
           "quantity": 6,
-          "transport": 54,
+          "transport": 55,
           "veterancy": 0
         },
         {
@@ -12634,19 +13742,19 @@
           "veterancy": 1
         },
         {
-          "unit": 4,
-          "quantity": 4,
+          "unit": 6,
+          "quantity": 6,
           "transport": null,
           "veterancy": 0
         },
         {
-          "unit": 55,
+          "unit": 29,
           "quantity": 3,
-          "transport": null,
-          "veterancy": 0
+          "transport": 55,
+          "veterancy": 1
         },
         {
-          "unit": 55,
+          "unit": 56,
           "quantity": 2,
           "transport": null,
           "veterancy": 1
@@ -12658,7 +13766,7 @@
           "veterancy": 0
         },
         {
-          "unit": 59,
+          "unit": 60,
           "quantity": 4,
           "transport": null,
           "veterancy": 0
@@ -12676,13 +13784,13 @@
           "veterancy": 0
         },
         {
-          "unit": 29,
+          "unit": 30,
           "quantity": 8,
-          "transport": 54,
+          "transport": 55,
           "veterancy": 0
         },
         {
-          "unit": 47,
+          "unit": 48,
           "quantity": 4,
           "transport": null,
           "veterancy": 0
@@ -12690,19 +13798,13 @@
         {
           "unit": 14,
           "quantity": 3,
-          "transport": 54,
+          "transport": 0,
           "veterancy": 0
         },
         {
           "unit": 13,
           "quantity": 2,
           "transport": null,
-          "veterancy": 0
-        },
-        {
-          "unit": 14,
-          "quantity": 3,
-          "transport": 54,
           "veterancy": 0
         },
         {
@@ -12714,6 +13816,18 @@
         {
           "unit": 13,
           "quantity": 2,
+          "transport": null,
+          "veterancy": 0
+        },
+        {
+          "unit": 68,
+          "quantity": 8,
+          "transport": null,
+          "veterancy": 0
+        },
+        {
+          "unit": 64,
+          "quantity": 1,
           "transport": null,
           "veterancy": 0
         }
@@ -12727,13 +13841,13 @@
       "division": 0,
       "cards": [
         {
-          "unit": 51,
+          "unit": 52,
           "quantity": 4,
           "transport": 22,
           "veterancy": 1
         },
         {
-          "unit": 57,
+          "unit": 58,
           "quantity": 12,
           "transport": 22,
           "veterancy": 0
@@ -12745,43 +13859,43 @@
           "veterancy": 0
         },
         {
-          "unit": 44,
+          "unit": 45,
           "quantity": 3,
           "transport": null,
           "veterancy": 1
         },
         {
-          "unit": 42,
+          "unit": 43,
           "quantity": 8,
-          "transport": 43,
+          "transport": 44,
           "veterancy": 1
         },
         {
-          "unit": 49,
+          "unit": 50,
           "quantity": 2,
-          "transport": 43,
+          "transport": 44,
           "veterancy": 0
         },
         {
           "unit": 15,
           "quantity": 4,
-          "transport": 43,
+          "transport": 44,
+          "veterancy": 1
+        },
+        {
+          "unit": 35,
+          "quantity": 3,
+          "transport": 55,
+          "veterancy": 0
+        },
+        {
+          "unit": 58,
+          "quantity": 8,
+          "transport": 44,
           "veterancy": 1
         },
         {
           "unit": 51,
-          "quantity": 6,
-          "transport": 22,
-          "veterancy": 0
-        },
-        {
-          "unit": 57,
-          "quantity": 8,
-          "transport": 43,
-          "veterancy": 1
-        },
-        {
-          "unit": 50,
           "quantity": 8,
           "transport": 22,
           "veterancy": 0
@@ -12789,7 +13903,7 @@
         {
           "unit": 14,
           "quantity": 3,
-          "transport": 43,
+          "transport": 44,
           "veterancy": 1
         },
         {
@@ -12799,37 +13913,31 @@
           "veterancy": 1
         },
         {
-          "unit": 44,
+          "unit": 45,
           "quantity": 4,
           "transport": null,
           "veterancy": 0
         },
         {
-          "unit": 47,
+          "unit": 48,
           "quantity": 4,
           "transport": null,
           "veterancy": 0
         },
         {
-          "unit": 59,
+          "unit": 60,
           "quantity": 2,
           "transport": null,
           "veterancy": 0
         },
         {
-          "unit": 1,
-          "quantity": 2,
-          "transport": null,
+          "unit": 29,
+          "quantity": 3,
+          "transport": 55,
           "veterancy": 0
         },
         {
           "unit": 18,
-          "quantity": 2,
-          "transport": null,
-          "veterancy": 0
-        },
-        {
-          "unit": 19,
           "quantity": 2,
           "transport": null,
           "veterancy": 0
@@ -12847,7 +13955,19 @@
           "veterancy": 0
         },
         {
+          "unit": 40,
+          "quantity": 2,
+          "transport": null,
+          "veterancy": 0
+        },
+        {
           "unit": 39,
+          "quantity": 2,
+          "transport": null,
+          "veterancy": 0
+        },
+        {
+          "unit": 41,
           "quantity": 2,
           "transport": null,
           "veterancy": 0
@@ -12859,8 +13979,14 @@
           "veterancy": 0
         },
         {
-          "unit": 40,
+          "unit": 46,
           "quantity": 2,
+          "transport": null,
+          "veterancy": 0
+        },
+        {
+          "unit": 36,
+          "quantity": 3,
           "transport": null,
           "veterancy": 0
         },
@@ -12871,31 +13997,13 @@
           "veterancy": 0
         },
         {
-          "unit": 45,
+          "unit": 47,
           "quantity": 2,
           "transport": null,
           "veterancy": 0
         },
         {
-          "unit": 35,
-          "quantity": 3,
-          "transport": null,
-          "veterancy": 0
-        },
-        {
-          "unit": 36,
-          "quantity": 2,
-          "transport": null,
-          "veterancy": 0
-        },
-        {
-          "unit": 46,
-          "quantity": 2,
-          "transport": null,
-          "veterancy": 0
-        },
-        {
-          "unit": 53,
+          "unit": 54,
           "quantity": 3,
           "transport": null,
           "veterancy": 0
@@ -12907,9 +14015,9 @@
           "veterancy": 0
         },
         {
-          "unit": 29,
+          "unit": 30,
           "quantity": 8,
-          "transport": 54,
+          "transport": 55,
           "veterancy": 0
         },
         {
@@ -12935,6 +14043,12 @@
           "quantity": 2,
           "transport": null,
           "veterancy": 0
+        },
+        {
+          "unit": 68,
+          "quantity": 8,
+          "transport": null,
+          "veterancy": 0
         }
       ],
       "emblem": ""
@@ -12946,159 +14060,171 @@
       "division": 5,
       "cards": [
         {
-          "unit": 90,
+          "unit": 95,
           "quantity": 4,
-          "transport": 77,
+          "transport": 82,
           "veterancy": 2
         },
         {
-          "unit": 107,
+          "unit": 113,
           "quantity": 3,
-          "transport": 66,
+          "transport": 71,
           "veterancy": 1
         },
         {
-          "unit": 84,
+          "unit": 89,
           "quantity": 2,
           "transport": null,
           "veterancy": 1
         },
         {
-          "unit": 111,
+          "unit": 117,
           "quantity": 4,
           "transport": null,
           "veterancy": 0
         },
         {
-          "unit": 86,
+          "unit": 91,
           "quantity": 4,
-          "transport": 75,
+          "transport": 80,
           "veterancy": 2
         },
         {
-          "unit": 93,
+          "unit": 98,
           "quantity": 3,
           "transport": null,
           "veterancy": 2
         },
         {
-          "unit": 94,
+          "unit": 99,
           "quantity": 3,
-          "transport": null,
-          "veterancy": 2
-        },
-        {
-          "unit": 103,
-          "quantity": 4,
-          "transport": 114,
-          "veterancy": 1
-        },
-        {
-          "unit": 89,
-          "quantity": 4,
-          "transport": 76,
-          "veterancy": 2
-        },
-        {
-          "unit": 78,
-          "quantity": 6,
-          "transport": 75,
-          "veterancy": 2
-        },
-        {
-          "unit": 87,
-          "quantity": 4,
-          "transport": 77,
-          "veterancy": 2
-        },
-        {
-          "unit": 80,
-          "quantity": 3,
-          "transport": 66,
-          "veterancy": 2
-        },
-        {
-          "unit": 70,
-          "quantity": 2,
           "transport": null,
           "veterancy": 2
         },
         {
           "unit": 109,
-          "quantity": 1,
-          "transport": 66,
+          "quantity": 4,
+          "transport": 120,
+          "veterancy": 1
+        },
+        {
+          "unit": 94,
+          "quantity": 4,
+          "transport": 81,
           "veterancy": 2
         },
         {
           "unit": 83,
+          "quantity": 6,
+          "transport": 80,
+          "veterancy": 2
+        },
+        {
+          "unit": 92,
+          "quantity": 4,
+          "transport": 82,
+          "veterancy": 2
+        },
+        {
+          "unit": 85,
+          "quantity": 3,
+          "transport": 71,
+          "veterancy": 2
+        },
+        {
+          "unit": 75,
+          "quantity": 2,
+          "transport": null,
+          "veterancy": 2
+        },
+        {
+          "unit": 115,
+          "quantity": 1,
+          "transport": 71,
+          "veterancy": 2
+        },
+        {
+          "unit": 88,
           "quantity": 3,
           "transport": null,
           "veterancy": 2
         },
         {
-          "unit": 73,
+          "unit": 78,
           "quantity": 4,
           "transport": null,
           "veterancy": 2
         },
         {
-          "unit": 117,
+          "unit": 123,
           "quantity": 3,
           "transport": null,
           "veterancy": 0
         },
         {
-          "unit": 106,
+          "unit": 112,
           "quantity": 1,
           "transport": null,
           "veterancy": 1
         },
         {
-          "unit": 105,
-          "quantity": 1,
-          "transport": null,
-          "veterancy": 1
-        },
-        {
-          "unit": 121,
+          "unit": 127,
           "quantity": 1,
           "transport": null,
           "veterancy": 2
         },
         {
-          "unit": 124,
+          "unit": 131,
           "quantity": 1,
           "transport": null,
           "veterancy": 1
         },
         {
-          "unit": 122,
+          "unit": 128,
           "quantity": 4,
           "transport": null,
           "veterancy": 0
         },
         {
-          "unit": 98,
+          "unit": 104,
           "quantity": 8,
-          "transport": 66,
+          "transport": 71,
           "veterancy": 0
         },
         {
-          "unit": 71,
+          "unit": 76,
           "quantity": 3,
-          "transport": 66,
+          "transport": 71,
           "veterancy": 0
         },
         {
-          "unit": 82,
+          "unit": 87,
           "quantity": 1,
           "transport": null,
           "veterancy": 0
         },
         {
-          "unit": 71,
+          "unit": 76,
           "quantity": 3,
-          "transport": 66,
+          "transport": 71,
+          "veterancy": 0
+        },
+        {
+          "unit": 103,
+          "quantity": 3,
+          "transport": 120,
+          "veterancy": 1
+        },
+        {
+          "unit": 68,
+          "quantity": 8,
+          "transport": null,
+          "veterancy": 0
+        },
+        {
+          "unit": 64,
+          "quantity": 1,
+          "transport": null,
           "veterancy": 0
         }
       ],
@@ -13111,133 +14237,127 @@
       "division": 6,
       "cards": [
         {
-          "unit": 85,
+          "unit": 90,
           "quantity": 8,
-          "transport": 67,
+          "transport": 72,
           "veterancy": 1
         },
         {
-          "unit": 108,
+          "unit": 114,
           "quantity": 3,
           "transport": null,
+          "veterancy": 1
+        },
+        {
+          "unit": 93,
+          "quantity": 8,
+          "transport": 119,
+          "veterancy": 1
+        },
+        {
+          "unit": 91,
+          "quantity": 8,
+          "transport": 119,
           "veterancy": 1
         },
         {
           "unit": 88,
-          "quantity": 8,
-          "transport": 113,
-          "veterancy": 1
+          "quantity": 6,
+          "transport": null,
+          "veterancy": 0
         },
         {
-          "unit": 86,
-          "quantity": 8,
-          "transport": 113,
-          "veterancy": 1
+          "unit": 123,
+          "quantity": 3,
+          "transport": null,
+          "veterancy": 0
         },
         {
           "unit": 83,
           "quantity": 6,
+          "transport": 119,
+          "veterancy": 1
+        },
+        {
+          "unit": 129,
+          "quantity": 2,
           "transport": null,
           "veterancy": 0
         },
         {
-          "unit": 117,
-          "quantity": 3,
-          "transport": null,
-          "veterancy": 0
-        },
-        {
-          "unit": 78,
-          "quantity": 6,
-          "transport": 113,
-          "veterancy": 1
-        },
-        {
-          "unit": 108,
-          "quantity": 3,
-          "transport": null,
-          "veterancy": 1
-        },
-        {
-          "unit": 90,
+          "unit": 95,
           "quantity": 4,
-          "transport": 68,
+          "transport": 73,
           "veterancy": 1
         },
         {
-          "unit": 81,
+          "unit": 86,
           "quantity": 3,
-          "transport": 68,
+          "transport": 73,
           "veterancy": 1
         },
         {
-          "unit": 115,
+          "unit": 121,
           "quantity": 8,
+          "transport": null,
+          "veterancy": 1
+        },
+        {
+          "unit": 113,
+          "quantity": 3,
+          "transport": 71,
+          "veterancy": 1
+        },
+        {
+          "unit": 89,
+          "quantity": 4,
           "transport": null,
           "veterancy": 1
         },
         {
           "unit": 107,
-          "quantity": 3,
-          "transport": 66,
-          "veterancy": 1
-        },
-        {
-          "unit": 84,
           "quantity": 4,
           "transport": null,
           "veterancy": 1
         },
         {
-          "unit": 101,
+          "unit": 99,
           "quantity": 4,
           "transport": null,
           "veterancy": 1
         },
         {
-          "unit": 94,
-          "quantity": 4,
-          "transport": null,
-          "veterancy": 1
-        },
-        {
-          "unit": 72,
+          "unit": 77,
           "quantity": 6,
           "transport": null,
           "veterancy": 1
         },
         {
-          "unit": 70,
+          "unit": 75,
           "quantity": 2,
           "transport": null,
           "veterancy": 1
         },
         {
-          "unit": 92,
+          "unit": 97,
           "quantity": 3,
-          "transport": null,
+          "transport": 120,
           "veterancy": 0
         },
         {
-          "unit": 103,
+          "unit": 109,
           "quantity": 4,
-          "transport": 114,
+          "transport": 120,
           "veterancy": 1
-        },
-        {
-          "unit": 106,
-          "quantity": 2,
-          "transport": null,
-          "veterancy": 0
-        },
-        {
-          "unit": 120,
-          "quantity": 2,
-          "transport": null,
-          "veterancy": 0
         },
         {
           "unit": 112,
+          "quantity": 2,
+          "transport": null,
+          "veterancy": 0
+        },
+        {
+          "unit": 126,
           "quantity": 2,
           "transport": null,
           "veterancy": 0
@@ -13249,50 +14369,62 @@
           "veterancy": 0
         },
         {
-          "unit": 122,
-          "quantity": 4,
-          "transport": null,
-          "veterancy": 0
-        },
-        {
-          "unit": 111,
-          "quantity": 4,
-          "transport": null,
-          "veterancy": 0
-        },
-        {
-          "unit": 98,
-          "quantity": 8,
-          "transport": 66,
-          "veterancy": 0
-        },
-        {
-          "unit": 71,
-          "quantity": 3,
-          "transport": 66,
-          "veterancy": 0
-        },
-        {
-          "unit": 71,
-          "quantity": 3,
-          "transport": 67,
-          "veterancy": 0
-        },
-        {
-          "unit": 70,
+          "unit": 124,
           "quantity": 2,
           "transport": null,
           "veterancy": 0
         },
         {
-          "unit": 82,
+          "unit": 128,
+          "quantity": 4,
+          "transport": null,
+          "veterancy": 0
+        },
+        {
+          "unit": 117,
+          "quantity": 4,
+          "transport": null,
+          "veterancy": 0
+        },
+        {
+          "unit": 104,
+          "quantity": 8,
+          "transport": 71,
+          "veterancy": 0
+        },
+        {
+          "unit": 76,
+          "quantity": 3,
+          "transport": 71,
+          "veterancy": 0
+        },
+        {
+          "unit": 76,
+          "quantity": 3,
+          "transport": 72,
+          "veterancy": 0
+        },
+        {
+          "unit": 87,
           "quantity": 1,
           "transport": null,
           "veterancy": 0
         },
         {
-          "unit": 69,
+          "unit": 74,
           "quantity": 2,
+          "transport": null,
+          "veterancy": 0
+        },
+        {
+          "unit": 68,
+          "quantity": 8,
+          "transport": null,
+          "veterancy": 0
+        },
+        {
+          "unit": 64,
+          "quantity": 1,
           "transport": null,
           "veterancy": 0
         }
@@ -13306,79 +14438,25 @@
       "division": 7,
       "cards": [
         {
-          "unit": 96,
+          "unit": 101,
           "quantity": 8,
-          "transport": 113,
+          "transport": 119,
           "veterancy": 1
         },
         {
-          "unit": 95,
+          "unit": 100,
           "quantity": 4,
-          "transport": 113,
+          "transport": 119,
           "veterancy": 1
         },
         {
-          "unit": 73,
+          "unit": 78,
           "quantity": 6,
           "transport": null,
           "veterancy": 1
         },
         {
-          "unit": 116,
-          "quantity": 4,
-          "transport": null,
-          "veterancy": 1
-        },
-        {
-          "unit": 102,
-          "quantity": 3,
-          "transport": null,
-          "veterancy": 1
-        },
-        {
-          "unit": 106,
-          "quantity": 2,
-          "transport": null,
-          "veterancy": 0
-        },
-        {
-          "unit": 103,
-          "quantity": 4,
-          "transport": 113,
-          "veterancy": 1
-        },
-        {
-          "unit": 78,
-          "quantity": 8,
-          "transport": 66,
-          "veterancy": 1
-        },
-        {
-          "unit": 88,
-          "quantity": 8,
-          "transport": 113,
-          "veterancy": 1
-        },
-        {
-          "unit": 86,
-          "quantity": 8,
-          "transport": 66,
-          "veterancy": 1
-        },
-        {
-          "unit": 84,
-          "quantity": 4,
-          "transport": null,
-          "veterancy": 1
-        },
-        {
-          "unit": 101,
-          "quantity": 8,
-          "transport": null,
-          "veterancy": 1
-        },
-        {
-          "unit": 83,
+          "unit": 122,
           "quantity": 4,
           "transport": null,
           "veterancy": 1
@@ -13390,68 +14468,98 @@
           "veterancy": 1
         },
         {
-          "unit": 102,
-          "quantity": 4,
-          "transport": null,
-          "veterancy": 0
-        },
-        {
-          "unit": 117,
-          "quantity": 3,
-          "transport": null,
-          "veterancy": 0
-        },
-        {
-          "unit": 122,
-          "quantity": 4,
-          "transport": null,
-          "veterancy": 0
-        },
-        {
-          "unit": 69,
-          "quantity": 2,
-          "transport": null,
-          "veterancy": 0
-        },
-        {
-          "unit": 105,
-          "quantity": 2,
-          "transport": null,
-          "veterancy": 0
-        },
-        {
-          "unit": 106,
-          "quantity": 2,
-          "transport": null,
-          "veterancy": 0
-        },
-        {
-          "unit": 104,
-          "quantity": 2,
-          "transport": null,
-          "veterancy": 0
-        },
-        {
-          "unit": 121,
-          "quantity": 2,
-          "transport": null,
-          "veterancy": 0
-        },
-        {
-          "unit": 120,
-          "quantity": 2,
-          "transport": null,
-          "veterancy": 0
-        },
-        {
           "unit": 112,
           "quantity": 2,
           "transport": null,
           "veterancy": 0
         },
         {
-          "unit": 118,
+          "unit": 109,
+          "quantity": 4,
+          "transport": 119,
+          "veterancy": 1
+        },
+        {
+          "unit": 83,
+          "quantity": 8,
+          "transport": 71,
+          "veterancy": 1
+        },
+        {
+          "unit": 93,
+          "quantity": 8,
+          "transport": 119,
+          "veterancy": 1
+        },
+        {
+          "unit": 91,
+          "quantity": 8,
+          "transport": 71,
+          "veterancy": 1
+        },
+        {
+          "unit": 89,
+          "quantity": 4,
+          "transport": null,
+          "veterancy": 1
+        },
+        {
+          "unit": 107,
+          "quantity": 8,
+          "transport": null,
+          "veterancy": 1
+        },
+        {
+          "unit": 88,
+          "quantity": 4,
+          "transport": null,
+          "veterancy": 1
+        },
+        {
+          "unit": 114,
           "quantity": 3,
+          "transport": null,
+          "veterancy": 1
+        },
+        {
+          "unit": 108,
+          "quantity": 4,
+          "transport": null,
+          "veterancy": 0
+        },
+        {
+          "unit": 123,
+          "quantity": 3,
+          "transport": null,
+          "veterancy": 0
+        },
+        {
+          "unit": 128,
+          "quantity": 4,
+          "transport": null,
+          "veterancy": 0
+        },
+        {
+          "unit": 74,
+          "quantity": 2,
+          "transport": null,
+          "veterancy": 0
+        },
+        {
+          "unit": 111,
+          "quantity": 2,
+          "transport": null,
+          "veterancy": 0
+        },
+        {
+          "unit": 110,
+          "quantity": 2,
+          "transport": null,
+          "veterancy": 0
+        },
+        {
+          "unit": 127,
+          "quantity": 2,
           "transport": null,
           "veterancy": 0
         },
@@ -13462,32 +14570,62 @@
           "veterancy": 0
         },
         {
-          "unit": 98,
-          "quantity": 8,
-          "transport": 66,
+          "unit": 118,
+          "quantity": 2,
+          "transport": null,
           "veterancy": 0
         },
         {
-          "unit": 71,
+          "unit": 124,
           "quantity": 3,
-          "transport": 66,
+          "transport": null,
           "veterancy": 0
         },
         {
-          "unit": 82,
+          "unit": 133,
+          "quantity": 2,
+          "transport": null,
+          "veterancy": 0
+        },
+        {
+          "unit": 104,
+          "quantity": 8,
+          "transport": 71,
+          "veterancy": 0
+        },
+        {
+          "unit": 76,
+          "quantity": 3,
+          "transport": 71,
+          "veterancy": 0
+        },
+        {
+          "unit": 87,
           "quantity": 1,
           "transport": null,
           "veterancy": 0
         },
         {
-          "unit": 71,
+          "unit": 76,
           "quantity": 3,
-          "transport": 97,
+          "transport": 102,
           "veterancy": 0
         },
         {
-          "unit": 119,
+          "unit": 125,
           "quantity": 2,
+          "transport": null,
+          "veterancy": 0
+        },
+        {
+          "unit": 103,
+          "quantity": 3,
+          "transport": 120,
+          "veterancy": 0
+        },
+        {
+          "unit": 68,
+          "quantity": 8,
           "transport": null,
           "veterancy": 0
         }
@@ -13501,22 +14639,28 @@
       "division": 4,
       "cards": [
         {
-          "unit": 91,
+          "unit": 96,
           "quantity": 3,
-          "transport": 110,
+          "transport": 116,
           "veterancy": 1
         },
         {
-          "unit": 107,
+          "unit": 113,
           "quantity": 3,
-          "transport": 110,
+          "transport": 116,
           "veterancy": 1
         },
         {
-          "unit": 109,
+          "unit": 115,
           "quantity": 2,
-          "transport": 110,
+          "transport": 116,
           "veterancy": 2
+        },
+        {
+          "unit": 114,
+          "quantity": 3,
+          "transport": null,
+          "veterancy": 1
         },
         {
           "unit": 108,
@@ -13525,109 +14669,115 @@
           "veterancy": 1
         },
         {
-          "unit": 102,
-          "quantity": 3,
-          "transport": null,
-          "veterancy": 1
-        },
-        {
-          "unit": 115,
+          "unit": 121,
           "quantity": 4,
           "transport": null,
           "veterancy": 1
         },
         {
-          "unit": 117,
+          "unit": 123,
           "quantity": 3,
+          "transport": null,
+          "veterancy": 0
+        },
+        {
+          "unit": 109,
+          "quantity": 4,
+          "transport": 116,
+          "veterancy": 0
+        },
+        {
+          "unit": 101,
+          "quantity": 2,
+          "transport": 116,
+          "veterancy": 2
+        },
+        {
+          "unit": 91,
+          "quantity": 2,
+          "transport": 72,
+          "veterancy": 2
+        },
+        {
+          "unit": 93,
+          "quantity": 2,
+          "transport": 72,
+          "veterancy": 2
+        },
+        {
+          "unit": 90,
+          "quantity": 6,
+          "transport": 72,
+          "veterancy": 1
+        },
+        {
+          "unit": 122,
+          "quantity": 4,
+          "transport": null,
+          "veterancy": 1
+        },
+        {
+          "unit": 88,
+          "quantity": 2,
+          "transport": null,
+          "veterancy": 1
+        },
+        {
+          "unit": 89,
+          "quantity": 2,
+          "transport": null,
+          "veterancy": 1
+        },
+        {
+          "unit": 77,
+          "quantity": 2,
+          "transport": null,
+          "veterancy": 2
+        },
+        {
+          "unit": 115,
+          "quantity": 3,
+          "transport": 71,
+          "veterancy": 1
+        },
+        {
+          "unit": 132,
+          "quantity": 6,
+          "transport": 71,
+          "veterancy": 0
+        },
+        {
+          "unit": 75,
+          "quantity": 2,
+          "transport": null,
+          "veterancy": 1
+        },
+        {
+          "unit": 112,
+          "quantity": 2,
           "transport": null,
           "veterancy": 0
         },
         {
           "unit": 103,
-          "quantity": 4,
-          "transport": 110,
-          "veterancy": 0
-        },
-        {
-          "unit": 96,
-          "quantity": 2,
-          "transport": 110,
-          "veterancy": 2
-        },
-        {
-          "unit": 86,
-          "quantity": 2,
-          "transport": 67,
-          "veterancy": 2
-        },
-        {
-          "unit": 88,
-          "quantity": 2,
-          "transport": 67,
-          "veterancy": 2
-        },
-        {
-          "unit": 85,
-          "quantity": 6,
-          "transport": 67,
-          "veterancy": 1
-        },
-        {
-          "unit": 116,
-          "quantity": 4,
-          "transport": null,
-          "veterancy": 1
-        },
-        {
-          "unit": 83,
-          "quantity": 2,
-          "transport": null,
-          "veterancy": 1
-        },
-        {
-          "unit": 84,
-          "quantity": 2,
-          "transport": null,
-          "veterancy": 1
-        },
-        {
-          "unit": 72,
-          "quantity": 2,
-          "transport": null,
-          "veterancy": 2
-        },
-        {
-          "unit": 109,
           "quantity": 3,
-          "transport": 66,
-          "veterancy": 1
-        },
-        {
-          "unit": 125,
-          "quantity": 6,
-          "transport": 66,
+          "transport": 120,
           "veterancy": 0
         },
         {
-          "unit": 70,
-          "quantity": 2,
-          "transport": null,
-          "veterancy": 1
-        },
-        {
-          "unit": 106,
+          "unit": 111,
           "quantity": 2,
           "transport": null,
           "veterancy": 0
         },
         {
-          "unit": 106,
+          "unit": 124,
           "quantity": 2,
           "transport": null,
           "veterancy": 0
         },
         {
-          "unit": 105,
+          "unit": 127,
           "quantity": 2,
           "transport": null,
           "veterancy": 0
@@ -13639,56 +14789,56 @@
           "veterancy": 0
         },
         {
-          "unit": 121,
-          "quantity": 2,
-          "transport": null,
-          "veterancy": 0
-        },
-        {
-          "unit": 112,
-          "quantity": 2,
-          "transport": null,
-          "veterancy": 0
-        },
-        {
-          "unit": 111,
+          "unit": 117,
           "quantity": 4,
           "transport": null,
           "veterancy": 0
         },
         {
-          "unit": 98,
+          "unit": 104,
           "quantity": 8,
-          "transport": 66,
+          "transport": 71,
           "veterancy": 0
         },
         {
-          "unit": 71,
+          "unit": 76,
           "quantity": 3,
-          "transport": 66,
+          "transport": 71,
           "veterancy": 0
         },
         {
-          "unit": 71,
+          "unit": 76,
           "quantity": 3,
-          "transport": 67,
+          "transport": 72,
           "veterancy": 0
         },
         {
-          "unit": 70,
+          "unit": 75,
           "quantity": 2,
           "transport": null,
           "veterancy": 0
         },
         {
-          "unit": 82,
+          "unit": 87,
           "quantity": 1,
           "transport": null,
           "veterancy": 0
         },
         {
-          "unit": 69,
+          "unit": 74,
           "quantity": 2,
+          "transport": null,
+          "veterancy": 0
+        },
+        {
+          "unit": 68,
+          "quantity": 8,
+          "transport": null,
+          "veterancy": 0
+        },
+        {
+          "unit": 64,
+          "quantity": 1,
           "transport": null,
           "veterancy": 0
         }

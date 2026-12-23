@@ -1,9 +1,9 @@
 {
   "id": "sdf_barrage_launcher",
   "name": "Barrage Launcher",
-  "cost": 120,
+  "cost": 205,
   "icon": "assets/icons/units/sdf/sdf_barrage_launcher.png",
-  "health": 7,
+  "health": 10,
   "speed": {
     "road": 91,
     "offRoad": 50,
@@ -11,10 +11,10 @@
     "turretDegPerSec": 18
   },
   "armor": {
-    "front": 40,
-    "side": 30,
-    "rear": 15,
-    "top": 10
+    "front": 65,
+    "side": 40,
+    "rear": 25,
+    "top": 20
   },
   "fuel": 400,
   "autonomy": {
@@ -28,7 +28,7 @@
     {
       "weaponId": "sdf_barrage_missile",
       "count": 1,
-      "maxAmmo": 10,
+      "maxAmmo": 16,
       "turretMounted": true
     },
     {
@@ -39,11 +39,17 @@
     }
   ],
   "category": "ART",
-  "tags": [],
+  "tags": [
+    "tracked"
+  ],
   "isCommander": false,
   "commanderAuraRadius": 0,
   "transportCapacity": 0,
   "canBeTransported": false,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "artilleryTiming": {
+    "setup": 5,
+    "pack": 3
+  }
 }

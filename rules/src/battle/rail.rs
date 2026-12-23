@@ -644,7 +644,7 @@ mod tests {
             };
             let second = Reinforcement {
                 pos: s.map().entries[team][1],
-                movement: Travel::Attack,
+                movement: Travel::Normal,
                 ..item
             };
             assert!(s.apply(team, Order::Rail(vec![item, first, second])));
@@ -662,10 +662,7 @@ mod tests {
             let roots = s.units.iter().filter(|u| u.present()).collect::<Vec<_>>();
             assert_eq!(roots.len(), 3);
             assert_eq!(roots[1].orders.first(), Some(&Action::Fast(first.pos)));
-            assert_eq!(
-                roots[2].orders.first(),
-                Some(&Action::AttackMove(second.pos))
-            );
+            assert_eq!(roots[2].orders.first(), Some(&Action::Move(second.pos)));
             assert!(
                 s.units
                     .iter()

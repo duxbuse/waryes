@@ -1,7 +1,7 @@
 {
   "id": "vanguard_ion_battery",
   "name": "Ion Battery",
-  "cost": 130,
+  "cost": 100,
   "icon": "assets/icons/units/vanguard/vanguard_ion_battery.png",
   "health": 6,
   "speed": {
@@ -30,11 +30,19 @@
     }
   ],
   "category": "ART",
-  "tags": ["artillery"],
+  "tags": [
+    "artillery",
+    "towed"
+  ],
   "isCommander": false,
   "commanderAuraRadius": 0,
   "transportCapacity": 0,
-  "canBeTransported": false,
+  "canBeTransported": true,
   "transportSize": 2,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "artilleryTiming": {
+    "setup": 4.5,
+    "pack": 6,
+    "hitch": 2.5
+  }
 }

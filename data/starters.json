@@ -33,7 +33,7 @@
         "unit": "sdf_bastion_mbt_rotary",
         "quantity": 3,
         "transport": null,
-        "veterancy": 0
+        "veterancy": 1
       },
       {
         "unit": "sdf_skysweeper",
@@ -66,9 +66,9 @@
         "veterancy": 1
       },
       {
-        "unit": "sdf_trooper_mech",
-        "quantity": 12,
-        "transport": "sdf_centurion_apc",
+        "unit": "sdf_mortar_team",
+        "quantity": 3,
+        "transport": "sdf_transport_truck",
         "veterancy": 0
       },
       {
@@ -91,15 +91,15 @@
       },
       {
         "unit": "sdf_bastion_mbt_hunter",
-        "quantity": 1,
+        "quantity": 3,
         "transport": null,
         "veterancy": 0
       },
       {
-        "unit": "sdf_bastion_mbt",
-        "quantity": 4,
+        "unit": "sdf_bastion_mbt_siege",
+        "quantity": 3,
         "transport": null,
-        "veterancy": 0
+        "veterancy": 1
       },
       {
         "unit": "sdf_cloudguard",
@@ -127,14 +127,14 @@
       },
       {
         "unit": "sdf_field_gun_bombast",
-        "quantity": 4,
-        "transport": null,
-        "veterancy": 0
+        "quantity": 3,
+        "transport": "sdf_transport_truck",
+        "veterancy": 1
       },
       {
-        "unit": "sdf_field_gun_bombast",
+        "unit": "sdf_light_howitzer",
         "quantity": 3,
-        "transport": null,
+        "transport": "sdf_transport_truck",
         "veterancy": 1
       },
       {
@@ -192,9 +192,15 @@
         "veterancy": 0
       },
       {
-        "unit": "sdf_command_squad",
-        "quantity": 3,
-        "transport": "sdf_centurion_apc",
+        "unit": "support_truck",
+        "quantity": 8,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "support_fob",
+        "quantity": 1,
+        "transport": null,
         "veterancy": 0
       }
     ],
@@ -300,10 +306,10 @@
         "veterancy": 0
       },
       {
-        "unit": "sdf_bastion_mbt",
-        "quantity": 4,
-        "transport": null,
-        "veterancy": 1
+        "unit": "sdf_mortar_team",
+        "quantity": 3,
+        "transport": "sdf_transport_truck",
+        "veterancy": 0
       },
       {
         "unit": "sdf_bastion_mbt_rotary",
@@ -390,15 +396,21 @@
         "veterancy": 0
       },
       {
-        "unit": "sdf_bastion_commander",
-        "quantity": 1,
+        "unit": "sdf_command_squad",
+        "quantity": 3,
+        "transport": "sdf_centurion_apc",
+        "veterancy": 0
+      },
+      {
+        "unit": "support_truck",
+        "quantity": 8,
         "transport": null,
         "veterancy": 0
       },
       {
-        "unit": "sdf_command_squad",
-        "quantity": 3,
-        "transport": "sdf_centurion_apc",
+        "unit": "support_fob",
+        "quantity": 1,
+        "transport": null,
         "veterancy": 0
       }
     ],
@@ -432,9 +444,9 @@
       },
       {
         "unit": "sdf_tremor_cannon",
-        "quantity": 3,
+        "quantity": 2,
         "transport": null,
-        "veterancy": 0
+        "veterancy": 1
       },
       {
         "unit": "sdf_barrage_launcher",
@@ -443,27 +455,27 @@
         "veterancy": 1
       },
       {
-        "unit": "sdf_hwt_missile",
-        "quantity": 6,
-        "transport": "sdf_transport_truck",
+        "unit": "sdf_hwt_lascannon",
+        "quantity": 3,
+        "transport": "sdf_armored_transport",
         "veterancy": 0
       },
       {
         "unit": "sdf_scout_walker",
-        "quantity": 4,
+        "quantity": 3,
         "transport": null,
-        "veterancy": 0
+        "veterancy": 1
       },
       {
         "unit": "sdf_bastion_mbt_siege",
-        "quantity": 6,
+        "quantity": 3,
         "transport": null,
-        "veterancy": 0
+        "veterancy": 2
       },
       {
         "unit": "sdf_hwt_heavy_bolter",
         "quantity": 8,
-        "transport": "sdf_transport_truck",
+        "transport": "sdf_centurion_mk1",
         "veterancy": 0
       },
       {
@@ -474,9 +486,9 @@
       },
       {
         "unit": "sdf_mortar_team",
-        "quantity": 3,
+        "quantity": 2,
         "transport": "sdf_transport_truck",
-        "veterancy": 0
+        "veterancy": 1
       },
       {
         "unit": "sdf_trooper",
@@ -521,16 +533,16 @@
         "veterancy": 1
       },
       {
-        "unit": "sdf_bastion_mbt_hunter",
-        "quantity": 4,
+        "unit": "sdf_bastion_mbt_siege",
+        "quantity": 6,
         "transport": null,
         "veterancy": 0
       },
       {
-        "unit": "sdf_tremor_cannon",
+        "unit": "sdf_light_howitzer",
         "quantity": 3,
-        "transport": null,
-        "veterancy": 0
+        "transport": "sdf_transport_truck",
+        "veterancy": 1
       },
       {
         "unit": "sdf_tremor_cannon",
@@ -577,19 +589,13 @@
       {
         "unit": "sdf_command_squad",
         "quantity": 3,
-        "transport": "sdf_transport_truck",
+        "transport": "sdf_armored_transport",
         "veterancy": 0
       },
       {
         "unit": "sdf_command_rover",
         "quantity": 2,
         "transport": null,
-        "veterancy": 0
-      },
-      {
-        "unit": "sdf_command_squad",
-        "quantity": 3,
-        "transport": "sdf_transport_truck",
         "veterancy": 0
       },
       {
@@ -601,6 +607,18 @@
       {
         "unit": "sdf_command_rover",
         "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "support_truck",
+        "quantity": 8,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "support_fob",
+        "quantity": 1,
         "transport": null,
         "veterancy": 0
       }
@@ -665,9 +683,9 @@
         "veterancy": 1
       },
       {
-        "unit": "sdf_stormtrooper_airborne",
-        "quantity": 6,
-        "transport": "sdf_grav_lander",
+        "unit": "sdf_mortar_team",
+        "quantity": 3,
+        "transport": "sdf_transport_truck",
         "veterancy": 0
       },
       {
@@ -713,19 +731,13 @@
         "veterancy": 0
       },
       {
-        "unit": "sdf_barrage_launcher",
-        "quantity": 2,
-        "transport": null,
+        "unit": "sdf_light_howitzer",
+        "quantity": 3,
+        "transport": "sdf_transport_truck",
         "veterancy": 0
       },
       {
         "unit": "sdf_falcon_gunship_at",
-        "quantity": 2,
-        "transport": null,
-        "veterancy": 0
-      },
-      {
-        "unit": "sdf_falcon_gunship_rotary",
         "quantity": 2,
         "transport": null,
         "veterancy": 0
@@ -829,6 +841,12 @@
       {
         "unit": "sdf_command_lift",
         "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "support_truck",
+        "quantity": 8,
         "transport": null,
         "veterancy": 0
       }
@@ -958,12 +976,6 @@
         "veterancy": 1
       },
       {
-        "unit": "vanguard_raven_dropship",
-        "quantity": 1,
-        "transport": null,
-        "veterancy": 1
-      },
-      {
         "unit": "vanguard_talon_strike",
         "quantity": 1,
         "transport": null,
@@ -1003,6 +1015,24 @@
         "unit": "vanguard_command_squad",
         "quantity": 3,
         "transport": "vanguard_apc",
+        "veterancy": 0
+      },
+      {
+        "unit": "vanguard_light_howitzer",
+        "quantity": 3,
+        "transport": "vanguard_supply_transport",
+        "veterancy": 1
+      },
+      {
+        "unit": "support_truck",
+        "quantity": 8,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "support_fob",
+        "quantity": 1,
+        "transport": null,
         "veterancy": 0
       }
     ],
@@ -1065,10 +1095,10 @@
         "veterancy": 1
       },
       {
-        "unit": "vanguard_recon_bike",
-        "quantity": 3,
+        "unit": "vanguard_thunderhead",
+        "quantity": 2,
         "transport": null,
-        "veterancy": 1
+        "veterancy": 0
       },
       {
         "unit": "vanguard_infantry_mech",
@@ -1127,7 +1157,7 @@
       {
         "unit": "vanguard_ion_battery",
         "quantity": 3,
-        "transport": null,
+        "transport": "vanguard_supply_transport",
         "veterancy": 0
       },
       {
@@ -1191,12 +1221,6 @@
         "veterancy": 0
       },
       {
-        "unit": "vanguard_command_skimmer",
-        "quantity": 2,
-        "transport": null,
-        "veterancy": 0
-      },
-      {
         "unit": "vanguard_hunter_command",
         "quantity": 1,
         "transport": null,
@@ -1205,6 +1229,18 @@
       {
         "unit": "vanguard_command_lift",
         "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "support_truck",
+        "quantity": 8,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "support_fob",
+        "quantity": 1,
         "transport": null,
         "veterancy": 0
       }
@@ -1341,12 +1377,6 @@
         "veterancy": 0
       },
       {
-        "unit": "vanguard_raven_hunter",
-        "quantity": 2,
-        "transport": null,
-        "veterancy": 0
-      },
-      {
         "unit": "vanguard_raven_aa",
         "quantity": 2,
         "transport": null,
@@ -1409,6 +1439,18 @@
       {
         "unit": "vanguard_talon_aa_ace",
         "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "vanguard_light_howitzer",
+        "quantity": 3,
+        "transport": "vanguard_supply_transport",
+        "veterancy": 0
+      },
+      {
+        "unit": "support_truck",
+        "quantity": 8,
         "transport": null,
         "veterancy": 0
       }
@@ -1550,9 +1592,9 @@
         "veterancy": 0
       },
       {
-        "unit": "vanguard_raven_hunter",
-        "quantity": 2,
-        "transport": null,
+        "unit": "vanguard_light_howitzer",
+        "quantity": 3,
+        "transport": "vanguard_supply_transport",
         "veterancy": 0
       },
       {
@@ -1618,6 +1660,18 @@
       {
         "unit": "vanguard_command_lift",
         "quantity": 2,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "support_truck",
+        "quantity": 8,
+        "transport": null,
+        "veterancy": 0
+      },
+      {
+        "unit": "support_fob",
+        "quantity": 1,
         "transport": null,
         "veterancy": 0
       }

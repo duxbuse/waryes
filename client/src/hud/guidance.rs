@@ -125,10 +125,7 @@ fn first_step(g: &Game) -> Option<Tip> {
         return Some(Tip::new(g.key_hint("Route planned · {Accept}"), None));
     }
     let destination = unit.orders.first().and_then(|command| match command {
-        Command::Move(pos)
-        | Command::Fast(pos)
-        | Command::AttackMove(pos)
-        | Command::Reverse(pos) => Some(*pos),
+        Command::Move(pos) | Command::Fast(pos) | Command::Reverse(pos) => Some(*pos),
         _ => None,
     });
     let zone = g

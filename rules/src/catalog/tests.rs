@@ -87,11 +87,11 @@ fn catalogue_is_complete_and_starter_costs_and_saved_decks_are_stable() {
     let c = catalog();
     assert_eq!(
         (c.starters.len(), c.units.len(), c.divisions.len()),
-        (8, 128, 8)
+        (8, 135, 8)
     );
-    let costs = [465, 795, 580, 410, 545, 470, 555, 400];
+    let costs = [465, 795, 755, 410, 545, 470, 555, 400];
     for (i, d) in c.starters.iter().enumerate() {
-        assert_eq!(d.points(), Ok([49, 49, 49, 50, 46, 49, 50, 49][i]));
+        assert_eq!(d.points(), Ok([50, 50, 50, 49, 49, 50, 49, 50][i]));
         assert_eq!(
             d.opening_cards()
                 .iter()
@@ -150,6 +150,27 @@ fn rank_stock_and_category_limits_apply_per_division() {
     assert_eq!(Deck::from_saved(save(&cards)).unwrap().points(), Ok(9));
     cards.push(extra);
     assert!(Deck::from_saved(save(&cards)).unwrap_err().contains("INF"));
+}
+
+#[test]
+fn starters_supply_eight_medium_trucks_and_ground_divisions_also_get_a_fob() {
+    let c = catalog();
+    for deck in &c.starters {
+        let division = &c.divisions[deck.division];
+        let airborne = matches!(
+            division.id.as_str(),
+            "sdf_101st_airborne" | "vanguard_8th_assault"
+        );
+        let stock = |id: &str| {
+            deck.cards
+                .iter()
+                .filter(|card| c.units[card.unit].id == id)
+                .map(|card| card.quantity)
+                .sum::<u32>()
+        };
+        assert_eq!(stock("support_truck"), 8, "{}", deck.name);
+        assert_eq!(stock("support_fob"), u32::from(!airborne), "{}", deck.name);
+    }
 }
 
 #[test]
@@ -315,6 +336,8 @@ fn helicopters_use_light_medium_and_heavy_health_pools() {
             | "sdf_command_lift"
             | "vanguard_command_lift"
             | "vanguard_kestrel" => 4.,
+            "support_heli_small" => 4.,
+            "support_heli_heavy" => 8.,
             "support_heli"
             | "sdf_falcon_aa"
             | "sdf_falcon_gunship_at"
@@ -464,7 +487,6 @@ fn ground_support_ranges_follow_the_mount_and_keep_aircraft_ranges() {
                 "sdf_cannon_120mm"
                 | "sdf_long_barrel_cannon"
                 | "sdf_behemoth_cannon"
-                | "sdf_siege_mortar"
                 | "sdf_rotary_cannon_tank"
                 | "vanguard_hunter_kinetic_cannon"
                 | "vanguard_hunter_laser_cannon"
@@ -563,6 +585,29 @@ fn saved_decks_ignore_retired_group_indices_and_export_only_cards() {
 }
 
 #[test]
+fn artillery_ranges_match_their_weapon_classes() {
+    for (id, metres) in [
+        ("vanguard_howitzer_100mm", 10_000.),
+        ("sdf_howitzer_105mm", 10_000.),
+        ("sdf_bombast_cannon", 10_000.),
+        ("vanguard_howitzer_152mm", 20_000.),
+        ("sdf_howitzer_155mm", 20_000.),
+        ("sdf_vortex_missile_launcher", 40_000.),
+        ("sdf_infantry_mortar", 5_000.),
+        ("vanguard_plasma_mortar_weapon", 5_000.),
+        ("sdf_siege_mortar", 5_000.),
+    ] {
+        let weapon = catalog()
+            .units
+            .iter()
+            .flat_map(|u| &u.weapons)
+            .find(|w| w.id == id)
+            .unwrap();
+        assert_eq!(weapon.range, metres, "{id}");
+    }
+}
+
+#[test]
 fn all_artillery_weapons_have_blast_and_dispersion_profiles() {
     let mut radii = std::collections::BTreeMap::new();
     for w in catalog().units.iter().flat_map(|u| &u.weapons) {
@@ -587,5 +632,124 @@ fn all_artillery_weapons_have_blast_and_dispersion_profiles() {
         "vanguard_plasma_mortar_weapon",
     ] {
         assert!(radii[mortar] < radii["sdf_howitzer_155mm"]);
+    }
+}
+
+#[test]
+fn every_starter_has_mortar_smoke_and_most_have_a_light_howitzer() {
+    let c = catalog();
+    let mut howitzers = 0;
+    for deck in &c.starters {
+        let has = |names: &[&str]| {
+            deck.cards.iter().any(|card| {
+                let gun = &c.units[card.unit];
+                names.contains(&gun.id.as_str())
+                    && gun.weapons[0].smoke.is_some()
+                    && card.transport.is_some()
+            })
+        };
+        assert!(
+            has(&["sdf_mortar_team", "vanguard_plasma_mortar"]),
+            "{}",
+            deck.name
+        );
+        howitzers += usize::from(has(&["sdf_light_howitzer", "vanguard_light_howitzer"]));
+    }
+    assert!(howitzers >= 6);
+}
+
+#[test]
+fn tracked_guns_buy_protection_and_a_faster_escape_than_light_tubes() {
+    let c = catalog();
+    let unit = |id: &str| c.units.iter().find(|u| u.id == id).unwrap();
+    for (mortar, light, tracked) in [
+        ("sdf_mortar_team", "sdf_light_howitzer", "sdf_tremor_cannon"),
+        (
+            "vanguard_plasma_mortar",
+            "vanguard_light_howitzer",
+            "vanguard_thunderhead",
+        ),
+    ] {
+        let (mortar, light, tracked) = (unit(mortar), unit(light), unit(tracked));
+        let (foot, tow, sp) = (
+            mortar.deployment.unwrap(),
+            light.deployment.unwrap(),
+            tracked.deployment.unwrap(),
+        );
+        assert!(foot.setup < tow.setup && tow.setup < sp.setup);
+        assert!(foot.pack < sp.pack && sp.pack < tow.pack);
+        assert!(light.towed() && tow.hitch > 0.);
+        assert!(!tracked.towed() && sp.hitch == 0.);
+        assert!(tracked.cost >= 3 * light.cost);
+        assert!(tracked.armor.iter().zip(light.armor).all(|(a, b)| *a > b));
+    }
+    for u in &c.units {
+        if let Some(t) = u.deployment {
+            assert!(t.setup > 0. && t.pack > 0.);
+            assert_eq!(t.hitch > 0., u.towed(), "{}", u.id);
+            let gun = &u.weapons[0];
+            if gun.artillery.is_some() {
+                assert!(gun.needs_supply(u));
+                assert!(gun.burst_size() >= 3 && gun.ammo >= gun.burst_size());
+            }
+        }
+    }
+}
+
+#[test]
+fn a_tracked_howitzer_budget_buys_three_light_guns_with_their_trucks() {
+    let c = catalog();
+    let tracked = c
+        .units
+        .iter()
+        .filter(|u| matches!(u.id.as_str(), "vanguard_thunderhead" | "sdf_tremor_cannon"))
+        .map(|u| u.cost)
+        .min()
+        .unwrap();
+    for card in c.starters.iter().flat_map(|d| &d.cards) {
+        let gun = &c.units[card.unit];
+        if matches!(
+            gun.id.as_str(),
+            "sdf_light_howitzer" | "vanguard_light_howitzer"
+        ) {
+            assert!(card.quantity >= 3 && card.transport.is_some());
+            assert!(
+                card.cost() * 3 <= tracked,
+                "{} with transport costs {}",
+                gun.name,
+                card.cost()
+            );
+        }
+    }
+}
+
+#[test]
+fn every_division_offers_three_sizes_of_ground_and_air_supply() {
+    let c = catalog();
+    for d in &c.divisions {
+        for kind in ["truck", "heli"] {
+            for (suffix, count) in [("_small", 12), ("", 8), ("_heavy", 4)] {
+                let id = format!("support_{kind}{suffix}");
+                let row = d
+                    .roster
+                    .iter()
+                    .find(|r| c.units[r.unit].id == id)
+                    .unwrap_or_else(|| panic!("Missing {id}"));
+                assert_eq!(count * c.units[row.unit].supply_capacity, 6000);
+                assert_eq!(row.availability, [count, 0, 0], "{} {id}", d.name);
+            }
+        }
+    }
+}
+
+#[test]
+fn legacy_supply_cards_upgrade_to_full_medium_stock() {
+    for (id, count) in [("support_truck", 3), ("support_heli", 2)] {
+        let saved = json!({"id":"supply","name":"Supply","divisionId":"sdf_7th_mechanized",
+            "units":[{"unitId":id,"quantity":count,"veterancy":0}]});
+        let mut deck = Deck::from_saved(saved).unwrap();
+        assert_eq!(deck.cards[0].quantity, 8);
+        deck.cards[0].quantity = 7;
+        assert!(deck.validate().is_err());
     }
 }

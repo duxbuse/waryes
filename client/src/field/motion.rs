@@ -37,10 +37,16 @@ impl Poses {
                 Some(kick * (1. - t).powi(2) * (t * TAU * 1.5).sin())
             })
             .unwrap_or_default();
-        if matches!(
-            role(u),
-            Kind::Titan | Kind::Battery | Kind::TrackedAA | Kind::Towed
-        ) {
+        if u.hitched() {
+            pose.heading = u.heading;
+            pose.turret = u.heading;
+            pose.recoil = 0.;
+        } else if role(u).tank_muzzle().is_some()
+            || matches!(
+                role(u),
+                Kind::Battery | Kind::TrackedAA | Kind::Towed | Kind::FieldGun
+            )
+        {
             pose.aim(g, u, dt);
         }
         self.current.insert(u.id, pose);
@@ -257,7 +263,7 @@ impl Pose {
                 let (time, idle) = self.idle(u);
                 let sweep = match role(u) {
                     Kind::TrackedAA | Kind::Towed => 0.31,
-                    Kind::Titan => 0.14,
+                    tank if tank.tank_muzzle().is_some() => 0.14,
                     _ => 0.06,
                 };
                 self.heading + sweep * idle * (1.6 * (time * 0.73).sin()).tanh()
@@ -301,7 +307,7 @@ impl Pose {
             }
             // Pivot about the feet as weight transfers from leg to leg.
             Kind::Walker => (0.011 * (1.71 * t).cos(), 0.022 * (1.22 * t).sin()),
-            Kind::Towed | Kind::Base | Kind::Squad => return,
+            Kind::Towed | Kind::FieldGun | Kind::Base | Kind::Squad => return,
             Kind::Battery if dismounted_gun(u) => return,
             // Low amplitude, two engine frequencies so the suspension beats
             // gently without a whole column rocking in perfect unison.
@@ -366,8 +372,9 @@ impl Pose {
                 let y = if kind == Kind::Towed { 0.8 } else { 1.82 };
                 (vec3(0.82, 0.56, 0.) * 0.18, vec3(1.45, y + 1.37, 0.))
             }
+            Kind::FieldGun => (vec3(0.32, 0.065, 0.), vec3(3.06, 2.01, 0.)),
             Kind::Battery => (Vec3::ZERO, vec3(1.5, 2.75, 0.)),
-            _ => (Vec3::X * 0.32, vec3(2.775, 2.18, 0.)),
+            _ => (Vec3::X * 0.32, kind.tank_muzzle().unwrap_or_default()),
         };
         let barrel = mount * Transform::from_translation(-axis * self.recoil);
         (mount, barrel, barrel.transform_point(tip))
@@ -775,6 +782,31 @@ mod tests {
             step(&mut pose, &g);
         }
         assert!(pose.turret.abs() < 0.2);
+    }
+
+    #[test]
+    fn tank_flashes_follow_the_barrel_through_traverse_and_recoil() {
+        for kind in models::KINDS {
+            if kind.tank_muzzle().is_none() {
+                continue;
+            }
+            let gun = models::parts(0, kind, None).barrel.unwrap();
+            let vertices = gun
+                .attribute(Mesh::ATTRIBUTE_POSITION)
+                .unwrap()
+                .as_float3()
+                .unwrap();
+            let front = vertices.iter().map(|p| p[0]).fold(0., f32::max);
+            let pose = Pose {
+                turret: 1.2,
+                recoil: 0.7,
+                ..default()
+            };
+            let body = Transform::from_scale(Vec3::splat(kind.metres()));
+            let (_, barrel, flash) = pose.attachments(kind, body);
+            let local = barrel.compute_affine().inverse().transform_point3(flash);
+            assert!((front - local.x).abs() < 0.001, "{kind:?} muzzle");
+        }
     }
 
     #[test]

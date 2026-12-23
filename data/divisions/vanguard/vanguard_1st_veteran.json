@@ -511,11 +511,44 @@
       ]
     },
     {
+      "unitId": "support_truck_small",
+      "maxCards": 1,
+      "availability": {
+        "rookie": 0,
+        "trained": 12,
+        "veteran": 0,
+        "elite": 0,
+        "legend": 0
+      }
+    },
+    {
       "unitId": "support_truck",
       "maxCards": 1,
       "availability": {
         "rookie": 0,
-        "trained": 3,
+        "trained": 8,
+        "veteran": 0,
+        "elite": 0,
+        "legend": 0
+      }
+    },
+    {
+      "unitId": "support_truck_heavy",
+      "maxCards": 1,
+      "availability": {
+        "rookie": 0,
+        "trained": 4,
+        "veteran": 0,
+        "elite": 0,
+        "legend": 0
+      }
+    },
+    {
+      "unitId": "support_heli_small",
+      "maxCards": 1,
+      "availability": {
+        "rookie": 0,
+        "trained": 12,
         "veteran": 0,
         "elite": 0,
         "legend": 0
@@ -526,7 +559,18 @@
       "maxCards": 1,
       "availability": {
         "rookie": 0,
-        "trained": 2,
+        "trained": 8,
+        "veteran": 0,
+        "elite": 0,
+        "legend": 0
+      }
+    },
+    {
+      "unitId": "support_heli_heavy",
+      "maxCards": 1,
+      "availability": {
+        "rookie": 0,
+        "trained": 4,
         "veteran": 0,
         "elite": 0,
         "legend": 0
@@ -540,6 +584,32 @@
         "trained": 1,
         "veteran": 0,
         "elite": 0,
+        "legend": 0
+      }
+    },
+    {
+      "unitId": "vanguard_light_howitzer",
+      "maxCards": 1,
+      "availability": {
+        "rookie": 5,
+        "trained": 4,
+        "veteran": 3,
+        "elite": 2,
+        "legend": 0
+      },
+      "transportOptions": [
+        "vanguard_supply_transport",
+        "vanguard_apc"
+      ]
+    },
+    {
+      "unitId": "vanguard_thunderhead",
+      "maxCards": 1,
+      "availability": {
+        "rookie": 4,
+        "trained": 3,
+        "veteran": 2,
+        "elite": 1,
         "legend": 0
       }
     }

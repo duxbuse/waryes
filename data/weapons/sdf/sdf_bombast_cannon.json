@@ -12,16 +12,16 @@
     "minSpread": 6,
     "maxSpread": 60
   },
-  "penetration": 150,
-  "damage": 80,
+  "penetration": 105,
+  "damage": 65,
   "suppression": 300,
-  "rateOfFire": 4,
+  "rateOfFire": 30,
   "accuracy": 0.55,
   "movingAccuracy": null,
-  "aimTime": 2.5,
-  "reloadTime": 8,
-  "salvoLength": 1,
-  "supplyCost": 30,
+  "aimTime": 5.25,
+  "reloadTime": 28,
+  "salvoLength": 3,
+  "supplyCost": 35,
   "isAntiAir": false,
   "canTargetGround": true
 }

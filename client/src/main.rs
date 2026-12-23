@@ -54,7 +54,6 @@ enum Mode {
     Move,
     Fast,
     Reverse,
-    Attack,
     AttackGround,
     SmokeShell,
     SmokeGrenade,
@@ -140,6 +139,7 @@ enum Action {
     Inspect,
     Page(i32),
     Roster,
+    ToggleWeapons,
     Category(usize),
     Card(usize),
     Starter,
@@ -210,6 +210,8 @@ struct Game {
     sim: Option<State>,
     view: View,
     selected: Vec<u32>,
+    /// Truck and gun pairs selected through a hitch and automatic drop.
+    selected_tows: Vec<(u32, u32)>,
     /// A read-only contact in the filtered view, never an order recipient.
     inspected: Option<u32>,
     selected_building: Option<usize>,
@@ -223,6 +225,7 @@ struct Game {
     guidance_dismissed: bool,
     mode: Mode,
     roster_open: bool,
+    weapons_folded: bool,
     category: usize,
     page: usize,
     yaw: f32,
@@ -283,6 +286,7 @@ impl Default for Game {
             sim: None,
             view: View::default(),
             selected: vec![],
+            selected_tows: vec![],
             inspected: None,
             selected_building: None,
             groups: Default::default(),
@@ -295,6 +299,7 @@ impl Default for Game {
             guidance_dismissed: false,
             mode: Mode::Move,
             roster_open: false,
+            weapons_folded: false,
             category: 0,
             page: 0,
             yaw: 0.,
@@ -346,10 +351,7 @@ impl Game {
                     let order = *u.orders.first()?;
                     if !matches!(
                         order,
-                        Command::Move(_)
-                            | Command::Fast(_)
-                            | Command::Reverse(_)
-                            | Command::AttackMove(_)
+                        Command::Move(_) | Command::Fast(_) | Command::Reverse(_)
                     ) {
                         return None;
                     }
@@ -434,6 +436,7 @@ impl Game {
     }
     fn reset_round(&mut self) {
         self.selected.clear();
+        self.selected_tows.clear();
         self.contours = None;
         self.groups = Default::default();
         self.gestures = Default::default();
@@ -456,6 +459,7 @@ impl Game {
         self.key_editor = None;
         self.page = 0;
         self.roster_open = false;
+        self.weapons_folded = false;
         self.category = 0;
         self.yaw = 0.;
         self.focus = Vec2::ZERO;
@@ -626,6 +630,7 @@ impl Game {
         }
     }
     fn sync(&mut self) {
+        let unloading = orders::Dismount::queued(self);
         if let Some(ref s) = self.sim {
             self.view.state = s.for_seat(0);
         }
@@ -655,6 +660,9 @@ impl Game {
         if self.opening_view && self.field_open() {
             self.opening_view = false;
             self.deployment_view();
+        }
+        if let Some(unloading) = unloading {
+            unloading.confirm(&mut self.selected, &self.view.state.units);
         }
         self.sync_selection();
     }
@@ -690,7 +698,36 @@ impl Game {
             self.selected_building = None;
         }
         if self.selected.is_empty() && self.selecting.is_none() {
+            self.selected_tows.clear();
             return;
+        }
+        // Follow a selected gun while it belongs to a truck. A change in
+        // selection releases the pair, including during a long journey.
+        let units = &self.view.state.units;
+        let find = |id| {
+            units
+                .binary_search_by_key(&id, |u| u.id)
+                .ok()
+                .map(|i| &units[i])
+        };
+        self.selected_tows.retain(|&(truck, gun)| {
+            let Some(slot) = self.selected.iter_mut().find(|id| **id == truck) else {
+                return false;
+            };
+            let Some(u) = find(gun) else { return false };
+            if u.present() {
+                *slot = gun;
+            }
+            u.mounted == Some(truck)
+        });
+        for index in 0..self.selected.len() {
+            let gun = self.selected[index];
+            if let Some(truck) = find(gun).filter(|u| u.hitched()).and_then(|u| u.mounted)
+                && !self.selected.contains(&truck)
+            {
+                self.selected[index] = truck;
+                self.selected_tows.push((truck, gun));
+            }
         }
         let known = self
             .view

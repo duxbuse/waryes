@@ -854,7 +854,7 @@ fn group_moves_end_in_separate_walkable_positions_inside_the_chosen_zone() {
         0,
         Order::Command {
             ids: ids.clone(),
-            action: Action::AttackMove(zone.pos),
+            action: Action::Move(zone.pos),
             queue: false
         }
     ));
@@ -920,7 +920,7 @@ fn redirecting_fast_move_and_crossing_a_waypoint_keep_the_same_weapon_lock() {
     assert!(order(&mut s, 1, Action::Fast([-4900., 100.])));
     advance(&mut s, HZ / 2);
     let here = s.units[0].pos;
-    assert!(order(&mut s, 1, Action::Move(here)));
+    assert!(order(&mut s, 1, Action::Fast(here)));
     let next = Action::Fast([-4900., 200.]);
     assert!(s.command(0, &[1], next, true));
     advance(&mut s, HZ / 2);
@@ -932,11 +932,7 @@ fn redirecting_fast_move_and_crossing_a_waypoint_keep_the_same_weapon_lock() {
 fn manpads_need_to_stop_and_aim_before_firing() {
     let start = [-4900., 0.];
     let goal = [-4900., 100.];
-    for action in [
-        Action::Move(goal),
-        Action::Fast(goal),
-        Action::Reverse(goal),
-    ] {
+    for action in [Action::Fast(goal), Action::Reverse(goal)] {
         let mut s = aa_match("sdf_manpads_sf", "vanguard_raven_hunter", start);
         s.units[1].ammo.fill(0);
         s.units[0].pos = start;
@@ -949,9 +945,13 @@ fn manpads_need_to_stop_and_aim_before_firing() {
         assert_eq!(team.ammo, ammo, "{action:?}");
         assert!(team.shot.is_none());
         assert_eq!(team.aim, 0);
-        assert!(order(&mut s, 1, Action::AttackMove(goal)));
+        assert!(order(&mut s, 1, Action::Move(goal)));
         let stop = s.units[0].pos;
-        advance(&mut s, HZ - 1);
+        let lock = s.units[0].data().weapons[0]
+            .lock_ticks(&s.units[0], &s.units[1])
+            .unwrap();
+        assert_eq!(lock, HZ * 8 / 10);
+        advance(&mut s, lock - 1);
         assert!(s.units[0].shot.is_none());
         s.step();
         assert_eq!(s.units[0].pos, stop);
@@ -994,7 +994,7 @@ fn a_fixed_gun_on_a_bike_waits_for_the_hull_to_turn_after_stopping() {
     let mut s = aa_match("vanguard_recon_bike", "sdf_command_squad", [-4900., -20.]);
     s.units[0].pos = [-4900., 0.];
     s.units[1].ammo.fill(0);
-    let route = Action::Move([-4900., 200.]);
+    let route = Action::Fast([-4900., 200.]);
     assert!(order(&mut s, 1, route));
     advance(&mut s, HZ * 2);
     assert_eq!(s.units[0].orders, [route]);
@@ -1034,13 +1034,13 @@ fn return_fire_can_defend_without_canceling_a_move() {
 }
 
 #[test]
-fn attack_move_can_pivot_but_a_new_move_keeps_its_steering() {
+fn move_stops_to_engage_but_fast_move_keeps_its_steering() {
     let mut s = aa_match("sdf_bastion_mbt", "vanguard_command_squad", [-5000., 0.]);
     s.units[0].pos = [-4900., 0.];
     s.units[1].ammo.fill(0);
     let start = s.units[0].pos;
     let goal = [-4900., 200.];
-    assert!(order(&mut s, 1, Action::AttackMove(goal)));
+    assert!(order(&mut s, 1, Action::Move(goal)));
     let path = s.units[0].path.clone();
     advance(&mut s, HZ);
     let u = &s.units[0];
@@ -1413,9 +1413,9 @@ fn armed_mechanized_carriers_escort_while_other_drivers_prioritize_travel() {
             })
             .unwrap();
         if team == 0 {
-            assert!(matches!(u.orders.first(), Some(Action::AttackMove(_))));
-        } else {
             assert!(matches!(u.orders.first(), Some(Action::Move(_))));
+        } else {
+            assert!(matches!(u.orders.first(), Some(Action::Fast(_))));
         }
     }
 }
@@ -1914,7 +1914,7 @@ fn a_plane_keeps_a_visible_contact_while_banking_outside_bomb_range() {
     let mut s = aa_match("vanguard_titan_bomber", "sdf_command_squad", [50., 0.]);
     s.units[0].air_slot = Some(0);
     s.units[1].ammo.fill(0);
-    let route = Action::AttackMove([2000., 0.]);
+    let route = Action::Move([2000., 0.]);
     assert!(order(&mut s, 1, route));
     for _ in 0..15 * HZ {
         let before = s.units[0].clone();
@@ -2201,10 +2201,14 @@ fn blocked_garrison_holds_cover_then_drops_an_impossible_attack() {
 
 #[test]
 fn blocked_ground_sight_does_not_interrupt_indirect_fire() {
-    let mut s = spotted_across_a_street("sdf_barrage_launcher");
+    let mut s = spotted_pair(
+        "sdf_barrage_launcher",
+        [-17200., -17280.],
+        [-10655., -17280.],
+    );
     let start = s.units[0].pos;
     assert!(!s.attack_blocked(&s.units[0], 2));
-    advance(&mut s, 7 * HZ);
+    advance(&mut s, 8 * HZ);
     assert!(s.units[0].shot.is_some());
     assert_eq!(s.units[0].pos, start);
 }
@@ -2507,7 +2511,7 @@ fn relaunch(id: u32) -> Order {
         id,
         pos: [0., 0.],
         gate: Some(1),
-        movement: Travel::Attack,
+        movement: Travel::Normal,
     }
 }
 
@@ -3363,6 +3367,7 @@ fn tactical_fixture(kinds: &[&str]) -> State {
             hp: 5.,
             morale: 100.,
             pos: s.map().entries[0][1],
+            supply_points: catalog().units[kind].supply_capacity,
             ammo: catalog().units[kind]
                 .weapons
                 .iter()
@@ -3372,6 +3377,155 @@ fn tactical_fixture(kinds: &[&str]) -> State {
         });
     }
     s
+}
+
+#[test]
+fn cpu_screens_suppressed_units_from_a_visible_firing_lane() {
+    for (kind, rounds) in [("sdf_trooper", 1), ("sdf_behemoth", 3)] {
+        let mut s = tactical_fixture(&[kind, "sdf_bastion_mbt"]);
+        s.units[0].pos = [-2200., 0.];
+        s.units[0].heading = PI / 2.;
+        s.units[0].morale = Unit::SUPPRESSED_MORALE;
+        s.units[1].pos = [-2200., 60.];
+        s.units[1].team = 1;
+        s.units[1].owner = 1;
+        assert!(s.visible(&s.units[1]));
+        s.bot(0);
+        assert_eq!(s.canisters.len(), rounds);
+        assert!(s.units[0].orders.is_empty());
+        advance(&mut s, HZ);
+        assert!(!s.clear_sight(s.units[1].pos, s.units[0].pos));
+    }
+}
+
+#[test]
+fn cpu_saves_smoke_when_a_spotter_sees_through_a_different_lane() {
+    let mut s = spotted_across_a_street("sdf_bastion_mbt");
+    s.credits.fill(0);
+    s.units[0].morale = Unit::SUPPRESSED_MORALE;
+    assert!(!s.clear_sight(s.units[1].pos, s.units[0].pos));
+    s.bot(0);
+    assert!(!s.units[0].smoke_spent);
+}
+
+#[test]
+fn cpu_reacts_between_plans_without_losing_the_retreat_order() {
+    let mut s = tactical_fixture(&["sdf_bastion_mbt", "sdf_bastion_mbt"]);
+    s.units[0].pos = [-2200., 0.];
+    s.units[1].pos = [-2200., 60.];
+    s.units[1].team = 1;
+    s.units[1].owner = 1;
+    let retreat = Action::Reverse([-2200., -100.]);
+    assert!(order(&mut s, 1, retreat));
+    s.units[0].hp = s.units[0].data().hp;
+    s.tick = HZ;
+    s.think(0, 2);
+    assert!(s.canisters.is_empty());
+    s.units[0].hp *= 0.3;
+    s.tick += HZ;
+    s.think(0, 2);
+    assert_eq!(s.canisters.len(), 3);
+    assert_eq!(s.units[0].orders, [retreat]);
+}
+
+#[test]
+fn cpu_tank_takes_a_clear_shot_at_a_commander_then_resumes_its_advance() {
+    let mut s = tactical_fixture(&["sdf_bastion_mbt", "sdf_command_rover"]);
+    s.units[0].hp = s.units[0].data().hp;
+    s.units[0].pos = [-2200., 0.];
+    s.units[1].pos = [-2200., 60.];
+    s.units[1].owner = 1;
+    s.units[1].team = 1;
+    let march = Action::Move(s.map().zones[5].pos);
+    assert!(order(&mut s, 1, march));
+    s.bot(0);
+    assert_eq!(s.units[0].orders, [Action::Attack(2), march]);
+    s.units[1].pos = s.map().entries[1][0];
+    s.step();
+    assert_eq!(s.units[0].orders, [march]);
+}
+
+#[test]
+fn cpu_armour_uses_a_short_clear_step_for_an_allied_spot() {
+    let mut s = spotted_near_a_corner();
+    s.credits.fill(0);
+    s.units[0].stop();
+    let start = s.units[0].pos;
+    s.bot(0);
+    advance(&mut s, 2 * HZ);
+    assert!(distance(start, s.units[0].pos) <= 4.);
+    assert!(s.clear_sight(s.units[0].pos, s.units[1].pos));
+}
+
+#[test]
+fn cpu_mortar_screens_a_pinned_squad_once_when_grenades_are_spent() {
+    let mut s = tactical_fixture(&[
+        "sdf_mortar_team",
+        "sdf_trooper",
+        "sdf_bastion_mbt",
+        "sdf_mortar_team",
+    ]);
+    s.units[0].pos = [-2200., -1200.];
+    s.units[1].pos = [-2200., 0.];
+    s.units[1].morale = Unit::SUPPRESSED_MORALE;
+    s.units[1].smoke_spent = true;
+    s.units[2].team = 1;
+    s.units[2].owner = 1;
+    s.units[2].pos = [-2200., 60.];
+    s.units[2].return_fire = true;
+    s.units[3].pos = [-2300., -1200.];
+    for i in [0, 3] {
+        s.units[i].timers = vec![0.; s.units[i].ammo.len()];
+    }
+    s.bot(0);
+    let missions = |s: &State| {
+        s.units
+            .iter()
+            .filter(|u| matches!(u.orders.first(), Some(Action::SmokeShell(_))))
+            .count()
+    };
+    assert_eq!(missions(&s), 1);
+    s.bot(0);
+    assert_eq!(missions(&s), 1);
+    advance(&mut s, 10 * HZ);
+    assert_eq!(s.smoke.len(), 1);
+    assert!(!s.clear_sight(s.units[1].pos, s.units[2].pos));
+}
+
+#[test]
+fn cpu_guns_prefer_a_guided_group_and_hold_fire_when_friendlies_close() {
+    let mut s = tactical_fixture(&[
+        "sdf_tremor_cannon",
+        "sdf_scout_walker",
+        "sdf_trooper",
+        "sdf_trooper",
+        "sdf_trooper",
+    ]);
+    s.units[0].pos = [-2200., -5000.];
+    s.units[1].hp = s.units[1].data().hp;
+    s.units[1].pos = [-2200., 0.];
+    for (u, y) in s.units[2..].iter_mut().zip([-120., 120., 126.]) {
+        u.pos = [-2200., y];
+        u.team = 1;
+        u.owner = 1;
+    }
+    assert!(s.units[2..].iter().all(|u| s.visible(u)));
+    s.bot(0);
+    let Some(Action::AttackGround(aim)) = s.units[0].orders.first() else {
+        panic!("expected a barrage")
+    };
+    assert!([s.units[3].pos, s.units[4].pos].contains(aim));
+    s.units[1].pos = [-2200., 110.];
+    s.units[2].pos = [-2200., 130.];
+    s.bot(0);
+    assert!(s.units[0].return_fire);
+    assert!(!matches!(
+        s.units[0].orders.first(),
+        Some(Action::AttackGround(_))
+    ));
+    s.units[1].pos = [-2200., 0.];
+    s.bot(0);
+    assert!(!s.units[0].return_fire);
 }
 
 #[test]
@@ -3412,7 +3566,7 @@ fn cpu_artillery_targets_spotted_aa_and_planes_avoid_it_until_cleared() {
     s.units[2].plane_launch = Some((0, s.units[1].id));
     assert!(s.visible(&s.units[2]));
     s.bot(0);
-    assert_eq!(s.units[0].orders.first(), Some(&Action::Attack(3)));
+    assert_eq!(s.units[0].orders.first(), Some(&Action::AttackGround(p)));
     assert!(
         s.units[1].evacuating()
             || s.units[1]
@@ -3568,7 +3722,7 @@ fn assembling_group_waits_but_releases_stragglers_after_the_deadline() {
     assert!(
         s.units
             .iter()
-            .all(|u| matches!(u.orders.first(), Some(Action::AttackMove(_))))
+            .all(|u| matches!(u.orders.first(), Some(Action::Move(_))))
     );
     assert_eq!(s.for_seat(1).bot_memory, BotMemory::default());
     assert_eq!(s.for_seat(0).bot_memory, BotMemory::default());
@@ -3851,7 +4005,7 @@ fn ground_fire_spends_ammunition_without_a_contact_or_lock() {
     s.units[0].timers = vec![0.; s.units[0].ammo.len()];
     let ammo = s.units[0].ammo.clone();
     assert!(order(&mut s, 1, Action::AttackGround(target)));
-    advance(&mut s, 20 * HZ);
+    advance(&mut s, 8 * HZ);
     assert_ne!(s.units[0].ammo, ammo);
     assert_eq!(s.units[0].orders, [Action::AttackGround(target)]);
     assert!(order(&mut s, 1, Action::Stop));
@@ -3889,12 +4043,48 @@ fn rotating_a_wall_keeps_construction_progress_and_hides_it_outside_sight() {
 }
 
 #[test]
+fn starter_supply_cards_can_deploy_their_full_stock() {
+    for deck in &catalog().starters {
+        let mut s = State::default();
+        assert!(s.apply(0, Order::Deck(deck.clone())));
+        let pos = s.map().entries[0][1];
+        for (card, item) in deck.cards.iter().enumerate() {
+            let unit = &catalog().units[item.unit];
+            if unit.supply_capacity == 0 {
+                continue;
+            }
+            for _ in 0..item.quantity {
+                assert!(
+                    s.apply(0, Order::Buy { card, pos }),
+                    "{} {}",
+                    deck.name,
+                    unit.name
+                );
+            }
+            assert_eq!(s.remaining[0][card], 0);
+            assert_eq!(
+                s.units
+                    .iter()
+                    .filter(|u| u.kind == item.unit)
+                    .map(|u| u.supply_points)
+                    .sum::<u32>(),
+                if unit.mobile_supply() { 6000 } else { 16000 }
+            );
+            assert_eq!(
+                s.units.iter().filter(|u| u.kind == item.unit).count(),
+                item.quantity as usize
+            );
+        }
+    }
+}
+
+#[test]
 fn stationary_logistics_rearm_friendly_units_but_cannot_repair_themselves() {
     for source in ["support_truck", "support_heli", "support_fob"] {
         let mut s = tactical_fixture(&[source, "sdf_bastion_mbt"]);
         s.units[0].pos = [-2200., 0.];
         s.units[0].hp = 1.;
-        s.units[1].pos = [-2100., 0.];
+        s.units[1].pos = [-2200. + s.units[0].data().supply_radius(), 0.];
         s.units[1].ammo.fill(0);
         advance(&mut s, 4 * HZ);
         assert!(s.units[1].ammo[0] > 0);
@@ -4138,6 +4328,440 @@ fn smoke_cover_hides_contacts_until_expiry_even_after_they_fire() {
 }
 
 #[test]
+fn artillery_ground_fire_ends_after_one_volley_even_without_a_queued_move() {
+    for (gun, shots) in [
+        ("sdf_tremor_cannon", 3),
+        ("sdf_barrage_launcher", 4),
+        ("sdf_mortar_team", 3),
+        ("sdf_field_gun_bombast", 3),
+        ("sdf_field_gun_heavy_lascannon", 3),
+        ("sdf_vortex_missile", 4),
+        ("vanguard_ion_battery", 3),
+        ("vanguard_plasma_mortar", 3),
+    ] {
+        let mut s = tactical_fixture(&[gun]);
+        s.units[0].pos = [-3200., 0.];
+        let stock = s.units[0].ammo.clone();
+        s.units[0].timers = vec![0.; stock.len()];
+        let range = (s.units[0].data().weapons[0].range * 0.25).max(1000.);
+        assert!(order(&mut s, 1, Action::AttackGround([-3200. + range, 0.])));
+        // Some launchers refill their magazine on the last shot.
+        let mut launches = 0;
+        for _ in 0..200 * HZ {
+            let previous = s.units[0].shot;
+            s.step();
+            launches += u32::from(s.units[0].shot != previous);
+        }
+        assert_eq!(launches, shots, "{gun}");
+        assert_eq!(s.units[0].battery.position, Emplacement::Fired, "{gun}");
+        assert_eq!(s.units[0].ammo[1..], stock[1..]);
+        assert!(s.units[0].orders.is_empty());
+    }
+}
+
+#[test]
+fn artillery_packs_after_a_shot_and_sets_up_after_the_last_move() {
+    let mut s = tactical_fixture(&["sdf_tremor_cannon"]);
+    let start = [-3200., 0.];
+    let aim = [-1000., 0.];
+    s.units[0].pos = start;
+    s.units[0].timers = vec![0.; s.units[0].ammo.len()];
+    assert!(order(&mut s, 1, Action::SmokeShell(aim)));
+    advance(&mut s, 10 * HZ);
+    assert_eq!(s.units[0].battery.position, Emplacement::Fired);
+    let movement = Action::Move([-3100., 0.]);
+    assert!(order(&mut s, 1, movement));
+    let pack = s.units[0].pack_ticks();
+    advance(&mut s, pack / 2);
+    assert!(order(&mut s, 1, Action::Stop));
+    assert!(order(&mut s, 1, movement));
+    advance(&mut s, pack - pack / 2);
+    assert_eq!(s.units[0].pos, start);
+    s.step();
+    assert_ne!(s.units[0].pos, start);
+    advance(&mut s, HZ);
+    assert!(order(&mut s, 1, Action::AttackGround(aim)));
+    let setup = s.units[0].setup_ticks();
+    advance(&mut s, setup - 1);
+    assert_eq!(s.units[0].aim, 0);
+    s.step();
+    assert_eq!(s.units[0].aim, 1);
+}
+
+#[test]
+fn artillery_queued_volleys_reset_and_empty_guns_move_on() {
+    let mut s = tactical_fixture(&["sdf_tremor_cannon"]);
+    s.units[0].pos = [-3200., 0.];
+    s.units[0].ammo[0] = 4;
+    s.units[0].timers = vec![0.; s.units[0].ammo.len()];
+    let first = Action::AttackGround([-1000., 0.]);
+    let second = Action::AttackGround([-1050., 0.]);
+    let next = Action::Move([-3100., 0.]);
+    for action in [first, second, next] {
+        assert!(s.command(0, &[1], action, true));
+    }
+    advance(&mut s, 34 * HZ);
+    assert_eq!(s.units[0].orders, [second, next]);
+    assert_eq!(s.units[0].ammo[0], 1);
+    advance(&mut s, 10 * HZ);
+    assert_eq!(s.units[0].ammo[0], 0);
+    assert_eq!(s.units[0].orders, [next]);
+    assert!(!order(&mut s, 1, first));
+}
+
+#[test]
+fn a_shell_report_targets_the_exact_hidden_launch_but_the_reply_still_scatters() {
+    let mut s = tactical_fixture(&["vanguard_light_howitzer", "sdf_tremor_cannon"]);
+    let origin = [-7217., 8.];
+    s.units[0].pos = [-2200., 0.];
+    s.units[1].pos = origin;
+    s.units[1].team = 1;
+    s.units[1].owner = 1;
+    for u in &mut s.units {
+        u.timers = vec![0.; u.ammo.len()];
+    }
+    assert!(!s.visible(&s.units[1]));
+    assert!(order(&mut s, 1, Action::CounterBattery(true)));
+    assert!(s.command(1, &[2], Action::AttackGround([-2100., 0.]), false));
+    while s.pending_shells.is_empty() {
+        assert!(s.tick < 10 * HZ);
+        s.step();
+    }
+    assert_eq!(s.pending_shells.len(), 1);
+    assert!(s.units[0].orders.is_empty());
+    assert!(s.shell_sightings(0).is_empty());
+    let mut blind = s.clone();
+    blind.units[0].pos = [9100., 0.];
+    advance(&mut blind, 6 * HZ);
+    assert!(blind.units[0].orders.is_empty());
+    // The gun leaves before the projectile enters friendly sight.
+    s.units[1].pos = [-6500., 1100.];
+    s.step();
+    assert_eq!(s.shell_sightings(0).len(), 1);
+    let [Action::AttackGround(p)] = s.units[0].orders[..] else {
+        panic!("first sighting failed to trigger counter-battery fire")
+    };
+    assert_eq!(p, origin);
+    assert_eq!(s.for_seat(0).units.len(), 1);
+    assert!(s.units[0].battery.automatic);
+    let w = &s.units[0].data().weapons[0];
+    let spread = s.shell_spread(&s.units[0], 0, origin, true);
+    let regular = w
+        .artillery
+        .unwrap()
+        .spread(distance(s.units[0].pos, origin) / w.range, false);
+    assert_eq!(s.shell_spread(&s.units[0], 0, origin, false), regular);
+    assert!(spread > regular);
+    // The reply requires a half-turn and a fresh setup.
+    for _ in 0..14 * HZ {
+        s.step();
+        if let Some(round) = s
+            .pending_shells
+            .iter()
+            .find(|r| distance(r.aim, origin) < 100.)
+        {
+            let miss = distance(round.aim, origin);
+            assert!(miss > 0. && miss <= spread);
+            return;
+        }
+    }
+    panic!("no counter-battery round near the original launch");
+}
+
+#[test]
+fn one_infantry_sighting_reports_a_round_flying_away_from_the_battery() {
+    let mut s = tactical_fixture(&[
+        "vanguard_light_howitzer",
+        "sdf_tremor_cannon",
+        "vanguard_infantry",
+    ]);
+    s.units[0].pos = [3000., 0.];
+    s.units[0].heading = PI;
+    s.units[1].pos = [-7000., 0.];
+    s.units[1].team = 1;
+    s.units[1].owner = 1;
+    s.units[1].heading = PI;
+    s.units[2].pos = [-9700., 0.];
+    for u in &mut s.units {
+        u.timers = vec![0.; u.ammo.len()];
+    }
+    assert!(order(&mut s, 1, Action::CounterBattery(true)));
+    assert!(s.command(1, &[2], Action::AttackGround([-9600., 0.]), false));
+    let mut alone = s.clone();
+    alone.units.pop();
+    for _ in 0..15 * HZ {
+        s.step();
+        alone.step();
+        assert!(!s.visible(&s.units[1]));
+        assert!(alone.shell_sightings(0).is_empty());
+        assert!(alone.units[0].orders.is_empty());
+        if !s.shell_sightings(0).is_empty() {
+            break;
+        }
+        assert!(s.units[0].orders.is_empty());
+    }
+    assert_eq!(s.units[0].orders, [Action::AttackGround([-7000., 0.])]);
+    let observer = s.units.pop().unwrap();
+    s.step();
+    assert!(s.shell_sightings(0).is_empty());
+    let gun = &s.units[0];
+    let aim = gun.data().weapons[0].aim_at(gun.veterancy);
+    assert_eq!(gun.weapons[0].required, (aim * HZ as f32).ceil() as u32);
+    assert_eq!(gun.weapons[0].aim, 1);
+    assert!(order(&mut s, 1, Action::Stop));
+    // A single projectile never reissues its report after cancellation.
+    s.units.push(observer);
+    advance(&mut s, HZ / 2);
+    assert!(!s.shell_sightings(0).is_empty());
+    assert!(s.units[0].orders.is_empty());
+}
+
+#[test]
+fn explicit_tow_uses_one_hitch_and_cancelling_does_not_send_an_empty_truck() {
+    let mut s = tactical_fixture(&[
+        "sdf_transport_truck",
+        "sdf_field_gun_bombast",
+        "sdf_skywatch",
+    ]);
+    for (i, u) in s.units.iter_mut().enumerate() {
+        u.pos = [-2200. + 30. * i as f32, 0.];
+    }
+    let truck = s.units[0].pos;
+    let dest = [-1800., 0.];
+    assert!(!s.units[1].has_grenade());
+    assert!(!s.units[1].can_enter_building());
+    assert_eq!(s.command_count(0, &[2, 3], Action::Mount(1), true), 1);
+    assert!(s.command(0, &[2], Action::Fast(dest), true));
+    assert!(order(&mut s, 2, Action::Stop));
+    advance(&mut s, HZ);
+    assert_eq!(s.units[0].pos, truck);
+    assert!(s.units[0].orders.is_empty());
+    assert!(s.command(0, &[2], Action::Mount(1), true));
+    assert!(s.command(0, &[2], Action::Fast(dest), true));
+    advance(&mut s, 4 * HZ);
+    assert!(s.units[1].hitched());
+    assert!(!order(&mut s, 3, Action::Mount(1)));
+    advance(&mut s, 40 * HZ);
+    assert!(s.units[1].present());
+    assert!(distance(s.units[1].pos, dest) < 30.);
+}
+
+#[test]
+fn cpu_deploys_its_field_gun_and_keeps_the_truck_for_a_relocation() {
+    let mut s = tactical_fixture(&["sdf_transport_truck", "sdf_field_gun_bombast"]);
+    s.units[0].pos = [-2200., 0.];
+    s.units[1].mounted = Some(1);
+    s.follow_carrier(1, 0);
+    s.bot(0);
+    assert!(s.units[1].present());
+    assert!(s.units[1].battery.counter_battery);
+    s.bot(0);
+    assert!(s.units[0].orders.is_empty());
+    assert!(!s.units[0].returning);
+}
+
+#[test]
+fn fast_move_deploys_an_already_hitched_gun_but_leaves_infantry_on_board_their_truck() {
+    for (kind, deploy) in [("sdf_skywatch", true), ("sdf_trooper", false)] {
+        let mut s = tactical_fixture(&["sdf_transport_truck", kind]);
+        s.units[0].pos = [-2200., 0.];
+        s.units[1].mounted = Some(1);
+        let goal = [-1800., 0.];
+        assert!(order(&mut s, 1, Action::Fast(goal)));
+        advance(&mut s, 40 * HZ);
+        assert_eq!(s.units[1].present(), deploy);
+        assert!(distance(s.units[1].pos, goal) < 30.);
+    }
+}
+
+#[test]
+fn towed_gun_walks_on_queued_move_and_calls_its_truck_on_direct_fast_move() {
+    let mut s = tactical_fixture(&["sdf_transport_truck", "sdf_field_gun_bombast"]);
+    let start = [-2200., 0.];
+    let goal = [-1800., 0.];
+    s.units[0].pos = start;
+    s.units[1].mounted = Some(1);
+    assert!(order(&mut s, 1, Action::Unload));
+    let from = s.units[1].pos;
+    assert!(s.command(0, &[2], Action::Move(goal), true));
+    advance(&mut s, 6 * HZ);
+    assert!(s.units[1].present());
+    assert_ne!(s.units[1].pos, from);
+    assert_eq!(s.units[0].pos, start);
+    assert!(s.units[0].orders.is_empty());
+    assert!(order(&mut s, 2, Action::Fast(goal)));
+    assert_eq!(s.units[1].orders, [Action::Mount(1), Action::Fast(goal)]);
+    advance(&mut s, 4 * HZ);
+    assert!(s.units[1].hitched());
+    advance(&mut s, 40 * HZ);
+    assert!(s.units[1].present());
+    assert!(distance(s.units[1].pos, goal) < 30.);
+}
+
+#[test]
+fn a_shift_fast_move_after_a_bombast_volley_hitches_tows_and_deploys() {
+    let mut s = tactical_fixture(&["sdf_transport_truck", "sdf_field_gun_bombast"]);
+    let start = [-2200., 0.];
+    s.units[0].pos = start;
+    s.units[1].mounted = Some(1);
+    s.units[1].pos = start;
+    s.units[1].timers = vec![0.];
+    assert!(order(&mut s, 1, Action::Unload));
+    let from = s.units[1].pos;
+    let goal = [-1800., 0.];
+    assert!(order(&mut s, 2, Action::AttackGround([-1200., 0.])));
+    assert!(s.command(0, &[2], Action::Fast(goal), true));
+    let mut towing = false;
+    for _ in 0..90 * HZ {
+        s.step();
+        let [truck, gun] = &s.units[..] else { panic!() };
+        if gun.ammo[0] > 12 {
+            assert_eq!(gun.pos, from);
+            assert_eq!(truck.pos, start);
+        }
+        if gun.mounted == Some(1) {
+            assert_eq!(gun.ammo[0], 12);
+            assert!(!gun.present());
+            assert!(distance(gun.pos, truck.pos) > 5.);
+            if distance(start, truck.pos) > 50. {
+                assert!(gun.pos[0] < truck.pos[0]);
+                towing = true;
+            }
+        } else if towing {
+            assert!(distance(goal, gun.pos) < 30.);
+            assert!(matches!(gun.battery.position, Emplacement::SettingUp(_)));
+            let setup = gun.setup_ticks();
+            advance(&mut s, setup);
+            assert_eq!(s.units[1].battery.position, Emplacement::Ready);
+            return;
+        }
+    }
+    panic!("gun never redeployed");
+}
+
+#[test]
+fn counter_battery_answers_each_gun_once_and_rearms_on_observed_fire() {
+    let mut s = tactical_fixture(&[
+        "sdf_tremor_cannon",
+        "sdf_tremor_cannon",
+        "sdf_mortar_team",
+        "sdf_scout_walker",
+    ]);
+    s.units[3].pos = [-2200., 0.];
+    s.units[3].return_fire = true;
+    let a = [-2200., 100.];
+    let b = [-2200., 150.];
+    for (i, pos) in [[-2200., -2000.], a, b].into_iter().enumerate() {
+        let u = &mut s.units[i];
+        u.team = usize::from(i != 0);
+        u.owner = u.team;
+        u.return_fire = i != 0;
+        u.pos = pos;
+        u.timers = vec![0.; u.ammo.len()];
+        if i != 0 {
+            assert!(s.visible(&s.units[i]));
+        }
+    }
+    // Keep both targets inside the same firing sector.
+    s.units[0].heading = PI / 2.;
+    assert!(order(&mut s, 1, Action::CounterBattery(true)));
+    for aim in [a, b] {
+        advance(&mut s, HZ);
+        assert_eq!(s.units[0].orders, [Action::AttackGround(aim)]);
+        assert!(order(&mut s, 1, Action::Stop));
+    }
+    advance(&mut s, HZ);
+    assert!(s.units[0].orders.is_empty());
+    assert!(s.command(1, &[2], Action::SmokeShell([-100., 100.]), false));
+    // The enemy crew may first need to turn from the contact it was tracking.
+    for _ in 0..18 * HZ {
+        s.step();
+        if s.units[1].shot.is_some() {
+            break;
+        }
+    }
+    assert!(s.units[1].shot.is_some());
+    advance(&mut s, HZ / 2);
+    assert_eq!(s.units[0].orders, [Action::AttackGround(a)]);
+    let manual = Action::AttackGround([-3200., 0.]);
+    assert!(s.command(0, &[1], manual, true));
+    assert!(order(&mut s, 1, Action::CounterBattery(false)));
+    assert_eq!(s.units[0].orders, [manual]);
+    assert!(order(&mut s, 1, Action::CounterBattery(true)));
+    advance(&mut s, HZ);
+    assert_eq!(s.units[0].orders, [manual]);
+}
+
+#[test]
+fn cpu_keeps_a_counter_barrage_on_the_observed_gun_position_until_allies_close() {
+    let mut s = tactical_fixture(&["sdf_tremor_cannon", "sdf_scout_walker", "sdf_mortar_team"]);
+    s.units[0].pos = [-2200., -5000.];
+    s.units[1].pos = [-2200., 0.];
+    let aim = [-2200., 120.];
+    s.units[2].pos = aim;
+    s.units[2].team = 1;
+    s.units[2].owner = 1;
+    assert!(s.visible(&s.units[2]));
+    s.bot(0);
+    assert_eq!(s.units[0].orders, [Action::AttackGround(aim)]);
+    s.units[2].pos = [5000., 0.];
+    s.bot(0);
+    assert_eq!(s.units[0].orders, [Action::AttackGround(aim)]);
+    s.units[1].pos = aim;
+    s.bot(0);
+    assert!(!s.units[0].orders.contains(&Action::AttackGround(aim)));
+}
+
+#[test]
+fn counter_battery_uses_a_spotted_position_and_ignores_other_contacts() {
+    let mut s = tactical_fixture(&[
+        "sdf_tremor_cannon",
+        "sdf_trooper",
+        "sdf_mortar_team",
+        "sdf_scout_walker",
+    ]);
+    s.units[0].pos = [-2200., -2000.];
+    s.units[3].pos = [-2200., 0.];
+    s.units[3].return_fire = true;
+    s.units[0].timers = vec![0.; s.units[0].ammo.len()];
+    assert!(!order(&mut s, 2, Action::CounterBattery(true)));
+    for u in &mut s.units[1..3] {
+        u.owner = 1;
+        u.team = 1;
+        u.return_fire = true;
+        u.timers = vec![0.; u.ammo.len()];
+    }
+    s.units[1].pos = [-2200., 60.];
+    s.units[2].pos = [2200., 0.];
+    assert!(s.visible(&s.units[1]));
+    assert!(!s.visible(&s.units[2]));
+    assert!(order(&mut s, 1, Action::CounterBattery(true)));
+    advance(&mut s, HZ);
+    assert!(s.units[0].orders.is_empty() && s.units[0].target.is_none());
+    let spotted = [-2200., 120.];
+    s.units[2].pos = spotted;
+    assert!(s.visible(&s.units[2]));
+    assert!(order(&mut s, 1, Action::ReturnFire(true)));
+    advance(&mut s, HZ);
+    assert!(s.units[0].orders.is_empty());
+    assert!(order(&mut s, 1, Action::ReturnFire(false)));
+    advance(&mut s, HZ);
+    assert_eq!(s.units[0].orders, [Action::AttackGround(spotted)]);
+    assert_eq!(s.for_seat(1).units[0].battery, Battery::default());
+    let initial = s.units[0].ammo[0];
+    for u in &mut s.units[1..3] {
+        u.pos = [2200., 0.];
+    }
+    // The tracked gun turns 90 degrees before aiming at the saved point.
+    advance(&mut s, 17 * HZ);
+    assert_eq!(s.units[0].shot.unwrap().1, spotted);
+    advance(&mut s, 45 * HZ);
+    assert_eq!(s.units[0].ammo[0], initial - 3);
+    assert!(s.units[0].orders.is_empty());
+    assert!(s.units[0].battery.counter_battery);
+}
+
+#[test]
 fn smoke_shells_consume_the_same_finite_stock_and_never_damage_the_impact_area() {
     for id in [
         "sdf_mortar_team",
@@ -4147,7 +4771,7 @@ fn smoke_shells_consume_the_same_finite_stock_and_never_damage_the_impact_area()
         "sdf_bastion_mbt_siege",
     ] {
         let mut s = tactical_fixture(&[id, "sdf_trooper"]);
-        let p = [-2200., 0.];
+        let p = [-1200., 0.];
         let gun = &mut s.units[0];
         gun.pos = [-3200., 0.];
         gun.timers = vec![0.; gun.ammo.len()];
@@ -4169,7 +4793,8 @@ fn smoke_shells_consume_the_same_finite_stock_and_never_damage_the_impact_area()
         assert!(!order(&mut s, 1, Action::SmokeShell(p)));
         s.units[1].pos = p;
         let hp = s.units[1].hp;
-        advance(&mut s, 2 * HZ);
+        let arrival = s.pending_shells[0].landing - s.tick;
+        advance(&mut s, arrival);
         assert_eq!(s.smoke.len(), 1);
         assert_eq!(s.smoke[0].end - s.smoke[0].start, 45 * HZ);
         assert!(distance(s.smoke[0].pos, p) < s.smoke[0].radius);
@@ -4186,7 +4811,7 @@ fn a_howitzer_cannot_launch_smoke_from_an_empty_explosive_reserve() {
     gun.pos = [-3200., 0.];
     gun.timers = vec![0.; gun.ammo.len()];
     gun.ammo[0] = 1;
-    let p = [-2200., 0.];
+    let p = [-1000., 0.];
     assert!(order(&mut s, 1, Action::AttackGround(p)));
     for _ in 0..10 * HZ {
         s.step();
@@ -4250,7 +4875,7 @@ fn hold_fire_keeps_a_queued_ground_strike_ready_until_released() {
     s.units[0].pos = [-3200., 0.];
     let ammo = s.units[0].ammo.clone();
     s.units[0].timers = vec![0.; ammo.len()];
-    let strike = Action::AttackGround([-2200., 0.]);
+    let strike = Action::AttackGround([-1000., 0.]);
     let next = Action::Move([-3100., 0.]);
     assert!(order(&mut s, 1, Action::ReturnFire(true)));
     assert!(order(&mut s, 1, strike));
@@ -4263,3 +4888,244 @@ fn hold_fire_keeps_a_queued_ground_strike_ready_until_released() {
     s.step();
     assert_eq!(s.pending_shells.len(), 1);
 }
+
+#[test]
+fn artillery_veterans_aim_pack_and_set_up_faster() {
+    let mut times = Vec::new();
+    for rank in 0..3 {
+        let mut s = tactical_fixture(&["sdf_tremor_cannon"]);
+        let gun = &mut s.units[0];
+        gun.timers = vec![0.; gun.ammo.len()];
+        gun.veterancy = rank;
+        gun.pos = [-3200., 0.];
+        assert!(order(&mut s, 1, Action::SmokeShell([-1000., 0.])));
+        s.step();
+        let aim = s.units[0].weapons[0].required;
+        advance(&mut s, 9 * HZ);
+        assert!(order(&mut s, 1, Action::Fast([-3100., 0.])));
+        s.step();
+        let Emplacement::Packing(pack) = s.units[0].battery.position else {
+            panic!()
+        };
+        advance(&mut s, pack);
+        let Emplacement::SettingUp(setup) = s.units[0].battery.position else {
+            panic!()
+        };
+        times.push([aim, pack, setup]);
+    }
+    assert!(
+        times.windows(2).all(|p| (0..3).all(|i| p[1][i] < p[0][i])),
+        "{times:?}"
+    );
+}
+
+#[test]
+fn cpu_batteries_leave_after_the_last_round_and_keep_driving_through_reviews() {
+    for (kind, tow) in [
+        ("sdf_tremor_cannon", false),
+        ("sdf_field_gun_bombast", true),
+    ] {
+        let mut s = tactical_fixture(&[kind, "sdf_transport_truck"]);
+        s.units[0].pos = [-3200., 0.];
+        s.units[1].pos = [-3220., 0.];
+        if tow {
+            s.units[0].last_tow = Some(2);
+        } else {
+            s.units.pop();
+        }
+        let start = s.units[0].pos;
+        let ammo = s.units[0].ammo[0];
+        s.units[0].timers = vec![0.; s.units[0].ammo.len()];
+        assert!(order(&mut s, 1, Action::AttackGround([-1000., 0.])));
+        let mut hitched = false;
+        for _ in 0..48 * HZ {
+            s.bot(0);
+            s.step();
+            let gun = &s.units[0];
+            if gun.ammo[0] > ammo - 3 {
+                assert_eq!(gun.pos, start);
+            }
+            hitched |= gun.hitched();
+            if gun.present()
+                && distance(gun.pos, start) > 100.
+                && (!tow || hitched)
+                && gun.orders.is_empty()
+                && gun.battery.position == Emplacement::Ready
+            {
+                break;
+            }
+        }
+        assert_eq!(hitched, tow, "{kind}");
+        assert_eq!(s.units[0].ammo[0], ammo - 3);
+        assert!(
+            s.units[0].present() && distance(s.units[0].pos, start) > 100.,
+            "{kind} {:?}",
+            s.units[0].orders
+        );
+        let gun = &s.units[0];
+        assert_eq!(gun.battery.position, Emplacement::Ready, "{kind}");
+        let target = [-1000., 0.];
+        assert_eq!(
+            gun.battery_turn_delay(target),
+            0.,
+            "{kind} facing {}",
+            gun.heading
+        );
+        assert!(order(&mut s, 1, Action::AttackGround(target)));
+        s.step();
+        assert_eq!(s.units[0].battery.position, Emplacement::Ready, "{kind}");
+    }
+}
+
+#[test]
+fn short_range_counter_fire_arrives_before_the_shooter_clears_its_position() {
+    // No sight of the launch position. The defending gun is pointing
+    // down the lane and has to observe the shells to answer.
+    for kind in ["sdf_tremor_cannon", "sdf_light_howitzer"] {
+        for range in [2200., 7500.] {
+            let mut moved = 0;
+            let mut arrived = 0;
+            for seed in 1..=12 {
+                let mut s =
+                    tactical_fixture(&[kind, "vanguard_light_howitzer", "sdf_transport_truck"]);
+                s.rng = seed * 113;
+                let start = [-7217., 8.];
+                let defender = [start[0] + range, start[1]];
+                s.units[0].pos = start;
+                s.units[1].pos = defender;
+                s.units[1].team = 1;
+                s.units[1].owner = 1;
+                s.units[1].heading = PI;
+                if s.units[0].data().towed() {
+                    s.units[2].pos = [-7206.5, 8.];
+                    s.units[0].last_tow = Some(3);
+                } else {
+                    s.units.pop();
+                }
+                for u in &mut s.units {
+                    u.hp = u.data().hp;
+                    u.timers = vec![0.; u.ammo.len()];
+                }
+                assert!(!s.visible(&s.units[0]));
+                assert!(s.command(1, &[2], Action::CounterBattery(true), false));
+                assert!(order(
+                    &mut s,
+                    1,
+                    Action::AttackGround([defender[0] - 200., 8.])
+                ));
+                for _ in 0..35 * HZ {
+                    s.bot(0);
+                    s.step();
+                    if s.pending_shells
+                        .iter()
+                        .any(|p| distance(p.aim, start) < 120. && p.landing == s.tick + 1)
+                    {
+                        let u = &s.units[s.index(1).unwrap()];
+                        let pos = u
+                            .mounted
+                            .map_or(u.pos, |id| s.units[s.index(id).unwrap()].pos);
+                        // Measure the head start independently of shell scatter.
+                        moved += usize::from(distance(start, pos) >= 20.);
+                        arrived += 1;
+                        break;
+                    }
+                }
+            }
+            eprintln!("{kind} {range} m, first impacts {arrived}, moved 20 m {moved}");
+            assert_eq!(arrived, 12);
+            if range < 3000. {
+                assert_eq!(moved, 0);
+            } else {
+                assert!(moved >= 10);
+            }
+        }
+    }
+}
+
+#[test]
+fn cpu_screens_an_advancing_squad_against_a_dug_in_defender() {
+    let mut s = tactical_fixture(&["sdf_mortar_team", "sdf_trooper", "vanguard_infantry"]);
+    s.units[0].pos = [-3200., 0.];
+    s.units[1].pos = [-2200., 0.];
+    s.units[2].pos = [-2550., 0.];
+    s.units[2].team = 1;
+    s.units[2].owner = 1;
+    s.units[2].dug_in = true;
+    for u in &mut s.units {
+        u.hp = u.data().hp;
+        u.timers = vec![0.; u.ammo.len()];
+    }
+    assert!(order(&mut s, 2, Action::Fast([-2600., 0.])));
+    assert!(s.visible(&s.units[2]));
+    s.bot(0);
+    let [Action::SmokeShell(p)] = s.units[0].orders[..] else {
+        panic!("expected smoke, got {:?}", s.units[0].orders)
+    };
+    assert!(distance(p, s.units[2].pos) < 60.);
+    assert!(distance(p, s.units[1].pos) > 250.);
+}
+
+#[test]
+fn a_reloading_cpu_gun_waits_for_a_fresh_fix() {
+    let mut s = tactical_fixture(&["sdf_tremor_cannon", "vanguard_infantry", "sdf_scout_walker"]);
+    s.units[0].pos = [-2200., -2000.];
+    s.units[2].pos = [-2200., 0.];
+    s.units[0].timers = vec![30., 0.];
+    s.units[1].team = 1;
+    s.units[1].owner = 1;
+    s.units[1].pos = [-2200., 100.];
+    assert!(s.visible(&s.units[1]));
+    s.bot(0);
+    assert!(s.units[0].orders.is_empty());
+    s.units[1].pos = [-2200., 200.];
+    s.units[0].timers[0] = 0.;
+    s.bot(0);
+    assert_eq!(s.units[0].orders, [Action::AttackGround(s.units[1].pos)]);
+}
+
+#[test]
+fn siege_escorts_can_defend_the_guns_from_a_hunter_tank() {
+    let siege = &catalog().starters[2];
+    assert!(
+        siege
+            .cards
+            .iter()
+            .any(|c| catalog().units[c.unit].id == "sdf_hwt_lascannon")
+    );
+    let mut s = tactical_fixture(&["sdf_hwt_lascannon", "vanguard_hunter_tank"]);
+    s.units[0].pos = [-500., 0.];
+    s.units[1].pos = [0., 0.];
+    s.units[1].heading = PI;
+    assert!(s.units[0].data().weapons[0].can_penetrate(&s.units[0], &s.units[1]));
+}
+
+#[test]
+fn hitching_waits_for_the_crew_after_the_truck_arrives() {
+    for rank in 0..3 {
+        let mut s = tactical_fixture(&["sdf_transport_truck", "sdf_light_howitzer"]);
+        let start = [-2200., 0.];
+        s.units[0].pos = start;
+        let gun = &mut s.units[1];
+        gun.pos = start;
+        gun.last_tow = Some(1);
+        gun.veterancy = rank;
+        let delay = gun.hitch_ticks();
+        assert_eq!(delay, [150, 135, 120][rank as usize]);
+        assert!(order(&mut s, 2, Action::Fast([-1800., 0.])));
+        advance(&mut s, delay);
+        assert!(!s.units[1].hitched());
+        assert_eq!(s.units[0].pos, start);
+        s.step();
+        assert!(s.units[1].hitched());
+    }
+}
+
+mod counter_pricing;
+
+mod artillery_facing;
+
+mod queued_unload;
+
+mod artillery_minimum;
+mod battery_supply;
+mod fob_refill;

@@ -78,7 +78,7 @@ the Sound effects slider. When selecting several types,
 click a type card or press Tab to focus that type. Gold marks the active
 cards. Check the health bar and ammunition before giving an order.
 
-Use Fire ground (I) or Unload at (E) on the bottom command bar.
+Use Fire ground (T) or Unload at (E) on the bottom command bar.
 Select squads and carriers together and right-click one of the carriers.
 Each squad boards the nearest available transport. While digging with Y,
 right-drag to face the wall. Unit alerts can focus the camera on a fight.
@@ -86,9 +86,25 @@ The recovery relay lasts five minutes. Hover for details. Hold it for
 15 uncontested seconds to recover up to 30 points toward a tie.
 
 In the Armoury, click a card to inspect it or open its carrier list.
-Double-click or drag a roster entry onto the deck to add it. Add LOG
-resupply trucks and helicopters for a 200 m radius, or place a fixed
-500 m supply base during deployment. Stop for 4s to repair and rearm.
+Double-click or drag a roster entry onto the deck to add it.
+
+Every starter has eight medium LOG trucks. All except 101st Airborne
+and 8th Assault also have one FOB. Place it during deployment.
+Each truck or helicopter supply card holds 6,000 points. Choose 12 small
+vehicles with 500 each, 8 medium with 750 each or 4 heavy with 1,500 each.
+Right-click a friendly supply truck to move to its ring. To send the
+truck instead, select it and right-click the unit. Shift-click with either
+button to add a supply stop to your orders. Queue the next move or
+volley after service. Right-click a stocked FOB to refill the truck.
+Select a supply truck or helicopter and choose Refill & return to visit
+the nearest stocked friendly FOB and come back. Shift-click the button
+to queue the trip from the position where that order begins.
+Turn on Auto-refill to repeat that trip when idle and empty. If a FOB
+runs dry, the vehicle continues to the next stocked friendly FOB.
+Stop for 4s to rearm or repair within the 30 m orange ring of a parked
+supply truck or hovering supply helicopter, or within 100 m of a FOB.
+Each FOB holds 16,000 points. Stop a truck or helicopter in its orange
+ring for 4s to refill. Hover over Ammo for the supply cost per round.
 
 FLYING COMMANDERS
 The 101st Airborne and 8th Assault can fly command squads. Unload with Q.
@@ -153,11 +169,11 @@ Routing takes priority in the panel.
 Select AA to see lock progress and the reload countdown. Lock lost means
 the launcher lost its aim before firing.
 
-Watch the small rings above your units. The outside ring belongs to the
-weapon with the highest penetration. Blue fills while aiming. Gold marks
-show rounds left in a burst. Green fills as the gun reloads. A dashed
-ring means the gun cannot pierce the target. A tank can fire its cannon
-at armour and its hull gun at exposed infantry. See F2, then Weapons.
+Only active weapons have rings. The outer ring has the highest penetration.
+Read the highlighted rows under Weapons from top to bottom to match the
+rings from outside to inside. Blue fills while aiming. Dashed blue means
+the gun is turning. Gold marks show rounds left in a burst. Green fills
+as the gun reloads. Click Weapons to fold or reopen the list.
 
 Gate shows when your next delivery reaches the map. Goal estimates arrival
 at the destination. Select a single moving unit for its remaining travel
@@ -286,21 +302,30 @@ Double-click      Select your available units of that type. Ctrl+A selects all.
 Tab / Shift+Tab   Cycle types in a mixed group / inspect the closest selection.
 Ctrl+digit        Save group. Tap the digit to recall, double-tap to centre.
 Right-click       Preview on press, issue on release. Shift queues the order.
+                  Ground groups gather tightly around the clicked point.
                   The click follows a moving target. Lost contact cancels it.
-Right-drag        Draw a formation. Green markers preview destinations.
-                  Shift queues the release point instead.
-F / R / T         Fast move / reverse / attack move. Tap the key, then click
+Right-drag        One ground unit — press at its destination and drag to face.
+                  Start on the unit to turn in place. Shift queues either order.
+                  Groups — draw a formation. Green markers show destinations.
+                  Shift + right-drag queues the formation after existing orders.
+                  After boarding, each transport takes one slot on the line.
+F / R             Fast move / reverse. Tap the key, then click
                   a destination, or hold the key for repeated orders.
                   Esc or M cancels a pending movement command.
-                  T + right-click a building targets the structure.
-M / Space         Normal movement / stop and hold position
+                  F calls a towed gun's idle truck and deploys at the destination.
+                  To relocate after a volley, press F then Shift-click the ground.
+M / Space         Move and engage / stop and hold position
+                  A normal right-click also stops to fight along the route.
+                  Normal moves walk a deployed gun, even with Shift.
                   Press M then click a transport to board or a building to occupy.
-Q                 Unload passengers or leave a building.
+Q                 Unload passengers or leave a building now.
+Shift+Q           Queue the unload or exit. No destination click is needed.
                   With infantry selected, right-click your transport.
                   Both move to meet. The carrier resumes its route after
                   pickup. Boarding an ally's vehicle leaves its route alone.
                   Shift queues boarding or occupation after the route.
-                  Boarding ends the queue. Unload before giving new orders.
+                  After boarding, Shift + right-drag to queue the transport move.
+                  Follow with Shift+Q to unload and Shift+T to aim the crew.
 Y                 Dig in. Move infantry into a building to occupy it.
                   Click a building to select your occupants.
                   Q unloads and selects the troops. Dismounted INF build
@@ -317,7 +342,9 @@ Alt               Hold to see elevation, slope and contour lines.
 L / Delete        Refund selected deployments before readying up.
 X                 Send an empty unarmed carrier back for a refund in battle.
 J                 Reposition a deployment. Recon has a dotted gold limit.
-I                 Fire at ground. Keep allies clear. Space stops firing.
+T                 Fire at ground. Artillery fires one volley at the point.
+                  Direct-fire units can target buildings. Space stops firing.
+Shift+T           Queue fire, then click the target. T then Shift-click also works.
 E                 Fast move and unload. Shift-click to queue after boarding.
 Ctrl+F1–F8        Choose a stocked category in deck order.
 Shift+F1–F12      Pick an available card from this page onward. F4–F12

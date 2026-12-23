@@ -311,11 +311,10 @@ impl Session {
             _ => return Err("Use gate or a single entry index in unitIds".into()),
         };
         let movement = match c.get("moveType").map(Value::as_str) {
-            None | Some(Some("normal")) => Travel::Normal,
+            None | Some(Some("normal" | "attack")) => Travel::Normal,
             Some(Some("fast")) => Travel::Fast,
-            Some(Some("attack")) => Travel::Attack,
             Some(Some("reverse")) => Travel::Reverse,
-            _ => return Err("Expected normal, fast, attack or reverse".into()),
+            _ => return Err("Expected normal, fast or reverse".into()),
         };
         let pos = if c.get("targetX").is_none() && c.get("targetZ").is_none() {
             *gate
@@ -345,14 +344,13 @@ impl Session {
         }
         let point = || parse(json!([c["targetX"], c["targetZ"]]));
         let action = match c["type"].as_u64().ok_or("Missing command type")? {
-            1 => Action::Move(point()?),
+            1 | 5 => Action::Move(point()?),
             2 => Action::Fast(point()?),
             3 => Action::Reverse(point()?),
             4 if c.get("buildingId").is_some() => {
                 Action::AttackBuilding(number(&c["buildingId"])? as usize)
             }
             4 => Action::Attack(number(&c["targetUnitId"])?),
-            5 => Action::AttackMove(point()?),
             6 => Action::Stop,
             7 => Action::Garrison(number(&c["buildingId"])? as usize),
             8 => Action::Ungarrison,
@@ -365,12 +363,15 @@ impl Session {
             16 => Action::Evacuate,
             18 => return Ok(Order::SendTrain),
             19 => return Ok(Order::RefundTrain),
+            20 => Action::CounterBattery(c["value"].as_bool().ok_or("Expected true or false")?),
+            21 => Action::AttackGround(point()?),
+            22 => Action::Resupply(number(&c["targetUnitId"])?),
             17 => {
                 return Ok(Order::Relaunch {
                     id: number(&c["aircraftId"])?,
                     pos: point()?,
                     gate: c.get("gate").map(number).transpose()?.map(|v| v as usize),
-                    movement: Travel::Attack,
+                    movement: Travel::Normal,
                 });
             }
             _ => return Err("Unsupported command type".into()),

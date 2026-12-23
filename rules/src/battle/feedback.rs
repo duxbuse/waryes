@@ -21,7 +21,11 @@ impl ShellKind {
     pub fn from_weapon(id: &str) -> Option<Self> {
         match id {
             "sdf_infantry_mortar" | "sdf_siege_mortar" => Some(Self::Mortar),
-            "sdf_bombast_cannon" | "sdf_howitzer_155mm" => Some(Self::Howitzer),
+            "sdf_bombast_cannon"
+            | "sdf_howitzer_155mm"
+            | "sdf_howitzer_105mm"
+            | "vanguard_howitzer_100mm"
+            | "vanguard_howitzer_152mm" => Some(Self::Howitzer),
             "vanguard_plasma_mortar_weapon" => Some(Self::Plasma),
             "sdf_barrage_missile" => Some(Self::Rocket),
             "sdf_vortex_missile_launcher" => Some(Self::Missile),
@@ -59,7 +63,7 @@ impl ShellKind {
 }
 
 /// A momentary sighting in world metres. Neither the gun nor its aim
-/// point is needed to show a round passing through a patch of clear ground.
+/// point is needed to show a round passing through the crew’s field of view.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ShellTrace {
     pub kind: ShellKind,

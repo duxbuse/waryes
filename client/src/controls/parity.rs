@@ -156,11 +156,7 @@ fn shift_adds_one_order_and_movement_modifiers_end_on_release() {
     g.selected.truncate(1);
     let id = g.selected[0];
     let p = g.field_rect().center();
-    for (key, movement) in [
-        (KeyF, Mode::Fast),
-        (KeyT, Mode::Attack),
-        (KeyR, Mode::Reverse),
-    ] {
+    for (key, movement) in [(KeyF, Mode::Fast), (KeyR, Mode::Reverse)] {
         tap(&mut g, &[key]);
         assert!(g.mode == movement);
         click(&mut g, p, MouseButton::Right, false);
@@ -172,9 +168,7 @@ fn shift_adds_one_order_and_movement_modifiers_end_on_release() {
         assert_eq!(orders.len(), 2);
         assert!(orders.iter().all(|cmd| matches!(
             (cmd, movement),
-            (Command::Fast(_), Mode::Fast)
-                | (Command::AttackMove(_), Mode::Attack)
-                | (Command::Reverse(_), Mode::Reverse)
+            (Command::Fast(_), Mode::Fast) | (Command::Reverse(_), Mode::Reverse)
         )));
         tap(&mut g, &[]);
         assert!(g.mode == Mode::Move);
@@ -196,9 +190,14 @@ fn setup_refund_is_locked_in_battle() {
 }
 
 #[test]
-fn attack_modifier_distinguishes_a_building_from_ground() {
+fn direct_ground_fire_distinguishes_a_building_from_ground() {
     let mut g = opening();
     g.perform(Action::Vote);
+    g.selected = g
+        .controlled_selection()
+        .filter(|u| !u.is_battery())
+        .map(|u| u.id)
+        .collect();
     tap(&mut g, &[KeyT]);
     let p = g.map().buildings[0].pos;
     g.target(p, false, None);
@@ -323,7 +322,7 @@ fn selecting_a_building_selects_all_its_occupants() {
 }
 
 #[test]
-fn queued_drag_adds_one_waypoint_even_if_shift_is_released_first() {
+fn queued_drag_appends_the_previewed_formation_even_if_shift_is_released_first() {
     for shift_held in [true, false] {
         let mut g = opening();
         g.selected.truncate(3);
@@ -337,17 +336,19 @@ fn queued_drag_adds_one_waypoint_even_if_shift_is_released_first() {
         let target = center - Vec2::Y * 80.;
         g.cursor = Some(target);
         g.pointer(&mouse, shift_held);
-        assert!(g.formation_preview().is_empty());
-        assert_eq!(g.order_preview(), Some((target, true)));
+        let slots = g.formation_preview();
+        assert_eq!(slots.len(), 3);
+        assert!(g.order_preview().is_none());
+        let before: Vec<_> = slots
+            .iter()
+            .map(|(id, _)| g.unit(*id).unwrap().orders[0])
+            .collect();
         mouse.release(MouseButton::Right);
         g.pointer(&mouse, shift_held);
-        for &id in &g.selected {
-            assert_eq!(
-                g.unit(id).unwrap().orders.len(),
-                2,
-                "Shift held: {shift_held}"
-            );
+        for ((id, dest), first) in slots.into_iter().zip(before) {
+            assert_eq!(g.unit(id).unwrap().orders, [first, Command::Move(dest)]);
         }
+        assert!(g.notice.contains("Queued formation"), "{}", g.notice);
     }
 }
 
@@ -562,7 +563,7 @@ fn input_app(g: Game) -> App {
 
 #[test]
 fn tapped_travel_keys_wait_for_one_destination() {
-    for key in [KeyM, KeyF, KeyR, KeyT] {
+    for key in [KeyM, KeyF, KeyR] {
         for button in [MouseButton::Left, MouseButton::Right] {
             let mut g = opening();
             g.perform(Action::Vote);
@@ -579,7 +580,6 @@ fn tapped_travel_keys_wait_for_one_destination() {
                     (KeyM, [Command::Move(_)])
                         | (KeyF, [Command::Fast(_)])
                         | (KeyR, [Command::Reverse(_)])
-                        | (KeyT, [Command::AttackMove(_)])
                 ),
                 "{key:?} {button:?}"
             );
@@ -641,10 +641,10 @@ fn held_fast_move_repeats_without_leaving_a_tap_on_release() {
 }
 
 #[test]
-fn held_attack_move_repeats_without_leaving_a_tap_on_release() {
+fn held_reverse_repeats_without_leaving_a_tap_on_release() {
     assert!(matches!(
-        held_travel_key_orders(KeyT).as_slice(),
-        [Command::AttackMove(_), Command::AttackMove(_)]
+        held_travel_key_orders(KeyR).as_slice(),
+        [Command::Reverse(_), Command::Reverse(_)]
     ));
 }
 
@@ -766,11 +766,11 @@ fn contextual_empty_tank_disables_impossible_commands_on_keys_and_toolbar() {
 #[test]
 fn ground_fire_and_unload_at_keys_follow_the_selected_units() {
     let mut g = opening();
-    tap(&mut g, &[KeyI]);
+    tap(&mut g, &[KeyT]);
     assert!(g.mode == Mode::Move);
     assert_eq!(g.notice, "Available in battle");
     g.perform(Action::Vote);
-    for (key, mode) in [(KeyI, Mode::AttackGround), (KeyE, Mode::UnloadAt)] {
+    for (key, mode) in [(KeyT, Mode::AttackGround), (KeyE, Mode::UnloadAt)] {
         let action = Action::Mode(mode);
         assert!(hud::layout(&g).iter().any(|i| i.action == Some(action)));
         tap(&mut g, &[key]);
@@ -1266,6 +1266,7 @@ fn smoke_controls_share_ammo_and_only_spend_the_requested_charge() {
             Action::Mode(Mode::SmokeShell),
             Action::Mode(Mode::SmokeGrenade),
             Action::Command(Command::HullSmoke),
+            Action::Command(Command::CounterBattery(true)),
         ] {
             let items = hud::layout(&g);
             let button = items
@@ -1273,6 +1274,17 @@ fn smoke_controls_share_ammo_and_only_spend_the_requested_charge() {
                 .find(|item| item.action == Some(action))
                 .unwrap();
             assert!(hud::hit(&g, button.rect.center()) == Some(action));
+        }
+    }
+    for enable in [true, false] {
+        let action = Action::Command(Command::CounterBattery(enable));
+        let button = hud::layout(&g)
+            .into_iter()
+            .find(|tile| tile.action == Some(action))
+            .unwrap();
+        click(&mut g, button.rect.center(), MouseButton::Left, false);
+        for u in &g.state().units {
+            assert_eq!(u.battery.counter_battery, enable && u.can_counter_battery());
         }
     }
     tap(&mut g, &[KeyB]);
@@ -1291,8 +1303,17 @@ fn smoke_controls_share_ammo_and_only_spend_the_requested_charge() {
     assert!(!g.toolbar_enabled(Action::Mode(Mode::SmokeGrenade)));
     tap(&mut g, &[KeyB]);
     assert!(g.mode == Mode::SmokeShell);
-    assert!(g.artillery_preview().is_some());
+    assert!(g.artillery_preview().is_none());
     click(&mut g, point, MouseButton::Left, false);
+    assert!(g.notice.contains("minimum range"));
+    assert!(g.state().units.iter().take(2).all(|u| u.orders.is_empty()));
+    let target = [100., 0.];
+    g.focus_point(target);
+    let smoke = g.project(target);
+    g.cursor = Some(smoke);
+    assert!(g.artillery_preview().is_some());
+    click(&mut g, smoke, MouseButton::Left, false);
+    g.focus_point(p);
     assert!(
         g.state()
             .units
@@ -1342,4 +1363,445 @@ fn space_halts_orders_in_solo_and_z_toggles_the_eligible_group_together() {
     assert!(g.holding_fire());
     g.perform(Action::Command(Command::ReturnFire(false)));
     assert!(g.controlled_selection().all(|u| !u.return_fire));
+}
+
+#[test]
+fn single_unit_right_drag_anchors_the_move_and_queues_the_facing() {
+    for (mode, queue) in [
+        (Mode::Move, false),
+        (Mode::Fast, true),
+        (Mode::Reverse, true),
+    ] {
+        let mut g = opening();
+        g.perform(Action::Vote);
+        let id = g
+            .state()
+            .units
+            .iter()
+            .find(|u| {
+                u.owner == 0 && u.can_take_waypoint() && catalog().units[u.kind].category == "TNK"
+            })
+            .unwrap()
+            .id;
+        g.selected = vec![id];
+        g.zoom = g.zoom_for_width(600.);
+        g.focus_point([-2200., 0.]);
+        let p = g.project([-2200., 0.]);
+        let q = g.project([-2100., 0.]);
+        if queue {
+            g.issue_selection(Order::Command {
+                ids: vec![id],
+                action: Command::AttackGround([-2000., 0.]),
+                queue: false,
+            });
+        }
+        g.mode = mode;
+        let before = g.unit(id).unwrap().orders.clone();
+        let mut mouse = ButtonInput::default();
+        mouse.press(MouseButton::Right);
+        g.cursor = Some(p);
+        g.pointer(&mouse, queue);
+        assert!(g.order_caption().0.contains("drag to face"));
+        mouse.clear();
+        g.cursor = Some(q);
+        g.pointer(&mouse, false);
+        assert!(g.formation_preview().is_empty());
+        assert_eq!(g.unit(id).unwrap().orders, before);
+        mouse.release(MouseButton::Right);
+        g.pointer(&mouse, false);
+        let orders = &g.unit(id).unwrap().orders;
+        assert_eq!(orders.len(), before.len() + 2, "{orders:?}");
+        assert!(orders.starts_with(&before));
+        let dest = match (mode, orders[before.len()]) {
+            (Mode::Move, Command::Move(p))
+            | (Mode::Fast, Command::Fast(p))
+            | (Mode::Reverse, Command::Reverse(p)) => p,
+            _ => panic!("wrong movement {orders:?}"),
+        };
+        assert!(g.project(dest).distance(p) < 1.);
+        assert!(
+            matches!(orders.last(),Some(Command::Face(isle_rules::Facing::Heading(a))) if a.abs()<0.01)
+        );
+    }
+}
+
+#[test]
+fn dragging_from_a_selected_tank_turns_it_in_place() {
+    let mut g = opening();
+    g.perform(Action::Vote);
+    let tank = g
+        .state()
+        .units
+        .iter()
+        .find(|u| u.owner == 0 && u.present() && catalog().units[u.kind].category == "TNK")
+        .unwrap();
+    let (id, pos) = (tank.id, tank.pos);
+    g.selected = vec![id];
+    g.zoom = g.zoom_for_width(500.);
+    g.focus_point(pos);
+    let p = g.project(pos);
+    let mut mouse = ButtonInput::default();
+    mouse.press(MouseButton::Right);
+    g.cursor = Some(p);
+    g.pointer(&mouse, false);
+    assert_eq!(g.order_caption(), ("Drag to turn in place", true));
+    mouse.clear();
+    g.cursor = Some(p + Vec2::Y * 90.);
+    g.pointer(&mouse, false);
+    assert_eq!(g.order_caption(), ("Turn in place", true));
+    assert!(g.formation_preview().is_empty());
+    mouse.release(MouseButton::Right);
+    g.pointer(&mouse, false);
+    let u = g.unit(id).unwrap();
+    assert!(
+        matches!(
+            u.orders.as_slice(),
+            [Command::Face(isle_rules::Facing::Heading(_))]
+        ),
+        "{:?}",
+        u.orders
+    );
+    assert_eq!(u.pos, pos);
+    assert!(u.path.is_empty());
+}
+
+#[test]
+fn queue_unload_then_ground_fire_from_hotkeys_and_toolbar() {
+    for toolbar in [false, true] {
+        let mut g = Game::default();
+        g.launch(Room::Practice);
+        let card = g
+            .deck()
+            .cards
+            .iter()
+            .position(|c| catalog().units[c.unit].id == "sdf_field_gun_bombast")
+            .unwrap();
+        let pos = g.map().entries[0][1];
+        assert!(g.order(Order::Buy { card, pos }));
+        g.perform(Action::Vote);
+        let (gun, truck) = g
+            .state()
+            .units
+            .iter()
+            .find_map(|u| u.mounted.map(|t| (u.id, t)))
+            .unwrap();
+        g.selected = vec![truck];
+        g.target([-1800., 0.], false, None);
+        for (key, action) in [
+            (KeyQ, Action::Command(Command::Unload)),
+            (KeyT, Action::Mode(Mode::AttackGround)),
+        ] {
+            if toolbar {
+                let p = hud::layout(&g)
+                    .iter()
+                    .find(|i| i.action == Some(action))
+                    .unwrap()
+                    .rect
+                    .center();
+                click(&mut g, p, MouseButton::Left, true);
+            } else {
+                tap(&mut g, &[ShiftLeft, key]);
+            }
+            assert!(g.unit(gun).unwrap().hitched());
+            assert!(matches!(
+                g.unit(truck).unwrap().orders.as_slice(),
+                [Command::Move(_), Command::Unload]
+            ));
+        }
+        assert!(g.mode == Mode::AttackGround);
+        g.zoom = g.zoom_for_width(600.);
+        g.focus_point([-600., 0.]);
+        let p = g.project([-600., 0.]);
+        click(&mut g, p, MouseButton::Left, false);
+        assert_eq!(g.unit(truck).unwrap().orders.len(), 3, "{}", g.notice);
+        assert!(g.notice.contains("Queued"), "{}", g.notice);
+        assert!(g.mode == Mode::Move);
+    }
+}
+
+#[test]
+fn queued_formation_loads_two_guns_then_drives_unloads_and_fires() {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    let card = g
+        .deck()
+        .cards
+        .iter()
+        .position(|c| catalog().units[c.unit].id == "sdf_field_gun_bombast")
+        .unwrap();
+    for i in 0..2 {
+        let pos = g.map().entries[0][i];
+        assert!(g.order(Order::Buy { card, pos }));
+    }
+    g.perform(Action::Vote);
+    let sim = g.sim.as_mut().unwrap();
+    let mut trucks = Vec::new();
+    for (u, z) in sim
+        .units
+        .iter_mut()
+        .filter(|u| u.owner == 0 && u.present())
+        .zip([-60., 60.])
+    {
+        u.pos = [-2200., z];
+        trucks.push(u.id);
+    }
+    assert_eq!(trucks.len(), 2);
+    g.sync();
+    g.selected = trucks.clone();
+    tap(&mut g, &[KeyQ]);
+    let guns = g.selected.clone();
+    assert_eq!(guns.len(), 2);
+    // Each selected truck and its gun should share one position on the line.
+    g.selected.extend(&trucks);
+    g.target(g.unit(trucks[0]).unwrap().pos, false, Some(trucks[0]));
+    for (&gun, &truck) in guns.iter().zip(&trucks) {
+        assert_eq!(g.unit(gun).unwrap().orders, [Command::Mount(truck)]);
+    }
+    g.zoom = g.zoom_for_width(700.);
+    g.focus_point([-1800., 0.]);
+    let mut mouse = ButtonInput::default();
+    g.cursor = Some(g.project([-1800., -60.]));
+    mouse.press(MouseButton::Right);
+    g.pointer(&mouse, true);
+    mouse.clear();
+    g.cursor = Some(g.project([-1800., 60.]));
+    g.pointer(&mouse, true);
+    let slots = g.formation_preview();
+    assert_eq!(slots.len(), 2);
+    mouse.release(MouseButton::Right);
+    g.pointer(&mouse, false);
+    assert!(
+        g.notice.contains("Queued formation") && !g.notice.contains(" of "),
+        "{}",
+        g.notice
+    );
+    for (truck, point) in &slots {
+        assert!(trucks.contains(truck));
+        assert!(
+            matches!(g.unit(*truck).unwrap().orders.as_slice(),[Command::Pickup(_),Command::Move(p)] if p==point)
+        );
+    }
+    tap(&mut g, &[ShiftLeft, KeyQ]);
+    tap(&mut g, &[KeyT]);
+    let aim = [-600., 0.];
+    g.target(aim, true, None);
+    let mut paired = false;
+    for _ in 0..90 * HZ {
+        let sim = g.sim.as_mut().unwrap();
+        sim.step();
+        if !paired && sim.units.iter().filter(|u| u.hitched()).count() == 2 {
+            g.sync();
+            assert_eq!(g.selected, trucks);
+            paired = true;
+        }
+    }
+    g.sync();
+    assert!(paired);
+    assert_eq!(g.selected, guns);
+    for (&gun, &truck) in guns.iter().zip(&trucks) {
+        let u = g.unit(gun).unwrap();
+        let dest = slots.iter().find(|s| s.0 == truck).unwrap().1;
+        assert!(Vec2::from(u.pos).distance(dest.into()) < 30.);
+        // The player view deliberately strips the target after a shot.
+        let sim = g.sim.as_ref().unwrap();
+        let fired = sim.units.iter().find(|u| u.id == gun).unwrap();
+        assert_eq!(fired.shot.unwrap().1, aim);
+    }
+}
+
+#[cfg(test)]
+fn supply_queue_fixture() -> (Game, u32, u32) {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    let pos = g.map().entries[0][1];
+    for id in ["support_truck", "sdf_tremor_cannon"] {
+        let card = g
+            .deck()
+            .cards
+            .iter()
+            .position(|c| catalog().units[c.unit].id == id)
+            .unwrap();
+        assert!(g.order(Order::Buy { card, pos }));
+    }
+    g.perform(Action::Vote);
+    let sim = g.sim.as_mut().unwrap();
+    sim.units.retain(|u| u.owner == 0);
+    sim.units[0].pos = [-2200., 0.];
+    sim.units[1].pos = [-2110., 0.];
+    sim.units[1].ammo[0] -= 3;
+    let (truck, gun) = (sim.units[0].id, sim.units[1].id);
+    g.sync();
+    g.selected = vec![gun];
+    g.zoom = g.zoom_for_width(480.);
+    g.focus_point([-2155., 0.]);
+    (g, truck, gun)
+}
+
+#[test]
+fn shift_click_resupply_between_move_and_departure_keeps_selection_and_plan() {
+    for button in [MouseButton::Right, MouseButton::Left] {
+        for dispatch_truck in [false, true] {
+            let (mut g, truck, gun) = supply_queue_fixture();
+            let (actor, target) = if dispatch_truck {
+                (truck, gun)
+            } else {
+                (gun, truck)
+            };
+            g.selected = vec![actor];
+            let before = [-2155., 0.];
+            g.target(before, false, None);
+            let p = g.project(g.unit(target).unwrap().pos);
+            click(&mut g, p, button, true);
+            assert_eq!(g.selected, [actor]);
+            assert_eq!(
+                g.unit(actor).unwrap().orders,
+                [Command::Move(before), Command::Resupply(target)],
+                "{}",
+                g.notice
+            );
+            assert!(g.notice.contains("Queued resupply"), "{}", g.notice);
+            let after = g.unit(actor).unwrap().pos;
+            g.target(after, true, None);
+            let sim = g.sim.as_mut().unwrap();
+            for _ in 0..35 * HZ {
+                sim.step();
+            }
+            assert_eq!(sim.units[0].supply_points, 600);
+            let u = sim.units.iter().find(|u| u.id == actor).unwrap();
+            assert!(u.orders.is_empty());
+            assert_eq!(u.pos, after);
+        }
+    }
+}
+
+#[test]
+fn shift_click_resupply_after_a_queued_barrage_does_not_target_the_truck() {
+    let (mut g, truck, gun) = supply_queue_fixture();
+    let aim = [1200., 0.];
+    tap(&mut g, &[ShiftLeft, KeyT]);
+    g.target(aim, true, None);
+    assert_eq!(g.unit(gun).unwrap().orders, [Command::AttackGround(aim)]);
+    let p = g.project(g.unit(truck).unwrap().pos);
+    click(&mut g, p, MouseButton::Right, true);
+    assert_eq!(
+        g.unit(gun).unwrap().orders,
+        [Command::AttackGround(aim), Command::Resupply(truck)],
+        "{}",
+        g.notice
+    );
+    assert!(g.mode == Mode::Move);
+}
+
+#[test]
+fn empty_artillery_can_shift_target_a_volley_after_resupply() {
+    let (mut g, truck, gun) = supply_queue_fixture();
+    let sim = g.sim.as_mut().unwrap();
+    sim.units[1].ammo[0] = 0;
+    g.sync();
+    let p = g.project(g.unit(truck).unwrap().pos);
+    click(&mut g, p, MouseButton::Right, true);
+    assert_eq!(g.unit(gun).unwrap().orders, [Command::Resupply(truck)]);
+    tap(&mut g, &[ShiftLeft, KeyT]);
+    assert!(g.mode == Mode::AttackGround, "{}", g.notice);
+    let aim = [-150., 0.];
+    let (_, origin, _) = g.firing_weapons(true).next().unwrap();
+    assert!((29.0..=30.).contains(&Vec2::from(origin).distance(g.unit(truck).unwrap().pos.into())));
+    g.target(aim, false, None);
+    assert_eq!(
+        g.unit(gun).unwrap().orders,
+        [Command::Resupply(truck), Command::AttackGround(aim)],
+        "{}",
+        g.notice
+    );
+    assert_eq!(g.unit(gun).unwrap().ammo[0], 0);
+}
+
+#[test]
+fn shift_drag_from_supply_truck_still_expands_the_selection() {
+    let (mut g, truck, gun) = supply_queue_fixture();
+    let p = g.project(g.unit(truck).unwrap().pos);
+    let mut input = ButtonInput::default();
+    g.cursor = Some(p - Vec2::splat(4.));
+    input.press(MouseButton::Left);
+    g.pointer(&input, true);
+    input.clear();
+    g.cursor = Some(p + Vec2::splat(35.));
+    g.pointer(&input, true);
+    input.release(MouseButton::Left);
+    g.pointer(&input, true);
+    assert!(g.selected.contains(&truck) && g.selected.contains(&gun));
+    assert!(g.unit(gun).unwrap().orders.is_empty());
+}
+
+#[test]
+fn refill_button_sends_only_supply_units_and_accepts_shift() {
+    for shift in [false, true] {
+        let (mut g, truck, gun) = supply_queue_fixture();
+        g.selected = vec![truck, gun];
+        let action = Action::Command(Command::Refill);
+        assert!(!g.toolbar_enabled(action));
+        let sim = g.sim.as_mut().unwrap();
+        sim.units[0].supply_points = 0;
+        g.sync();
+        assert!(!g.toolbar_enabled(action));
+        let sim = g.sim.as_mut().unwrap();
+        let fob = sim.next_id;
+        sim.next_id += 1;
+        sim.units.push(Unit {
+            id: fob,
+            kind: catalog()
+                .units
+                .iter()
+                .position(|u| u.id == "support_fob")
+                .unwrap(),
+            pos: [-2500., 0.],
+            hp: 5.,
+            morale: 100.,
+            supply_points: 16000,
+            ..default()
+        });
+        g.sync();
+        let before = [-2250., 0.];
+        if shift {
+            g.selected = vec![truck];
+            g.target(before, false, None);
+            g.selected = vec![truck, gun];
+        }
+        assert_eq!(g.eligible_count(action), 1);
+        let button = hud::layout(&g)
+            .into_iter()
+            .find(|i| i.action == Some(action))
+            .unwrap();
+        assert!(hud::hit(&g, button.rect.center()) == Some(action));
+        click(&mut g, button.rect.center(), MouseButton::Left, shift);
+        let u = g.unit(truck).unwrap();
+        if shift {
+            assert_eq!(u.orders, [Command::Move(before), Command::Refill]);
+        } else {
+            assert_eq!(u.orders, [Command::Refilling { fob, home: u.pos }]);
+        }
+        assert!(g.unit(gun).unwrap().orders.is_empty());
+    }
+}
+
+#[test]
+fn auto_refill_toggle_works_without_a_base_and_preserves_the_route() {
+    let (mut g, truck, gun) = supply_queue_fixture();
+    g.selected = vec![truck];
+    let post = [-2290., 0.];
+    g.target(post, false, None);
+    g.selected.push(gun);
+    for enabled in [true, false] {
+        let action = Action::Command(Command::AutoRefill(enabled));
+        assert_eq!(g.eligible_count(action), 1);
+        let button = hud::layout(&g)
+            .into_iter()
+            .find(|i| i.action == Some(action))
+            .unwrap();
+        assert!(hud::hit(&g, button.rect.center()) == Some(action));
+        click(&mut g, button.rect.center(), MouseButton::Left, false);
+        assert_eq!(g.unit(truck).unwrap().auto_refill, enabled);
+        assert_eq!(g.unit(truck).unwrap().orders, [Command::Move(post)]);
+        assert!(!g.unit(gun).unwrap().auto_refill);
+    }
 }

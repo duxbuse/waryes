@@ -241,7 +241,7 @@ impl Centre {
         {
             let (owner, id, team) = (u.owner, u.id, u.team);
             if !safe_flight(risks, u.pos, dest, false)
-                || !s.command(owner, &[id], Action::AttackMove(dest), false)
+                || !s.command(owner, &[id], Action::Move(dest), false)
             {
                 return false;
             }
@@ -255,9 +255,9 @@ impl Centre {
                 let probe = [front * 2. / 3., gate[1] * 0.5];
                 if safe_flight(risks, dest, probe, false)
                     && safe_flight(risks, probe, dest, false)
-                    && s.command(owner, &[id], Action::AttackMove(probe), true)
+                    && s.command(owner, &[id], Action::Move(probe), true)
                 {
-                    s.command(owner, &[id], Action::AttackMove(dest), true);
+                    s.command(owner, &[id], Action::Move(dest), true);
                 }
             }
             return true;
@@ -341,7 +341,7 @@ impl Centre {
             owner,
             &[id],
             if u.on_foot() {
-                Action::AttackMove(dest)
+                Action::Move(dest)
             } else {
                 Action::Fast(dest)
             },
@@ -462,10 +462,7 @@ mod tests {
         u.path.clear();
         let goal = s.scout_patrol(&s.units[scout], flag).unwrap();
         s.bot(0);
-        assert_eq!(
-            s.units[scout].orders.first(),
-            Some(&Action::AttackMove(goal))
-        );
+        assert_eq!(s.units[scout].orders.first(), Some(&Action::Move(goal)));
     }
 
     #[test]
@@ -581,12 +578,7 @@ mod tests {
         let centre = s.bot_memory.plans[0].centre.as_ref().unwrap();
         let (id, guard) = centre.escorts[0];
         let u = &s.units[s.index(id).unwrap()];
-        let [
-            Action::AttackMove(cover),
-            Action::AttackMove(probe),
-            Action::AttackMove(back),
-        ] = u.orders[..]
-        else {
+        let [Action::Move(cover), Action::Move(probe), Action::Move(back)] = u.orders[..] else {
             panic!("missing approach sweep: {:?}", u.orders);
         };
         assert_eq!((cover, back), (guard, guard));
@@ -604,7 +596,7 @@ mod tests {
             ..Default::default()
         };
         assert!(centre.secure(&mut wary, i, None, &[threat]));
-        assert_eq!(wary.units[i].orders, [Action::AttackMove(guard)]);
+        assert_eq!(wary.units[i].orders, [Action::Move(guard)]);
     }
 
     #[test]

@@ -163,15 +163,42 @@ impl Unit {
         }
     }
 
-    pub(super) fn can_reach(&self, class: TargetClass, d: f32) -> bool {
+    fn loaded_weapons(&self) -> impl Iterator<Item = &Weapon> {
         self.data()
             .weapons
             .iter()
-            .enumerate()
-            .any(|(slot, w)| self.ammo.get(slot).is_some_and(|&n| n > 0) && w.matches(class, d))
+            .zip(&self.ammo)
+            .filter_map(|(w, &ammo)| (ammo > 0).then_some(w))
     }
 
-    fn can_engage(&self, target: &Unit, d: f32, slot: Option<usize>, moving: bool) -> bool {
+    pub(super) fn has_weapon_for(&self, class: TargetClass) -> bool {
+        self.loaded_weapons().any(|w| w.supports(class))
+    }
+
+    // Closing the distance cannot help a gun inside its minimum range.
+    // Other mounts on a battery may still engage targets already in reach.
+    pub(super) fn can_approach(&self, class: TargetClass, d: f32) -> bool {
+        if class == TargetClass::Ground
+            && self.is_battery()
+            && d < self.data().weapons[0].minimum_range()
+        {
+            return self.can_reach(class, d);
+        }
+        self.loaded_weapons()
+            .any(|w| w.supports(class) && (class != TargetClass::Ground || d >= w.minimum_range()))
+    }
+
+    pub(super) fn can_reach(&self, class: TargetClass, d: f32) -> bool {
+        self.loaded_weapons().any(|w| w.matches(class, d))
+    }
+
+    pub(super) fn can_engage(
+        &self,
+        target: &Unit,
+        d: f32,
+        slot: Option<usize>,
+        moving: bool,
+    ) -> bool {
         let class = target.target_class();
         // A short-range bomber can leave weapon range while turning back
         // to a visible contact. Allow room for the run-out and the bank
@@ -233,22 +260,30 @@ impl Weapon {
     fn pierces_at(&self, shooter: &Unit, target: &Unit, d: f32) -> bool {
         let aa = shooter.data().air_defence;
         aa == Some(AirDefence::Manpads)
-            || self.strength(d) > target.facing_armour(shooter.pos, d, aa.is_some())
+            || self.strength(d) > self.impact_armour(target, shooter.pos, d, aa.is_some())
+    }
+
+    fn impact_armour(&self, target: &Unit, origin: Point, d: f32, anti_air: bool) -> f32 {
+        if self.artillery.is_some() {
+            target.data().armor[3]
+        } else {
+            target.facing_armour(origin, d, anti_air)
+        }
     }
 
     /// Required aim time for a contact in this weapon's range and target class.
     pub fn lock_ticks(&self, shooter: &Unit, contact: &Unit) -> Option<u32> {
         let class = contact.target_class();
         self.matches(class, distance(shooter.pos, contact.pos))
-            .then(|| self.aim_ticks(class).ceil() as u32)
+            .then(|| self.aim_ticks(class, shooter.veterancy).ceil() as u32)
     }
 
-    fn aim_ticks(&self, class: TargetClass) -> f32 {
+    fn aim_ticks(&self, class: TargetClass, rank: u32) -> f32 {
         let seconds = match class {
             TargetClass::Plane => self.plane_aim.unwrap_or(self.aim),
             _ => self.aim,
         };
-        seconds * HZ as f32
+        catalog::crew_time(seconds, rank) * HZ as f32
     }
 
     // Short-range payloads can take longer to aim than it takes to fly
@@ -256,18 +291,26 @@ impl Weapon {
     fn can_track(&self, shooter: &Unit, class: TargetClass, d: f32) -> bool {
         self.matches(class, d)
             || shooter.plane()
-                && self.matches(class, 0.)
-                && d <= shooter.data().road_mps() * STEP * (self.aim_ticks(class) + 1.)
+                && self.supports(class)
+                && d <= shooter.data().road_mps()
+                    * STEP
+                    * (self.aim_ticks(class, shooter.veterancy) + 1.)
+    }
+
+    fn supports(&self, class: TargetClass) -> bool {
+        self.damage > 0.
+            && match class {
+                TargetClass::Ground => self.ground,
+                TargetClass::Plane | TargetClass::Helicopter => self.air,
+            }
     }
 
     fn matches(&self, class: TargetClass, d: f32) -> bool {
-        self.damage > 0.
+        self.supports(class)
             && match class {
-                TargetClass::Ground => self.ground && d <= self.range,
-                TargetClass::Plane => self.air && d <= self.range,
-                TargetClass::Helicopter => {
-                    self.air && d <= self.helicopter_range.unwrap_or(self.range)
-                }
+                TargetClass::Ground => self.in_ground_range(d),
+                TargetClass::Plane => d <= self.range,
+                TargetClass::Helicopter => d <= self.helicopter_range.unwrap_or(self.range),
             }
     }
 }
@@ -292,7 +335,7 @@ impl State {
     // An explicit direct attack may take one short lateral step, never a
     // blind drive towards the enemy. Both the swept path and final shot
     // must be clear. Limit displacement to two seconds of field movement.
-    fn firing_position(&self, u: &Unit, target: Point) -> Option<Point> {
+    pub(super) fn firing_position(&self, u: &Unit, target: Point) -> Option<Point> {
         if u.building.is_some() {
             return None;
         }
@@ -574,7 +617,8 @@ impl State {
             }
             Some(Action::AttackGround(p)) => Mark::Ground(p),
             Some(Action::AttackBuilding(b)) if self.buildings[b] > 0. => Mark::Structure(b),
-            None | Some(Action::AttackMove(_)) => {
+            None if self.units[i].battery.counter_battery => return false,
+            None | Some(Action::Move(_)) => {
                 if let Some(j) = self.auto_target(i, moved) {
                     Mark::Unit(j)
                 } else {
@@ -602,7 +646,15 @@ impl State {
         };
         // A longer-range rifle must not stop a deliberate approach before
         // the squad's shorter-range anti-tank weapon can get a shot.
+        let volley = matches!(mark, Mark::Ground(_)) && u.is_battery();
         let in_range = match mark {
+            _ if volley => {
+                let gun = &u.data().weapons[0];
+                if u.ammo.first().is_none_or(|&n| n == 0) || d < gun.minimum_range() {
+                    return false;
+                }
+                d <= gun.range
+            }
             Mark::Unit(j) if matches!(action, Some(Action::Attack(_))) => {
                 let enemy = &self.units[j];
                 if u.can_engage(enemy, d, None, moved) {
@@ -611,7 +663,8 @@ impl State {
                     let armour = enemy.facing_armour(u.pos, d, u.data().air_defence.is_some());
                     let can_close = u.data().weapons.iter().zip(&u.ammo).any(|(w, &ammo)| {
                         ammo > 0
-                            && w.matches(class, 0.)
+                            && w.supports(class)
+                            && d >= w.minimum_range()
                             && (u.data().air_defence == Some(AirDefence::Manpads)
                                 || w.strength(0.) > armour)
                     });
@@ -638,7 +691,7 @@ impl State {
             if u.elapsed > 0 && matches!(action, Some(Action::Attack(_))) {
                 return false;
             }
-            if u.building.is_some() || !u.can_reach(class, 0.) {
+            if u.building.is_some() || !u.can_approach(class, d) {
                 return false;
             }
             let u = &mut self.units[i];
@@ -669,6 +722,7 @@ impl State {
             Mark::Structure(_) | Mark::Ground(_) => None,
         };
         let u = &mut self.units[i];
+        let battery = u.is_battery();
         if matches!(
             action,
             Some(Action::Attack(_) | Action::AttackGround(_) | Action::AttackBuilding(_))
@@ -679,7 +733,7 @@ impl State {
         // An idle fighter can track a pass without initiating an attack run.
         let run =
             u.plane() && !moved && (!u.return_fire || u.retaliate.is_some() || action.is_some());
-        let queued = matches!(mark, Mark::Ground(_)) && u.orders.len() > 1;
+        let queued = !volley && matches!(mark, Mark::Ground(_)) && u.orders.len() > 1;
         if u.plane() && !moved && !u.in_firing_arc(pos) {
             // Flying past mid-burst ends a queued strike. A plane that
             // hasn't fired yet still needs to come around for its shot.
@@ -703,7 +757,8 @@ impl State {
         // Rolling chassis keep their steering, and all fixed guns share
         // one hull turn per tick regardless of the number of mounts.
         let data = u.data();
-        let face_fixed_gun = !u.plane()
+        let face_fixed_gun = (!battery || u.ammo[0] == 0 && u.battery.ready())
+            && !u.plane()
             && (!moved || u.can_strafe())
             && data.weapons.iter().zip(&u.ammo).any(|(w, &ammo)| {
                 !w.turret
@@ -715,14 +770,29 @@ impl State {
             u.face_primary(pos, start_heading);
         }
         u.weapons.resize(data.weapons.len(), WeaponState::default());
-        // An active route still owns steering at a traffic stop. Idle units
-        // and deliberate attacks (including attack-move) can pivot in place.
+        // Fast move and reverse retain steering at a traffic stop. Idle
+        // units, deliberate attacks and normal moves can pivot in place.
         let can_pivot = !moving && !face_fixed_gun && (action.is_some() || u.orders.is_empty());
         // A queued fire mission gives each eligible weapon one complete
         // volley. The quickest gun must not cancel a slower gun's first shot.
         let mut pending = false;
         for (slot, w) in data.weapons.iter().enumerate() {
-            let Some(mark) = self.mount_target(i, slot, mark, clear, moving) else {
+            if volley && slot != 0 {
+                break;
+            }
+            let contact = self.mount_target(i, slot, mark, clear, moving);
+            // Only the main gun's actual target can turn the emplacement.
+            // Keep automatic contacts through the packing and setup clocks.
+            if battery && slot == 0 {
+                let aim = contact.map(|m| m.pos(self));
+                let u = &mut self.units[i];
+                if !u.prepare_battery(aim) {
+                    u.aim = 0;
+                    u.target = target;
+                    return true;
+                }
+            }
+            let Some(mark) = contact else {
                 continue;
             };
             let lock = &self.units[i].weapons[slot];
@@ -747,6 +817,11 @@ impl State {
                 pending = true;
                 continue;
             }
+            if volley && u.battery.automatic && self.barrage_risks_allies(&self.units[i], pos, true)
+            {
+                return false;
+            }
+            let u = &mut self.units[i];
             u.discharge(slot);
             pending |= u.weapons[slot].left > 0;
             u.supply = 0;
@@ -754,9 +829,15 @@ impl State {
             if class == TargetClass::Plane && !u.airborne() && data.air_defence.is_some() {
                 u.plane_launch = target.map(|id| (self.tick, id));
             }
+            if volley {
+                u.battery.rounds += 1;
+            }
             if let Some(kind) = ShellKind::from_weapon(&w.id) {
                 self.launch_shell(i, slot, kind, pos, moving, false);
                 continue;
+            }
+            if slot == 0 && u.is_battery() {
+                self.battery_fired(i);
             }
             // A direct weapon still resolves immediately.
             let impact = if let Mark::Ground(p) = mark {
@@ -796,6 +877,10 @@ impl State {
         }
         if run {
             self.units[i].attack_run(map.size, pos);
+        }
+        if volley {
+            let u = &self.units[i];
+            return u.battery.rounds < u.volley_size() && u.ammo[0] > 0;
         }
         !queued || pending
     }
@@ -880,7 +965,7 @@ impl State {
                 if t.born != 0 && self.tick.saturating_sub(t.born) < 2 * HZ {
                     return Outcome::Unaffected;
                 }
-                let armor = t.facing_armour(gun.origin, d, aa.is_some());
+                let armor = w.impact_armour(t, gun.origin, d, aa.is_some());
                 let strength = w.strength(d);
                 let penetrated = hit
                     && (fixed
@@ -1524,7 +1609,7 @@ mod tests {
         });
         s.units.push(Unit {
             id: 6,
-            pos: [tank.pos[0] + 41., tank.pos[1]],
+            pos: [tank.pos[0] + 49., tank.pos[1]],
             ..tank.clone()
         });
         s.tick += 5 * HZ;
@@ -1550,7 +1635,7 @@ mod tests {
         s.launch_shell(0, 0, ShellKind::Howitzer, [-2200., 0.], false, false);
         let [x, y] = s.pending_shells[0].aim;
         let start = s.buildings.len();
-        for z in [0., 20., 48.] {
+        for z in [0., 20., 60.] {
             let d = Defense {
                 pos: [x, y + z],
                 heading: 0.,

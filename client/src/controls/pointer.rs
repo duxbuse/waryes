@@ -108,6 +108,7 @@ fn drawing_from_either_end_preserves_flanks_and_distributes_only_mobile_units() 
 
 pub(super) struct Stroke {
     start: Vec2,
+    pressed_unit: Option<u32>,
     path: Vec<Vec2>,
     queued: bool,
     intent: Result<Command, &'static str>,
@@ -123,16 +124,13 @@ impl Stroke {
     }
 
     fn length(&self) -> f32 {
-        if self.queued {
-            return 0.;
-        }
         self.path.windows(2).map(|s| s[0].distance(s[1])).sum()
     }
 
     /// Split a curved stroke by distance travelled. A lone unit goes to
     /// the midpoint. Short strokes keep the normal point formation.
     fn slots(&self, count: usize) -> Vec<Vec2> {
-        if count == 0 || self.queued || self.path.len() < 2 {
+        if count == 0 || self.path.len() < 2 {
             return vec![];
         }
         let length = self.length();
@@ -164,6 +162,7 @@ impl Game {
     pub(crate) fn cancel_pointer(&mut self) {
         self.drag = None;
         self.gestures.before_drag.clear();
+        self.gestures.supply_click = None;
         self.gestures.dragging_box = false;
         self.gestures.additive_drag = false;
         self.gestures.ui_press = None;
@@ -181,15 +180,52 @@ impl Game {
         (self.gestures.dragging_box || a.distance(b) > 5.).then(|| Rect::from_corners(a, b))
     }
 
+    // A single ground unit uses the press as its destination and the
+    // release as a direction. Digging crews retain the wall gesture.
+    fn facing_unit(&self) -> Option<&Unit> {
+        if self.selected.len() != 1 || !matches!(self.mode, Mode::Move | Mode::Fast | Mode::Reverse)
+        {
+            return None;
+        }
+        self.controlled_selection().next().filter(|u| {
+            u.can_take_waypoint() && !u.can_fly() && u.orders.first() != Some(&Command::DigIn)
+        })
+    }
+
+    pub(crate) fn facing_preview(&self) -> Option<FacingDrag> {
+        let stroke = self.gestures.stroke.as_ref()?;
+        let cursor = self.cursor?;
+        if cursor.distance(stroke.start) <= 5. {
+            return None;
+        }
+        let u = self.facing_unit()?;
+        let start = stroke.path[0];
+        let direction = (Vec2::from(self.ground(cursor)) - start).try_normalize()?;
+        let in_place = stroke.pressed_unit == Some(u.id);
+        let origin = if in_place {
+            u.pos
+        } else {
+            self.map()
+                .nearby_ground(start.to_array())
+                .unwrap_or(start.to_array())
+        };
+        Some(FacingDrag {
+            id: u.id,
+            origin,
+            direction,
+            in_place,
+            queued: stroke.queued,
+        })
+    }
+
     fn draws_formation(&self) -> bool {
-        matches!(
-            self.mode,
-            Mode::Move | Mode::Fast | Mode::Reverse | Mode::Attack
-        ) && self
-            .gestures
-            .stroke
-            .as_ref()
-            .is_some_and(|s| s.length() >= 5.)
+        matches!(self.mode, Mode::Move | Mode::Fast | Mode::Reverse)
+            && self
+                .gestures
+                .stroke
+                .as_ref()
+                .is_some_and(|s| s.length() >= 5.)
+            && self.facing_unit().is_none()
     }
 
     pub(crate) fn wall_direction(&self) -> Option<Vec2> {
@@ -207,11 +243,14 @@ impl Game {
     pub(crate) fn order_preview(&self) -> Option<(Vec2, bool)> {
         let stroke = self.gestures.stroke.as_ref()?;
         let p = self.cursor?;
+        if let Some(drag) = self.facing_preview() {
+            return Some((self.project(drag.origin), drag.queued));
+        }
         if self.draws_formation() && self.wall_direction().is_none() {
             return None;
         }
         let point = match stroke.intent {
-            Ok(Command::Attack(id) | Command::Mount(id)) => self
+            Ok(Command::Attack(id) | Command::Mount(id) | Command::Resupply(id)) => self
                 .unit(id)
                 .filter(|u| u.present())
                 .map(|u| {
@@ -221,18 +260,56 @@ impl Game {
                 .unwrap_or(p),
             _ => p,
         };
-        Some((point, stroke.queued))
+        Some((point, stroke.queued || self.gestures.queue_fire))
     }
 
     fn held_intent(&self) -> Result<Command, &'static str> {
         let stroke = self.gestures.stroke.as_ref().ok_or("Order cancelled.")?;
         let intent = stroke.intent?;
-        if let Command::Attack(id) | Command::Mount(id) = intent
+        if let Command::Attack(id) | Command::Mount(id) | Command::Resupply(id) = intent
             && !self.unit(id).is_some_and(Unit::present)
         {
             return Err(CONTACT_LOST);
         }
         Ok(intent)
+    }
+
+    pub(crate) fn fire_queued(&self) -> bool {
+        self.gestures.queue_fire
+            || self.gestures.queue_held
+            || self
+                .gestures
+                .stroke
+                .as_ref()
+                .is_some_and(|stroke| stroke.queued)
+    }
+
+    // A gun may still be hitching when its next target is picked.
+    pub(crate) fn firing_weapons(
+        &self,
+        queued: bool,
+    ) -> impl Iterator<Item = (&Unit, Point, &isle_rules::catalog::Weapon)> {
+        self.controlled_selection()
+            .filter(|u| u.present() && !u.routing && !u.returning)
+            .flat_map(move |u| {
+                let mover = self.state().formation_mover(u.id, queued).unwrap_or(u);
+                let crew = self.state().unloading_shooter(mover).unwrap_or(u);
+                let plan = self.state().after_resupply(crew, queued);
+                let origin = plan.as_ref().unwrap_or(mover).firing_position(queued);
+                catalog().units[crew.kind]
+                    .weapons
+                    .iter()
+                    .enumerate()
+                    .filter_map(move |(slot, w)| {
+                        let ammo = *plan.as_ref().unwrap_or(crew).ammo.get(slot)?;
+                        let eligible = match self.mode {
+                            Mode::SmokeShell => w.smoke.is_some(),
+                            Mode::AttackGround if crew.is_battery() => slot == 0,
+                            _ => true,
+                        };
+                        (eligible && w.ground && ammo > 0).then_some((crew, origin, w))
+                    })
+            })
     }
 
     pub(super) fn artillery_preview(&self) -> Option<ArtilleryPreview> {
@@ -242,24 +319,15 @@ impl Game {
             || self.placing()
             || self.drag.is_some()
             || self.draws_formation()
+            || self.facing_preview().is_some()
             || hud::panel_at(self, p)
             || hud::show_at(self, p)
         {
             return None;
         }
         let mut guns = self
-            .controlled_selection()
-            .filter(|u| u.present() && !u.routing && !u.returning)
-            .flat_map(|u| {
-                catalog().units[u.kind]
-                    .weapons
-                    .iter()
-                    .zip(&u.ammo)
-                    .filter_map(move |(w, &ammo)| {
-                        let profile = w.artillery?;
-                        (ammo > 0 && w.ground).then_some((u, w, profile))
-                    })
-            })
+            .firing_weapons(self.fire_queued())
+            .filter_map(|(u, origin, w)| Some((u, origin, w, w.artillery?)))
             .peekable();
         // Avoid picking the battlefield on every frame for ordinary selections.
         guns.peek()?;
@@ -281,10 +349,10 @@ impl Game {
         let guided = self.state().recon_guides(self.team(), aim);
         // All guns share an aim point. The widest spread encloses the entire salvo.
         let radius = guns
-            .filter_map(|(u, w, profile)| {
-                let d = Vec2::from(u.pos).distance(aim.into());
+            .filter_map(|(u, origin, w, profile)| {
+                let d = Vec2::from(origin).distance(aim.into());
                 ((!matches!(intent, Command::SmokeShell(_)) || w.smoke.is_some())
-                    && d <= w.range
+                    && w.in_ground_range(d)
                     && target.is_none_or(|t| w.can_penetrate(u, t)))
                 .then(|| profile.spread(d / w.range, guided))
             })
@@ -300,8 +368,34 @@ impl Game {
     }
 
     pub(crate) fn order_caption(&self) -> (&'static str, bool) {
+        if let Some(drag) = self.facing_preview() {
+            if drag.in_place {
+                return ("Turn in place", true);
+            }
+            if !self.map().walkable(drag.origin) {
+                return ("Blocked destination", false);
+            }
+            return (
+                match self.mode {
+                    Mode::Fast => "Fast move and face",
+                    Mode::Reverse => "Reverse and face",
+                    _ => "Move and face",
+                },
+                true,
+            );
+        }
         if self.wall_direction().is_some() {
             return ("Face wall", true);
+        }
+        let single = self.facing_unit();
+        if let Some(u) = single
+            && self
+                .gestures
+                .stroke
+                .as_ref()
+                .is_some_and(|s| s.pressed_unit == Some(u.id))
+        {
+            return ("Drag to turn in place", true);
         }
         let label = match self.held_intent() {
             Ok(Command::AttackGround(_)) => "Fire on ground",
@@ -311,13 +405,26 @@ impl Game {
             Ok(Command::Reposition(_)) => "Reposition",
             Ok(Command::Attack(_)) => "Attack",
             Ok(Command::AttackBuilding(_)) => "Attack building",
+            Ok(Command::Mount(_))
+                if self
+                    .controlled_selection()
+                    .any(|u| catalog().units[u.kind].towed()) =>
+            {
+                "Hitch gun"
+            }
             Ok(Command::Mount(_)) => "Board",
+            Ok(Command::Resupply(_)) if self.fire_queued() => "Queue resupply",
+            Ok(Command::Resupply(_)) => "Resupply",
+            Err("Out of supply") => return ("Out of supply", false),
             Ok(Command::Garrison(_)) => "Occupy",
+            Ok(Command::Move(_)) if single.is_some() => "Move · drag to face",
+            Ok(Command::Fast(_)) if single.is_some() => "Fast move · drag to face",
+            Ok(Command::Reverse(_)) if single.is_some() => "Reverse · drag to face",
             Ok(Command::Move(_)) => "Move",
             Ok(Command::Reverse(_)) => "Reverse",
             Ok(Command::Fast(_)) => "Fast move",
-            Ok(Command::AttackMove(_)) => "Attack move",
             Err(CONTACT_LOST) => return ("Contact lost", false),
+            Err("Inside minimum range") => return ("Inside minimum range", false),
             _ => return ("Blocked", false),
         };
         (label, true)
@@ -343,11 +450,13 @@ impl Game {
             return Vec::new();
         }
         // Ineligible units must not reserve gaps along the drawn line.
+        // The truck and its crew share a slot, including during pickup.
+        let mut seen = HashSet::new();
         let mobile: Vec<_> = self
             .selected
             .iter()
-            .filter_map(|&id| self.unit(id))
-            .filter(|u| u.owner == self.team() && u.can_take_waypoint())
+            .filter_map(|&id| self.state().formation_mover(id, stroke.queued))
+            .filter(|u| u.owner == self.team() && u.can_take_waypoint() && seen.insert(u.id))
             .collect();
         // Reserve land for ground units before matching flanks. A flyer
         // can also use a spare land slot at the exact cursor position.
@@ -379,11 +488,11 @@ impl Game {
                 Some((u.id, dest))
             })
             .collect();
-        self.state().align_line(&mut slots);
+        self.state().align_line(&mut slots, stroke.queued);
         slots
     }
 
-    fn release_formation(&mut self) {
+    fn release_formation(&mut self, queue: bool) {
         let slots = self.formation_preview();
         self.cancel_pointer();
         if slots.is_empty() {
@@ -393,10 +502,14 @@ impl Game {
             return;
         }
         let movement = self.mode.travel();
-        if !self.order(Order::Formation { movement, slots }) {
+        if !self.order(Order::Formation {
+            movement,
+            slots,
+            queue,
+        }) {
             self.message("No selected unit can move to this formation.");
         }
-        self.finish_target(false);
+        self.finish_target(queue);
     }
 
     fn select_at(&mut self, point: Vec2, tag: Option<u32>, shift: bool) {
@@ -509,6 +622,7 @@ impl Game {
         shift: bool,
     ) -> Option<Action> {
         use MouseButton::{Left, Right};
+        self.gestures.queue_held = shift;
         let Some(p) = self.cursor else {
             self.cancel_pointer();
             return None;
@@ -558,6 +672,10 @@ impl Game {
             self.cancel_pointer();
             self.gestures.stroke = Some(Stroke {
                 start: p,
+                pressed_unit: match hud::hit(self, p) {
+                    Some(Action::Select(id)) => Some(id),
+                    _ => self.waypoint(p),
+                },
                 path: vec![self.ground(p).into()],
                 queued: shift,
                 intent: self.click_intent(p),
@@ -569,10 +687,36 @@ impl Game {
                 return None;
             }
             let pos = self.ground(p);
+            let single = self.facing_unit().is_some();
             let stroke = self.gestures.stroke.as_mut().unwrap();
             stroke.queued |= shift;
-            stroke.sample(p, pos.into());
+            if !single {
+                stroke.sample(p, pos.into());
+            }
             let queued = stroke.queued;
+            if let Some(drag) = self.facing_preview() {
+                if buttons.just_released(Right) {
+                    let heading = drag.direction.to_angle();
+                    self.cancel_pointer();
+                    let order = if drag.in_place {
+                        Order::Command {
+                            ids: vec![drag.id],
+                            action: Command::Face(isle_rules::Facing::Heading(heading)),
+                            queue: queued,
+                        }
+                    } else {
+                        Order::MoveFacing {
+                            id: drag.id,
+                            movement: self.mode.travel(),
+                            dest: drag.origin,
+                            heading,
+                            queue: queued,
+                        }
+                    };
+                    self.issue_selection(order);
+                }
+                return None;
+            }
             let formation = self.draws_formation();
             if buttons.just_released(Right)
                 && let Some(dir) = self.wall_direction()
@@ -586,7 +730,7 @@ impl Game {
                 return None;
             }
             let stroke = self.gestures.stroke.as_ref().unwrap();
-            // Shift-drag and occupy still aim at the new endpoint. A click
+            // Targeting modes still aim at the new endpoint. A click
             // stays locked even if another unit passes under the pointer.
             if !formation && stroke.start.distance(p) > 5. {
                 let intent = self.click_intent(p);
@@ -596,7 +740,7 @@ impl Game {
             }
             if buttons.just_released(Right) {
                 if formation {
-                    self.release_formation();
+                    self.release_formation(queued);
                 } else {
                     let intent = self.held_intent();
                     self.cancel_pointer();
@@ -618,7 +762,7 @@ impl Game {
                     self.gestures.ui_press = Some(control);
                     return None;
                 }
-                return Some(control.action);
+                return self.tactical_action(control.action, shift);
             }
             if field {
                 if self.choosing_destination() || matches!(hit, Some(Action::Target(_))) {
@@ -631,7 +775,20 @@ impl Game {
                 };
                 self.cancel_pointer();
                 self.gestures.before_drag.clone_from(&self.selected);
-                self.select_at(p, tag, shift);
+                // Delay a Shift-click on a supply partner until release. A
+                // drag from the same badge must still add a selection box.
+                if shift
+                    && let Some(id) = tag.or_else(|| self.waypoint(p))
+                    && !self.selected.contains(&id)
+                    && self
+                        .unit(id)
+                        .and_then(|u| self.supply_intent(u, true))
+                        .is_some()
+                {
+                    self.gestures.supply_click = Some(id);
+                } else {
+                    self.select_at(p, tag, shift);
+                }
                 self.drag = Some(p);
             }
         }
@@ -642,11 +799,20 @@ impl Game {
             }
             self.gestures.additive_drag |= shift;
             if let Some(area) = self.selection_box() {
+                self.gestures.supply_click = None;
                 self.gestures.dragging_box = true;
                 self.select_rect(area, self.gestures.additive_drag);
             }
             if buttons.just_released(Left) {
+                let supply = self.gestures.supply_click;
                 self.cancel_pointer();
+                if field && let Some(id) = supply {
+                    let intent = self
+                        .unit(id)
+                        .and_then(|u| self.supply_intent(u, true))
+                        .unwrap_or(Err(CONTACT_LOST));
+                    self.issue_point(intent, self.ground(p), true);
+                }
             }
             return None;
         }
@@ -771,6 +937,80 @@ fn right_click_keeps_a_moving_contact_or_cancels_if_lost() {
             assert_eq!(orders, &[Command::Attack(id)]);
         }
     }
+}
+
+#[test]
+fn a_queued_tow_keeps_the_gun_selected_through_transport_and_deployment() {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    let card = g
+        .deck()
+        .cards
+        .iter()
+        .position(|c| catalog().units[c.unit].id == "sdf_field_gun_bombast")
+        .unwrap();
+    let pos = g.map().entries[0][1];
+    assert!(g.order(Order::Buy { card, pos }));
+    g.perform(Action::Vote);
+    let (gun, truck) = g
+        .state()
+        .units
+        .iter()
+        .find_map(|u| u.mounted.map(|id| (u.id, id)))
+        .unwrap();
+    assert!(g.unit(gun).unwrap().hitched());
+    assert_ne!(g.unit(gun).unwrap().pos, g.unit(truck).unwrap().pos);
+    let sim = g.sim.as_mut().unwrap();
+    sim.units.retain(|u| u.owner == 0);
+    sim.units.iter_mut().find(|u| u.id == truck).unwrap().pos = [-2200., 0.];
+    g.sync();
+    g.perform(Action::Select(truck));
+    g.perform(Action::Command(Command::Unload));
+    assert_eq!(g.selected, [gun]);
+    let dest = [-1800., 0.];
+    let aim = [-1000., 0.];
+    let mut keys = ButtonInput::default();
+    keys.press(KeyCode::KeyT);
+    assert!(g.keyboard_action(&keys).is_none());
+    assert!(g.mode == Mode::AttackGround);
+    let building = g.map().buildings[0].pos;
+    assert_eq!(
+        g.point_command(building, None),
+        Ok(Command::AttackGround(building))
+    );
+    g.target(aim, false, None);
+    assert_eq!(
+        g.point_command([-2200., 0.], Some(truck)),
+        Ok(Command::Mount(truck))
+    );
+    keys.reset_all();
+    keys.press(KeyCode::KeyF);
+    assert!(g.keyboard_action(&keys).is_none());
+    g.target(dest, true, None);
+    assert!(g.notice.contains("Tow and deploy"), "{}", g.notice);
+    assert_eq!(
+        g.unit(gun).unwrap().orders,
+        [
+            Command::AttackGround(aim),
+            Command::Mount(truck),
+            Command::Fast(dest)
+        ]
+    );
+    let mut towed = false;
+    for _ in 0..90 {
+        for _ in 0..HZ {
+            g.sim.as_mut().unwrap().step();
+        }
+        g.sync_frame();
+        if g.unit(gun).unwrap().hitched() {
+            towed = true;
+            assert_eq!(g.selected, [truck]);
+        } else if towed {
+            assert_eq!(g.selected, [gun]);
+            return;
+        }
+    }
+    panic!("gun did not redeploy");
 }
 
 #[test]
@@ -1153,9 +1393,9 @@ fn artillery_preview_uses_the_widest_loaded_gun_in_range() {
     other.pos = [-9000., 0.];
     g.view.state.units.push(other);
     g.selected.push(4);
-    assert!((g.artillery_preview().unwrap().radius - 57.2).abs() < 0.01);
+    assert!((g.artillery_preview().unwrap().radius - 40.4).abs() < 0.01);
     g.view.state.units[3].ammo[0] = 0;
-    assert!((g.artillery_preview().unwrap().radius - 49.).abs() < 0.01);
+    assert!((g.artillery_preview().unwrap().radius - 35.).abs() < 0.01);
     g.view.state.units[0].pos = [-18000., 0.];
     assert!(g.artillery_preview().is_none());
 }
@@ -1164,7 +1404,7 @@ fn artillery_preview_uses_the_widest_loaded_gun_in_range() {
 fn artillery_preview_tracks_recon_coverage_of_ground_and_moving_targets() {
     let mut g = artillery_selection();
     let hover = g.artillery_preview().unwrap();
-    assert!((hover.radius - 49.).abs() < 0.01);
+    assert!((hover.radius - 35.).abs() < 0.01);
     assert!(!hover.guided);
     g.view.state.units[1].pos = [3000., 0.];
     let guided = g.artillery_preview().unwrap();
@@ -1192,11 +1432,66 @@ fn artillery_preview_tracks_recon_coverage_of_ground_and_moving_targets() {
     let moved = g.artillery_preview().unwrap();
     assert_eq!(moved.center, [4000., 0.]);
     assert!(!moved.guided);
-    assert!((moved.radius - 53.1).abs() < 0.01);
+    assert!((moved.radius - 37.7).abs() < 0.01);
     g.view.state.units[2].hp = 0.;
     assert!(g.artillery_preview().is_none());
     g.gestures.stroke.as_mut().unwrap().intent = Ok(Command::AttackGround([100., 0.]));
     assert!(g.artillery_preview().unwrap().guided);
     g.view.state.units[1].hp = 0.;
     assert!(!g.artillery_preview().unwrap().guided);
+}
+
+#[test]
+fn right_click_resupplies_at_the_ring_from_either_direction() {
+    for send_truck in [false, true] {
+        let mut g = Game::default();
+        g.launch(Room::Practice);
+        let pos = g.map().entries[0][1];
+        for id in ["support_truck", "sdf_bastion_mbt"] {
+            let card = g
+                .deck()
+                .cards
+                .iter()
+                .position(|c| catalog().units[c.unit].id == id)
+                .unwrap();
+            assert!(g.order(Order::Buy { card, pos }));
+        }
+        g.perform(Action::Vote);
+        let sim = g.sim.as_mut().unwrap();
+        sim.units.retain(|u| u.owner == 0);
+        sim.units[0].pos = [-2200., 0.];
+        sim.units[1].pos = [-2110., 0.];
+        sim.units[1].hp -= 1.;
+        sim.units[1].ammo[0] -= 1;
+        let moving = usize::from(!send_truck);
+        let actor = sim.units[moving].id;
+        let target = sim.units[1 - moving].pos;
+        g.sync();
+        g.perform(Action::Select(actor));
+        g.zoom = g.zoom_for_width(480.);
+        g.focus_point([-2155., 0.]);
+        g.cursor = Some(g.project(target));
+        let mut mouse = ButtonInput::default();
+        mouse.press(MouseButton::Right);
+        g.pointer(&mouse, false);
+        assert_eq!(g.order_caption(), ("Resupply", true));
+        mouse.clear();
+        mouse.release(MouseButton::Right);
+        g.pointer(&mouse, false);
+        let sim = g.sim.as_mut().unwrap();
+        for _ in 0..20 * HZ {
+            sim.step();
+        }
+        assert_eq!(sim.units[1 - moving].pos, target);
+        let gap = Vec2::from(sim.units[moving].pos).distance(target.into());
+        assert!((29.0..=30.).contains(&gap), "stopped {gap} m away");
+        let tank = &sim.units[1];
+        let data = &catalog().units[tank.kind];
+        assert_eq!(tank.hp, data.hp);
+        assert_eq!(tank.ammo[0], data.weapons[0].ammo);
+        assert_eq!(
+            sim.units[0].supply_points,
+            750 - 10 - data.weapons[0].supply_cost
+        );
+    }
 }

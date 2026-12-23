@@ -10,7 +10,6 @@ use bevy::{
 pub(crate) enum Icon {
     Move,
     Fast,
-    Attack,
     FireGround,
     Reverse,
     Stop,
@@ -57,6 +56,19 @@ pub(crate) enum Icon {
     GroundAir,
     Reload,
     Resupply,
+    NatoInfantry,
+    NatoEngineer,
+    NatoArmour,
+    NatoRecon,
+    NatoArtillery,
+    NatoAirDefence,
+    NatoAviation,
+    NatoAirForce,
+    NatoTransport,
+    NatoCommand,
+    NatoSupply,
+    NatoSupplyBase,
+    NatoSupplyLift,
 }
 
 const CELL: usize = 112;
@@ -64,7 +76,6 @@ const COLUMNS: usize = 16;
 const COMMANDS: &[Icon] = &[
     Icon::Move,
     Icon::Fast,
-    Icon::Attack,
     Icon::FireGround,
     Icon::Reverse,
     Icon::Stop,
@@ -113,9 +124,47 @@ const STATS: &[Icon] = &[
     Icon::GroundAir,
     Icon::Reload,
     Icon::Resupply,
+    Icon::NatoInfantry,
+    Icon::NatoEngineer,
+    Icon::NatoArmour,
+    Icon::NatoRecon,
+    Icon::NatoArtillery,
+    Icon::NatoAirDefence,
+    Icon::NatoAviation,
+    Icon::NatoAirForce,
+    Icon::NatoTransport,
+    Icon::NatoCommand,
+    Icon::NatoSupply,
+    Icon::NatoSupplyBase,
+    Icon::NatoSupplyLift,
 ];
 
 impl Icon {
+    // APP-6 role indicators. Team colour and the existing warning text
+    // carry allegiance and status independently of the unit's role.
+    pub(super) fn tactical(unit: &isle_rules::catalog::UnitType) -> Self {
+        match unit.category.as_str() {
+            _ if unit.id == "support_fob" => Self::NatoSupplyBase,
+            _ if unit.supply_radius() > 0. && unit.helicopter => Self::NatoSupplyLift,
+            _ if unit.supply_radius() > 0. => Self::NatoSupply,
+            _ if unit.commander => Self::NatoCommand,
+            "HEL" => Self::NatoAviation,
+            "AIR" => Self::NatoAirForce,
+            "AA" => Self::NatoAirDefence,
+            "ART" => Self::NatoArtillery,
+            "REC" => Self::NatoRecon,
+            "TNK" => Self::NatoArmour,
+            "LOG" | "RAIL" => Self::NatoTransport,
+            "INF" if unit.capacity > 0 => Self::NatoTransport,
+            "INF" if unit.tags.iter().any(|t| t == "engineer") => Self::NatoEngineer,
+            _ => Self::NatoInfantry,
+        }
+    }
+
+    pub(super) fn is_tactical(self) -> bool {
+        (Self::NatoInfantry as usize..=Self::NatoSupplyLift as usize).contains(&(self as usize))
+    }
+
     fn cell(self) -> (usize, usize) {
         (
             self as usize % COLUMNS * CELL,
@@ -139,7 +188,7 @@ impl Icon {
         match self {
             Move => &[&[(4, 20), (20, 4), (20, 16)], &[(8, 4), (20, 4)]],
             Fast => &[&[(3, 4), (11, 12), (3, 20)], &[(12, 4), (20, 12), (12, 20)]],
-            Attack | Fire => &[
+            Fire => &[
                 &[(12, 1), (12, 7)],
                 &[(12, 17), (12, 23)],
                 &[(1, 12), (7, 12)],
@@ -505,6 +554,38 @@ impl Icon {
                 ],
                 &[(14, 9), (21, 9), (21, 2)],
             ],
+            NatoInfantry => &[&[(1, 3), (23, 21)], &[(1, 21), (23, 3)]],
+            NatoEngineer => &[&[(5, 21), (5, 9), (19, 9), (19, 21)], &[(12, 9), (12, 21)]],
+            NatoRecon => &[&[(1, 21), (23, 3)]],
+            NatoAirDefence => &[&[
+                (1, 21),
+                (3, 15),
+                (7, 11),
+                (12, 10),
+                (17, 11),
+                (21, 15),
+                (23, 21),
+            ]],
+            NatoAviation => &[&[(5, 7), (5, 17), (19, 7), (19, 17), (5, 7)]],
+            NatoAirForce => &[&[
+                (7, 8),
+                (17, 16),
+                (20, 14),
+                (20, 10),
+                (17, 8),
+                (7, 16),
+                (4, 14),
+                (4, 10),
+                (7, 8),
+            ]],
+            NatoTransport => &[
+                &[(12, 6), (12, 18)],
+                &[(6, 9), (18, 15)],
+                &[(6, 15), (18, 9)],
+            ],
+            NatoCommand => &[&[(2, 22), (2, 2), (22, 2), (22, 15), (2, 15)]],
+            NatoSupplyLift => &[&[(5, 6), (5, 14), (19, 6), (19, 14), (5, 6)]],
+            NatoArmour | NatoArtillery | NatoSupply | NatoSupplyBase => &[],
             Resupply => &[
                 &[(2, 6), (22, 6), (22, 21), (2, 21), (2, 6)],
                 &[(8, 6), (8, 2), (16, 2), (16, 6)],
@@ -516,7 +597,7 @@ impl Icon {
 
     fn distance(self, p: Vec2) -> f32 {
         let radius = match self {
-            Self::Attack | Self::Fire | Self::Range => 8.,
+            Self::Fire | Self::Range => 8.,
             Self::Hold => 9.,
             Self::Optics => 2.5,
             _ => 0.,
@@ -527,12 +608,30 @@ impl Icon {
             f32::INFINITY
         };
         match self {
+            Self::NatoArmour => {
+                let nearest = vec2(p.x.clamp(8., 16.), 12.);
+                distance = (p.distance(nearest) - 4.5).abs();
+            }
+            Self::NatoArtillery => distance = p.distance(Vec2::splat(12.)) - 2.8,
+            Self::NatoTransport => distance = (p.distance(Vec2::splat(12.)) - 6.).abs(),
+            Self::NatoSupplyBase => {
+                let r = p.distance(Vec2::splat(12.));
+                distance = (r - 10.).abs().min((r - 10.).max(16. - p.y));
+            }
+            Self::NatoSupply | Self::NatoSupplyLift => {
+                distance = (p.x - 12.).abs() - 11.;
+                distance = distance.max((p.y - 19.).abs() - 2.);
+            }
             Self::AimTime => distance = (p.distance(vec2(12., 14.)) - 8.5).abs(),
             Self::Accuracy => {
                 let d = p.distance(vec2(11., 13.));
                 distance = (d - 9.).abs().min((d - 4.).abs());
             }
             _ => {}
+        }
+        if self.is_tactical() && !matches!(self, Self::NatoSupplyBase | Self::NatoCommand) {
+            let frame = (p - Vec2::splat(12.)).abs() - vec2(11., 9.);
+            distance = distance.min(frame.max_element().abs());
         }
         for stroke in self.strokes() {
             for line in stroke.windows(2) {
@@ -554,7 +653,13 @@ pub(super) fn sheet() -> Image {
     let mut pixels = vec![[255, 255, 255, 0]; width * height];
     for &icon in COMMANDS.iter().chain(STATS) {
         let (left, top) = icon.cell();
-        let weight = if STATS.contains(&icon) { 2.9 } else { 2.5 };
+        let weight = if icon.is_tactical() {
+            2.35
+        } else if STATS.contains(&icon) {
+            2.9
+        } else {
+            2.5
+        };
         for y in 0..64 {
             for x in 30..82 {
                 let point = (vec2(x as f32, y as f32) + Vec2::splat(0.5)) * 0.5 - vec2(16., 6.);
@@ -574,6 +679,24 @@ pub(super) fn sheet() -> Image {
         TextureFormat::Rgba8UnormSrgb,
         RenderAssetUsages::RENDER_WORLD,
     )
+}
+
+#[test]
+fn tactical_roles_distinguish_arms_transport_and_command() {
+    for (id, icon) in [
+        ("sdf_engineer", Icon::NatoEngineer),
+        ("sdf_scout_walker", Icon::NatoRecon),
+        ("sdf_barrage_launcher", Icon::NatoArtillery),
+        ("sdf_cloudguard", Icon::NatoAirDefence),
+        ("sdf_falcon_aa", Icon::NatoAviation),
+        ("sdf_nova_aa", Icon::NatoAirForce),
+        ("sdf_command_squad", Icon::NatoCommand),
+        ("sdf_centurion_apc", Icon::NatoTransport),
+        ("works_armoured_train", Icon::NatoTransport),
+    ] {
+        let unit = catalog().units.iter().find(|u| u.id == id).unwrap();
+        assert_eq!(Icon::tactical(unit), icon, "{id}");
+    }
 }
 
 #[test]

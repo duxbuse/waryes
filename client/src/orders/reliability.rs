@@ -403,6 +403,7 @@ fn partial_moves_and_lines_report_how_many_units_received_the_order() {
     }
     // Only the airborne slot fits in an all-water line.
     assert!(g.order(Order::Formation {
+        queue: false,
         movement: Travel::Normal,
         slots: vec![(heli, water)]
     }));

@@ -1,0 +1,39 @@
+{
+  "id": "support_truck_small",
+  "name": "Small Resupply Truck",
+  "cost": 35,
+  "icon": "assets/icons/categories/truck.svg",
+  "modelCount": 1,
+  "health": 6,
+  "speed": {
+    "road": 110,
+    "offRoad": 60,
+    "rotation": 5
+  },
+  "armor": {
+    "front": 0,
+    "side": 0,
+    "rear": 0,
+    "top": 0
+  },
+  "fuel": 300,
+  "autonomy": {
+    "road": 600,
+    "offRoad": 400
+  },
+  "optics": "Poor",
+  "stealth": "None",
+  "forwardDeploy": 0,
+  "weapons": [],
+  "category": "LOG",
+  "tags": [
+    "resupply"
+  ],
+  "isCommander": false,
+  "commanderAuraRadius": 0,
+  "transportCapacity": 0,
+  "canBeTransported": false,
+  "transportSize": 1,
+  "veterancyBonus": 0.1,
+  "supplyCapacity": 500
+}

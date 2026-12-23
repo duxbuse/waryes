@@ -215,6 +215,7 @@ impl State {
         owner: usize,
         gate: Point,
         assigned: &[Option<u32>],
+        plan: &mut Plan,
     ) -> bool {
         let (deck, credit, stock) = self.account(owner);
         let mut active = 0;
@@ -248,18 +249,11 @@ impl State {
                 return false;
             }
             let pos = self.map().zones[j].pos;
-            if let Some((gate, _)) =
-                self.reinforcement_route(self.side(owner), deck.cards[card], pos, Travel::Fast)
+            let stations = plan.rail_stations(self, owner);
+            if let Some((purchase, _)) =
+                self.purchase_route(owner, card, pos, Travel::Fast, &stations)
             {
-                self.reinforce(
-                    owner,
-                    &[Reinforcement {
-                        card,
-                        pos,
-                        gate: Some(gate),
-                        movement: Travel::Fast,
-                    }],
-                );
+                self.order_purchase(owner, purchase, plan);
             }
         }
         true

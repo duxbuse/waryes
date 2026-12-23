@@ -1,6 +1,6 @@
 {
   "id": "support_heli",
-  "name": "Resupply Helicopter",
+  "name": "Medium Resupply Helicopter",
   "cost": 100,
   "icon": "assets/icons/categories/truck.svg",
   "modelCount": 1,
@@ -35,5 +35,6 @@
   "transportCapacity": 0,
   "canBeTransported": false,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "supplyCapacity": 750
 }

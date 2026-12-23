@@ -36,11 +36,17 @@
     }
   ],
   "category": "INF",
-  "tags": ["indirect_fire"],
+  "tags": [
+    "indirect_fire"
+  ],
   "isCommander": false,
   "commanderAuraRadius": 0,
   "transportCapacity": 0,
   "canBeTransported": true,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "artilleryTiming": {
+    "setup": 1.5,
+    "pack": 2
+  }
 }

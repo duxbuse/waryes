@@ -248,11 +248,22 @@
       "unitId": "sdf_bastion_mbt_hunter",
       "maxCards": 1,
       "availability": {
-        "trained": 1,
+        "trained": 3,
         "legend": 0,
         "rookie": 0,
         "elite": 0,
         "veteran": 0
+      }
+    },
+    {
+      "unitId": "sdf_bastion_mbt_siege",
+      "maxCards": 1,
+      "availability": {
+        "trained": 4,
+        "legend": 0,
+        "rookie": 0,
+        "elite": 2,
+        "veteran": 3
       }
     },
     {
@@ -279,6 +290,10 @@
     },
     {
       "unitId": "sdf_field_gun_bombast",
+      "transportOptions": [
+        "sdf_transport_truck",
+        "sdf_armored_transport"
+      ],
       "maxCards": 3,
       "availability": {
         "trained": 4,
@@ -463,11 +478,44 @@
       }
     },
     {
+      "unitId": "support_truck_small",
+      "maxCards": 1,
+      "availability": {
+        "rookie": 0,
+        "trained": 12,
+        "veteran": 0,
+        "elite": 0,
+        "legend": 0
+      }
+    },
+    {
       "unitId": "support_truck",
       "maxCards": 1,
       "availability": {
         "rookie": 0,
-        "trained": 3,
+        "trained": 8,
+        "veteran": 0,
+        "elite": 0,
+        "legend": 0
+      }
+    },
+    {
+      "unitId": "support_truck_heavy",
+      "maxCards": 1,
+      "availability": {
+        "rookie": 0,
+        "trained": 4,
+        "veteran": 0,
+        "elite": 0,
+        "legend": 0
+      }
+    },
+    {
+      "unitId": "support_heli_small",
+      "maxCards": 1,
+      "availability": {
+        "rookie": 0,
+        "trained": 12,
         "veteran": 0,
         "elite": 0,
         "legend": 0
@@ -478,7 +526,18 @@
       "maxCards": 1,
       "availability": {
         "rookie": 0,
-        "trained": 2,
+        "trained": 8,
+        "veteran": 0,
+        "elite": 0,
+        "legend": 0
+      }
+    },
+    {
+      "unitId": "support_heli_heavy",
+      "maxCards": 1,
+      "availability": {
+        "rookie": 0,
+        "trained": 4,
         "veteran": 0,
         "elite": 0,
         "legend": 0
@@ -494,6 +553,35 @@
         "elite": 0,
         "legend": 0
       }
+    },
+    {
+      "unitId": "sdf_mortar_team",
+      "maxCards": 2,
+      "availability": {
+        "rookie": 5,
+        "trained": 4,
+        "veteran": 3,
+        "elite": 2,
+        "legend": 0
+      },
+      "transportOptions": [
+        "sdf_transport_truck",
+        "sdf_armored_transport"
+      ]
+    },
+    {
+      "unitId": "sdf_light_howitzer",
+      "maxCards": 1,
+      "availability": {
+        "rookie": 5,
+        "trained": 4,
+        "veteran": 3,
+        "elite": 2,
+        "legend": 0
+      },
+      "transportOptions": [
+        "sdf_transport_truck"
+      ]
     }
   ]
 }

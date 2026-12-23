@@ -48,10 +48,10 @@ fn bounds(g: &Game, n: usize) -> (Rect, usize, f32) {
         field.min.x.max(roster_area(g).max.x + 4.)
     };
     let width = field.max.x - left;
-    let cols = (width / 154.).floor().max(1.) as usize;
+    let cols = (width / 184.).floor().max(1.) as usize;
     let cols = cols.min(n);
     let rows = n.div_ceil(cols);
-    let stride = (width / cols as f32).min(191.);
+    let stride = (width / cols as f32).min(208.);
     let x = left + (width - stride * cols as f32) / 2.;
     let h = ((field.height() - 96.) / rows as f32).clamp(31., 54.);
     let bottom = field.max.y.min(smoke::area(g).min.y) - 2.;
@@ -90,8 +90,9 @@ impl Layout {
             let panel = self.text([x, y, w, h - 4.], "", 1., CLEAR, surface);
             panel.action = Some(Action::SelectType(kind));
             panel.edge = if s.active { GOLD } else { RULE };
-            self.label(
+            self.unit_title(
                 [x + 7., y + 2., w - 14., 20.],
+                kind,
                 format!("{} × {}", s.count, card_title(kind)),
                 12.,
                 if s.active { IVORY } else { MUTED },

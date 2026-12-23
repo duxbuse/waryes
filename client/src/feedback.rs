@@ -478,7 +478,7 @@ impl Feedback {
                 || u.orders.first().is_some_and(|o| {
                     !matches!(
                         o,
-                        isle_rules::Action::Attack(_) | isle_rules::Action::AttackMove(_)
+                        isle_rules::Action::Attack(_) | isle_rules::Action::Move(_)
                     )
                 })
             {

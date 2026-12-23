@@ -261,8 +261,8 @@ pub(super) fn draw(l: &mut Layout, g: &Game) {
             } else {
                 format!(
                     "{} / {} km/h",
-                    kmh(carrier.road * factor),
-                    kmh(carrier.speed * factor)
+                    compact_number(carrier.road * factor),
+                    compact_number(carrier.speed * factor)
                 )
             };
             badge(

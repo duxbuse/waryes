@@ -1,26 +1,26 @@
 {
   "name": "Demolisher Cannon",
-  "range": 1500,
+  "range": 5000,
   "smokeEffect": {
     "radius": 35,
     "duration": 45,
     "opacityReduction": 1
   },
   "artillery": {
-    "blastRadius": 25,
+    "blastRadius": 35,
     "minSpread": 3,
     "maxSpread": 22
   },
   "penetration": 180,
   "damage": 100,
   "suppression": 500,
-  "rateOfFire": 2,
-  "accuracy": 0.4,
+  "rateOfFire": 8,
+  "accuracy": 0.6,
   "movingAccuracy": null,
-  "aimTime": 3,
-  "reloadTime": 10,
+  "aimTime": 2.5,
+  "reloadTime": 7.5,
   "salvoLength": 1,
-  "supplyCost": 50,
+  "supplyCost": 35,
   "id": "sdf_siege_mortar",
   "isAntiAir": false,
   "canTargetGround": true

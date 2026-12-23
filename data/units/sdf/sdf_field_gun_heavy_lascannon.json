@@ -24,17 +24,26 @@
   "weapons": [
     {
       "weaponId": "sdf_heavy_laser_cannon_tripod",
+      "aimTime": 5,
       "count": 2,
       "maxAmmo": 10,
       "turretMounted": true
     }
   ],
   "category": "ART",
-  "tags": [],
+  "tags": [
+    "artillery",
+    "towed"
+  ],
   "isCommander": false,
   "commanderAuraRadius": 0,
   "transportCapacity": 0,
-  "canBeTransported": false,
+  "canBeTransported": true,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "artilleryTiming": {
+    "setup": 3,
+    "pack": 4.5,
+    "hitch": 2.5
+  }
 }

@@ -1,22 +1,22 @@
 {
   "id": "sdf_vortex_missile_launcher",
   "name": "Vortex Missile Launcher",
-  "range": 35000,
+  "range": 40000,
   "artillery": {
     "blastRadius": 60,
     "minSpread": 6,
-    "maxSpread": 66
+    "maxSpread": 60
   },
   "penetration": 300,
-  "damage": 200,
+  "damage": 140,
   "suppression": 600,
-  "rateOfFire": 1,
-  "accuracy": 0.7,
+  "rateOfFire": 40,
+  "accuracy": 0.67,
   "movingAccuracy": null,
-  "aimTime": 5,
-  "reloadTime": 20,
+  "aimTime": 10,
+  "reloadTime": 80,
   "salvoLength": 4,
-  "supplyCost": 100,
+  "supplyCost": 200,
   "isAntiAir": false,
   "canTargetGround": true
 }

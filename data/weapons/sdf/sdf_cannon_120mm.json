@@ -10,7 +10,7 @@
   "aimTime": 2,
   "reloadTime": 6,
   "salvoLength": 1,
-  "supplyCost": 20,
+  "supplyCost": 25,
   "id": "sdf_cannon_120mm",
   "isAntiAir": false,
   "canTargetGround": true

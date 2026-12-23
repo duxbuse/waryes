@@ -1,9 +1,9 @@
 {
   "id": "sdf_vortex_missile",
   "name": "Vortex Missile Launcher",
-  "cost": 120,
+  "cost": 235,
   "icon": "assets/icons/units/sdf/sdf_vortex_missile.png",
-  "health": 6,
+  "health": 10,
   "speed": {
     "road": 78,
     "offRoad": 40,
@@ -11,10 +11,10 @@
     "turretDegPerSec": 20
   },
   "armor": {
-    "front": 25,
-    "side": 15,
-    "rear": 10,
-    "top": 10
+    "front": 65,
+    "side": 40,
+    "rear": 25,
+    "top": 20
   },
   "fuel": 350,
   "autonomy": {
@@ -28,16 +28,24 @@
     {
       "weaponId": "sdf_vortex_missile_launcher",
       "count": 1,
-      "maxAmmo": 4,
+      "maxAmmo": 8,
       "turretMounted": true
     }
   ],
   "category": "ART",
-  "tags": ["missile", "heavy_artillery"],
+  "tags": [
+    "missile",
+    "heavy_artillery",
+    "tracked"
+  ],
   "isCommander": false,
   "commanderAuraRadius": 0,
   "transportCapacity": 0,
   "canBeTransported": false,
   "transportSize": 3,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "artilleryTiming": {
+    "setup": 5,
+    "pack": 3
+  }
 }

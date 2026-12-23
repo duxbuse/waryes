@@ -51,30 +51,17 @@ impl Unit {
     }
 
     pub fn smoke_mount(&self, p: Point) -> Option<usize> {
+        self.smoke_mount_from(self.pos, p)
+    }
+
+    pub fn smoke_mount_from(&self, origin: Point, p: Point) -> Option<usize> {
         self.data()
             .weapons
             .iter()
             .zip(&self.ammo)
-            .position(|(w, &n)| n > 0 && w.smoke.is_some() && distance(self.pos, p) <= w.range)
-    }
-
-    pub(super) fn service_smoke(&mut self, trucks: &[(u32, usize, Point, f32)]) {
-        if !self.smoke_spent
-            || !self.orders.is_empty()
-            || self.routing
-            || self.building.is_some()
-            || !trucks.iter().any(|&(id, team, pos, range)| {
-                id != self.id && team == self.team && distance(self.pos, pos) <= range
+            .position(|(w, &n)| {
+                n > 0 && w.smoke.is_some() && w.in_ground_range(distance(origin, p))
             })
-        {
-            self.smoke_service = 0;
-            return;
-        }
-        self.smoke_service += 1;
-        if self.smoke_service >= 4 * HZ {
-            self.smoke_spent = false;
-            self.smoke_service = 0;
-        }
     }
 }
 

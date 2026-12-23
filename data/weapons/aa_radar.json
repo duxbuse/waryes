@@ -11,7 +11,7 @@
   "aimTime": 1.8,
   "reloadTime": 6.0,
   "salvoLength": 1,
-  "supplyCost": 10,
+  "supplyCost": 100,
   "isAntiAir": true,
   "canTargetGround": false
 }

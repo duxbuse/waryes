@@ -352,6 +352,28 @@ pub(super) fn unit_anchor(g: &Game, u: &Unit, p: Point) -> Vec2 {
     g.project(p) - Vec2::Y * (0.6 * elevation(g, u, p.into()) / g.metres_per_pixel())
 }
 
+/// Close up, the Behemoth spans hundreds of pixels. Project its deck and
+/// turret separately so the extra pick area rotates with the model.
+pub(super) fn over_behemoth(g: &Game, u: &Unit, offset: Vec2) -> bool {
+    let kind = role(u);
+    if kind != models::Kind::Behemoth || kind.uses_icon(g.metres_per_pixel()) {
+        return false;
+    }
+    let screen = offset * (g.metres_per_pixel() / kind.metres());
+    let inverse = Vec2::from_angle(-u.heading - g.yaw);
+    let over_hull = |height: f32| {
+        let deck = (screen + Vec2::Y * (0.6 * height)) / vec2(1., 0.8);
+        inverse.rotate(deck).abs().cmple(vec2(1.88, 1.62)).all()
+    };
+    over_hull(0.) || over_hull(1.25) || (screen + Vec2::Y * 1.24).length() < 1.05
+}
+
+/// The HUD replaces distant hulls at the same threshold as the model pool.
+/// Garrisoned units retain the building's diamond at every zoom.
+pub(super) fn uses_counter(g: &Game, u: &Unit) -> bool {
+    u.building.is_none() && role(u).uses_icon(g.metres_per_pixel())
+}
+
 pub(super) fn label_gap(g: &Game, u: &Unit) -> f32 {
     let kind = role(u);
     let reach = if kind.altitude() > 0. { 3.75 } else { 2.8 };
@@ -486,6 +508,7 @@ impl<'a> Painter<'a> {
 
     fn orders(&mut self, u: &Unit, mut p: Vec2) {
         let scale = self.g.scale();
+        let mut facing_origin = p;
         let clock = self.g.state().tick as f32 / HZ as f32;
         let mut segment = |dest: Point, color: Vec3| {
             let end = Vec2::from(dest) * scale;
@@ -511,9 +534,9 @@ impl<'a> Painter<'a> {
         let order = u.orders.first().copied();
         let color = match order {
             Some(
-                Command::AttackMove(_)
-                | Command::SmokeShell(_)
+                Command::SmokeShell(_)
                 | Command::AttackGround(_)
+                | Command::FireAfterUnload(_)
                 | Command::Attack(_)
                 | Command::AttackBuilding(_),
             ) => vec3(2., 0.26, 0.1),
@@ -528,7 +551,6 @@ impl<'a> Painter<'a> {
                 | Command::SmokeShell(p)
                 | Command::AttackGround(p)
                 | Command::UnloadAt(p)
-                | Command::AttackMove(p)
                 | Command::Reverse(p),
             ) = order
         {
@@ -548,7 +570,6 @@ impl<'a> Painter<'a> {
                         | Command::SmokeShell(_)
                         | Command::AttackGround(_)
                         | Command::UnloadAt(_)
-                        | Command::AttackMove(_)
                         | Command::Reverse(_)
                 )
             )
@@ -556,16 +577,40 @@ impl<'a> Painter<'a> {
             end.arc(&mut self.ink, 0.98, 0.26, 0.0..1., color);
         }
         let lead = self.g.selected.first() == Some(&u.id);
-        for order in u.orders.iter().skip(1) {
-            let destination = match order {
+        for (index, order) in u.orders.iter().enumerate() {
+            match order {
+                Command::Face(facing) => {
+                    let dir = match facing {
+                        isle_rules::Facing::Heading(angle) => Vec2::from_angle(*angle),
+                        isle_rules::Facing::Towards(point) => {
+                            (Vec2::from(*point) * scale - facing_origin).normalize_or_zero()
+                        }
+                    };
+                    self.facing_arrow(facing_origin, dir, vec3(0.21, 1.34, 0.74));
+                    continue;
+                }
                 Command::Move(pos)
+                | Command::Fast(pos)
+                | Command::Reverse(pos)
+                | Command::UnloadAt(pos) => {
+                    facing_origin = Vec2::from(*pos) * scale;
+                }
+                _ => {}
+            }
+            // The active refill already has a planned return leg.
+            if index == 0 && !matches!(order, Command::Refilling { .. }) {
+                continue;
+            }
+            let destination = match order {
+                Command::Refilling { home: pos, .. }
+                | Command::Move(pos)
                 | Command::Fast(pos)
                 | Command::UnloadAt(pos)
                 | Command::SmokeShell(pos)
                 | Command::AttackGround(pos)
-                | Command::Reverse(pos)
-                | Command::AttackMove(pos) => *pos,
-                Command::Mount(id) | Command::Attack(id) if lead => {
+                | Command::FireAfterUnload(pos)
+                | Command::Reverse(pos) => *pos,
+                Command::Mount(id) | Command::Attack(id) | Command::Resupply(id) if lead => {
                     let Some(target) = self.g.unit(*id) else {
                         continue;
                     };
@@ -581,9 +626,9 @@ impl<'a> Painter<'a> {
                 _ => continue,
             };
             let color = match order {
-                Command::AttackMove(_)
-                | Command::SmokeShell(_)
+                Command::SmokeShell(_)
                 | Command::AttackGround(_)
+                | Command::FireAfterUnload(_)
                 | Command::Attack(_)
                 | Command::AttackBuilding(_) => vec3(1.5, 0.26, 0.1),
                 _ => vec3(0.26, 1.24, 0.68),
@@ -602,7 +647,7 @@ impl<'a> Painter<'a> {
 
     // The camera foreshortens the north-south axis and terrain height
     // changes the apparent bearing. Project the route first, then construct
-    // both wings perpendicular to it in the camera plane at either zoom.
+    // both wings perpendicular to it in the camera plane.
     fn bearing(&self, u: &Unit, p: Vec2, body: Vec3, radius: f32) -> Base {
         let travel = if self.g.history.cursor.is_some() {
             self.g.history.travel(u.id)
@@ -622,7 +667,7 @@ impl<'a> Painter<'a> {
         }
     }
 
-    fn unit(&mut self, u: &Unit, p: Vec2, pip: f32, selected: bool) -> (usize, Transform) {
+    fn unit(&mut self, u: &Unit, p: Vec2, selected: bool) -> (usize, Transform) {
         let class = role(u);
         let k = class.metres() * self.g.scale();
         let flying = u.airborne();
@@ -634,22 +679,37 @@ impl<'a> Painter<'a> {
         } else {
             self.ground_rotation(p, k, u.heading)
         };
-        // The flat command symbol has a minimum pixel size. The 3D model
-        // has fixed dimensions in metres, even inside a packed formation.
-        let distant = class.uses_icon(self.metres_per_pixel) || u.building.is_some();
-        let radius = if distant {
-            pip
-        } else {
-            k * if flying { 1.5 } else { 1.08 }
-        };
         if flying && (body.y - ground.y) > 15. * self.pixel {
             self.ink
                 .line(ground + self.eye, body + self.eye, self.pixel, INK);
             self.symbol(p, 3. * self.pixel)
                 .arc(&mut self.ink, 1., 0.45, 0.0..1., TEAM[u.team]);
         }
-        let base = self.bearing(u, p, body, radius);
-        base.token(&mut self.ink, u, selected, distant, self.pixel);
+        if u.hitched() {
+            if let Some(truck) = u.mounted.and_then(|id| self.g.unit(id)) {
+                let at = self
+                    .g
+                    .displayed
+                    .get(&truck.id)
+                    .copied()
+                    .unwrap_or(truck.pos.into());
+                let hitch = self.ground(at * self.g.scale());
+                let lift = Vec3::Y * (self.g.scale() * 1.1);
+                self.ink.line(
+                    body + lift,
+                    hitch + lift,
+                    self.g.scale() * 0.26,
+                    vec3(0.26, 0.32, 0.4),
+                );
+            }
+        } else if u.building.is_some() {
+            let base = self.bearing(u, p, body, 4. * self.pixel);
+            base.garrison(&mut self.ink, TEAM[u.team]);
+        } else if !class.uses_icon(self.metres_per_pixel) {
+            let radius = k * if flying { 1.5 } else { 1.08 };
+            let base = self.bearing(u, p, body, radius);
+            base.token(&mut self.ink, u, selected, self.pixel);
+        }
         let transform = Transform::from_translation(body)
             .with_scale(Vec3::splat(k))
             .with_rotation(rotation);
@@ -684,37 +744,6 @@ fn clip(bounds: Rect, a: Vec2, b: Vec2) -> Option<(f32, f32)> {
         }
     }
     (lo < hi).then_some((lo, hi))
-}
-
-// Local buckets avoid a full pairwise scan when fitting a large group. Never
-// offset a miniature from its actual simulation and mouse-picking position.
-#[derive(Default)]
-struct Formation {
-    cells: HashMap<IVec2, Vec<(u32, Vec2)>>,
-}
-impl Formation {
-    fn cell(p: Vec2) -> IVec2 {
-        (p / 3.).floor().as_ivec2()
-    }
-    fn add(&mut self, id: u32, p: Vec2) {
-        self.cells.entry(Self::cell(p)).or_default().push((id, p));
-    }
-    fn size(&self, id: u32, p: Vec2, k: f32) -> f32 {
-        let at = Self::cell(p);
-        let mut closest = 9.;
-        for dz in -1..=1 {
-            for dx in -1..=1 {
-                if let Some(group) = self.cells.get(&(at + ivec2(dx, dz))) {
-                    for &(other, q) in group {
-                        if other != id {
-                            closest = f32::min(closest, p.distance_squared(q));
-                        }
-                    }
-                }
-            }
-        }
-        (closest.sqrt() * 0.266).clamp(0.54 * k, k)
-    }
 }
 
 pub(super) fn animate(
@@ -810,20 +839,23 @@ pub(super) fn animate(
     if pool.field {
         let mut mesh = meshes.get_mut(&art.markings).expect("field markings");
         let mut painter = Painter::begin(&g, &mut mesh);
-        let pip = 4. * painter.pixel;
         painter.craters();
         painter.objectives();
         painter.building_borders();
         painter.order_pulse();
+        painter.supply_ranges();
         painter.artillery_spread();
         painter.smoke_launches();
-        let mut group = Formation::default();
         let scale = g.scale();
         let mut visible = vec![];
         let margin = 20. + 16. / painter.metres_per_pixel;
         for u in g.state().units.iter().filter(|u| u.alive()) {
             let p = g.displayed.get(&u.id).copied().unwrap_or(u.pos.into());
-            if u.mounted.is_some() {
+            if u.hitched() {
+                if role(u).uses_icon(painter.metres_per_pixel) {
+                    continue;
+                }
+            } else if u.mounted.is_some() {
                 if squads::Squads::near(&g, p) && role(u) == models::Kind::Squad {
                     squads.inside(u);
                 }
@@ -834,16 +866,15 @@ pub(super) fn animate(
                 painter.orders(u, p * scale);
             }
             let projected = unit_anchor(&g, u, p.into());
+            // The Behemoth's gun can remain on screen well past the hull centre.
+            let margin = margin.max(3.6 * role(u).metres() / painter.metres_per_pixel);
             if projected.min_element() < -margin || (g.size - projected).min_element() < -margin {
                 continue;
-            }
-            if u.building.is_none() {
-                group.add(u.id, p * scale);
             }
             visible.push((u, p * scale, selected || g.inspected == Some(u.id)));
         }
         for (u, p, selected) in visible {
-            let (kind, t) = painter.unit(u, p, group.size(u.id, p, pip), selected);
+            let (kind, t) = painter.unit(u, p, selected);
             if u.train() {
                 continue;
             }
@@ -966,17 +997,6 @@ fn order_pulses_land_on_screen_expire_and_keep_queued_actions_distinct() {
 }
 
 #[test]
-fn a_group_fits_its_spacing_but_can_still_be_inspected_at_zoom() {
-    let mut f = Formation::default();
-    f.add(1, vec2(0., 0.));
-    f.add(2, vec2(1.6, 0.));
-    f.add(3, vec2(4.9, 0.));
-    assert!(f.size(1, Vec2::ZERO, 0.69) < 0.45);
-    assert_eq!(f.size(3, vec2(4.9, 0.), 0.69), 0.69);
-    assert_eq!(f.size(1, Vec2::ZERO, 0.18), 0.18);
-}
-
-#[test]
 fn cycling_quality_updates_the_existing_camera_and_shadow_maps() {
     let mut app = App::new();
     app.init_resource::<Assets<Mesh>>()
@@ -1002,6 +1022,36 @@ fn cycling_quality_updates_the_existing_camera_and_shadow_maps() {
             .resource_mut::<Game>()
             .settings
             .adjust(settings::QUALITY, 1);
+    }
+}
+
+#[test]
+fn behemoth_tracks_are_pickable_at_close_zoom() {
+    let mut g = Game {
+        room: Room::Practice,
+        ..default()
+    };
+    g.view.connected = true;
+    g.zoom = g.max_zoom();
+    let kind = catalog()
+        .units
+        .iter()
+        .position(|data| data.id == "sdf_behemoth")
+        .unwrap();
+    g.view.state.units = vec![Unit {
+        id: 7,
+        kind,
+        hp: 42.,
+        ..default()
+    }];
+    for yaw in [0., 1.2] {
+        g.yaw = yaw;
+        let centre = unit_anchor(&g, &g.state().units[0], [0., 0.]);
+        let track = Vec2::from_angle(yaw).rotate(vec2(15., 14.)) * vec2(1., 0.8);
+        let roof = centre - Vec2::Y * 22. / g.metres_per_pixel();
+        assert_eq!(g.waypoint(roof), Some(7));
+        assert_eq!(g.waypoint(centre + track / g.metres_per_pixel()), Some(7));
+        assert_eq!(g.waypoint(centre + track * 2. / g.metres_per_pixel()), None);
     }
 }
 
@@ -1035,7 +1085,7 @@ fn a_carrier_keeps_the_same_length_in_metres_at_any_zoom() {
         for zoom in [1., 8., 100., 500.] {
             g.zoom = zoom;
             let mut painter = Painter::begin(&g, &mut mesh);
-            let (_, t) = painter.unit(&u, Vec2::ZERO, 4. * painter.pixel, false);
+            let (_, t) = painter.unit(&u, Vec2::ZERO, false);
             let metres = length * t.scale.x / g.scale();
             assert!(
                 (8.0..=12.0).contains(&metres),
@@ -1094,7 +1144,7 @@ fn a_vehicle_follows_the_bridge_and_an_aircraft_keeps_its_anchor() {
         };
         let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all());
         let mut painter = Painter::begin(&g, &mut mesh);
-        let (_, t) = painter.unit(&u, p, 4. * painter.pixel, false);
+        let (_, t) = painter.unit(&u, p, false);
         let lift = (t.translation.y - terrain::surface(&g, p)) / g.scale();
         assert!(
             (lift - expected_lift).abs() < 0.01,

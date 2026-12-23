@@ -398,7 +398,7 @@ const RESUME_WINDOW: Duration = Duration::from_secs(30);
 // Version both the map and wire contract here. A mismatched build fails
 // during the QUIC handshake, before accepting any application messages.
 const ALPN: &[u8] = concat!(
-    "stellar-siege/conquest/31/rooms/",
+    "stellar-siege/conquest/41/rooms/",
     env!("CARGO_PKG_VERSION")
 )
 .as_bytes();

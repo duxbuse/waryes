@@ -1,7 +1,7 @@
 {
   "id": "vanguard_plasma_mortar",
   "name": "Plasma Mortar Team",
-  "cost": 55,
+  "cost": 40,
   "icon": "assets/icons/units/vanguard/vanguard_plasma_mortar.png",
   "health": 5,
   "speed": {
@@ -35,11 +35,18 @@
     }
   ],
   "category": "ART",
-  "tags": ["artillery", "indirect_fire"],
+  "tags": [
+    "artillery",
+    "indirect_fire"
+  ],
   "isCommander": false,
   "commanderAuraRadius": 0,
   "transportCapacity": 0,
   "canBeTransported": true,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "artilleryTiming": {
+    "setup": 1.5,
+    "pack": 2
+  }
 }

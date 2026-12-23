@@ -71,7 +71,7 @@ impl Game {
                         || self.selected_building.is_some()
                         || self.choosing_destination()
                 }
-                Action::Mode(Mode::Move | Mode::Fast | Mode::Reverse | Mode::Attack) => {
+                Action::Mode(Mode::Move | Mode::Fast | Mode::Reverse) => {
                     self.placing() && self.state().phase == Phase::Playing
                 }
                 _ => false,
@@ -81,12 +81,13 @@ impl Game {
             .filter(|u| {
                 match action {
                     Action::Clear => true,
-                    Action::Mode(Mode::SmokeShell) => self.accepts(u, Command::SmokeShell(u.pos)),
+                    Action::Mode(mode @ (Mode::SmokeShell | Mode::AttackGround)) => {
+                        let plan = self.state().after_resupply(u, self.fire_queued());
+                        self.state()
+                            .can_select_fire(plan.as_ref().unwrap_or(u), mode == Mode::SmokeShell)
+                    }
                     Action::Mode(Mode::SmokeGrenade) => {
                         self.accepts(u, Command::SmokeGrenade(u.pos))
-                    }
-                    Action::Mode(Mode::AttackGround) => {
-                        self.accepts(u, Command::AttackGround(u.pos))
                     }
                     Action::Mode(Mode::UnloadAt) => {
                         u.can_take_waypoint()
@@ -103,6 +104,13 @@ impl Game {
                     // Q disembarks passengers and also releases building occupants.
                     Action::Command(Command::Unload) if u.building.is_some() => {
                         self.accepts(u, Command::Ungarrison)
+                    }
+                    Action::Command(Command::Unload) => {
+                        self.accepts(u, Command::Unload) || self.state().can_queue_unload(u)
+                    }
+                    Action::Command(Command::Refill) => {
+                        self.state()
+                            .may_order_in_plan(u, Command::Refill, self.gestures.queue_held)
                     }
                     Action::Command(command) => self.accepts(u, command),
                     _ => false,
@@ -175,6 +183,16 @@ impl Game {
                     "Exit the building first [{Unload}]"
                 } else {
                     "Needs dismounted INF"
+                }
+            }
+            Action::Command(Command::Refill) => {
+                if self.controlled_selection().any(|u| {
+                    let d = &catalog().units[u.kind];
+                    d.mobile_supply() && u.supply_points < d.supply_capacity
+                }) {
+                    "No stocked friendly FOB"
+                } else {
+                    "Supply vehicles already full"
                 }
             }
             Action::Command(Command::Sell) => "Empty unarmed transport only",

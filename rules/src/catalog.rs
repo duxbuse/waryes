@@ -24,6 +24,9 @@ pub struct UnitType {
     pub hp: f32,
     #[serde(default)]
     pub fuel: u32,
+    /// Supply points carried by a vehicle or held at a base.
+    #[serde(default)]
+    pub supply_capacity: u32,
     /// Catalogue road or flight speed in km/h.
     pub road: f32,
     /// Catalogue off-road speed in km/h.
@@ -53,6 +56,7 @@ pub struct UnitType {
     pub transport_size: u32,
     pub model_count: u32,
     pub veterancy_bonus: f32,
+    pub deployment: Option<ArtilleryTiming>,
     pub max_veterancy: Option<u32>,
     pub weapons: Vec<Weapon>,
 }
@@ -69,6 +73,19 @@ pub enum AirDefence {
 /// Unit profiles use km/h. Map positions are metres and battle time is seconds.
 pub(crate) fn metres_per_second(kmh: f32) -> f32 {
     kmh / 3.6
+}
+
+/// Seconds at trained rank. Hitching starts once the truck meets the crew.
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub struct ArtilleryTiming {
+    pub setup: f32,
+    pub pack: f32,
+    #[serde(default)]
+    pub hitch: f32,
+}
+
+pub fn crew_time(seconds: f32, rank: u32) -> f32 {
+    seconds * (10 - rank.min(2)) as f32 / 10.
 }
 
 impl UnitType {
@@ -95,15 +112,25 @@ impl UnitType {
         }
     }
 
+    pub fn mobile_supply(&self) -> bool {
+        self.supply_capacity > 0 && self.speed > 0.
+    }
+
     pub fn supply_radius(&self) -> f32 {
-        match self.id.as_str() {
-            "support_fob" => 500.,
-            "support_truck" | "support_heli" => 200.,
-            _ => 0.,
+        if self.id == "support_fob" {
+            100.
+        } else if self.mobile_supply() {
+            30.
+        } else {
+            0.
         }
     }
     pub fn skimmer(&self) -> bool {
         self.id.contains("_skimmer")
+    }
+
+    pub fn towed(&self) -> bool {
+        self.tags.iter().any(|t| t == "towed")
     }
 
     pub fn can_fly(&self) -> bool {
@@ -186,6 +213,7 @@ pub struct Weapon {
     /// Aim time in seconds against fixed-wing targets, when different.
     pub plane_aim: Option<f32>,
     pub ammo: u32,
+    pub supply_cost: u32,
     pub count: u32,
     pub turret: bool,
     pub air: bool,
@@ -195,10 +223,27 @@ pub struct Weapon {
 }
 
 impl Weapon {
-    /// A smoke-capable tube shares its finite reserve across both loads.
+    /// Check the intended aim point, before shell dispersion.
+    pub fn minimum_range(&self) -> f32 {
+        if self.artillery.is_some() {
+            self.range / 10.
+        } else {
+            0.
+        }
+    }
+
+    pub fn in_ground_range(&self, distance: f32) -> bool {
+        distance >= self.minimum_range() && distance <= self.range
+    }
+
+    pub fn aim_at(&self, rank: u32) -> f32 {
+        crew_time(self.aim, rank)
+    }
+
+    /// All artillery is supply-limited. Smoke and HE share one reserve.
     /// Other weapons on the same chassis keep their own reload policy.
     pub fn needs_supply(&self, carrier: &UnitType) -> bool {
-        self.smoke.is_some() || carrier.limited_ammo()
+        self.artillery.is_some() || self.smoke.is_some() || carrier.limited_ammo()
     }
 
     /// Seconds between rounds. Some payloads specify only a reload time.
@@ -357,11 +402,15 @@ impl Deck {
                 .get(card.veterancy as usize)
                 .copied()
                 .unwrap_or(0);
-            if !(1..=stock).contains(&card.quantity) || (unit.commander && card.quantity != stock) {
+            if !(1..=stock).contains(&card.quantity)
+                || ((unit.commander || unit.supply_capacity > 0) && card.quantity != stock)
+            {
                 return Err(format!("Invalid stock or rank for {}", unit.name));
             }
             if unit.capacity > 0
+                // Existing field-gun decks can still deploy without a truck.
                 || card.transport.is_some() != unit.can_be_transported
+                    && !(unit.towed() && unit.category == "ART" && card.transport.is_none())
                 || card
                     .transport
                     .is_some_and(|id| !row.transports.contains(&id) || c.units[id].capacity == 0)

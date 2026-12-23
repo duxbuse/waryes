@@ -60,10 +60,12 @@ human seats, then begin at tick 1. Modes are agent-vs-ai
 A command applies before the next step. Unit and building IDs accept numeric
 strings or integers. Use command.type with unitIds, targetX and targetZ,
 targetUnitId, buildingId, cardIndex, value and queue where applicable.
-1 Move, 2 FastMove, 3 Reverse, 4 Attack, 5 AttackMove, 6 Stop, 7 Garrison,
+1 Move, 2 FastMove, 3 Reverse, 4 Attack, 5 Move (legacy), 6 Stop, 7 Garrison,
 8 Ungarrison, 10 Mount, 11 Unload, 12 DigIn, 13 SetReturnFireOnly,
 14 QueueReinforcement, 15 SellTransport, 16 Evacuate, 17 Relaunch (aircraftId from
-hangar, targetX, targetZ and optional gate), 18 SendTrain, 19 RefundTrain.
+hangar, targetX, targetZ and optional gate), 18 SendTrain, 19 RefundTrain,
+20 SetCounterBattery (value true or false), 21 AttackGround (targetX, targetZ),
+22 Resupply (targetUnitId).
 Alternatively supply a native order
 in the order field, for example {"action":"command","order":"Forfeit"}.
 
@@ -72,7 +74,7 @@ or unitIds to a single zero-based entry index on your side. With targetX and
 targetZ the gate defaults to nearest. Without a target, the unit stays by the
 selected gate. With rail set to true, specify a destination and omit the gate.
 Book up to five units and use 18 to send them or 19 to refund the entire load.
-The moveType options are normal (default), fast, attack and reverse.
+The moveType options are normal (default), fast and reverse. Legacy attack means normal.
 
 A tournament runs every ordered pairing at Medium difficulty on a fixed map.
 Omit decks for all eight starters. Save stdout and use resume with that file

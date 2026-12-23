@@ -17,6 +17,12 @@ fn radius(u: &Unit) -> f32 {
     }
 }
 
+// Flank assignment can swap any two destinations. Leave enough room
+// for the widest hull to approach a neighbour in either slot.
+pub(super) fn formation_spacing(u: &Unit) -> f32 {
+    2. * radius(u) + PASS_MARGIN
+}
+
 impl State {
     /// A filtered snapshot drops finished orders. Check the last hop against
     /// the same allied clearance rules that can consume an occupied waypoint.
@@ -80,10 +86,122 @@ pub(in crate::battle) struct Traffic {
     by_x: Vec<usize>,
 }
 
+// Give a driver time to round the truck before trying a nearer opening.
+pub(super) const APPROACH_TIME: u32 = 12 * HZ;
 const LOOK: f32 = 40.;
 const PASS_MARGIN: f32 = 0.65;
 
 impl State {
+    // Reserve separate positions for orders issued together. Ignore hostile
+    // bodies here just as we do for steering, even if they are visible.
+    pub(super) fn supply_space(&self, u: &Unit, p: Point) -> bool {
+        if u.can_fly() {
+            return true;
+        }
+        self.units.iter().all(|other| {
+            if other.team != u.team
+                || other.id == u.id
+                || !other.present()
+                || other.building.is_some()
+                || other.airborne()
+            {
+                return true;
+            }
+            let reserved = other.path.last().copied().unwrap_or(other.pos);
+            distance(reserved, p) >= radius(u) + radius(other) + PASS_MARGIN
+        })
+    }
+
+    pub(super) fn supply_destination(&self, u: &Unit, target: &Unit) -> Option<Point> {
+        let (source, _) = u.supply_pair(target)?;
+        let range = source.data().supply_radius();
+        let grouped = !u.can_fly()
+            && u.elapsed < APPROACH_TIME
+            && self.units.iter().any(|other| {
+                other.id != u.id
+                    && other.team == u.team
+                    && other.present()
+                    && !other.can_fly()
+                    && other.orders.iter().any(|order| {
+                        matches!(order,
+                            Resupply(id) | Refilling { fob: id, .. } if *id == target.id
+                        )
+                    })
+            });
+        let center = Vec2::from(target.pos);
+        let angle = (Vec2::from(u.pos) - center).to_angle();
+        let gap = formation_spacing(u);
+        let outer = range - 0.5;
+        let inner = (outer - 1.5 * gap).max(radius(u) + radius(target) + PASS_MARGIN);
+        // Fill the inside first. On the rim, start opposite the approach
+        // so later arrivals still have a clear lane. A lone unit stops near-side.
+        let rim = if grouped { angle + PI } else { angle };
+        let rings = grouped
+            .then_some((inner, angle, 1))
+            .into_iter()
+            // A finer last pass finds gaps between irregularly parked allies.
+            .chain([(outer, rim, 1), (outer, angle, 8)]);
+        for (r, bearing, samples) in rings {
+            if distance(u.pos, target.pos) <= r + 0.5 {
+                return None;
+            }
+            // Space hulls by chord length. Everyone in the group searches
+            // the same slots, starting with the one nearest the bearing.
+            let slots = (PI / (gap / (2. * r)).asin()).floor() as i32;
+            let count = slots * samples;
+            let step = 2. * PI / count as f32;
+            let start = if grouped {
+                (bearing / step).round() * step
+            } else {
+                bearing
+            };
+            if let Some(p) = std::iter::once(0)
+                .chain((1..=count / 2).flat_map(|n| [n, -n]))
+                .map(|n| (center + Vec2::from_angle(start + n as f32 * step) * r).to_array())
+                .find(|&p| {
+                    p.iter().all(|v| v.abs() <= self.map().size * 0.5)
+                        && (u.can_fly() || self.map().walkable(p))
+                        && self.supply_space(u, p)
+                })
+            {
+                return Some(p);
+            }
+        }
+        self.map().nearby_ground(target.pos)
+    }
+
+    // Route the final approach around the parked line instead of cutting
+    // through it to reach a reservation on the opposite side.
+    pub(super) fn supply_route(&self, u: &Unit, center: Point, goal: Point) -> Vec<Point> {
+        let center = Vec2::from(center);
+        let to = Vec2::from(goal) - center;
+        let from = Vec2::from(u.pos) - center;
+        // Leave clearance even where a chord cuts inside the approach arc.
+        let r = to.length() + formation_spacing(u) * 1.2;
+        let turn = from.angle_to(to);
+        let tangent = (r / from.length()).min(1.).acos();
+        if u.can_fly() || turn.abs() < tangent + PI / 6. {
+            return u.route_to(self.map(), goal);
+        }
+        let steps = ((turn.abs() - tangent) / (PI / 5.)).ceil() as i32;
+        let mut path = vec![goal];
+        for i in 0..=steps {
+            let angle =
+                to.to_angle() - turn.signum() * (turn.abs() - tangent) * i as f32 / steps as f32;
+            let p = (center + Vec2::from_angle(angle) * r).to_array();
+            if !self.map().walkable(p) || !self.map().segment_open(p, *path.last().unwrap()) {
+                return u.route_to(self.map(), goal);
+            }
+            path.push(p);
+        }
+        let mut route = u.route_to(self.map(), path.pop().unwrap());
+        if route.is_empty() {
+            return u.route_to(self.map(), goal);
+        }
+        route.extend(path.into_iter().rev());
+        route
+    }
+
     // Each passenger is placed immediately, so the next one sees its reservation.
     // Use live positions, including allies who have already moved this tick.
     pub(super) fn clear_exit(
@@ -251,13 +369,17 @@ impl Traffic {
         let mut closest = LOOK * LOOK;
         let mut direct = true;
         let mut covered = false;
+        let mut parked_nearby = 0;
+        let destination =
+            u.path.len() == 1 && u.orders.first().and_then(|a| a.waypoint()).is_some();
         let mut at_edge = false;
         for other in neighbors.clone() {
             let gap = r + other.radius;
             let offset = other.start - pos;
             let d2 = offset.length_squared();
             let ahead = forward.dot(offset);
-            let near_goal = goal.distance_squared(other.start) < gap * gap;
+            let from_goal = goal.distance_squared(other.start);
+            let near_goal = from_goal < gap * gap;
             // Two vehicles can share a road join that is closer than a
             // hull width. Skip only an intermediate navigation point,
             // never a player's queued destination or a turn around terrain.
@@ -271,11 +393,19 @@ impl Traffic {
             }
             let occupied =
                 u.path.len() == 1 && (other.travel == Vec2::ZERO || other.end == goal) && near_goal;
-            if occupied && u.orders.first().and_then(|a| a.waypoint()).is_some() {
+            let close_to_goal =
+                destination && goal.distance_squared(pos) < (2. * gap + stride + 2.).powi(2);
+            if occupied && destination {
                 if near_body {
                     return Step::Arrived;
                 }
-                covered |= goal.distance_squared(pos) < (2. * gap + stride + 2.).powi(2);
+                covered |= close_to_goal;
+            }
+            if close_to_goal
+                && other.travel == Vec2::ZERO
+                && d2.min(from_goal) < (gap * 1.5).powi(2)
+            {
+                parked_nearby += 1;
             }
             // Slow vehicles can travel less than the steering margin per tick.
             at_edge |= d2 <= (gap + stride + PASS_MARGIN).powi(2)
@@ -296,9 +426,12 @@ impl Traffic {
                 blocker = Some(other);
             }
         }
-        // A ring of parked allies can prevent reaching the vehicle covering
-        // a waypoint. Let the queue continue from the near edge of the group.
-        if covered && at_edge && map.segment_open(u.pos, goal.into()) {
+        // A tight formation can also surround an empty slot before its
+        // owner arrives. Finish at the edge if the approach is blocked.
+        if at_edge
+            && (covered || blocker.is_some() && parked_nearby >= 3)
+            && map.segment_open(u.pos, goal.into())
+        {
             return Step::Arrived;
         }
         let Some(other) = blocker else {
@@ -500,6 +633,124 @@ mod tests {
     }
 
     #[test]
+    fn point_move_packs_guns_and_trucks_with_just_hull_clearance() {
+        let mut s = road(0);
+        let truck = "sdf_transport_truck";
+        let gun = "sdf_light_howitzer";
+        let ids = [
+            add(&mut s, truck, [-2240., 0.]),
+            add(&mut s, gun, [-2200., 0.]),
+            add(&mut s, truck, [-2180., -30.]),
+            add(&mut s, truck, [-2160., 0.]),
+            add(&mut s, gun, [-2120., 0.]),
+        ];
+        let center = [-2180., -120.];
+        assert!(s.command(0, &ids, Move(center), false));
+        assert_eq!(s.units[0].orders, [Move(center)]);
+        let goals: Vec<_> = s
+            .units
+            .iter()
+            .map(|u| u.orders[0].waypoint().unwrap())
+            .collect();
+        eprintln!("Group destinations {goals:?}");
+        for (i, &goal) in goals.iter().enumerate() {
+            assert!(distance(goal, center) <= 11., "{goal:?}");
+            for (j, &other) in goals[..i].iter().enumerate() {
+                assert!(
+                    distance(goal, other)
+                        >= super::radius(&s.units[i]) + super::radius(&s.units[j])
+                );
+            }
+        }
+        for _ in 0..120 * HZ {
+            s.step();
+            check_clear_ground(&s);
+            if s.units.iter().all(|u| u.orders.is_empty()) {
+                break;
+            }
+        }
+        for u in &s.units {
+            assert!(
+                u.orders.is_empty() && distance(u.pos, center) <= 12.,
+                "{} stopped at {:?}",
+                u.id,
+                u.pos
+            );
+        }
+    }
+
+    #[test]
+    fn a_compact_group_can_complete_a_queued_move_through_its_own_ranks() {
+        for kind in ["sdf_trooper", "sdf_transport_truck", "sdf_tremor_cannon"] {
+            let mut s = road(0);
+            let ids: Vec<_> = (0..10)
+                .map(|i| add(&mut s, kind, [-2300. + 25. * i as f32, 0.]))
+                .collect();
+            let first = [-2180., -120.];
+            let second = [-1980., 0.];
+            assert!(s.command(0, &ids, Move(first), false));
+            assert!(s.command(0, &ids, Move(second), true));
+            let pitch = super::formation_spacing(&s.units[0]);
+            for u in &s.units {
+                for (order, center) in u.orders.iter().zip([first, second]) {
+                    assert!(distance(order.waypoint().unwrap(), center) <= 2. * pitch + 0.01);
+                }
+            }
+            for _ in 0..150 * HZ {
+                s.step();
+                check_clear_ground(&s);
+                if s.units.iter().all(|u| u.orders.is_empty()) {
+                    break;
+                }
+            }
+            for u in &s.units {
+                assert!(
+                    u.orders.is_empty() && distance(u.pos, second) <= 3. * pitch,
+                    "{kind} {} stopped at {:?}, orders {:?}",
+                    u.id,
+                    u.pos,
+                    u.orders
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn fast_group_move_reserves_one_compact_slot_per_tow_and_room_to_unhitch() {
+        let mut s = road(0);
+        let mut ids = vec![];
+        for x in [-2300., -2250., -2200.] {
+            let truck = add(&mut s, "sdf_transport_truck", [x, 0.]);
+            let gun = add(&mut s, "sdf_light_howitzer", [x - 10.5, 0.]);
+            s.units.last_mut().unwrap().last_tow = Some(truck);
+            ids.extend([truck, gun]);
+        }
+        let goal = [-1980., 0.];
+        assert!(s.command(0, &ids, Fast(goal), false));
+        for [truck, gun] in s.units.as_chunks::<2>().0 {
+            assert_eq!(truck.orders, [Pickup(gun.id)]);
+            assert_eq!(gun.orders[0], Mount(truck.id));
+            assert!(distance(gun.orders[1].waypoint().unwrap(), goal) < 11.);
+        }
+        for _ in 0..60 * HZ {
+            s.step();
+            if s.units.iter().all(|u| u.orders.is_empty()) {
+                break;
+            }
+        }
+        check_clear_ground(&s);
+        for u in &s.units {
+            assert!(
+                u.orders.is_empty() && distance(u.pos, goal) <= 23.,
+                "Unit {} at {:?} with {:?}",
+                u.id,
+                u.pos,
+                u.orders
+            );
+        }
+    }
+
+    #[test]
     fn convoy_overtakes_and_keeps_assigned_formation_slots() {
         let mut s = road(0);
         let slots = vec![
@@ -516,6 +767,7 @@ mod tests {
         assert!(s.apply(
             0,
             Order::Formation {
+                queue: false,
                 movement: Travel::Normal,
                 slots: slots.clone(),
             }
@@ -831,7 +1083,7 @@ mod tests {
         }
         let id = add(&mut s, "sdf_centurion_apc", [-2209.1033, -4.896]);
         let end = [0., 0.];
-        assert!(s.command(0, &[id], AttackMove(end), false));
+        assert!(s.command(0, &[id], Move(end), false));
         for _ in 0..6 * HZ {
             let p = s.units[2].pos;
             s.step();
@@ -963,7 +1215,7 @@ mod tests {
         s.units[0].orders = vec![Sell];
         s.units[0].returning = true;
         s.units[0].path = vec![bend.into(), street[4].into()];
-        s.units[1].orders = vec![AttackMove(street[7].into())];
+        s.units[1].orders = vec![Move(street[7].into())];
         s.units[1].path = vec![street[6].into(), street[7].into()];
         for _ in 0..5 * HZ {
             let (a, b) = (s.units[0].pos, s.units[1].pos);

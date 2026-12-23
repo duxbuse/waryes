@@ -250,9 +250,13 @@ pub(super) fn draw(l: &mut Layout, a: &Armoury, hover: &mut Hover) {
     } else if unit.supply_radius() > 0. {
         Some((
             Icon::Resupply,
-            format!("Supplies allies at {} m", unit.supply_radius()),
-            "Supply radius",
-            "Allied units in range can repair and rearm when stopped.",
+            format!(
+                "{} supply · {} m",
+                unit.supply_capacity,
+                unit.supply_radius()
+            ),
+            "Supply points and radius",
+            "Stop for 4 seconds to rearm or repair. Trucks and helicopters refill at friendly FOBs.",
         ))
     } else if unit.category == "AIR" {
         Some((
@@ -397,7 +401,11 @@ fn speed(unit: &UnitType, rank: u32) -> String {
     if unit.can_fly() {
         unit.road.to_string()
     } else {
-        format!("{} / {}", kmh(unit.road * factor), kmh(unit.speed * factor))
+        format!(
+            "{} / {}",
+            compact_number(unit.road * factor),
+            compact_number(unit.speed * factor)
+        )
     }
 }
 
@@ -406,7 +414,7 @@ fn speed(unit: &UnitType, rank: u32) -> String {
 #[derive(Default)]
 pub(super) struct Hover {
     cursor: Option<Vec2>,
-    active: Option<(Rect, &'static str, &'static str)>,
+    active: Option<(Rect, String, &'static str)>,
 }
 
 impl Hover {
@@ -417,15 +425,20 @@ impl Hover {
         }
     }
 
-    pub(super) fn stat(&mut self, [x, y, w, h]: [f32; 4], name: &'static str, text: &'static str) {
+    pub(super) fn stat(
+        &mut self,
+        [x, y, w, h]: [f32; 4],
+        name: impl Into<String>,
+        text: &'static str,
+    ) {
         let cell = Rect::new(x, y, x + w, y + h);
         if self.cursor.is_some_and(|p| cell.contains(p)) {
-            self.active = Some((cell, name, text));
+            self.active = Some((cell, name.into(), text));
         }
     }
 
     pub(super) fn paint(&self, l: &mut Layout) {
-        let Some((cell, name, text)) = self.active else {
+        let Some((cell, name, text)) = &self.active else {
             return;
         };
         l.text(
@@ -450,7 +463,7 @@ impl Hover {
         };
         l.block([x, y, 434., 66.], 0x0b1822);
         l.block([x, y, 3., 66.], GOLD);
-        l.label([x + 14., y + 4., 410., 22.], name, 14., GOLD);
-        l.label([x + 14., y + 24., 410., 38.], text, 13., IVORY);
+        l.label([x + 14., y + 4., 410., 22.], name.as_str(), 14., GOLD);
+        l.label([x + 14., y + 24., 410., 38.], *text, 13., IVORY);
     }
 }

@@ -33,8 +33,6 @@ fn ink(phase: WeaponPhase, angle: f32) -> u32 {
                 TRACK
             }
         }
-        Held if (angle * 8.).fract() < 0.5 => 0x889baa,
-        Held => BACK,
         _ => TRACK,
     }
 }
@@ -56,33 +54,85 @@ static SAMPLES: LazyLock<Vec<(f32, f32)>> = LazyLock::new(|| {
 
 #[derive(PartialEq)]
 pub(super) struct Dial {
+    unit: u32,
     index: usize,
     selected: bool,
+    highlighted: Option<usize>,
     pub(super) diameter: f32,
     phases: Vec<WeaponPhase>,
 }
 
+struct Tracks {
+    pitch: f32,
+    outer: f32,
+}
+
+impl Tracks {
+    fn nearest(&self, distance: f32) -> usize {
+        ((self.outer - distance) / self.pitch).round() as usize
+    }
+}
+
+impl Layout {
+    // Use the actual marker position, including any offset to clear a badge.
+    // The whole track is hoverable, including gaps between burst segments.
+    pub(super) fn ring_at(&self, unit: u32, point: Vec2) -> Option<usize> {
+        self.0.iter().find_map(|item| {
+            let dial = item.dial.as_ref()?;
+            if dial.unit != unit {
+                return None;
+            }
+            let distance = point.distance(item.rect.center());
+            let ring = dial.tracks().nearest(distance);
+            (distance <= dial.diameter / 2. && ring < dial.phases.len()).then_some(ring)
+        })
+    }
+
+    // Map markers have already been placed. Change only their texture, so
+    // hovering a row cannot displace a badge or another vehicle's dial.
+    pub(super) fn highlight_ring(&mut self, unit: u32, ring: usize) {
+        if let Some(dial) = self
+            .0
+            .iter_mut()
+            .filter_map(|i| i.dial.as_mut())
+            .find(|d| d.unit == unit)
+        {
+            dial.highlighted = Some(ring);
+        }
+    }
+}
+
+/// The inspector keeps inactive mounts in this order even when the dial skips them.
+pub(super) fn weapon_slots(u: &Unit) -> Vec<usize> {
+    let guns = &catalog().units[u.kind].weapons;
+    let mut slots: Vec<_> = (0..guns.len()).collect();
+    slots.sort_by(|&a, &b| guns[b].penetration.total_cmp(&guns[a].penetration));
+    slots
+}
+
+pub(super) fn active_color(phase: WeaponPhase) -> Option<u32> {
+    use WeaponPhase::*;
+    match phase {
+        Idle | Held => None,
+        Aiming(_) | Turning | Ready => Some(AIM),
+        Reloading(_) => Some(RELOAD),
+        Firing { .. } => Some(BURST),
+    }
+}
+
 impl Dial {
     pub(super) fn active(u: &Unit, selected: bool, index: usize, width: f32) -> Option<Self> {
-        use WeaponPhase::*;
-        if !u
-            .weapons
-            .iter()
-            .enumerate()
-            .any(|(slot, _)| match u.weapon_phase(slot) {
-                Idle => false,
-                Held => selected,
-                _ => true,
-            })
-        {
+        // Avoid allocating a dial for each idle unit on the map.
+        if !(0..u.weapons.len()).any(|slot| active_color(u.weapon_phase(slot)).is_some()) {
             return None;
         }
-        let guns = &catalog().units[u.kind].weapons;
-        let mut slots: Vec<_> = (0..guns.len()).collect();
-        slots.sort_by(|&a, &b| guns[b].penetration.total_cmp(&guns[a].penetration));
-        let phases = slots.into_iter().map(|slot| u.weapon_phase(slot)).collect();
+        let phases: Vec<_> = weapon_slots(u)
+            .into_iter()
+            .map(|slot| u.weapon_phase(slot))
+            .filter(|&phase| active_color(phase).is_some())
+            .collect();
         // Adaptive UI fits small windows into a 1280 px logical viewport.
-        let diameter = match (selected, guns.len()) {
+        let diameter = match (selected, phases.len()) {
             (false, _) if width <= 1280. => 10.,
             (false, _) => 12.,
             (true, 1..=2) => 17.,
@@ -90,8 +140,10 @@ impl Dial {
             (true, _) => 22.,
         };
         Some(Self {
+            unit: u.id,
             index,
             selected,
+            highlighted: None,
             diameter,
             phases,
         })
@@ -102,13 +154,22 @@ impl Dial {
         Rect::from_center_half_size((center + 0.5) * CELL as f32, Vec2::splat(self.diameter))
     }
 
+    fn tracks(&self) -> Tracks {
+        let n = self.phases.len() as f32;
+        let pitch = (self.diameter / 2. - 0.65) / (n + 0.99);
+        Tracks {
+            pitch,
+            outer: pitch * (n + 0.65),
+        }
+    }
+
     fn draw(&self, pixels: &mut [u8]) {
         let side = self.diameter;
         let radius = side / 2.;
-        let n = self.phases.len() as f32;
-        let pitch = (radius - 0.65) / (n + 0.99);
-        let outer = pitch * (n + 0.65);
+        let tracks = self.tracks();
+        let Tracks { pitch, outer } = tracks;
         let half_line = (pitch * 0.34).clamp(0.48, 1.1);
+        let highlighted_width = (pitch * 0.44).clamp(0.55, 1.6);
         let dot = if self.selected {
             (pitch * 0.55).min(0.95)
         } else {
@@ -121,12 +182,23 @@ impl Dial {
             let base = (y + row) * WIDTH + x;
             for col in inset..CELL - inset {
                 let (d, angle) = SAMPLES[row * CELL + col];
-                let i = ((outer - d) / pitch).round() as usize;
+                let i = tracks.nearest(d);
+                let highlighted = self.highlighted == Some(i);
+                let width = if highlighted {
+                    highlighted_width
+                } else {
+                    half_line
+                };
                 let color = if d < dot {
                     BURST
-                } else if i < self.phases.len() && (outer - i as f32 * pitch - d).abs() <= half_line
-                {
-                    ink(self.phases[i], angle)
+                } else if i < self.phases.len() && (outer - i as f32 * pitch - d).abs() <= width {
+                    match ink(self.phases[i], angle) {
+                        BACK => BACK,
+                        TRACK if highlighted => 0x91adc2,
+                        _ if highlighted => 0xffffff,
+                        color if self.highlighted.is_some() => (color >> 1) & 0x7f7f7f,
+                        color => color,
+                    }
                 } else {
                     BACK
                 };
@@ -209,6 +281,152 @@ mod tests {
                 .collect(),
             ..default()
         }
+    }
+
+    #[test]
+    fn tremor_dial_only_shows_mounts_in_use() {
+        use WeaponPhase::*;
+        let mut gun = engaging(1, [0.; 2], "sdf_tremor_cannon");
+        let dial = |gun: &Unit| Dial::active(gun, true, 0, 1280.).map(|d| d.phases);
+        assert_eq!(dial(&gun), Some(vec![Aiming(0.1), Aiming(0.2)]));
+        gun.weapons[1] = WeaponState::default();
+        assert_eq!(dial(&gun), Some(vec![Aiming(0.1)]));
+        gun.weapons[0] = WeaponState::default();
+        gun.timers = vec![15., 0.];
+        assert_eq!(dial(&gun), Some(vec![Reloading(0.5)]));
+        gun.timers = vec![0., 1.];
+        assert_eq!(dial(&gun), Some(vec![Reloading(0.75)]));
+        gun.timers.clear();
+        gun.weapons[1].held = true;
+        assert_eq!(dial(&gun), None);
+    }
+
+    #[test]
+    fn hovering_a_weapon_lights_its_ring_even_when_an_outer_mount_is_idle() {
+        let mut g = Game::default();
+        g.launch(Room::Practice);
+        g.perform(Action::Vote);
+        let center = [-8100., 0.];
+        g.zoom = g.zoom_for_width(150.);
+        g.focus_point(center);
+        g.selected = vec![1];
+        g.view.state.units = vec![engaging(1, center, "sdf_tremor_cannon")];
+        let plain = layout(&g);
+        let point = |text| {
+            plain
+                .iter()
+                .find(|i| i.content == text)
+                .unwrap()
+                .rect
+                .center()
+        };
+        let rings = |g: &Game| {
+            let ui = layout(g);
+            let dial = ui.iter().find_map(|i| i.dial.as_ref()).unwrap();
+            let mut pixels = vec![0; WIDTH * CELL * 4];
+            dial.draw(&mut pixels);
+            // Sample twelve o'clock on the outer and inner tracks of a 17 px dial.
+            [14, 9].map(|radius| {
+                let p = 4 * ((CELL / 2 - radius) * WIDTH + CELL / 2);
+                pixels[p..p + 3] == [255; 3]
+            })
+        };
+        assert_eq!(rings(&g), [false, false]);
+        g.cursor = Some(point("Earthshaker Cannon"));
+        assert_eq!(rings(&g), [true, false]);
+        g.cursor = Some(point("400 rpm"));
+        assert_eq!(rings(&g), [false, true]);
+        assert!(layout(&g).iter().any(|i| i.content == "Rate of fire"));
+        g.view.state.units[0].weapons[0] = default();
+        assert_eq!(rings(&g), [true, false]);
+        g.cursor = Some(point("Earthshaker Cannon"));
+        assert_eq!(rings(&g), [false, false]);
+    }
+
+    #[test]
+    fn hovering_a_ring_highlights_its_weapon_without_capturing_clicks() {
+        let mut g = Game::default();
+        g.launch(Room::Practice);
+        g.perform(Action::Vote);
+        g.selected = vec![1];
+        let center = [-8100., 0.];
+        g.view.state.units = vec![engaging(1, center, "sdf_tremor_cannon")];
+        for size in [vec2(1280., 720.), vec2(1440., 810.), vec2(1265., 1545.)] {
+            g.size = size;
+            g.zoom = g.zoom_for_width(150.);
+            g.focus_point(center);
+            let ui = layout(&g);
+            let dial = ui.iter().find(|i| i.dial.is_some()).unwrap().rect;
+            for (offset, expected) in [
+                (vec2(7., 0.), Some("Earthshaker Cannon")),
+                (vec2(0., -4.), Some("Heavy Kinetic Rifle (Hull)")),
+                (Vec2::ZERO, None),
+                (vec2(7., 7.), None),
+            ] {
+                let p = dial.center() + offset;
+                g.cursor = Some(p);
+                let items = layout(&g);
+                let names = ["Earthshaker Cannon", "Heavy Kinetic Rifle (Hull)"];
+                for name in names {
+                    let row = items.iter().find(|i| i.content == name).unwrap();
+                    assert_eq!(
+                        row.ink == GOLD,
+                        expected == Some(name),
+                        "{name} at {offset}"
+                    );
+                }
+                assert!(hit(&g, p).is_none() && !panel_at(&g, p));
+            }
+        }
+        // The rifle moves to the only ring while its row stays second.
+        g.view.state.units[0].weapons[0] = default();
+        let ui = layout(&g);
+        let dial = ui.iter().find(|i| i.dial.is_some()).unwrap().rect;
+        g.cursor = Some(dial.center() + Vec2::X * 6.);
+        assert!(
+            layout(&g)
+                .iter()
+                .any(|i| i.content == "Heavy Kinetic Rifle (Hull)" && i.ink == GOLD)
+        );
+    }
+
+    #[test]
+    fn only_the_displayed_unit_highlights_in_a_group_selection() {
+        let mut g = Game::default();
+        g.launch(Room::Practice);
+        g.perform(Action::Vote);
+        g.zoom = g.zoom_for_width(150.);
+        g.focus_point([-8100., 0.]);
+        g.selected = vec![2, 1];
+        g.view.state.units = vec![
+            engaging(1, [-8120., 0.], "sdf_behemoth"),
+            engaging(2, [-8080., 0.], "sdf_behemoth"),
+        ];
+        let highlights = |g: &Game| {
+            layout(g)
+                .into_iter()
+                .filter_map(|i| i.dial)
+                .map(|d| (d.unit, d.highlighted))
+                .collect::<Vec<_>>()
+        };
+        // Both vehicles have the same firing phases. The second row is slot 3.
+        let items = layout(&g);
+        let laser = items.iter().find(|i| i.content == "220 pen").unwrap();
+        g.cursor = Some(laser.rect.center());
+        assert_eq!(highlights(&g), [(1, None), (2, Some(1))]);
+        for item in &items {
+            if let Some(dial) = &item.dial {
+                g.cursor = Some(item.rect.center() + Vec2::X * 8.);
+                let expected = (dial.unit == 2).then_some(1);
+                assert_eq!(highlights(&g), [(1, None), (2, expected)]);
+            }
+        }
+        g.cursor = Some(laser.rect.center());
+        g.weapons_folded = true;
+        assert_eq!(highlights(&g), [(1, None), (2, None)]);
+        g.weapons_folded = false;
+        g.cursor = None;
+        assert_eq!(highlights(&g), [(1, None), (2, None)]);
     }
 
     #[test]

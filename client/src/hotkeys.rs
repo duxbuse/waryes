@@ -133,8 +133,7 @@ catalogue! {
         Move: "Move / board / occupy", LIVE, KeyM;
         Fast: "Fast move", LIVE, KeyF;
         Reverse: "Reverse", LIVE, KeyR;
-        Attack: "Attack move", LIVE, KeyT;
-        Ground: "Fire at ground", LIVE, KeyI;
+        Ground: "Fire at ground", LIVE, KeyT;
         Stop: "Stop / hold position", LIVE, Space;
         Fire: "Toggle hold fire", LIVE, KeyZ;
         Smoke: "Smoke", BATTLE, KeyB;

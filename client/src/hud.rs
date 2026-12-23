@@ -24,8 +24,16 @@ pub(super) use interaction::Target;
 use isle_net::Path;
 use isle_rules::{HZ, Phase, catalog::catalog, maps};
 
-fn kmh(pace: f32) -> String {
-    format!("{pace:.2}")
+fn weapon_range(w: &isle_rules::catalog::Weapon) -> String {
+    if w.artillery.is_some() {
+        format!("{}–{} km", w.minimum_range() / 1000., w.range / 1000.)
+    } else {
+        format!("{} m", w.range)
+    }
+}
+
+fn compact_number(value: f32) -> String {
+    format!("{value:.2}")
         .trim_end_matches('0')
         .trim_end_matches('.')
         .into()
@@ -42,14 +50,19 @@ fn travel_speed(card: isle_rules::catalog::Card) -> String {
     };
     format!(
         "{label} {} km/h",
-        kmh(mover.road * mover.speed_factor(card.veterancy))
+        compact_number(mover.road * mover.speed_factor(card.veterancy))
     )
 }
 
-fn aa_aim(weapon: &isle_rules::catalog::Weapon) -> String {
+fn crew_seconds(seconds: f32, rank: u32) -> String {
+    compact_number(isle_rules::catalog::crew_time(seconds, rank))
+}
+
+fn aa_aim(weapon: &isle_rules::catalog::Weapon, rank: u32) -> String {
+    let aim = crew_seconds(weapon.aim, rank);
     match weapon.plane_aim {
-        Some(plane) => format!("Aim  HEL {}s · AIR {plane}s", weapon.aim),
-        None => format!("{}s aim", weapon.aim),
+        Some(plane) => format!("Aim  HEL {aim}s · AIR {}s", crew_seconds(plane, rank)),
+        None => format!("{aim}s aim"),
     }
 }
 
@@ -122,6 +135,7 @@ pub(crate) struct Item {
     edge: u32,
     disabled: bool,
     left: bool,
+    text_inset: f32,
     icon: Option<icons::Icon>,
     dial: Option<rings::Dial>,
     weapon: Option<armoury::art::WeaponArt>,
@@ -189,6 +203,7 @@ impl Layout {
             edge: CLEAR,
             disabled: false,
             left: false,
+            text_inset: 0.,
             icon: None,
             dial: None,
             weapon: None,
@@ -287,7 +302,11 @@ pub fn paint(
                 } else {
                     AlignItems::Center
                 },
-                padding: UiRect::bottom(px(if has_caption { 5. } else { 0. })),
+                padding: UiRect {
+                    left: px(item.text_inset),
+                    bottom: px(if has_caption { 5. } else { 0. }),
+                    ..default()
+                },
                 justify_content: if item.left {
                     JustifyContent::Start
                 } else {
@@ -324,6 +343,11 @@ pub fn paint(
                 image: assets.icons.clone(),
                 color: color(item.ink),
                 rect: Some(icon.rect()),
+                image_mode: if icon.is_tactical() {
+                    NodeImageMode::Stretch
+                } else {
+                    NodeImageMode::Auto
+                },
                 ..default()
             });
         } else if let Some(dial) = &item.dial {
@@ -427,7 +451,7 @@ impl Layout {
             "{Starter} deploys your starter. Right-click a flag to plan an advance.",
             "Hold a zone with CMD for 3s. Captured flags pay every 4s.",
             "Drag a selection. {Save1} saves group 1. {Queue} queues orders.",
-            "{Attack} attack move   •   {Fast} fast move   •   {Reverse} reverse   •   {Stop} stop",
+            "{Move} move   •   {Fast} fast move   •   {Reverse} reverse   •   {Stop} stop",
             "{Unload} unload or exit   •   {UnloadAt} unload at   •   {Fire} hold fire   •   {Smoke} smoke",
             "Right-click a transport to board or a building to occupy.",
             "{Dig} dig in   •   {Sell} sell   •   {Ground} fire ground   •   {Airwing} Airwing",

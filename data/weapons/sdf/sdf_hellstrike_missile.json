@@ -10,7 +10,7 @@
   "aimTime": 1.5,
   "reloadTime": 10,
   "salvoLength": 1,
-  "supplyCost": 25,
+  "supplyCost": 75,
   "isGuided": true,
   "projectileSpeed": 50,
   "turn_speed": 90,

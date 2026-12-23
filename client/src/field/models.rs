@@ -4,11 +4,22 @@ use bevy::prelude::*;
 use isle_rules::catalog::{AirDefence, UnitType};
 use std::f32::consts::FRAC_PI_2;
 
+mod tanks;
+
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
     Scout,
     Guard,
     Titan,
+    BastionCommand,
+    BastionHunter,
+    BastionRotary,
+    BastionSiege,
+    Behemoth,
+    Hunter,
+    HunterCommand,
+    HunterLaser,
+    MissileTank,
     Squad,
     Lift,
     Jet,
@@ -21,11 +32,22 @@ pub(super) enum Kind {
     TrackedAA,
     Radar,
     Base,
+    FieldGun,
+    SupplyTruck,
 }
-pub(super) const KINDS: [Kind; 15] = [
+pub(super) const KINDS: [Kind; 26] = [
     Kind::Scout,
     Kind::Guard,
     Kind::Titan,
+    Kind::BastionCommand,
+    Kind::BastionHunter,
+    Kind::BastionRotary,
+    Kind::BastionSiege,
+    Kind::Behemoth,
+    Kind::Hunter,
+    Kind::HunterCommand,
+    Kind::HunterLaser,
+    Kind::MissileTank,
     Kind::Squad,
     Kind::Lift,
     Kind::Jet,
@@ -38,6 +60,8 @@ pub(super) const KINDS: [Kind; 15] = [
     Kind::TrackedAA,
     Kind::Radar,
     Kind::Base,
+    Kind::FieldGun,
+    Kind::SupplyTruck,
 ];
 
 impl Kind {
@@ -46,11 +70,26 @@ impl Kind {
     pub(super) fn metres(self) -> f32 {
         match self {
             Self::Squad => 1.2,
-            Self::Scout => 2.1,
-            Self::Guard | Self::Carrier | Self::TrackedAA | Self::Towed | Self::Radar => 2.4,
+            Self::Scout | Self::SupplyTruck => 2.1,
+            Self::Guard
+            | Self::Carrier
+            | Self::TrackedAA
+            | Self::Towed
+            | Self::FieldGun
+            | Self::Radar => 2.4,
             Self::Walker | Self::Support | Self::Array => 2.6,
             Self::Base => 2.4,
-            Self::Battery | Self::Titan => 3.,
+            Self::Behemoth => 11.5,
+            Self::Battery
+            | Self::Titan
+            | Self::BastionCommand
+            | Self::BastionHunter
+            | Self::BastionRotary
+            | Self::BastionSiege
+            | Self::Hunter
+            | Self::HunterCommand
+            | Self::HunterLaser
+            | Self::MissileTank => 3.,
             Self::Lift => 3.8,
             Self::Jet => 4.2,
         }
@@ -75,6 +114,7 @@ pub(super) fn classify(data: &UnitType) -> Kind {
         _ if data.helicopter => Kind::Lift,
         "AIR" => Kind::Jet,
         "LOG" if data.id == "support_fob" => Kind::Base,
+        "LOG" if data.supply_capacity > 0 => Kind::SupplyTruck,
         "LOG" => Kind::Support,
         "AA" => match data.air_defence {
             Some(AirDefence::Manpads) => Kind::Squad,
@@ -83,6 +123,7 @@ pub(super) fn classify(data: &UnitType) -> Kind {
             _ if data.plane_sight > 0. => Kind::Radar,
             _ => Kind::Array,
         },
+        "ART" if data.towed() => Kind::FieldGun,
         "ART" => Kind::Battery,
         _ if data.id.contains("_walker") || data.id.starts_with("vanguard_exo_armor") => {
             Kind::Walker
@@ -93,7 +134,18 @@ pub(super) fn classify(data: &UnitType) -> Kind {
         _ if data.capacity > 0 => Kind::Guard,
         "REC" if data.can_be_transported => Kind::Squad,
         "REC" => Kind::Scout,
-        "TNK" => Kind::Titan,
+        "TNK" => match data.id.as_str() {
+            "sdf_bastion_commander" => Kind::BastionCommand,
+            "sdf_bastion_mbt_hunter" => Kind::BastionHunter,
+            "sdf_bastion_mbt_rotary" => Kind::BastionRotary,
+            "sdf_bastion_mbt_siege" => Kind::BastionSiege,
+            "sdf_behemoth" => Kind::Behemoth,
+            "vanguard_hunter_tank" => Kind::Hunter,
+            "vanguard_hunter_command" => Kind::HunterCommand,
+            "vanguard_hunter_tank_laser" => Kind::HunterLaser,
+            "vanguard_missile_tank" => Kind::MissileTank,
+            _ => Kind::Titan,
+        },
         "INF" if data.can_be_transported => Kind::Squad,
         _ => Kind::Scout,
     }
@@ -109,7 +161,7 @@ pub(crate) fn deployed(unit: &UnitType) -> String {
         }
         Kind::Jet | Kind::Lift => "1 aircraft".into(),
         Kind::Walker => "1 walker".into(),
-        Kind::Towed => "1 gun".into(),
+        Kind::Towed | Kind::FieldGun => "1 gun".into(),
         Kind::Battery if unit.can_be_transported => "1 mortar".into(),
         Kind::Base => "1 base".into(),
         _ => "1 vehicle".into(),
@@ -410,6 +462,62 @@ impl Hull {
         }
     }
 
+    // Cab-over six-wheeler. Keep the load visible above the low drop sides.
+    fn supply_truck(&mut self, paint: u32, light: u32) {
+        const TIMBER: u32 = 0xb48954;
+        const LID: u32 = 0xd8af74;
+        self.panel([0., 0.63, 0.], [4.78, 0.38, 1.42], DARK);
+        self.panel([-0.79, 0.99, 0.], [3.31, 0.2, 2.04], GUNMETAL);
+        self.panel([1.64, 1.16, 0.], [1.49, 0.62, 1.94], paint);
+        self.panel([1.58, 1.73, 0.], [1.36, 0.56, 1.85], GLASS);
+        self.panel([1.55, 2.06, 0.], [1.52, 0.16, 2.], paint);
+        self.panel([2.27, 1.74, 0.], [0.06, 0.56, 0.08], GUNMETAL);
+        self.panel([2.41, 0.78, 0.], [0.19, 0.23, 2.05], STEEL);
+        for y in [1.01, 1.17, 1.33] {
+            self.panel([2.39, y, 0.], [0.06, 0.09, 1.12], DARK);
+        }
+        for side in [-1., 1.] {
+            self.panel([2.39, 1.12, side * 0.77], [0.09, 0.19, 0.29], light);
+            self.panel([1.07, 1.7, side * 0.92], [0.32, 0.67, 0.08], paint);
+            self.panel([1.7, 0.92, side * 0.92], [1.22, 0.13, 0.4], GUNMETAL);
+            for x in [-1.91, -0.9, 1.7] {
+                for (radius, z, color) in [
+                    (0.46, 0.89, DARK),
+                    (0.23, 0.94, STEEL),
+                    (0.12, 0.97, GUNMETAL),
+                ] {
+                    self.add(
+                        Cylinder::new(radius, 0.43).mesh().resolution(12).build(),
+                        Transform::from_xyz(x, 0.46, side * z)
+                            .with_rotation(Quat::from_rotation_x(FRAC_PI_2)),
+                        color,
+                    );
+                }
+            }
+            self.panel([-0.79, 1.27, side * 0.97], [3.31, 0.38, 0.1], paint);
+            self.panel([-2.46, 1.11, side * 0.79], [0.06, 0.14, 0.25], 0xff5539);
+        }
+        for x in [-2.39, 0.8] {
+            self.panel([x, 1.29, 0.], [0.1, 0.41, 1.87], paint);
+        }
+        // Three pallet rows with two cases each, cinched to the bed.
+        for (x, height) in [(-1.82, 0.72), (-0.79, 0.57), (0.24, 0.85)] {
+            for z in [-0.45, 0.45] {
+                self.panel([x, 1.09 + height * 0.5, z], [0.93, height, 0.82], TIMBER);
+                self.panel([x, 1.13 + height, z], [0.96, 0.1, 0.85], LID);
+            }
+            self.panel([x, 1.2 + height, 0.], [0.14, 0.06, 2.08], DARK);
+            for side in [-1., 1.] {
+                self.panel(
+                    [x, 1.08 + height * 0.5, side * 1.02],
+                    [0.14, height + 0.25, 0.06],
+                    DARK,
+                );
+                self.panel([x, 1.25, side * 1.06], [0.18, 0.16, 0.04], STEEL);
+            }
+        }
+    }
+
     // Heavy crawler with four articulated pods and a hexagonal power core.
     fn titan(&mut self, paint: u32, light: u32) {
         self.panel([0., 0.66, 0.], [3.6, 0.72, 2.32], DARK);
@@ -515,24 +623,24 @@ fn painted_parts(kind: Kind, stride: Option<f32>, paint: u32, light: u32) -> Par
     match kind {
         Kind::Scout => hull.scout(paint, light),
         Kind::Guard => hull.guard(paint),
+        Kind::SupplyTruck => hull.supply_truck(paint, light),
         Kind::Carrier => hull.carrier(paint, light),
-        Kind::Titan => {
-            hull.titan(paint, light);
-            // The breech and cupola traverse together, the tube runs back
-            // inside its sleeve. All three share the chassis' local origin.
-            mount.collar(vec3(0., 2., 0.), 0.83, 0.28, DARK);
-            mount.panel([-0.09, 2.15, 0.], [1.68, 0.42, 1.36], paint);
-            mount.panel([-0.28, 2.4, 0.], [0.92, 0.08, 0.21], BONE);
-            mount.collar(vec3(-0.33, 2.43, -0.35), 0.23, 0.19, GUNMETAL);
-            mount.panel([0.75, 2.18, 0.], [0.57, 0.4, 0.58], GUNMETAL);
-            barrel.panel([1.65, 2.18, 0.], [2.23, 0.19, 0.19], STEEL);
-            barrel.panel([2.58, 2.18, 0.], [0.39, 0.27, 0.27], DARK);
-            barrel.panel([2.41, 2.18, 0.], [0.08, 0.28, 0.28], BONE);
+        Kind::Titan
+        | Kind::BastionCommand
+        | Kind::BastionHunter
+        | Kind::BastionRotary
+        | Kind::BastionSiege
+        | Kind::Behemoth
+        | Kind::Hunter
+        | Kind::HunterCommand
+        | Kind::HunterLaser
+        | Kind::MissileTank => {
+            return tanks::build(kind, paint, light);
         }
         Kind::Squad => hull.soldiers(paint, light, stride, 0., [(0., 0., true)]),
         Kind::Walker => hull.walker(paint, light, stride),
-        Kind::Towed | Kind::TrackedAA => {
-            let base = if kind == Kind::Towed {
+        Kind::Towed | Kind::TrackedAA | Kind::FieldGun => {
+            let base = if kind != Kind::TrackedAA {
                 hull.panel([0., 0.54, 0.], [1.92, 0.42, 1.3], paint);
                 hull.panel([-1.42, 0.48, 0.], [1.58, 0.15, 0.2], STEEL);
                 for side in [-1., 1.] {
@@ -551,13 +659,24 @@ fn painted_parts(kind: Kind, stride: Option<f32>, paint: u32, light: u32) -> Par
             };
             hull.collar(vec3(0., base, 0.), 0.67, 0.28, GUNMETAL);
             mount.panel([0., base + 0.3, 0.], [1.05, 0.55, 1.01], paint);
-            for side in [-1., 1.] {
-                barrel.plate(
-                    vec3(0.67, base + 0.84, side * 0.34),
-                    vec3(1.88, 0.17, 0.19),
-                    Quat::from_rotation_z(0.6),
-                    STEEL,
-                );
+            if kind == Kind::FieldGun {
+                // Axle and drawbar are fixed. The shield traverses with the
+                // breech, while the single tube recoils on its own slide.
+                mount.panel([0.39, 1.29, 0.], [0.12, 1.05, 1.85], paint);
+                mount.panel([0.42, 1.79, 0.], [0.14, 0.08, 1.78], light);
+                mount.panel([0., 1.39, 0.], [1.24, 0.45, 0.61], GUNMETAL);
+                let rise = Quat::from_rotation_z(0.2);
+                barrel.plate(vec3(1.5, 1.7, 0.), vec3(2.88, 0.22, 0.22), rise, STEEL);
+                barrel.plate(vec3(2.85, 1.97, 0.), vec3(0.43, 0.32, 0.32), rise, DARK);
+            } else {
+                for side in [-1., 1.] {
+                    barrel.plate(
+                        vec3(0.67, base + 0.84, side * 0.34),
+                        vec3(1.88, 0.17, 0.19),
+                        Quat::from_rotation_z(0.6),
+                        STEEL,
+                    );
+                }
             }
         }
         Kind::Radar => {
@@ -665,8 +784,9 @@ fn painted_parts(kind: Kind, stride: Option<f32>, paint: u32, light: u32) -> Par
             hull.panel([0., 0.12, 0.], [5.6, 0.24, 4.6], DARK);
             hull.panel([-0.8, 0.96, 0.], [3.2, 1.5, 3.6], STEEL);
             hull.panel([-0.8, 1.76, 0.], [3.4, 0.16, 3.8], paint);
-            hull.panel([-0.8, 1.86, 0.], [1.88, 0.08, 0.42], BONE);
-            hull.panel([-0.8, 1.86, 0.], [0.42, 0.08, 1.88], BONE);
+            for x in [-1.32, -0.28] {
+                hull.panel([x, 1.86, 0.], [0.42, 0.08, 1.88], BONE);
+            }
             for z in [-1.45, 1.45] {
                 hull.panel([1.85, 0.8, z], [1.4, 1.2, 1.2], GUNMETAL);
                 hull.panel([1.85, 1.42, z], [1.45, 0.14, 1.26], paint);
@@ -677,8 +797,9 @@ fn painted_parts(kind: Kind, stride: Option<f32>, paint: u32, light: u32) -> Par
         Kind::Support => {
             hull.guard(paint);
             hull.panel([-0.82, 1.87, 0.], [1.54, 0.61, 1.57], STEEL);
-            hull.panel([-0.82, 2.19, 0.], [1.24, 0.1, 0.31], light);
-            hull.panel([-0.82, 2.19, 0.], [0.31, 0.1, 1.32], light);
+            for x in [-1.16, -0.48] {
+                hull.panel([x, 2.19, 0.], [0.24, 0.1, 1.32], light);
+            }
         }
     }
     Parts {
@@ -809,6 +930,41 @@ fn tracked_wheeled_and_dismounted_infantry_do_not_share_models() {
 }
 
 #[test]
+fn resupply_truck_has_a_distinct_long_cargo_bed() {
+    let units = &isle_rules::catalog::catalog().units;
+    let truck = classify(units.iter().find(|d| d.id == "support_truck").unwrap());
+    assert!(
+        units
+            .iter()
+            .filter(|d| d.supply_radius() == 0.)
+            .all(|d| classify(d) != truck)
+    );
+    let mesh = model(0, truck);
+    let points = mesh
+        .attribute(Mesh::ATTRIBUTE_POSITION)
+        .unwrap()
+        .as_float3()
+        .unwrap();
+    assert!(points.iter().any(|p| p[0] < -2. && p[1] > 1.5));
+}
+
+#[test]
+fn logistics_roof_stripes_leave_a_gap_in_the_middle() {
+    for (kind, centre, roof) in [(Kind::Support, -0.82, 2.175), (Kind::Base, -0.8, 1.84)] {
+        let mesh = model(0, kind);
+        for face in mesh.triangles().unwrap() {
+            if face.vertices.iter().all(|v| v.y > roof + 0.001) {
+                assert!(
+                    face.vertices.iter().all(|v| v.x < centre)
+                        || face.vertices.iter().all(|v| v.x > centre),
+                    "{kind:?} has a panel bridging the roof stripes"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn every_battlefield_role_has_a_distinct_silhouette() {
     // Separate variants also need distinguishable geometry.
     let meshes: Vec<_> = KINDS.iter().map(|kind| model(0, *kind)).collect();
@@ -864,6 +1020,8 @@ fn chassis_and_infantry_dimensions_use_the_same_metre_as_the_map() {
                 );
             }
             Kind::Walker => assert!((6.0..=10.).contains(&size.y)),
+            Kind::Behemoth => assert!((53.0..=59.).contains(&size.x)),
+            Kind::BastionHunter => assert!((15.0..=16.).contains(&size.x)),
             Kind::Lift | Kind::Jet => assert!((15.0..=30.).contains(&size.max_element())),
             _ => assert!((6.0..=14.).contains(&size.max_element())),
         }
@@ -891,6 +1049,62 @@ fn air_defence_models_distinguish_towed_tracked_radar_and_foot_units() {
     .map(class);
     for (i, k) in variants.iter().enumerate() {
         assert!(!variants[..i].contains(k));
+    }
+}
+
+#[test]
+fn behemoth_has_its_own_hull_at_four_times_bastion_scale() {
+    let hull = |id: &str| {
+        let unit = isle_rules::catalog::catalog()
+            .units
+            .iter()
+            .find(|u| u.id == id)
+            .unwrap();
+        let kind = classify(unit);
+        let mesh = parts(0, kind, None).body;
+        let positions = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap();
+        let mut lo = Vec3::splat(f32::INFINITY);
+        let mut hi = Vec3::splat(f32::NEG_INFINITY);
+        for &p in positions.as_float3().unwrap() {
+            lo = lo.min(p.into());
+            hi = hi.max(p.into());
+        }
+        (positions.get_bytes().to_vec(), (hi - lo) * kind.metres())
+    };
+    let (standard, size) = hull("sdf_bastion_mbt");
+    let (heavy, giant) = hull("sdf_behemoth");
+    assert!(heavy != standard, "Behemoth still shares the Bastion hull");
+    for factor in (giant / size).xz().to_array() {
+        assert!((3.8..=4.2).contains(&factor), "{factor}x");
+    }
+}
+
+#[test]
+fn tank_variants_have_distinct_armoury_models() {
+    let mut seen = std::collections::HashSet::new();
+    for id in [
+        "sdf_bastion_mbt",
+        "sdf_bastion_commander",
+        "sdf_bastion_mbt_hunter",
+        "sdf_bastion_mbt_rotary",
+        "sdf_bastion_mbt_siege",
+        "sdf_behemoth",
+        "vanguard_hunter_tank",
+        "vanguard_hunter_command",
+        "vanguard_hunter_tank_laser",
+        "vanguard_missile_tank",
+    ] {
+        let unit = isle_rules::catalog::catalog()
+            .units
+            .iter()
+            .find(|u| u.id == id)
+            .unwrap();
+        let mesh = preview(0, classify(unit), 1);
+        let positions = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap();
+        assert!(
+            seen.insert(positions.get_bytes().to_vec()),
+            "{id} repeats another tank"
+        );
     }
 }
 

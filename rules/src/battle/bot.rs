@@ -5,6 +5,7 @@ mod centre;
 mod command;
 mod deployment;
 mod groups;
+mod support;
 use groups::Task;
 mod objectives;
 mod purchases;
@@ -61,13 +62,26 @@ impl State {
                 }
             }
         }
+        // Escape on a short reaction clock, independent of the strategy
+        // review. This also covers automatic counter-battery and smoke.
+        if self.tick.is_multiple_of(HZ / 2) {
+            self.relocate_batteries(owner);
+        }
         let interval = [720, 420, 240][difficulty];
-        if self.tick.is_multiple_of(interval) || self.tick.is_multiple_of(INCOME_TICKS) {
+        let review = self.tick.is_multiple_of(interval) || self.tick.is_multiple_of(INCOME_TICKS);
+        let reaction = [3, 2, 1][difficulty] * HZ;
+        if review || self.tick.is_multiple_of(reaction) && self.needs_smoke(owner) {
             if self.bot_memory.plans.len() <= owner {
                 self.bot_memory.plans.resize_with(owner + 1, Plan::default);
             }
             let mut plan = std::mem::take(&mut self.bot_memory.plans[owner]);
-            self.decide(owner, &mut plan);
+            if review {
+                self.decide(owner, &mut plan);
+            } else {
+                // Personal smoke is an immediate order. Don't advance strategy,
+                // purchase, retask or refresh contact memory between reviews.
+                self.screen_exposed(owner, &self.contacts(self.side(owner)), &mut plan);
+            }
             self.bot_memory.plans[owner] = plan;
         }
     }
@@ -77,18 +91,15 @@ impl State {
         let map = self.map();
         let style = PlayStyle::from_deck(self.account(owner).0);
         let swift = matches!(style, PlayStyle::Recon | PlayStyle::AirPower);
-        let enemies: Vec<_> = self
-            .units
-            .iter()
-            .filter(|u| u.team != team && self.visible(u))
-            .map(Contact::spotted)
-            .collect();
+        let enemies = self.contacts(team);
         let contact_distance = if swift { 1000. } else { 850. };
         let close_to_enemy = |pos| {
             enemies
                 .iter()
                 .any(|e| distance(e.pos, pos) < contact_distance)
         };
+        plan.screens.retain(|&(_, until)| until > self.tick);
+        let screens = self.screen_exposed(owner, &enemies, plan);
         self.resume_transports(owner, &close_to_enemy);
         let mut assigned = self.command_targets(team);
         let risks = plan.risks(self.tick, &enemies);
@@ -108,6 +119,8 @@ impl State {
             Some(Role::Helicopter),
         ];
         plan.releasing.retain(|&id| self.index(id).is_some());
+        self.request_supply_vehicle(owner, plan);
+        let supplied = self.supply_batteries(owner);
         let mut free = Vec::new();
         let mut relay = self
             .relay
@@ -120,12 +133,24 @@ impl State {
                 continue;
             }
             let id = u.id;
+            if u.data().supply_capacity > 0 || supplied.contains(&id) {
+                continue;
+            }
+            if u.can_counter_battery()
+                && matches!(
+                    u.orders.first(),
+                    Some(Action::Mount(_) | Action::Fast(_) | Action::Face(_))
+                )
+            {
+                continue;
+            }
             if self
                 .bot_memory
                 .pickups
                 .iter()
                 .any(|p| p.squad == id || p.carrier == id)
-                || plan.maintain(self, i, close_to_enemy(u.pos))
+                || self.disperse_gun(i)
+                || plan.maintain(self, i, close_to_enemy(self.units[i].pos))
             {
                 continue;
             }
@@ -168,6 +193,56 @@ impl State {
             if self.direct_commander(i, at, loaded, &mut assigned, plan, &risks) {
                 continue;
             }
+            let u = &self.units[i];
+            if u.data().capacity > 0 {
+                // Park with the deployed gun and honour its next pickup.
+                if matches!(u.orders.first(), Some(Action::Pickup(_)))
+                    || !loaded
+                        && self
+                            .units
+                            .iter()
+                            .any(|gun| gun.last_tow == Some(id) && gun.present())
+                {
+                    continue;
+                }
+                if loaded
+                    && let Some(gun) = self
+                        .units
+                        .iter()
+                        .find(|gun| gun.mounted == Some(id) && gun.can_counter_battery())
+                {
+                    if gun.hitched() {
+                        if u.orders.is_empty() {
+                            self.command(owner, &[id], Action::Unload, false);
+                        }
+                    } else if !matches!(u.orders.first(), Some(Action::UnloadAt(_))) {
+                        // Mortars ride as passengers. Drop them behind the
+                        // push, outside the first line of direct fire.
+                        let zone = plan.focus.unwrap_or_else(|| {
+                            (0..map.zones.len())
+                                .min_by_key(|&j| distance(map.zones[j].pos, u.pos).to_bits())
+                                .unwrap()
+                        });
+                        let dest = self.field_position(
+                            team,
+                            Role::Other,
+                            gun.data(),
+                            zone,
+                            &flags[zone],
+                            map.zones[zone].pos,
+                        );
+                        let dest = self.battery_site(
+                            team,
+                            gun.data(),
+                            Some(gun.id),
+                            dest,
+                            Some(map.zones[zone].pos),
+                        );
+                        self.command(owner, &[id], Action::UnloadAt(dest), false);
+                    }
+                    continue;
+                }
+            }
             if loaded && self.drop_passengers(i, at, close) {
                 continue;
             }
@@ -183,14 +258,24 @@ impl State {
                 self.command(owner, &[id], Action::Sell, false);
                 continue;
             }
-            if u.indirect()
-                && let Some(order) = self.artillery_target(u, &enemies)
-            {
-                if u.orders.first() != Some(&order) {
-                    self.command(owner, &[id], order, false);
-                }
+            if u.data().towed() && matches!(u.orders.first(), Some(Action::Mount(_))) {
                 continue;
             }
+            if u.indirect() && plan.fire_support(self, i, &enemies, &screens) {
+                continue;
+            }
+            if !loaded && self.intercept(i, &enemies) {
+                continue;
+            }
+            let u = &self.units[i];
+            if !loaded
+                && let Some(p) = self.armour_lane(u, &enemies)
+                && self.command(owner, &[id], Action::Move(p), false)
+            {
+                plan.report.lane_changes += 1;
+                continue;
+            }
+            let u = &self.units[i];
             if u.can_fly() && !loaded {
                 let goal = u.path.last().copied().unwrap_or(u.pos);
                 if !safe_flight(&risks, u.pos, goal, u.plane()) {
@@ -251,7 +336,7 @@ impl State {
                     && !loaded
                     && Role::of(u.data()) == Role::Recon
                     && let Some(p) = self.scout_patrol(u, j)
-                    && self.command(owner, &[id], Action::AttackMove(p), false)
+                    && self.command(owner, &[id], Action::Move(p), false)
                 {
                     flags[j].incoming += 1;
                     continue;
@@ -307,15 +392,17 @@ impl State {
                 continue;
             };
             let mut dest = map.zones[j].pos;
-            if flags[j].incoming > 0 {
+            if flags[j].incoming > 0 && !u.can_counter_battery() {
                 dest = self
                     .formation(dest, 1 + flags[j].incoming)
                     .pop()
                     .unwrap_or(dest);
             }
             dest = self.field_position(team, role, u.data(), j, &flags[j], dest);
+            dest = self.battery_site(team, u.data(), Some(u.id), dest, Some(map.zones[j].pos));
             if u.indirect()
                 && let Some(w) = u.data().weapons.first()
+                && w.artillery.is_none()
             {
                 let behind = [
                     (dest[0] + sign(team) * w.range * 0.8).clamp(-map.size * 0.44, map.size * 0.44),
@@ -326,15 +413,14 @@ impl State {
                 }
             }
             let loaded = self.passengers(u.id) > 0;
-            let action = if loaded && style == PlayStyle::Mechanized && !u.data().weapons.is_empty()
-            {
-                Action::AttackMove(dest)
-            } else if loaded && style.use_roads(u.data()) {
+            let tow = u.data().towed() && u.last_tow.is_some() && distance(u.pos, dest) > 300.;
+            // Armed mechanized escorts stop to fight. Other loaded
+            // transports keep moving until the passengers can deploy.
+            let escort = style == PlayStyle::Mechanized && !u.data().weapons.is_empty();
+            let action = if tow || loaded && !escort {
                 Action::Fast(dest)
-            } else if loaded || !u.ammo.iter().any(|&a| a > 0) {
-                Action::Move(dest)
             } else {
-                Action::AttackMove(dest)
+                Action::Move(dest)
             };
             let nearby = close_to_enemy(u.pos);
             if self.command(owner, &[u.id], action, false) {
@@ -346,7 +432,7 @@ impl State {
             }
         }
         let gate = map.entries[team][1];
-        if !self.replace_commander(owner, gate, &assigned) {
+        if !self.replace_commander(owner, gate, &assigned, plan) {
             return;
         }
         let mut free_slots = self.free_air_slots(owner).len();
@@ -366,12 +452,12 @@ impl State {
                     .iter()
                     .find(|a| a.owner == owner && a.ready <= self.tick)
             {
-                self.relaunch(owner, a.id, dest, None, Travel::Attack);
+                self.relaunch(owner, a.id, dest, None, Travel::Normal);
                 flags[j].incoming += 1;
                 ordered += 1;
                 continue;
             }
-            let Some(request) = plan.purchase(
+            let Some(purchase) = plan.purchase(
                 self,
                 owner,
                 j,
@@ -391,24 +477,10 @@ impl State {
                 flags[j].no_purchase = true;
                 continue;
             };
+            let request = purchase.item;
             let card = self.account(owner).0.cards[request.card];
             let unit = &catalog().units[card.unit];
-            let rail = self
-                .rail_option(owner, request)
-                .filter(|r| r.arrival < r.road_arrival);
-            let purchased = if let Some(r) = rail {
-                self.buy_batch(
-                    owner,
-                    &[Reinforcement {
-                        gate: None,
-                        ..request
-                    }],
-                    Some(r.station),
-                )
-            } else {
-                self.reinforce(owner, &[request])
-            };
-            if !purchased {
+            if !self.order_purchase(owner, purchase, plan) {
                 break;
             }
             ordered += 1;
@@ -469,6 +541,26 @@ impl State {
         }
         let mut stock = stock.to_vec();
         let mut batch = Vec::new();
+        let lane = if owner < 2 {
+            0.
+        } else {
+            let n = self.cpu[..owner - 2]
+                .iter()
+                .filter(|c| c.team == team)
+                .count();
+            [0.08, -0.08, 0.04, -0.04][n]
+        };
+        // A base cannot be bought after deployment. Reserve its cost now.
+        let fob = deck.cards.iter().enumerate().find_map(|(i, card)| {
+            if stock[i] == 0 || card.cost() > funds || all.units[card.unit].id != "support_fob" {
+                return None;
+            }
+            let line = [base + sign(team) * 300., lane * width];
+            let pos = deployment::fob_site(self, owner, i, line)?;
+            funds -= card.cost();
+            stock[i] -= 1;
+            Some((i, pos))
+        });
         let mut place = |i: usize, side: f32, depth: f32, spread: Point, alternate: bool| {
             let cost = deck.cards[i].cost();
             if funds < cost || stock[i] == 0 {
@@ -478,15 +570,6 @@ impl State {
                 -1.
             } else {
                 1.
-            };
-            let lane = if owner < 2 {
-                0.
-            } else {
-                let n = self.cpu[..owner - 2]
-                    .iter()
-                    .filter(|c| c.team == team)
-                    .count();
-                [0.08, -0.08, 0.04, -0.04][n]
             };
             let z = lane * width + axis * width * side + (draw(&mut seed) - 0.5) * spread[0];
             let x = base + sign(team) * width * 0.15 * depth + (draw(&mut seed) - 0.5) * spread[1];
@@ -518,14 +601,16 @@ impl State {
         let infantry = cards("INF");
         let recon = cards("REC");
         let mut armor = cards("TNK");
-        for (n, &i) in infantry.iter().take(3).enumerate() {
+        // Fund the battery before buying a third infantry squad for a tank push.
+        let push = style == PlayStyle::TankPush;
+        let screens = if push && fob.is_some() { 2 } else { 3 };
+        for (n, &i) in infantry.iter().take(screens).enumerate() {
             if airlift && n < 2 && deck.cards[i].transport.is_some() {
                 place(i, 0., 0.02, [3., 5.], false);
             } else {
                 place(i, (n as f32 - 1.) * 0.7 / 3., 0.2, [3., 5.], false);
             }
         }
-        let push = style == PlayStyle::TankPush;
         if push {
             // Prefer a three-tank platoon that leaves at least 40% for
             // command and support. Keep deck order within each price band
@@ -572,7 +657,22 @@ impl State {
         for &i in armor.iter().take(armor_count) {
             place(i, if push { 0. } else { -0.15 }, 0.5, [5., 8.], !push);
         }
-        for i in cards("ART").into_iter().take(2) {
+        // Leave room for screens and spotters. A fire-support opening
+        // pairs a mobile tube with a longer-range battery.
+        let mut batteries = cards("ART");
+        batteries.sort_by_key(|&i| {
+            let c = deck.cards[i];
+            let gun = &all.units[c.unit];
+            (gun.weapons[0].smoke.is_none(), c.cost())
+        });
+        if let Some(&i) = batteries.first() {
+            place(i, 0., 0.1, [5., 5.], false);
+        }
+        if style == PlayStyle::InfantrySupport
+            && let Some(&i) = batteries
+                .iter()
+                .find(|&&i| all.units[deck.cards[i].unit].weapons[0].range >= 15000.)
+        {
             place(i, -0.25, 0.85, [5., 5.], true);
         }
         for i in aa
@@ -598,7 +698,7 @@ impl State {
         }
         for i in infantry
             .into_iter()
-            .skip(3)
+            .skip(screens)
             .chain(armor.into_iter().skip(armor_count))
             .chain(recon.into_iter().skip(2))
             .chain(cards("LOG"))
@@ -610,6 +710,7 @@ impl State {
                 place(i, 0., 0.9, [15., 10.], false);
             }
         }
+        batch.extend(fob);
         deployment::stage_columns(self, owner, &mut batch);
         self.purchase(owner, &batch)
     }

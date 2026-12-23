@@ -89,7 +89,7 @@ const PAGES: &[Page] = &[
             ),
             (
                 "Right click   /   {Queue}",
-                "Press to preview a move or lock a target. Release to order. Drag for formation. {Queue} queues.",
+                "Press to preview. Release to order. {Queue} + right-drag queues a formation, even after boarding.",
             ),
             (
                 "Wheel   /   {Elevation}",
@@ -111,8 +111,8 @@ const PAGES: &[Page] = &[
                 "{Move} moves, {Fast} fast moves and {Reverse} reverses. Choose a destination with either mouse button.",
             ),
             (
-                "{Attack}   /   Attack move",
-                "Tap or hold {Attack}, then click ground to advance and stop to fire, or a building to target it.",
+                "Move and engage",
+                "Right-click to advance and stop to engage. Use {Ground} to target a building with direct fire.",
             ),
             (
                 "{Stop}   /   {Fire}",
@@ -120,7 +120,7 @@ const PAGES: &[Page] = &[
             ),
             (
                 "{Unload}   /   Unload",
-                "Leave a building or unload passengers. Right-click a friendly carrier to board.",
+                "Click an occupied building to select troops and unload to exit. Right-click a carrier to board.",
             ),
             (
                 "Move   /   {Dig}",
@@ -131,7 +131,7 @@ const PAGES: &[Page] = &[
                 "Even misses lower morale. At 20 or less, units cannot fire. At 0, they retreat.",
             ),
         ],
-        example: "Left-click an occupied building to select the units inside. Press {Unload} to send them out.",
+        example: "One unit? Right-drag from its destination to set facing. Drag from the unit to turn in place.",
     },
     Page {
         tab: "Air defence",
@@ -159,7 +159,7 @@ const PAGES: &[Page] = &[
             ),
             (
                 "Resupply",
-                "Stop 4s at a gate, near a stationary LOG truck or heli (200 m), or near a supply base (500 m).",
+                "{Queue}-click to queue service. Stop 4s by a truck or heli (30 m), FOB (100 m) or gate.",
             ),
         ],
         example: "Hold {Sight} on MANPADS for the 2,100 m heli ring. Fast planes may leave range before a lock.",
@@ -217,7 +217,7 @@ const PAGES: &[Page] = &[
             ),
             (
                 "{UnloadAt}   /   Unload at",
-                "Pick a destination for a fast move and drop. {Queue} queues it behind a boarding order.",
+                "Pick a fast drop point. {Queue} + {Unload} unloads after the route. {Queue} + {Ground} queues fire for the crew.",
             ),
             (
                 "{Refund}   /   {RefundAlt}   /   {Sell}",
@@ -293,8 +293,8 @@ const PAGES: &[Page] = &[
         title: "Read the rings above your units",
         rows: [
             (
-                "One ring per gun",
-                "The outer ring has the highest penetration. Select the unit to see a larger dial.",
+                "Active guns only",
+                "The outer ring has the highest penetration. The card lists all guns in that order.",
             ),
             (
                 "Blue   /   Aim",
@@ -309,8 +309,8 @@ const PAGES: &[Page] = &[
                 "After the last shot, the ring fills clockwise until the weapon can fire again.",
             ),
             (
-                "Dashed   /   Held",
-                "The gun cannot pierce the facing armour at this distance. It looks for another target.",
+                "Dashed   /   Turn",
+                "The gun has finished aiming and is still turning. Idle and blocked guns have no ring.",
             ),
             (
                 "Hold fire",
@@ -345,10 +345,41 @@ const PAGES: &[Page] = &[
             ),
             (
                 "Rearm",
-                "Stop within 200 m of a stationary friendly supply truck for 4 seconds to restore a charge.",
+                "Stop inside a friendly supply truck’s orange ring (30 m) for 4 seconds to restore a charge.",
             ),
         ],
         example: "Press {Smoke} again while aiming to switch to the next ready smoke option shown on the bar.",
+    },
+    Page {
+        tab: "Artillery",
+        title: "Fire a barrage and relocate",
+        rows: [
+            (
+                "{Ground}   /   Fire ground",
+                "Aim beyond the red dashes (10% of range). Guns and mortars fire three rounds, launchers four.",
+            ),
+            (
+                "Counter-battery",
+                "Toggle above the command bar. Idle guns engage spotted artillery or trace incoming shells back.",
+            ),
+            (
+                "Incoming shells",
+                "One sighting pinpoints the launch. Return fire spreads wider without ground observers.",
+            ),
+            (
+                "{Unload}   /   Unhitch",
+                "Unload the gun to set up. Veteran crews aim, pack and set up 10% sooner. Elite crews save 20%.",
+            ),
+            (
+                "{Fast}   /   Tow and deploy",
+                "Normal moves walk the gun. Fast moves call its idle truck, hitch the gun and unload on arrival.",
+            ),
+            (
+                "Change truck",
+                "Queue a right-click on another empty ground transport you own, then queue a fast move.",
+            ),
+        ],
+        example: "Beyond 3° a gun must pack and turn. After firing, use {Fast} and {Queue} + right-drag to move and face the target.",
     },
 ];
 
@@ -376,7 +407,7 @@ impl Layout {
             self.text(
                 [left, y + 72., pitch - 6., 36.],
                 tab.tab,
-                14.,
+                13.,
                 if active { GOLD } else { IVORY },
                 if active { SELECTED } else { NAVY },
             )

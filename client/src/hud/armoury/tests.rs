@@ -60,7 +60,7 @@ fn carrier_speed_and_trial_length_match_the_battlefield() {
         .find_map(|(i, d)| {
             d.cards
                 .iter()
-                .position(|c| c.transport == Some(truck))
+                .position(|c| c.transport == Some(truck) && c.veterancy == 1)
                 .map(|n| (i, n))
         })
         .unwrap();
@@ -151,8 +151,13 @@ fn only_affordable_available_cards_get_the_add_highlight() {
     };
     let mut affordable = 0;
     let mut blocked = 0;
-    for i in 0..catalog().starters.len() {
-        g.armoury.load(i);
+    // Also try an empty draft. Starters can spend all their activation points.
+    for i in 0..=catalog().starters.len() {
+        if i == catalog().starters.len() {
+            g.armoury.draft.cards.clear();
+        } else {
+            g.armoury.load(i);
+        }
         for category in 0..CATEGORIES.len() {
             g.armoury.change(Edit::Category(category)).unwrap();
             if g.armoury.entries().is_empty() {
@@ -546,12 +551,17 @@ fn transport_selection_and_rank_show_the_current_unit_and_its_entire_loadout() {
                         .iter()
                         .any(|i| i.content == w.damage_at(rank).to_string())
                 );
-                assert!(layout.0.iter().any(|i| i.content == format!("{} s", w.aim)));
+                assert!(
+                    layout
+                        .0
+                        .iter()
+                        .any(|i| i.content == format!("{} s", crew_seconds(w.aim, rank)))
+                );
             }
             let speed = format!(
                 "{} / {}",
-                kmh(u.road * u.speed_factor(rank)),
-                kmh(u.speed * u.speed_factor(rank))
+                compact_number(u.road * u.speed_factor(rank)),
+                compact_number(u.speed * u.speed_factor(rank))
             );
             if rank > 0 {
                 assert!(
@@ -864,6 +874,14 @@ fn every_weapon_stat_gets_a_distinct_icon_inside_the_hover_cell() {
                 let mut pointed = Layout::default();
                 weapons::draw(&mut pointed, &editor, &mut hover);
                 hover.paint(&mut pointed);
+                if icon == Icon::Ammo {
+                    assert!(
+                        pointed
+                            .0
+                            .iter()
+                            .any(|i| i.content.contains("supply per round"))
+                    );
+                }
                 assert!(pointed.0.iter().any(|i| i.edge == GOLD
                     && i.rect.contains(symbol.rect.center())
                     && i.rect.contains(item.rect.center())));
@@ -964,4 +982,20 @@ fn deck_name_keys_can_change_without_changing_the_letters_typed() {
     }
     assert!(g.armoury.typing.is_none());
     assert_eq!(g.armoury.draft.name, "hi");
+}
+
+#[test]
+fn light_gun_shows_ranked_crew_times_and_full_reserve() {
+    let mut editor = empty();
+    editor.choice.unit = catalog()
+        .units
+        .iter()
+        .position(|u| u.id == "sdf_light_howitzer")
+        .unwrap();
+    editor.choice.veterancy = 1;
+    let mut layout = Layout::default();
+    weapons::draw(&mut layout, &editor, &mut inspect::Hover::default());
+    for label in ["Set 2.25s · Pack 4.05s · Hitch 2.25s", "4.5 s", "18 shots"] {
+        assert!(layout.0.iter().any(|i| i.content == label), "{label}");
+    }
 }

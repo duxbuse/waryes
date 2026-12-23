@@ -382,6 +382,7 @@ impl State {
                 card,
                 pos,
                 hp: data.hp,
+                supply_points: data.supply_capacity,
                 morale: 100.,
                 heading: if team == 0 { 0. } else { PI },
                 mounted,
@@ -399,6 +400,10 @@ impl State {
             spawn(kind, entry.veterancy, None);
         }
         spawn(entry.unit, entry.veterancy, entry.transport.map(|_| id));
+        if self.units.last().is_some_and(Unit::hitched) {
+            let i = self.units.len() - 1;
+            self.follow_carrier(i, i - 1);
+        }
         if let Some(crew) = crew {
             let u = self.units.last_mut().unwrap();
             u.air_slot = Some(crew.slot);

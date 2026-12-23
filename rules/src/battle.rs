@@ -5,6 +5,7 @@ use catalog::{UnitType, catalog};
 use std::f32::consts::PI;
 use std::sync::Arc;
 
+pub(crate) mod battery;
 pub(crate) mod bot;
 mod clock;
 mod combat;
@@ -17,6 +18,7 @@ pub(crate) mod rail;
 mod sites;
 pub(crate) mod smoke;
 mod sorties;
+mod supply;
 #[cfg(test)]
 mod tests;
 
@@ -75,7 +77,7 @@ impl Unit {
         self.data().category == "AIR"
     }
     fn on_foot(&self) -> bool {
-        self.data().can_be_transported && self.data().capacity == 0
+        self.data().can_be_transported && self.data().capacity == 0 && !self.data().towed()
     }
 }
 
@@ -412,6 +414,25 @@ impl State {
                 },
             ) => return usize::from(self.relaunch(owner, id, pos, gate, movement)),
             (Phase::Playing, Order::Wave(wave)) => return usize::from(self.purchase(owner, &wave)),
+            (
+                Phase::Lobby | Phase::Playing,
+                Order::MoveFacing {
+                    id,
+                    movement,
+                    dest,
+                    heading,
+                    queue,
+                },
+            ) => {
+                return usize::from(self.move_facing(
+                    owner,
+                    id,
+                    movement,
+                    dest,
+                    Facing::Heading(heading),
+                    queue,
+                ));
+            }
             (Phase::Lobby | Phase::Playing, Order::Command { ids, action, queue }) => {
                 return self.command_count(owner, &ids, action, queue);
             }
@@ -427,8 +448,15 @@ impl State {
             (Phase::Lobby | Phase::Playing, Order::ToggleFire(ids)) => {
                 return self.toggle_fire_count(owner, &ids);
             }
-            (Phase::Lobby | Phase::Playing, Order::Formation { movement, slots }) => {
-                return self.drawn_formation_count(owner, movement, &slots);
+            (
+                Phase::Lobby | Phase::Playing,
+                Order::Formation {
+                    movement,
+                    slots,
+                    queue,
+                },
+            ) => {
+                return self.drawn_formation_count(owner, movement, &slots, queue);
             }
             (Phase::Lobby, Order::Ready) => {
                 if self.vote(seat) {
@@ -550,8 +578,15 @@ impl State {
         }
         view.rng = 0;
         view.bot_memory = BotMemory::default();
-        view.units
-            .retain(|u| u.team == team || (self.phase != Phase::Lobby && self.visible(u)));
+        view.units.retain(|u| {
+            u.team == team
+                || (self.phase != Phase::Lobby
+                    && (self.visible(u)
+                        || u.hitched()
+                            && u.mounted
+                                .and_then(|id| self.index(id))
+                                .is_some_and(|i| self.visible(&self.units[i]))))
+        });
         // Retain indices for pending orders. Unseen works disclose neither
         // coordinates nor integrity, including when their occupants disappear.
         for (i, d) in view.defenses.iter_mut().enumerate() {
@@ -569,6 +604,7 @@ impl State {
         for u in &mut view.units {
             u.movement_residual = [0.; 2];
             u.defense_heading = None;
+            u.last_tow = None;
             // Preserve a friendly squad’s exposure timer without sharing the aim point
             // or any pre-contact shot history from opponents.
             u.shot = u
@@ -578,13 +614,17 @@ impl State {
                 })
                 .map(|(when, _)| (when, u.pos));
             u.plane_launch = None;
+            u.battery.answered.clear();
             u.smoke_service = 0;
+            u.refill_ticks = 0;
             if u.owner != team {
                 u.smoke_spent = false;
+                u.auto_refill = false;
             }
             u.retaliate = None;
             u.scan = 0;
             if u.team != team || u.owner != team {
+                u.battery = Battery::default();
                 u.air_slot = None;
                 u.timers.clear();
                 u.weapons.clear();
@@ -617,6 +657,7 @@ impl State {
                 u.return_fire = false;
                 u.returning = false;
                 u.supply = 0;
+                u.supply_points = 0;
                 u.elapsed = 0;
             } else {
                 let hidden = |order: &Action| match *order {

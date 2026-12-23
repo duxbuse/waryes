@@ -2,6 +2,7 @@
 //! same game types. Positions are [x,z] in metres relative to the map centre.
 mod battle;
 pub use battle::PendingShell;
+pub use battle::battery::{Battery, Emplacement};
 pub use battle::bot::BotMemory;
 pub use battle::feedback::{
     COMBAT_WINDOW, CombatEvent, CombatHistory, CombatUnit, Impact, Launch, MAX_COMBAT_EVENTS,
@@ -55,6 +56,7 @@ pub type Point = [f32; 2];
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Action {
+    #[serde(alias = "AttackMove")]
     Move(Point),
     Fast(Point),
     Reverse(Point),
@@ -67,7 +69,6 @@ pub enum Action {
     Reposition(Point),
     FaceDefense(f32),
     AttackBuilding(usize),
-    AttackMove(Point),
     Stop,
     Garrison(usize),
     Ungarrison,
@@ -79,6 +80,30 @@ pub enum Action {
     Evacuate,
     /// Carrier side of a boarding order. Created only by the simulation.
     Pickup(u32),
+    CounterBattery(bool),
+    Face(Facing),
+    /// A queued ground target for the crew leaving this carrier. Only the
+    /// simulation creates this marker, so cancelling the route cancels it too.
+    FireAfterUnload(Point),
+    /// Only the selected unit approaches. The other unit keeps its orders.
+    Resupply(u32),
+    /// Choose a friendly FOB and return to the post where this order starts.
+    Refill,
+    /// Active outbound leg. Only the simulation chooses the base and return point.
+    Refilling {
+        fob: u32,
+        home: Point,
+    },
+    /// Automatically visit a stocked FOB when idle and empty.
+    AutoRefill(bool),
+}
+
+/// Drag orders preserve a direction. A relocating battery covers the same
+/// ground point even if a truck drops it short of its planned destination.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Facing {
+    Heading(f32),
+    Towards(Point),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -122,6 +147,8 @@ pub enum Order {
     Formation {
         movement: Travel,
         slots: Vec<(u32, Point)>,
+        #[serde(default)]
+        queue: bool,
     },
     /// One receipt for a mixed selection of garrisons and transports.
     Disembark(Vec<u32>),
@@ -134,6 +161,14 @@ pub enum Order {
     },
     SendTrain,
     RefundTrain,
+    /// One receipt and one queue-capacity check for both parts of a drag.
+    MoveFacing {
+        id: u32,
+        movement: Travel,
+        dest: Point,
+        heading: f32,
+        queue: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -198,8 +233,13 @@ pub struct Unit {
     pub path: Vec<Point>,
     pub orders: Vec<Action>,
     pub mounted: Option<u32>,
+    /// Last vehicle to unhitch this gun. Only the host reserves pickups.
+    #[serde(skip)]
+    pub last_tow: Option<u32>,
     pub building: Option<usize>,
     pub return_fire: bool,
+    #[serde(default)]
+    pub battery: Battery,
     pub dug_in: bool,
     pub returning: bool,
     pub shot: Option<(u32, Point)>,
@@ -218,6 +258,12 @@ pub struct Unit {
     pub points_destroyed: u32,
     pub routing: bool,
     pub supply: u32,
+    #[serde(default)]
+    pub supply_points: u32,
+    #[serde(default)]
+    pub auto_refill: bool,
+    #[serde(skip)]
+    pub refill_ticks: u32,
     pub elapsed: u32,
     /// Command helicopter descent progress. Counts back down on takeoff.
     pub landing_ticks: u32,
@@ -242,9 +288,9 @@ pub struct Control {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum Travel {
     #[default]
+    #[serde(alias = "Attack")]
     Normal,
     Fast,
-    Attack,
     Reverse,
 }
 

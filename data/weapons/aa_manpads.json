@@ -12,7 +12,7 @@
   "planeAimTime": 3.1,
   "reloadTime": 2.0,
   "salvoLength": 1,
-  "supplyCost": 10,
+  "supplyCost": 40,
   "isAntiAir": true,
   "canTargetGround": false,
   "helicopterRange": 2100,

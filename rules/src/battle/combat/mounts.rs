@@ -15,6 +15,9 @@ fn turn_towards(heading: &mut f32, gap: f32, limit: f32) -> bool {
     gap.abs() <= limit + ANGLE_EPSILON
 }
 
+// Fine traverse is relative to the deployed chassis, never the last shot.
+const BATTERY_ARC: f32 = 3_f32.to_radians() + 1e-6; // Include the boundary after atan2.
+
 impl Unit {
     /// Read only the local commander's filtered clocks. A cooldown between
     /// rounds of a volley is part of firing, not another reload.
@@ -85,6 +88,72 @@ impl Unit {
         (angle - heading + PI).rem_euclid(2. * PI) - PI
     }
 
+    pub(in crate::battle) fn battery_turn_delay(&self, pos: Point) -> f32 {
+        let gap = self.turn_needed(pos, self.heading).abs();
+        if !self.is_battery() || gap <= BATTERY_ARC {
+            return 0.;
+        }
+        (self.pack_ticks() + self.setup_ticks()) as f32 * STEP
+            + gap / self.data().turn_rate(self.veterancy)
+    }
+
+    // An already packed gun can turn before setting up at its destination.
+    // Keep the order live through the turn, including automatic replies.
+    pub(super) fn prepare_battery(&mut self, aim: Option<Point>) -> bool {
+        let Some(pos) = aim else {
+            return self.battery.ready();
+        };
+        if matches!(self.battery.position, Emplacement::Packing(_)) {
+            return false;
+        }
+        let gap = self.turn_needed(pos, self.heading);
+        let turning = !self.battery.ready() && self.weapons[0].turning;
+        if gap.abs() > BATTERY_ARC || turning {
+            self.rotate_emplacement(gap);
+            return false;
+        }
+        self.battery.ready()
+    }
+
+    fn rotate_emplacement(&mut self, gap: f32) -> bool {
+        if self.battery.ready() {
+            self.clear_aim();
+            self.battery.position = Emplacement::Packing(self.pack_ticks());
+            return false;
+        }
+        let limit = self.data().turn_rate(self.veterancy) * STEP;
+        let aligned = turn_towards(&mut self.heading, gap, limit);
+        self.after_move();
+        if let Some(tube) = self.weapons.first_mut() {
+            tube.turning = !aligned;
+        }
+        aligned
+    }
+
+    pub(in crate::battle) fn turn_to_face(&mut self, facing: Facing) -> bool {
+        let gap = match facing {
+            Facing::Heading(angle) => (angle - self.heading + PI).rem_euclid(2. * PI) - PI,
+            Facing::Towards(pos) => self.turn_needed(pos, self.heading),
+        };
+        if self.is_battery() {
+            if matches!(self.battery.position, Emplacement::Packing(_)) {
+                return false;
+            }
+            if gap.abs() > BATTERY_ARC || !self.battery.ready() {
+                return self.rotate_emplacement(gap);
+            }
+        }
+        let limit = self.data().turn_rate(self.veterancy) * STEP;
+        let previous = self.heading;
+        let aligned = turn_towards(&mut self.heading, gap, limit);
+        for mount in &mut self.weapons {
+            if let Some(bearing) = &mut mount.bearing {
+                *bearing += self.heading - previous;
+            }
+        }
+        aligned
+    }
+
     pub(super) fn face_primary(&mut self, pos: Point, start_heading: f32) {
         let gap = self.turn_needed(pos, start_heading);
         let limit = self.data().turn_rate(self.veterancy) * STEP;
@@ -151,7 +220,8 @@ impl Unit {
             self.drop_lock(slot);
         }
         let w = &self.data().weapons[slot];
-        if slot == 0 && w.turret {
+        let tube = slot == 0 && self.is_battery();
+        if slot == 0 && w.turret && !tube {
             if can_pivot && target == self.target {
                 self.pivot_hull(pos);
             } else {
@@ -164,6 +234,9 @@ impl Unit {
             let ready = turn_towards(&mut angle, gap, self.data().turret_rate() * STEP);
             self.weapons[slot].bearing = Some(angle);
             ready
+        } else if tube {
+            // Fixed mortars have no separate turret bearing in a snapshot.
+            self.turn_needed(pos, self.heading).abs() <= BATTERY_ARC
         } else {
             self.fixed_gun_aligned(pos)
         };
@@ -171,7 +244,13 @@ impl Unit {
         lock.target = target;
         lock.turning = !aligned;
         lock.held = false;
-        lock.required = w.aim_ticks(class).ceil() as u32;
+        if tube && !aligned {
+            self.aim = 0;
+            lock.aim = 0;
+            lock.required = 0;
+            return false;
+        }
+        lock.required = w.aim_ticks(class, self.veterancy).ceil() as u32;
         lock.aim = (lock.aim + 1).min(lock.required.max(1));
         aligned
             && lock.aim >= lock.required

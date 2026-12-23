@@ -7,6 +7,16 @@ pub(super) fn install(app: &mut App, folder: PathBuf) {
     let mut g = app.world_mut().resource_mut::<Game>();
     g.settings = Settings::default();
     g.settings.edge = 0;
+    if std::env::var("ISLE_NO_VSYNC").as_deref() == Ok("1") {
+        g.settings.vsync = false;
+    }
+    if std::env::var("ISLE_NO_SHADOWS").as_deref() == Ok("1") {
+        g.settings.shadows = false;
+    }
+    if let Ok(quality) = std::env::var("ISLE_QUALITY") {
+        g.settings.quality = serde_json::from_value(quality.into())
+            .expect("ISLE_QUALITY must be low, medium, high or ultra");
+    }
     g.launch(Room::Practice);
     g.sim = Some(crossing());
     g.sync();
@@ -162,6 +172,7 @@ fn begin(
             "adapter": adapter.map(|a| a.name.clone()),
             "size": g.size.to_array(),
             "vsync": g.settings.vsync,
+            "shadows": g.settings.shadows,
             "quality": g.settings.quality,
             "speed": g.speed,
             "camera_pan": p.fast_pan,

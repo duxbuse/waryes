@@ -10,7 +10,7 @@
   "aimTime": 1.5,
   "reloadTime": 5,
   "salvoLength": 1,
-  "supplyCost": 5,
+  "supplyCost": 20,
   "isGuided": false,
   "projectileSpeed": 150,
   "id": "vanguard_at_launcher",
