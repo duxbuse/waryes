@@ -1,0 +1,20 @@
+{
+  "name": "Sticky bomb",
+  "range": 6,
+  "penetration": 0,
+  "damage": 12,
+  "suppression": 20,
+  "rateOfFire": 12,
+  "accuracy": 1,
+  "movingAccuracy": 1,
+  "aimTime": 1.25,
+  "reloadTime": 0,
+  "salvoLength": 1,
+  "supplyCost": 15,
+  "id": "vanguard_sticky",
+  "isAntiAir": false,
+  "canTargetGround": true,
+  "tags": [
+    "sticky"
+  ]
+}

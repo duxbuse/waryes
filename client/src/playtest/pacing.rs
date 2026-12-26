@@ -87,7 +87,7 @@ fn crossing() -> State {
         assert!(s.apply(seat, Order::Starter));
         assert!(s.apply(seat, Order::Ready));
     }
-    let map = s.map();
+    let map = &s.map().clone();
     let center = map.zones[5].pos;
     let mut row = [0; 2];
     for u in &mut s.units {

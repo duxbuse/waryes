@@ -16,9 +16,47 @@ struct Farms {
     holdings: Vec<Vec<Range<usize>>>,
 }
 
-pub(crate) fn farm_counts(map: usize, id: usize) -> (usize, usize) {
-    let houses = &Board::new(map).farms().holdings[id];
-    (houses.len(), houses.iter().map(Range::len).sum())
+/// Village homes, outlying farmhouses and total fields.
+pub(crate) fn farm_counts(map: usize, id: usize) -> (usize, usize, usize) {
+    let farms = Board::new(map).farms();
+    let houses = &farms.holdings[id];
+    let yards = farms.yards[id].len();
+    (
+        houses.len() - yards,
+        yards,
+        houses.iter().map(Range::len).sum(),
+    )
+}
+
+fn yard_bounds(yard: &Farmyard) -> Rect {
+    Rect::from_center_size(yard.centre, vec2(117., 90.) * yard.scale)
+}
+
+/// Return the parent village, dwellings and fields for the farm under the pointer.
+pub(crate) fn farm_at(map: usize, point: Vec2) -> Option<(usize, usize, usize)> {
+    let board = Board::new(map);
+    let point = point * (board.map.size / maps::get(map).size);
+    let farms = board.farms();
+    for (id, yards) in farms.yards.iter().enumerate() {
+        if let Some(index) = yards
+            .iter()
+            .position(|yard| yard_bounds(yard).contains(point))
+        {
+            // farm_homes appends one dwelling per yard after the village houses.
+            let houses = &farms.holdings[id];
+            let dwellings = yards[index]
+                .buildings()
+                .iter()
+                .filter(|plot| plot.kind == b'c')
+                .count();
+            return Some((
+                id,
+                dwellings,
+                houses[houses.len() - yards.len() + index].len(),
+            ));
+        }
+    }
+    None
 }
 
 impl Board {
@@ -113,7 +151,7 @@ impl Board {
                 self.crop(land, plot.strip(along - half, along + half), h, colour);
             };
             let verge = verge_width(plot);
-            row(verge * 0.5, plot.width * verge, 0.14, self.paint.pine[0]);
+            row(verge * 0.5, plot.width * verge, 0.11, tint(paint, 0.94));
             if plot.crop != Settlement::Dairy {
                 for k in 1..plot.rows {
                     let u = k as f32 / plot.rows as f32;
@@ -267,6 +305,7 @@ impl Board {
         } else {
             mix(0x657349, self.paint.floor[seed % 3], 0.46)
         };
+        let start = land.points.len();
         patch(
             land,
             0.,
@@ -276,6 +315,9 @@ impl Board {
             VERGE_LIFT,
             tint(ground, 0.87 + 0.1 * (seed % 4) as f32),
         );
+        if !spoil && !freight {
+            land.pasture(start);
+        }
         if spoil || freight {
             patch(
                 land,
@@ -340,7 +382,9 @@ impl Board {
                 (split + 0.03, 0.96)
             };
             let hay = if self.id == 3 { 0x9eacb1 } else { 0x9f8658 };
+            let start = land.points.len();
             patch(land, left, right, 0.06, 0.84, 0.14, mix(ground, hay, 0.68));
+            land.pasture(start);
             patch(land, split - 0.014, split + 0.014, 0., 0.88, 0.16, 0x948567);
             patch(land, 0.03, 0.97, 0.87, 0.93, 0.18, self.paint.pine[0]);
             // The farm survey already supplies its windbreaks. Keep the
@@ -367,79 +411,6 @@ impl Board {
         }
     }
 
-    fn windbreak(&self, land: &mut Batch, p: Vec2, height: f32, shade: usize) {
-        let base = point(p, self.surface(p));
-        let color = self.paint.pine[shade];
-        let start = land.points.len();
-        if self.id == 3 {
-            land.taper(base, height * 0.37, 0., height, 5, color);
-            land.tree(start, base.y);
-            return;
-        }
-        let radius = (height * 0.57).min(7. / self.scale);
-        let tip = base + Vec3::Y * height;
-        // Smooth the normals across the five sides for distant rows.
-        let side = mix(color, 0x657836, 0.24);
-        let sun = tint(side, 1.54);
-        for &[l, r] in CROWN.array_windows() {
-            land.shaded_tri(
-                [base + l * radius, base + r * radius, tip],
-                [side, side, sun],
-                [l, r, Vec3::Y],
-            );
-        }
-        land.tree(start, base.y);
-    }
-
-    /// A low hedge streamed with a field. The first edge runs along
-    /// the row. Leave room for the gate and occasional gaps in the scrub.
-    pub(super) fn hedge(
-        &self,
-        land: &mut Batch,
-        mut bounds: [Vec2; 4],
-        seed: usize,
-        gate: Option<Vec2>,
-    ) {
-        let u = self.scale.recip();
-        if (bounds[1] - bounds[0]).perp_dot(bounds[3] - bounds[0]) > 0. {
-            bounds.reverse();
-        }
-        let [a, b, c, d] = bounds;
-        let count = (a.distance(b) / (10. * u)).floor() as i32;
-        let profile = |i| {
-            let hash = woods::pattern(ivec2(seed as i32, i));
-            let t = i as f32 / count as f32;
-            let at = |x, h| {
-                let p = a.lerp(b, t).lerp(d.lerp(c, t), x);
-                point(p, self.surface(p) + h * u)
-            };
-            let top = at(
-                0.34 + 0.26 * woods::byte(hash, 0),
-                2.2 + woods::byte(hash, 1),
-            );
-            [
-                at(0., 0.15),
-                top,
-                at(0.68 + 0.32 * woods::byte(hash, 2), 0.15),
-            ]
-        };
-        let shade = self.paint.pine[0];
-        for i in 1..count - 1 {
-            let hash = woods::pattern(ivec2(i, seed as i32));
-            if hash.is_multiple_of(7) {
-                continue;
-            }
-            let [a, b, c] = profile(i);
-            let [d, e, f] = profile(i + 1);
-            if gate.is_some_and(|g| g.distance(b.midpoint(e).xz()) < 13. * u) {
-                continue;
-            }
-            let crown = tint(self.paint.pine[1], 1. + woods::byte(hash, 3) * 0.52);
-            land.gradient(a, d, e, b, shade, crown);
-            land.gradient(b, e, f, c, crown, shade);
-        }
-    }
-
     pub(super) fn farm_detail(&self, geo: &mut Geometry, tile: IVec2) {
         let u = self.scale.recip();
         for plot in self.fields() {
@@ -448,48 +419,34 @@ impl Board {
             if (plot.at(0.5, 0.5) * 0.5).floor().as_ivec2() != tile {
                 continue;
             }
-            self.hedge(
-                &mut geo.land,
-                plot.strip(0., verge_width(plot)),
-                plot.index,
-                plot.track.map(|[gate, _]| gate),
-            );
+            let offset = verge_width(plot) * 0.5;
+            let ends = [plot.at(offset, 0.), plot.at(offset, 1.)];
+            let style = match plot.crop {
+                Settlement::Orchard => Fence::Braced,
+                Settlement::Dairy => Fence::Paddock,
+                _ => Fence::SplitRail,
+            };
+            let gate = plot.track.map(|[p, _]| p);
+            self.fence(&mut geo.land, ends, style, plot.index as u32, gate);
             match plot.crop {
                 Settlement::Orchard => {
                     plot.orchard(self.scale, |p, radius, size| {
-                        let base = point(p, self.surface(p));
                         let shade = [0x475735, 0x5c663d, 0x455039, 0x665f31][size];
-                        broadleaf(
+                        self.plant_tree(
                             &mut geo.land,
-                            base,
-                            radius * u,
+                            p,
                             (2. + 1.2 * radius) * u,
+                            radius * u,
                             shade,
+                            Species::Apple,
                         );
                     });
                 }
                 Settlement::Dairy => {
-                    // Rail fences run along the edge of flat pastures.
-                    for [a, b] in [
-                        [plot.bounds[0], plot.bounds[3]],
-                        [plot.bounds[1], plot.bounds[2]],
-                    ] {
-                        let count = (a.distance(b) * self.scale / 7.) as usize;
-                        for i in 0..count {
-                            let post = |j| {
-                                let p = a.lerp(b, j as f32 / count as f32);
-                                point(p, self.surface(p))
-                            };
-                            let v = post(i);
-                            geo.land.taper(v, 0.19 * u, 0.16 * u, 1.7 * u, 3, 0x685240);
-                            let q = post(i + 1);
-                            let high = Vec3::Y * 1.35 * u;
-                            let low = Vec3::Y * 1.1 * u;
-                            geo.land
-                                .quad(v + low, q + low, q + high, v + high, 0x91765c);
-                            geo.land
-                                .quad(q + low, v + low, v + high, q + high, 0x91765c);
-                        }
+                    for [a, b] in [[ends[0], plot.bounds[3]], [ends[1], plot.bounds[2]]] {
+                        // The long side already has a corner post.
+                        let start = a + (b - a).normalize() * (0.6 * u);
+                        self.fence(&mut geo.land, [start, b], style, plot.index as u32, gate);
                     }
                 }
                 _ => {
@@ -553,10 +510,7 @@ impl Board {
                 }
             }
             for yard in farms.yards.iter().flatten() {
-                farms.reservations.push(Rect::from_center_size(
-                    yard.centre,
-                    vec2(117., 90.) * yard.scale,
-                ));
+                farms.reservations.push(yard_bounds(yard));
                 farms
                     .reservations
                     .push(Rect::from_corners(yard.centre, yard.gate).inflate(8.));
@@ -571,37 +525,6 @@ impl Board {
 
 fn verge_width(plot: &Field) -> f32 {
     0.072_f32.min(8. / plot.width)
-}
-
-const CROWN: [Vec3; 6] = [
-    Vec3::X,
-    Vec3::new(0.309017, 0., -0.9510565),
-    Vec3::new(-0.809017, 0., -0.5877852),
-    Vec3::new(-0.809017, 0., 0.5877852),
-    Vec3::new(0.309017, 0., 0.9510565),
-    Vec3::X,
-];
-
-// A closed, five-sided crown on a short trunk. The upper and lower
-// faces share a ring so an orchard has no hidden horizontal caps.
-pub(super) fn broadleaf(land: &mut Batch, base: Vec3, radius: f32, height: f32, shade: u32) {
-    let start = land.points.len();
-    land.taper(base, 0.1 * radius, 0., height * 0.71, 3, 0x47362e);
-    let tip = base + height * Vec3::Y;
-    let fork = tip - 1.2 * radius * Vec3::Y;
-    let ring = CROWN.map(|p| p + Vec3::Y * 0.42);
-    let sun = tint(shade, 1.38);
-    let shadow = tint(shade, 0.54);
-    for &[l, r] in ring.array_windows() {
-        let [a, b] = [l, r].map(|q| fork + radius * q);
-        land.shaded_tri(
-            [a, b, tip],
-            [shade, shade, sun],
-            [l.normalize(), r.normalize(), Vec3::Y],
-        );
-        land.colored_tri(b, a, fork, [shade, shade, shadow]);
-    }
-    land.tree(start, base.y);
 }
 
 pub(super) fn envelope(bounds: [Vec2; 4]) -> Rect {
@@ -655,14 +578,77 @@ mod tests {
     use super::*;
 
     #[test]
-    fn streamed_hedges_face_up_and_leave_the_gate_clear_in_either_winding() {
+    fn field_fence_has_narrow_posts_and_open_rails() {
+        let mut board = Board::new(0);
+        board.close_detail = true;
+        let mut land = Batch::default();
+        let line = [Vec2::ZERO, vec2(0., 100.) / board.scale];
+        board.fence(&mut land, line, Fence::Braced, 123, None);
+        let mut rails = 0;
+        let mut posts = 0;
+        for tri in land.points.as_chunks::<3>().0 {
+            let pts = tri.map(|v| Vec3::from(v) * board.scale);
+            let min = pts.into_iter().reduce(Vec3::min).unwrap();
+            let max = pts.into_iter().reduce(Vec3::max).unwrap();
+            let span = max - min;
+            assert!(span.x < 0.7, "solid wall spans {} m", span.x);
+            if span.z > 3. && span.y < 0.4 {
+                rails += 1;
+            }
+            if span.z < 0.7 && span.y > 1.5 {
+                posts += 1;
+            }
+        }
+        assert!(
+            rails > 20 && posts > 20,
+            "{rails} rail and {posts} post triangles"
+        );
+    }
+
+    #[test]
+    fn units_can_cross_a_rendered_orchard_rail_away_from_the_gate() {
+        let mut board = Board::new(0);
+        board.close_detail = true;
+        let field = board
+            .fields()
+            .iter()
+            .find(|f| f.crop == Settlement::Orchard && f.track.is_none())
+            .unwrap();
+        let mut geo = Geometry::default();
+        let tile = (field.at(0.5, 0.5) * 0.5).floor().as_ivec2();
+        board.farm_detail(&mut geo, tile);
+        let mid = field.at(verge_width(field) * 0.5, 0.5);
+        // Locate a long edge of an actual upper rail, clear of the
+        // windbreak trunks that still block movement.
+        let [a, b] = geo
+            .land
+            .points
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .find_map(|tri| {
+                let [a, b, _] = tri.map(Vec3::from);
+                let h = (a.y - board.surface(a.xz())) * board.scale;
+                (a.xz().distance(b.xz()) * board.scale > 4.
+                    && (h - 1.72).abs() < 0.18
+                    && a.midpoint(b).xz().distance(mid) * board.scale < 3.)
+                    .then_some([a.xz(), b.xz()])
+            })
+            .expect("rail across the middle of the orchard edge");
+        let across = (b - a).normalize().perp() * (7. / board.scale);
+        let [from, to] = [-across, across].map(|offset| board.pos(a.midpoint(b) + offset));
+        assert!(board.map.segment_open(from, to));
+        assert_eq!(board.map.route(from, to, false), vec![to]);
+    }
+
+    #[test]
+    fn fences_have_upward_caps_and_leave_the_gate_clear_in_either_direction() {
         let board = Board::new(0);
-        let mut strip =
-            [vec2(0., 0.), vec2(0., 200.), vec2(8., 200.), vec2(8., 0.)].map(|p| p / board.scale);
+        let mut strip = [vec2(4., 0.), vec2(4., 200.)].map(|p| p / board.scale);
         let gate = vec2(4., 100.) / board.scale;
         for _ in 0..2 {
             let mut land = Batch::default();
-            board.hedge(&mut land, strip, 123, Some(gate));
+            board.fence(&mut land, strip, Fence::Paddock, 123, Some(gate));
             assert!(!land.points.is_empty());
             for tri in land.points.as_chunks::<3>().0 {
                 let [a, b, c] = tri.map(Vec3::from);
@@ -678,7 +664,7 @@ mod tests {
     }
 
     #[test]
-    fn field_margins_have_low_hedges_between_surveyed_trees() {
+    fn field_margins_have_fence_posts_between_surveyed_trees() {
         let board = Board::new(0);
         let field = board
             .fields()
@@ -701,7 +687,7 @@ mod tests {
                 let p = vec2(x, z);
                 (p - a).perp_dot(border).abs() * board.scale <= 7.
                     && (0.0..a.distance(b)).contains(&(p - a).dot(border))
-                    && (2.1..3.5).contains(&((y - board.surface(p)) * board.scale))
+                    && (2.0..2.5).contains(&((y - board.surface(p)) * board.scale))
             })
             .count();
         assert!(raised >= 24);
@@ -876,7 +862,8 @@ mod tests {
                     assert_eq!(
                         farm_counts(index, i),
                         (
-                            b.map.districts(b.id).farm_homes(i, b.farmyards(i)).len(),
+                            b.map.districts(b.id).farm_homes(i, &[]).len(),
+                            b.farmyards(i).len(),
                             *n
                         )
                     );
@@ -900,7 +887,8 @@ mod tests {
                 .enumerate()
                 .filter(|(_, site)| site.settlement.is_farm())
             {
-                let (houses, fields) = farm_counts(map, id);
+                let (village, outlying, fields) = farm_counts(map, id);
+                let houses = village + outlying;
                 assert!(houses > 0);
                 let first = assigned;
                 let mut holdings = board.farms().holdings[id].clone();
@@ -968,7 +956,8 @@ mod tests {
     #[test]
     fn orchard_detail_stays_within_the_tile_budget() {
         for map in 0..maps::COUNT {
-            let board = Board::new(map);
+            let mut board = Board::new(map);
+            board.close_detail = true;
             let tiles: std::collections::HashSet<_> = board
                 .fields()
                 .iter()

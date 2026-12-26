@@ -63,7 +63,7 @@ impl Painter<'_> {
                 let payload = manifest.map(|t| g.deck().cards[t.cargo[i - 1].card]);
                 let role = payload
                     .map(|c| models::classify(&catalog().units[c.transport.unwrap_or(c.unit)]));
-                if let Some(kind) = role.filter(|&k| k != models::Kind::Squad) {
+                if let Some(kind) = role.filter(|&k| !k.squad()) {
                     place(art.freight[team][1], pose);
                     let rig = &art.rigs[team * models::KINDS.len() + kind as usize];
                     let load =

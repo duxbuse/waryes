@@ -96,6 +96,86 @@ impl From<&Unit> for CombatUnit {
 pub struct Launch {
     pub unit: CombatUnit,
     pub slot: usize,
+    pub stage: ShotStage,
+}
+
+/// Only observed endpoints are paired. A landing can refer to the old
+/// firing position without implying a second discharge or a live sighting.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum ShotStage {
+    #[default]
+    Instant,
+    Flying {
+        aim: Point,
+        target: Option<CombatUnit>,
+        landing: u32,
+    },
+    Landed,
+}
+
+impl Launch {
+    pub fn new(unit: CombatUnit, slot: usize) -> Self {
+        Self {
+            unit,
+            slot,
+            stage: ShotStage::Instant,
+        }
+    }
+}
+
+/// Shared direct-fire timing, rounded up to whole simulation ticks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Projectile {
+    Round,
+    Rocket,
+    Missile,
+    Bomb,
+    Instant,
+}
+
+impl Projectile {
+    pub fn direct(id: &str) -> Self {
+        match id {
+            "sdf_at_launcher"
+            | "sdf_aa_rocket"
+            | "vanguard_at_launcher"
+            | "vanguard_typhoon_missile"
+            | "vanguard_rotary_missile" => Self::Rocket,
+            "aa_airborne"
+            | "aa_heat"
+            | "aa_manpads"
+            | "aa_radar"
+            | "sdf_manpad_missile"
+            | "sdf_skystrike_missile"
+            | "sdf_hellstrike_missile"
+            | "vanguard_skyguard_missile"
+            | "vanguard_skyhammer_missile"
+            | "vanguard_skystrike_missile" => Self::Missile,
+            "sdf_tactical_bomb" | "sdf_heavy_bomb_payload" | "vanguard_hellstorm_bomb" => {
+                Self::Bomb
+            }
+            "sdf_flamer"
+            | "sdf_orbital_lance"
+            | "vanguard_heavy_fusion_cannon"
+            | "vanguard_ion_cannon"
+            | "vanguard_sticky"
+            | "vanguard_saw_blade"
+            | "vanguard_shock_hammer"
+            | "vanguard_walker_fist" => Self::Instant,
+            _ if id.contains("_laser") => Self::Instant,
+            _ => Self::Round,
+        }
+    }
+
+    pub fn ticks(self, metres: f32) -> u32 {
+        let seconds = match self {
+            Self::Rocket | Self::Missile => (0.39 + metres * 0.00035).min(0.9),
+            Self::Bomb => 0.34,
+            Self::Round => (0.12 + metres * 0.00008).min(0.19),
+            Self::Instant => 0.,
+        };
+        (seconds * HZ as f32).ceil() as u32
+    }
 }
 
 /// Ordered by severity to summarise simultaneous rounds from one weapon.
@@ -137,21 +217,46 @@ impl CombatEvent {
     }
 }
 
+/// The flash and trails persist at the release point, independently of
+/// subsequent aircraft movement, departure or loss of contact.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FlareBurst {
+    pub tick: u32,
+    pub origin: Point,
+    pub heading: f32,
+    pub kind: usize,
+}
+
+impl FlareBurst {
+    pub const DURATION: u32 = HZ * 3 / 2;
+    pub const DECOY_CHANCE: f32 = 0.4;
+
+    /// Horizontal track of a flare in the fan, shared with the renderer.
+    pub fn position(self, age: f32, side: f32) -> Point {
+        let forward = glam::Vec2::from_angle(self.heading);
+        let drift = forward.perp() * (side * 52.) - forward * 28.;
+        (glam::Vec2::from(self.origin) + drift * (age / (1. + 0.6 * age))).into()
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CombatHistory {
     pub(super) events: Vec<CombatEvent>,
+    pub(super) flares: Vec<FlareBurst>,
     sequence: u32,
 }
 
 impl CombatHistory {
     pub(super) fn expire(&mut self, tick: u32) {
+        self.flares
+            .retain(|f| tick.saturating_sub(f.tick) < FlareBurst::DURATION);
         let expired = self
             .events
             .partition_point(|e| tick.saturating_sub(e.tick) >= COMBAT_WINDOW);
         self.events.drain(..expired);
     }
 
-    pub(super) fn push(&mut self, mut report: CombatEvent) {
+    pub(super) fn push(&mut self, mut report: CombatEvent) -> u32 {
         if self.events.len() == MAX_COMBAT_EVENTS {
             let priority = report.priority();
             // Prefer replacing an earlier burst from the same gun. An older
@@ -170,12 +275,13 @@ impl CombatHistory {
                     .filter(|(_, old)| old.priority() <= priority)
                     .map(|(i, _)| i)
             });
-            let Some(index) = victim else { return };
+            let Some(index) = victim else { return 0 };
             self.events.remove(index);
         }
         self.sequence += 1;
         report.id = self.sequence;
         self.events.push(report);
+        self.sequence
     }
 }
 
@@ -186,49 +292,40 @@ impl State {
         self.combat_history.get_or_insert_with(Default::default);
     }
 
-    pub(super) fn observe_discharge(
-        &self,
-        i: usize,
-        slot: usize,
-        target: Option<usize>,
-        pos: Point,
-    ) -> [CombatEvent; 2] {
-        let gunner = &self.units[i];
-        let gun_visible = self.visible(gunner);
-        let target = target.map(|j| &self.units[j]);
-        let target_visible = target.is_some_and(|u| self.visible(u));
+    pub(super) fn observe_impacts(&self, target: Option<&Unit>, pos: Point) -> [Option<Impact>; 2] {
+        let visible = target.is_some_and(|u| self.visible(u));
         [0, 1].map(|team| {
             let seen = match target {
-                Some(u) => u.team == team || target_visible,
+                Some(u) => u.team == team || visible,
                 None => self.observes_ground(team, pos),
             };
-            CombatEvent {
-                id: 0,
-                tick: self.tick,
-                source: (gunner.team == team || gun_visible).then(|| Launch {
-                    unit: gunner.into(),
-                    slot,
-                }),
-                impact: seen.then(|| Impact {
-                    pos,
-                    unit: target.map(CombatUnit::from),
-                    outcome: Outcome::Unaffected,
-                }),
-            }
+            seen.then(|| Impact {
+                pos,
+                unit: target.map(CombatUnit::from),
+                outcome: Outcome::Unaffected,
+            })
         })
     }
 
-    pub(super) fn record_discharge(&mut self, reports: [CombatEvent; 2], outcome: Outcome) {
+    pub(super) fn record_discharge(
+        &mut self,
+        reports: [CombatEvent; 2],
+        outcome: Outcome,
+    ) -> [u32; 2] {
+        let mut ids = [0; 2];
         if let Some(history) = &mut self.combat_history {
-            for (stream, mut report) in Arc::make_mut(history).iter_mut().zip(reports) {
+            for (team, (stream, mut report)) in
+                Arc::make_mut(history).iter_mut().zip(reports).enumerate()
+            {
                 if let Some(impact) = &mut report.impact {
                     impact.outcome = outcome;
                 }
                 if report.source.is_some() || report.impact.is_some() {
-                    stream.push(report);
+                    ids[team] = stream.push(report);
                 }
             }
         }
+        ids
     }
 }
 
@@ -262,7 +359,7 @@ mod tests {
             ..hidden
         };
         let routine = CombatEvent {
-            source: Some(Launch { unit, slot: 0 }),
+            source: Some(Launch::new(unit, 0)),
             ..hidden
         };
         s.record_discharge([loss, loss], Outcome::Destroyed);

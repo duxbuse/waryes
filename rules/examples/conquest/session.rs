@@ -1,8 +1,11 @@
 use super::*;
-use isle_rules::{Reinforcement, Travel};
+use isle_rules::{DEFAULT_DIFFICULTY, DIFFICULTIES, Reinforcement, Travel};
 
 const SIDES: [&str; 2] = ["player", "enemy"];
-const DIFFICULTIES: [&str; 3] = ["Easy", "Medium", "Hard"];
+
+fn shift_team(shift: i32) -> Option<&'static str> {
+    (shift != 0).then_some(SIDES[usize::from(shift > 0)])
+}
 
 fn number(v: &Value) -> Result<u32, &'static str> {
     v.as_u64()
@@ -27,18 +30,24 @@ impl Spec {
             let name = override_name
                 .as_ref()
                 .or(settings.difficulty.as_ref())
-                .map_or("Medium", String::as_str);
+                .map_or(DIFFICULTIES[DEFAULT_DIFFICULTY], String::as_str);
             DIFFICULTIES
                 .iter()
                 .position(|&d| d == name)
-                .ok_or("Expected Easy, Medium or Hard")
+                .ok_or_else(|| format!("Expected one of {}", DIFFICULTIES.join(", ")))
+        };
+        let selected = |team, choice: &Option<Value>| {
+            choice.as_ref().map_or_else(
+                || Ok(catalog().starters[catalog().starter_for_seat(team, 0)].clone()),
+                deck,
+            )
         };
         Ok(Self {
             map: settings.map,
             seed: settings.seed.unwrap_or(settings.map as u32 + 1),
             decks: [
-                deck(settings.player_deck.as_ref().unwrap_or(&json!(0)))?,
-                deck(settings.enemy_deck.as_ref().unwrap_or(&json!(4)))?,
+                selected(0, &settings.player_deck)?,
+                selected(1, &settings.enemy_deck)?,
             ],
             level: [
                 level(&settings.player_difficulty)?,
@@ -106,7 +115,6 @@ impl Spec {
         let mut owners = vec![None; game.state.zones.len()];
         let (mut invalid, mut contested, mut captures, mut changes) = (0u32, 0u32, 0u32, 0u32);
         let (mut first, mut last, mut leader, mut early) = (None, None, None, None);
-        let mut recovered = 0;
         let bound = game.state.map().size * 0.5;
         while game.state.phase == Phase::Playing && game.state.tick < ticks.unwrap_or(u32::MAX) {
             game.step();
@@ -139,9 +147,6 @@ impl Spec {
                 }
                 leader = front;
             }
-            if let Some(n) = s.relay.as_ref().and_then(|r| r.recovered) {
-                recovered = n;
-            }
         }
         let s = game.state;
         let finished = s.phase == Phase::Finished;
@@ -154,10 +159,8 @@ impl Spec {
             "tick_limit"
         } else if s.tick >= s.duration() {
             "time"
-        } else if s.scores.iter().any(|&n| n >= s.goal()) {
-            "target"
         } else {
-            "locked"
+            "target"
         };
         let side = |team: usize| {
             let deck = &s.decks[team];
@@ -177,10 +180,10 @@ impl Spec {
         Ok(
             json!({"type":"match_completed","seed":seed,"map":self.map,"name":s.map().name,"ticks":s.tick,
             "seconds":s.tick as f64/HZ as f64,"finished":finished,"outcome":outcome,"reason":reason,
-            "score":{"player":s.scores[0],"enemy":s.scores[1]},"goal":s.goal(),"overtime":s.overtime,
+            "score":{"player":s.scores[0],"enemy":s.scores[1]},"goal":s.goal(),"overtime":false,
             "captures":captures,"firstCaptureTick":first,"lastCaptureTick":last,"leadChanges":changes,
             "leaderAtTwoMinutes":early.map(|i|SIDES[i]),"contestedTicks":contested,"invalidPositionTicks":invalid,
-            "relayRecovered":recovered,"player":side(0),"enemy":side(1)}),
+            "zoneShiftMetres":s.zone_offset_metres(),"zoneShiftTeam":shift_team(s.zone_offset_metres()),"player":side(0),"enemy":side(1)}),
         )
     }
 }
@@ -194,8 +197,7 @@ pub(super) struct Session {
 
 impl Session {
     pub fn started(&self) -> Value {
-        let mut map = map_info(self.state.map_id);
-        map["victoryPoints"] = json!(self.state.goal());
+        let map = map_info(self.state.map_id);
         json!({"type":"session_started","seed":self.seed,"map":map,"snapshot":self.snapshot(0),
             "playerDeck":self.state.decks[0].id,"enemyDeck":self.state.decks[1].id})
     }
@@ -237,7 +239,8 @@ impl Session {
         json!({"type":"snapshot","tick":state.tick,"phase":state.phase,"winner":state.winner.map(|i|SIDES[i]),
             "playerId":SIDES[seat],"credits":state.credits[seat],"remainingByCard":state.remaining[seat],
             "scores":{"player":state.scores[0],"enemy":state.scores[1]},"units":roster,"zones":state.zones,
-            "relay":state.relay,"hangar":state.hangar,"deliveries":state.deliveries,"trains":state.trains,"buildings":state.buildings,"overtime":state.overtime})
+            "captureZones":capture_zones(state.map(), |p| state.zone_position(p)),"zoneShiftMetres":state.zone_offset_metres(),"zoneShiftTeam":shift_team(state.zone_offset_metres()),
+            "relay":state.relay,"hangar":state.hangar,"deliveries":state.deliveries,"trains":state.trains,"buildings":state.buildings,"overtime":false})
     }
 
     pub fn handle(&mut self, action: &str, mut input: Value) -> Reply {

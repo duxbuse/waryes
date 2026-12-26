@@ -235,13 +235,12 @@ fn tall_setup_keeps_the_controls_and_briefing_next_to_the_map() {
 }
 
 #[test]
-fn home_setup_and_deployment_explain_enter() {
+fn home_setup_and_deployment_show_plain_action_labels() {
     let mut g = Game::default();
     for size in [vec2(1280., 720.), vec2(1280., 1563.)] {
         g.size = size;
         let home = layout(&g);
-        assert!(action(&home, Action::Setup).content.contains("Enter"));
-        assert!(action(&home, Action::Setup).content.contains("Play"));
+        assert_eq!(action(&home, Action::Setup).content, "Play");
         assert!(home.iter().all(|i| !i.content.contains(g.map().name)
             && !i.content.contains(&g.chosen().name)));
         assert!(
@@ -262,10 +261,9 @@ fn home_setup_and_deployment_explain_enter() {
                 .content
                 .contains(&g.chosen().name)
         );
-        assert!(
-            action(&setup, Action::Launch(Room::Practice))
-                .content
-                .contains("Enter")
+        assert_eq!(
+            action(&setup, Action::Launch(Room::Practice)).content,
+            "Deploy"
         );
         assert!(setup.iter().all(|i| !i.content.contains("Seat 1")
             && !i.content.contains("Host on LAN")
@@ -274,16 +272,12 @@ fn home_setup_and_deployment_explain_enter() {
         check_controls(&g, &setup);
         g.launch(Room::Practice);
         let empty = layout(&g);
-        assert!(action(&empty, Action::Vote).content.contains("Start empty"));
-        assert!(
-            action(&empty, Action::Starter)
-                .content
-                .contains("Deploy starter")
-        );
+        assert_eq!(action(&empty, Action::Vote).content, "Start empty");
+        assert_eq!(action(&empty, Action::Starter).content, "Deploy starter");
         g.perform(Action::Starter);
         let deployed = layout(&g);
         let start = action(&deployed, Action::Vote);
-        assert!(start.content.contains("Enter") && !start.content.contains("starter"));
+        assert_eq!(start.content, "Start battle");
         assert!(hit(&g, start.rect.center()) == Some(Action::Vote));
         g.perform(Action::Leave);
     }
@@ -306,7 +300,7 @@ fn setup_previews_match_every_flag_alongside_the_permanent_roster() {
                 .unwrap()
                 .rect;
             let mut labels: Vec<Rect> = vec![];
-            for zone in &g.map().zones {
+            for zone in g.map().zones.iter() {
                 let flag = items
                     .iter()
                     .find(|i| {
@@ -333,10 +327,9 @@ fn setup_previews_match_every_flag_alongside_the_permanent_roster() {
     }
     g.perform(Action::ToggleFriend(0, 0));
     let host = layout(&g);
-    assert!(
-        action(&host, Action::Launch(Room::Online))
-            .content
-            .contains("Enter")
+    assert_eq!(
+        action(&host, Action::Launch(Room::Online)).content,
+        "Create invites"
     );
     // Inviting a team-mate keeps the opposing CPU configurable.
     action(&host, Action::Difficulty);
@@ -439,7 +432,7 @@ fn replay_shows_recorded_duration_and_the_speed_control_separately() {
     assert!(exit.rect.min.x > forward.rect.max.x);
     assert!(
         exit.rect.width() > forward.rect.width(),
-        "Allow for the Esc hint"
+        "Result needs more room than the seek button"
     );
     g.cursor = Some(action(&items, Action::Scrub).rect.max);
     g.perform(Action::Scrub);

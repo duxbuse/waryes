@@ -127,7 +127,7 @@ impl Pose {
             return;
         }
         self.age += dt;
-        let walking = matches!(kind, Kind::Squad | Kind::Walker);
+        let walking = matches!(kind, Kind::Squad | Kind::JumpSquad | Kind::Walker);
         let facing_target = u.aim > 0
             && !u.plane()
             && unit
@@ -155,7 +155,8 @@ impl Pose {
         let bank = match kind {
             Kind::Jet => jet_bank(turning / dt),
             Kind::Lift if u.airborne() => turn * 0.21,
-            Kind::Walker | Kind::Squad => 0.,
+            Kind::Bike => turn * 0.26,
+            Kind::Walker | Kind::JumpSquad | Kind::Squad => 0.,
             _ => turn * 0.038,
         };
         let response = 1. - (-10. * dt).exp();
@@ -173,7 +174,7 @@ impl Pose {
         self.pitch += (speed - self.speed) * response * 0.065;
         self.pitch *= (-8. * dt).exp();
         self.speed += (speed - self.speed) * response;
-        if kind == Kind::Squad {
+        if kind.squad() {
             let cover = if self.speed.abs() < 0.08 {
                 ((75. - u.morale) / 50.).clamp(0., 1.)
             } else {
@@ -197,7 +198,10 @@ impl Pose {
             .active
             .iter()
             .filter_map(|effect| {
-                let shot = effect.event.source?;
+                let shot = effect
+                    .event
+                    .source
+                    .filter(|s| s.stage != isle_rules::ShotStage::Landed)?;
                 (effect.age < 0.26 && shot.unit.id == u.id && shot.slot == 0)
                     .then_some((effect, shot))
             })
@@ -220,7 +224,7 @@ impl Pose {
             return;
         }
         if let Some((effect, shot)) = firing {
-            if let Some(strike) = effect.event.impact {
+            if let Some(strike) = effect.visual_impact() {
                 let vector = Vec2::from(strike.pos) - Vec2::from(shot.unit.pos);
                 if vector.length_squared() > 0.01 {
                     self.turret = vector.to_angle();
@@ -307,7 +311,7 @@ impl Pose {
             }
             // Pivot about the feet as weight transfers from leg to leg.
             Kind::Walker => (0.011 * (1.71 * t).cos(), 0.022 * (1.22 * t).sin()),
-            Kind::Towed | Kind::FieldGun | Kind::Base | Kind::Squad => return,
+            Kind::Towed | Kind::FieldGun | Kind::Base | Kind::JumpSquad | Kind::Squad => return,
             Kind::Battery if dismounted_gun(u) => return,
             // Low amplitude, two engine frequencies so the suspension beats
             // gently without a whole column rocking in perfect unison.
@@ -353,7 +357,7 @@ impl Pose {
             body.rotation *=
                 Quat::from_rotation_z(self.pitch) * Quat::from_rotation_x(self.bank + self.impact);
         }
-        if role(u) != Kind::Squad {
+        if !role(u).squad() {
             self.rest_pose(u, &mut body);
         }
         (rig.body, body)
@@ -399,7 +403,7 @@ fn cadence(kind: Kind, speed: f32) -> f32 {
 
 pub(crate) fn replay_stride(kind: usize, heading: f32, velocity: Vec2) -> f32 {
     let kind = models::classify(&catalog().units[kind]);
-    if !matches!(kind, Kind::Squad | Kind::Walker) {
+    if !matches!(kind, Kind::Squad | Kind::JumpSquad | Kind::Walker) {
         return 0.;
     }
     let speed = velocity
@@ -813,10 +817,7 @@ mod tests {
     fn shot_moves_the_primary_barrel_only_and_uses_known_endpoints() {
         let mut g = match_view();
         let gun = tank();
-        let launch = Launch {
-            unit: CombatUnit::from(&gun),
-            slot: 0,
-        };
+        let launch = Launch::new(CombatUnit::from(&gun), 0);
         g.feedback.active.push(Effect {
             flight: Default::default(),
             age: 0.025,

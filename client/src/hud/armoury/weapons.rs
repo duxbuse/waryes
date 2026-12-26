@@ -3,7 +3,35 @@ use super::*;
 use art::WeaponArt;
 use icons::Icon;
 use inspect::Hover;
-use isle_rules::catalog::{AirDefence, UnitType, Weapon};
+use isle_rules::{
+    Battery, Unit,
+    catalog::{AirDefence, UnitType, Weapon},
+};
+
+static TURN_HINT: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "A turn over {}° requires packing and setting up before aiming. Hitching starts when the truck arrives.",
+        Battery::ARC_DEGREES
+    )
+});
+static PLANE_HINT: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "Planes fire within {}° either side of the nose.",
+        Unit::PLANE_FIRE_HALF_ANGLE_DEG
+    )
+});
+static LAUNCH_HINT: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "Launching reveals the team to nearby helicopters for {} s.",
+        tick_seconds(Unit::EXPOSURE_TICKS)
+    )
+});
+static MORALE_HINT: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "Base morale loss per hit. Units at {} morale or less cannot fire.",
+        Unit::SUPPRESSED_MORALE
+    )
+});
 
 pub(super) fn draw(l: &mut Layout, a: &Armoury, hover: &mut Hover) {
     let unit = &catalog().units[a.focus()];
@@ -38,11 +66,7 @@ pub(super) fn draw(l: &mut Layout, a: &Armoury, hover: &mut Hover) {
             if rank > 0 { GREEN } else { MUTED },
             CLEAR,
         );
-        hover.stat(
-            rect,
-            "Crew timings",
-            "A turn over 3° requires packing and setting up before aiming. Hitching starts when the truck arrives.",
-        );
+        hover.stat(rect, "Crew timings", TURN_HINT.as_str());
     } else {
         l.label([310., 161., 430., 30.], &unit.name, 17., IVORY);
     }
@@ -113,7 +137,7 @@ impl Profile<'_> {
                 Icon::Direct,
                 "Direct",
                 if self.unit.category == "AIR" {
-                    "Planes fire within 45° either side of the nose."
+                    PLANE_HINT.as_str()
                 } else {
                     "The unit must face the target before firing this fixed weapon."
                 },
@@ -184,7 +208,14 @@ impl Profile<'_> {
             15.
         };
         let mode_y = y + h / 2. - if extra_line { line * 0.5 } else { 0. };
-        l.label([x, mode_y - line, title_end - x, line], title, size, GOLD);
+        let mut name_end = title_end;
+        if let Some(radius) = w.terrain_destruction {
+            name_end -= 78.;
+            let badge = [name_end, mode_y - line, 78., line];
+            l.label(badge, format!("Crater {radius} m"), 12., IVORY);
+            hover.stat(badge, "Terrain destruction", "Clears trees and digs infantry cover. The listed radius grows with repeated strikes. Smoke leaves the ground intact.");
+        }
+        l.label([x, mode_y - line, name_end - x, line], title, size, GOLD);
         if let Some(stats) = stats {
             let (area, font) = if extra_line {
                 ([x, mode_y + line, 738. - x, line], 13.)
@@ -234,7 +265,7 @@ impl Profile<'_> {
             format!("{} s reload", w.reload)
         };
         let accuracy = w.accuracy_at(self.rank);
-        let moving = w.moving_accuracy.map_or_else(
+        let moving = w.moving_accuracy_at(self.rank).map_or_else(
             || "-".to_string(),
             |chance| format!("{:.0}%", chance * 100.),
         );
@@ -283,7 +314,7 @@ impl Profile<'_> {
                 } else if burst {
                     "Rounds per burst. The weapon reloads automatically after each burst."
                 } else if fixed {
-                    "Launching reveals the team to nearby helicopters for 3 seconds."
+                    LAUNCH_HINT.as_str()
                 } else if w.smoke.is_some() {
                     "Explosive and smoke shells share this ammunition. Both need resupply when empty."
                 } else if self.unit.limited_ammo() {
@@ -297,12 +328,22 @@ impl Profile<'_> {
                 "Accuracy",
                 format!("{:.0}% / {moving}", accuracy * 100.),
                 accuracy > w.accuracy,
-                if w.moving_accuracy.is_none() {
+                if w.guided {
+                    if w.moving_accuracy.is_none() {
+                        "Guided missiles keep their accuracy at all ranges. Stop to aim and fire."
+                    } else if self.unit.category == "AIR" {
+                        "Guided missiles keep their accuracy at all ranges. Planes use moving accuracy."
+                    } else {
+                        "Stationary / moving. Guided missiles keep their accuracy at all ranges."
+                    }
+                } else if !w.uses_direct_falloff() {
                     "Stationary / moving. A dash means the unit must stop to aim and fire."
+                } else if w.moving_accuracy.is_none() {
+                    "Accuracy at half range. Closer shots are more accurate. Stop to aim and fire."
                 } else if self.unit.category == "AIR" {
-                    "Stationary / moving. Planes always use moving accuracy, even while circling."
+                    "Accuracy at half range. Planes always use moving accuracy, even while circling."
                 } else {
-                    "Stationary / moving. Distance and cover reduce hit chances."
+                    "Stationary / moving at half range. Longer shots and cover reduce accuracy."
                 },
             ),
             (
@@ -332,7 +373,7 @@ impl Profile<'_> {
                 "Morale loss",
                 w.morale_loss.to_string(),
                 false,
-                "Base morale loss per hit. Units at 20 morale or less cannot fire.",
+                MORALE_HINT.as_str(),
             ),
         ];
         let (label_size, size, line, side) = if row < 40. {

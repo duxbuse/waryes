@@ -28,7 +28,6 @@ fn setup(g: &mut Game) {
     g.sim = None;
     g.settings.edge = 0;
     g.settings.fog = false;
-    g.guidance_dismissed = true;
     g.selected = vec![1];
     let tank = |id, name: &str, pos, owner| {
         let kind = catalog().units.iter().position(|u| u.id == name).unwrap();
@@ -238,7 +237,7 @@ fn stage(g: &mut Game, n: usize) {
         13 => {
             let s = &mut g.view.state;
             let dest = s.map().zones[5].pos;
-            let map = s.map();
+            let map = &s.map().clone();
             let start = map.entries[0][1];
             let card = s.decks[0]
                 .cards

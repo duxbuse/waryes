@@ -135,10 +135,7 @@ fn stage(mut g: ResMut<Game>, mut take: ResMut<Take>) {
         state.combat.push(CombatEvent {
             id: n as u32 + 1,
             tick: state.tick,
-            source: Some(Launch {
-                unit: CombatUnit::from(gun),
-                slot,
-            }),
+            source: Some(Launch::new(CombatUnit::from(gun), slot)),
             impact: Some(Impact {
                 pos: victim.pos,
                 unit: Some(CombatUnit::from(victim)),

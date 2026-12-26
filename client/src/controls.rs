@@ -78,7 +78,7 @@ impl Game {
     }
 
     pub(super) fn placing(&self) -> bool {
-        self.relaunch.is_some() || self.buying.is_some()
+        !self.selected_planes.is_empty() || self.buying.is_some()
     }
 
     pub(super) fn cycle_type(&mut self) -> bool {
@@ -268,7 +268,7 @@ impl Game {
             Action::Mode(Mode::AttackGround) if queue => {
                 self.choose_mode(Mode::AttackGround);
                 self.gestures.queue_fire = true;
-                self.message("Queue fire · Choose a target");
+                self.message("Queued fire");
             }
             _ => return Some(action),
         }
@@ -425,9 +425,9 @@ impl Game {
             return if key(H::ReplayPause) {
                 Some(Action::Pause)
             } else if key(H::Rewind) {
-                Some(Action::Seek(-10))
+                Some(Action::Seek(-crate::replay::SEEK_SECONDS))
             } else if key(H::Forward) {
-                Some(Action::Seek(10))
+                Some(Action::Seek(crate::replay::SEEK_SECONDS))
             } else {
                 None
             };
@@ -491,11 +491,21 @@ impl Game {
                 return Some(Action::Mode(Mode::Reposition));
             }
             if key(H::Smoke) && self.state().phase == Phase::Playing {
+                // Keep the key on manual aircraft even after firing. A second
+                // press must not spend a mixed selection's vehicle smoke.
+                if self
+                    .controlled_selection()
+                    .any(|u| u.present() && u.can_fly() && u.auto_evade_disabled)
+                {
+                    return self.shortcut(Action::Command(Command::Flares));
+                }
                 if let Some(action) = self.smoke_shortcut() {
                     return Some(action);
                 }
-                self.message(if self.controlled_selection().any(|u| u.smoke_spent) {
-                    "Rearm near a supply truck"
+                self.message(if self.controlled_selection().all(Unit::can_fly) {
+                    "Turn off Auto evade to fire flares"
+                } else if self.controlled_selection().any(|u| u.smoke_spent) {
+                    "Smoke depleted"
                 } else {
                     "No smoke available"
                 });
@@ -527,7 +537,7 @@ impl Game {
         if !self.field_open()
             || self.confirm
             || self.options
-            || self.airwing
+            || self.airwing && self.state().phase != Phase::Playing
             || self.guide.is_some()
         {
             self.gestures.zoom = None;
@@ -547,7 +557,7 @@ impl Game {
             || self.gestures.stroke.is_some()
             || c.buttons.any_pressed(pointer_buttons)
             || c.buttons.any_just_pressed(pointer_buttons);
-        let roster = hud::over_roster(self, cursor) && self.can_order();
+        let roster = !self.airwing && hud::over_roster(self, cursor) && self.can_order();
         // Stop any residual zoom as soon as the player commits to a click.
         if pointing || grabbing {
             self.gestures.zoom = None;

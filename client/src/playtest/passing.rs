@@ -49,7 +49,6 @@ pub(super) fn install(app: &mut App, folder: PathBuf) {
     g.settings.edge = 0;
     g.settings.fog = false;
     g.opening_view = false;
-    g.guidance_dismissed = true;
     g.sim = None;
     g.zoom = g.zoom_for_width(240.);
     let mut state = column();

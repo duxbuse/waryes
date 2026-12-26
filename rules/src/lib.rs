@@ -1,14 +1,18 @@
 //! Stellar Siege. The renderer, local driver and authoritative peer all use the
 //! same game types. Positions are [x,z] in metres relative to the map centre.
 mod battle;
-pub use battle::PendingShell;
+pub use battle::assault::{
+    CHARGE_RUN_UP, CloseCombat, JUMP_COOLDOWN, JUMP_RANGE, JUMP_TICKS, PLANT_TICKS,
+};
 pub use battle::battery::{Battery, Emplacement};
 pub use battle::bot::BotMemory;
 pub use battle::feedback::{
-    COMBAT_WINDOW, CombatEvent, CombatHistory, CombatUnit, Impact, Launch, MAX_COMBAT_EVENTS,
-    Outcome, SHELL_METRES_PER_SECOND, ShellKind, ShellTrace,
+    COMBAT_WINDOW, CombatEvent, CombatHistory, CombatUnit, FlareBurst, Impact, Launch,
+    MAX_COMBAT_EVENTS, Outcome, Projectile, SHELL_METRES_PER_SECOND, ShellKind, ShellTrace,
+    ShotStage,
 };
 pub use battle::smoke::{GRENADE_RANGE, SmokeCanister, SmokeScreen, smoke_blocks};
+pub use battle::{PendingShell, PendingShot};
 pub mod catalog;
 pub mod maps;
 #[cfg(test)]
@@ -17,6 +21,10 @@ mod tests;
 use catalog::Deck;
 use serde::{Deserialize, Serialize};
 
+pub const DIFFICULTIES: [&str; 3] = ["Easy", "Medium", "Hard"];
+pub const DEFAULT_DIFFICULTY: usize = 1;
+pub const TEAM_LIMIT: usize = 5;
+pub const PLAYER_LIMIT: usize = 2 * TEAM_LIMIT;
 pub const AIRWING_LIMIT: usize = 9;
 pub const HZ: u32 = 60;
 pub const TRAIN_CAPACITY: usize = 5;
@@ -40,12 +48,30 @@ pub struct Train {
     pub wrecked_wagons: usize,
 }
 
+pub const MAX_ORDERS: usize = 32;
+pub const DELIVERY_DELAY_TICKS: u32 = 3 * HZ;
+pub const STICKY_FUSE_TICKS: u32 = 2 * HZ;
+pub const CAPTURE_TICKS: u32 = 3 * HZ;
+pub const RELAY_INTERVAL_TICKS: u32 = 10 * 60 * HZ;
+pub const RELAY_WARNING_TICKS: u32 = 2 * 60 * HZ;
+pub const RELAY_REMINDER_TICKS: u32 = 60 * HZ;
+/// Side length of the square hold area, in metres.
+pub const RELAY_SIZE: f32 = 440.;
+pub const MAX_RELAY_SHIFTS: i8 = ((REGULATION_MINUTES * 60 * HZ - 1) / RELAY_INTERVAL_TICKS) as i8;
+pub const RELAY_HOLD_TICKS: u32 = 15 * HZ;
+pub const RELAY_SHIFT_METRES: u32 = 500;
+pub const RELAY_SLIDE_TICKS: u32 = 30 * HZ;
+pub const RELAY_RESULT_TICKS: u32 = 5 * HZ;
 pub const RELAY_OPEN_TICKS: u32 = 5 * 60 * HZ;
+pub const SUPPLY_SERVICE_TICKS: u32 = 4 * HZ;
+pub const CANISTER_SMOKE_TICKS: u32 = 45 * HZ;
+pub const SMOKE_CONTACT_RANGE: f32 = 8.;
 pub const LANDING_TICKS: u32 = 2 * HZ;
 /// Time a dismounted squad needs to complete a field defence.
 pub const DIG_IN_TICKS: u32 = 30 * HZ;
-/// All authored boards share one clock, independent of their physical width.
-pub const REGULATION_MINUTES: u32 = 51;
+/// All maps use the same time limit and victory target.
+pub const REGULATION_MINUTES: u32 = 40;
+pub const VICTORY_POINTS: u32 = 2_000;
 /// Distance from the centre to the normal deployment line, in map widths.
 pub const DEPLOYMENT_FRONT: f32 = 0.35;
 pub const START_CREDITS: u32 = 1500;
@@ -96,6 +122,12 @@ pub enum Action {
     },
     /// Automatically visit a stocked FOB when idle and empty.
     AutoRefill(bool),
+    /// Fire hull smoke and reverse when targeted by a guided missile.
+    AutoSmoke(bool),
+    /// Dodge guided missiles and release flares when available.
+    AutoEvade(bool),
+    /// Release the aircraft's flare burst without changing course.
+    Flares,
 }
 
 /// Drag orders preserve a direction. A relocating battery covers the same
@@ -169,6 +201,15 @@ pub enum Order {
         heading: f32,
         queue: bool,
     },
+    /// Buy a ready aircraft for the Airwing without assigning a destination.
+    BuyPlane(usize),
+    /// Dispatch one selection in order, with a single receipt.
+    LaunchPlanes {
+        ids: Vec<u32>,
+        pos: Point,
+        gate: Option<usize>,
+        movement: Travel,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -214,6 +255,8 @@ pub enum WeaponPhase {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Unit {
+    #[serde(default)]
+    pub close: CloseCombat,
     pub air_slot: Option<usize>,
     pub id: u32,
     pub team: usize,
@@ -224,6 +267,12 @@ pub struct Unit {
     /// Fraction of the last movement step lost to rounding. Host simulation only.
     #[serde(skip)]
     pub movement_residual: Point,
+    /// Actual displacement last tick, for leading a moving contact.
+    #[serde(skip)]
+    pub last_step: Point,
+    /// Idle helicopters return here after the last incoming missile passes.
+    #[serde(skip)]
+    pub hover_station: Option<Point>,
     /// The planned wall keeps its orientation when the crew turns to fight.
     #[serde(skip)]
     pub defense_heading: Option<f32>,
@@ -250,19 +299,31 @@ pub struct Unit {
     pub ammo: Vec<u32>,
     #[serde(default)]
     pub smoke_spent: bool,
-    #[serde(skip)]
+    /// Opt-out so new vehicles and older saved units react by default.
+    #[serde(default)]
+    pub auto_smoke_disabled: bool,
+    /// Aircraft respond by default, even after spending their flares.
+    #[serde(default)]
+    pub auto_evade_disabled: bool,
+    /// One automatic countermeasure burst per aircraft until rearmed.
+    #[serde(default)]
+    pub flares_spent: bool,
+    #[serde(default)]
     pub smoke_service: u32,
     pub veterancy: u32,
     pub kills: u32,
     #[serde(default)]
     pub points_destroyed: u32,
+    /// Credit toward the next rank, separate from lifetime kill value.
+    #[serde(default)]
+    pub promotion_points: u32,
     pub routing: bool,
     pub supply: u32,
     #[serde(default)]
     pub supply_points: u32,
     #[serde(default)]
     pub auto_refill: bool,
-    #[serde(skip)]
+    #[serde(default)]
     pub refill_ticks: u32,
     pub elapsed: u32,
     /// Command helicopter descent progress. Counts back down on takeoff.
@@ -317,9 +378,14 @@ pub struct Delivery {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Aircrew {
     pub slot: usize,
+    #[serde(default)]
+    pub auto_evade_disabled: bool,
     pub kills: u32,
     #[serde(default)]
     pub points_destroyed: u32,
+    /// Credit toward the next rank, separate from lifetime kill value.
+    #[serde(default)]
+    pub promotion_points: u32,
     pub veterancy: u32,
 }
 
@@ -338,6 +404,9 @@ pub struct Aircraft {
     pub card: usize,
     pub crew: Aircrew,
     pub service: Service,
+    /// Completion ticks indexed by Service, including concurrent shorter jobs.
+    #[serde(default)]
+    pub service_until: [u32; 3],
     pub ready: u32,
 }
 
@@ -349,7 +418,9 @@ pub struct Relay {
     pub side: Option<usize>,
     pub held: u32,
     pub contested: bool,
-    pub recovered: Option<u32>,
+    /// Trailing team at announcement. A tie lets either team pull the zones.
+    pub beneficiary: Option<usize>,
+    pub resolved: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -413,9 +484,17 @@ pub struct State {
     /// Authoritative flights are private, including in headless matches.
     #[serde(skip)]
     pub pending_shells: Vec<PendingShell>,
+    #[serde(skip)]
+    pub pending_shots: Vec<PendingShot>,
     /// Current sightings with hidden endpoints removed.
     #[serde(default)]
     pub shells: Vec<ShellTrace>,
+    /// Visible missile corrections keyed by the seat's launch event ID.
+    #[serde(default)]
+    pub guidance: Vec<(u32, Point)>,
+    /// Only bursts visible to this seat at release.
+    #[serde(default)]
+    pub flares: Vec<FlareBurst>,
     #[serde(default)]
     pub smoke: Vec<SmokeScreen>,
     #[serde(default)]
@@ -425,8 +504,9 @@ pub struct State {
     pub combat_history: Option<std::sync::Arc<[CombatHistory; 2]>>,
     pub zones: Vec<Control>,
     pub buildings: Vec<f32>,
+    #[serde(default)]
+    pub terrain: maps::Terrain,
     pub defenses: Vec<Defense>,
-    pub overtime: bool,
     pub winner: Option<usize>,
     pub deliveries: Vec<Delivery>,
     #[serde(default)]
@@ -434,6 +514,9 @@ pub struct State {
     pub hangar: Vec<Aircraft>,
     pub cpu: Vec<Cpu>,
     pub relay: Option<Relay>,
+    /// Net pulls at the destination. West is negative, east is positive.
+    #[serde(default)]
+    pub zone_shift: i8,
     pub next_id: u32,
     pub rng: u32,
     /// Host-only decisions. Never include abandoned routes or losses in guest views.
@@ -458,17 +541,21 @@ impl State {
     pub fn phase(&self) -> Phase {
         self.phase
     }
-    pub fn map(&self) -> &'static maps::Map {
-        maps::get(self.map_id)
+    pub fn map(&self) -> &maps::Map {
+        self.terrain.map_for(self.map_id, self.zone_shift)
+    }
+    /// Net displacement of the live capture boundaries, rounded to metres.
+    pub fn zone_offset_metres(&self) -> i32 {
+        (self.zone_shift as f32 * RELAY_SHIFT_METRES as f32 + self.zone_slide_offset()).round()
+            as i32
     }
     pub fn regulation(&self) -> u32 {
         REGULATION_MINUTES * 60 * HZ
     }
     pub fn duration(&self) -> u32 {
-        self.regulation() + if self.overtime { 30 * HZ } else { 0 }
+        self.regulation()
     }
     pub fn goal(&self) -> u32 {
-        let points: u32 = self.map().zones.iter().map(|z| z.points).sum();
-        (self.regulation() * points + 3 * SCORE_TICKS / 2) / (3 * SCORE_TICKS)
+        VICTORY_POINTS
     }
 }

@@ -3,6 +3,7 @@
   "name": "Orbital Lance",
   "range": 40000,
   "penetration": 500,
+  "terrainDestruction": 14,
   "damage": 500,
   "suppression": 1000,
   "rateOfFire": 1,

@@ -190,7 +190,12 @@ impl Squad {
             let member = &mut self.members[i];
             member.slot = slot;
             member.show = self.age >= i as f32 * 0.095 || (!self.inside && member.show);
-            if dt > 0. && member.show {
+            if u.close.flight_ticks > 0 {
+                member.show = true;
+                member.pos = anchor + offset;
+                member.turn = None;
+                member.pose.advance(u, member.pos, dt);
+            } else if dt > 0. && member.show {
                 let target = member.waypoint(map, goal, anchor, self.anchor);
                 let gap = member.pos.distance(target);
                 // The tail can jog to catch up after a turn. Keep the group
@@ -223,12 +228,14 @@ impl Squad {
             .map(move |(i, m)| {
                 let rig = if i == 0 {
                     &art.rigs[kind]
+                } else if catalog().units[u.kind].jump_pack() {
+                    &art.jumpers[u.team]
                 } else {
                     &art.riflemen[u.team]
                 };
                 let pos = m.pos * scale;
                 let ground =
-                    painter.ground(pos) + Vec3::Y * (vehicle_lift(painter.g, m.pos) * scale);
+                    painter.ground(pos) + Vec3::Y * (elevation(painter.g, u, m.pos) * scale);
                 let body = Transform::from_translation(ground)
                     .with_rotation(painter.ground_rotation(pos, k, u.heading))
                     .with_scale(Vec3::splat(k));

@@ -1,0 +1,57 @@
+{
+  "id": "vanguard_spur",
+  "name": "Spur Assault Bike",
+  "cost": 45,
+  "icon": "assets/icons/units/vanguard/vanguard_recon_bike.png",
+  "modelCount": 1,
+  "health": 6,
+  "speed": {
+    "road": 180,
+    "offRoad": 90,
+    "rotation": 12
+  },
+  "armor": {
+    "front": 5,
+    "side": 5,
+    "rear": 0,
+    "top": 0
+  },
+  "fuel": null,
+  "autonomy": null,
+  "optics": "Normal",
+  "stealth": "Medium",
+  "forwardDeploy": 0,
+  "weapons": [
+    {
+      "weaponId": "vanguard_kinetic_pistol",
+      "count": 1,
+      "maxAmmo": 20,
+      "turretMounted": false
+    },
+    {
+      "weaponId": "vanguard_saw_blade",
+      "count": 1,
+      "maxAmmo": 1,
+      "turretMounted": false,
+      "stationaryOnly": true
+    },
+    {
+      "weaponId": "vanguard_sticky",
+      "count": 1,
+      "maxAmmo": 1,
+      "turretMounted": false,
+      "stationaryOnly": true
+    }
+  ],
+  "category": "INF",
+  "tags": [
+    "assault_bike",
+    "fast"
+  ],
+  "isCommander": false,
+  "commanderAuraRadius": 0,
+  "transportCapacity": 0,
+  "canBeTransported": false,
+  "transportSize": 1,
+  "veterancyBonus": 0.1
+}

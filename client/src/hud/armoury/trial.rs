@@ -36,23 +36,25 @@ impl Trial {
         running.store(true, Ordering::Relaxed);
         thread::spawn(move || {
             let mut scores = Vec::new();
-            for side in 0..=1 {
+            let sides = [0, 1];
+            for side in sides {
                 let mut state = State::default();
-                for seat in 0..2 {
+                for seat in sides {
                     let deck = if seat == side { &ours } else { &theirs };
                     state.apply(seat, Order::Deck(deck.clone()));
                     state.bot(seat);
                 }
                 while state.phase == Phase::Playing {
-                    if state.tick.is_multiple_of(120) {
+                    if state.tick.is_multiple_of(2 * isle_rules::HZ) {
                         if cancel.load(Ordering::Relaxed) {
                             *status.lock().unwrap() = "Cancelled".into();
                             running.store(false, Ordering::Relaxed);
                             return;
                         }
                         *status.lock().unwrap() = format!(
-                            "Game {} / 2     {}%     {} – {}",
+                            "Game {} / {}     {}%     {} – {}",
                             side + 1,
+                            sides.len(),
                             state.tick * 100 / state.duration(),
                             state.scores[side],
                             state.scores[1 - side]

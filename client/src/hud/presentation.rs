@@ -33,28 +33,17 @@ impl Layout {
         self.label([x - 3., y + 32., width, 60.], "STELLAR", 56., IVORY);
         self.label([x - 3., y + 80., width, 60.], "SIEGE", 56., GOLD);
 
-        self.button(
-            [x, y + 163., width, 42.],
-            &g.key_hint("Play     [{Accept}]"),
-            Action::Setup,
-            true,
-        );
+        self.button([x, y + 163., width, 42.], "Play", Action::Setup, true);
         self.button([x, y + 211., width, 36.], "Armoury", Action::Editor, false);
         self.update_row([x, y + 253., width, 36.], g.updater.status());
         self.block([x, y + 307., width, 1.], RULE);
         for (offset, w, title, action) in [
             (0., 92., "Settings", Action::Settings),
-            (96., 134., "{Guide}   Guide", Action::Guide(Some(0))),
+            (96., 134., "Guide", Action::Guide(Some(0))),
             (234., 76., "Quit", Action::Exit),
         ] {
-            self.text(
-                [x + offset, y + 319., w, 34.],
-                g.key_hint(title),
-                14.,
-                MUTED,
-                CLEAR,
-            )
-            .action = Some(action);
+            self.text([x + offset, y + 319., w, 34.], title, 14., MUTED, CLEAR)
+                .action = Some(action);
         }
     }
 
@@ -164,12 +153,18 @@ impl Layout {
             self.label([x, y + 367., width, 32.], &g.view.status, 15., GREEN);
             let hint = if host {
                 if g.view.local_only {
-                    "Local network only. Share invites privately."
+                    "Local network only. Share invites privately.".to_owned()
                 } else {
-                    "Share each invite privately. Invites last five minutes."
+                    let secs = isle_net::INVITE_LIFE.as_secs();
+                    let life = if secs.is_multiple_of(60) {
+                        format!("{} min", secs / 60)
+                    } else {
+                        format!("{secs} s")
+                    };
+                    format!("Share each invite privately. Invites last {life}.")
                 }
             } else {
-                "Choose your deck while the host sets up the game."
+                "Waiting for the host to open deployment.".to_owned()
             };
             self.label([x, y + 410., width, 44.], hint, 14., MUTED);
         }
@@ -183,27 +178,17 @@ impl Layout {
         let rect = [x + 93., y + 478., width - 93., 42.];
         if setup {
             let title = if g.with_friends() {
-                "Create invites   [{Accept}]"
+                "Create invites"
             } else {
-                "Deploy   [{Accept}]"
+                "Deploy"
             };
             if g.with_friends() || g.teams_filled() {
-                self.button(
-                    rect,
-                    &g.key_hint(title),
-                    Action::Launch(g.setup_room()),
-                    true,
-                );
+                self.button(rect, title, Action::Launch(g.setup_room()), true);
             } else {
                 self.disabled(rect, "Fill both teams");
             }
         } else if g.view.can_deploy {
-            self.button(
-                rect,
-                &g.key_hint("Open deployment  [{Accept}]"),
-                Action::OpenDeployment,
-                true,
-            );
+            self.button(rect, "Open deployment", Action::OpenDeployment, true);
         } else {
             self.disabled(
                 rect,
@@ -231,7 +216,7 @@ impl Layout {
         if setup {
             self.small(
                 [right - 225., toolbar, 225., 34.],
-                g.key_hint("Paste invite & join   [{Join}]"),
+                "Paste invite & join",
                 Action::Join,
                 false,
             );
@@ -301,7 +286,7 @@ impl Layout {
         }
         // Keep the flag inside its label, even on a small setup preview.
         // The two central objectives on Iron Basin need opposite offsets.
-        for z in &map.zones {
+        for z in map.zones.iter() {
             let p = g.project(z.pos);
             let size = vec2(36. + 6. * z.name.len() as f32, 22.);
             let rect = [0., 0.2, -0.2, 0.35, -0.35, 0.47, -0.47]
@@ -346,13 +331,6 @@ impl Layout {
             map.description,
             13.,
             IVORY,
-        );
-        let interval = isle_rules::SCORE_TICKS / HZ;
-        self.label(
-            [x, y + 72., preview.width(), 27.],
-            format!("Commanders capture flags. Each scores every {interval}s."),
-            14.,
-            MUTED,
         );
     }
 
@@ -481,11 +459,7 @@ impl Layout {
         } else {
             self.button(
                 vote,
-                &format!(
-                    "Rematch as {}     [{}]",
-                    SIDE[1 - g.team()],
-                    g.key_label(Hotkey::Accept)
-                ),
+                &format!("Rematch as {}", SIDE[1 - g.team()]),
                 Action::Vote,
                 true,
             );

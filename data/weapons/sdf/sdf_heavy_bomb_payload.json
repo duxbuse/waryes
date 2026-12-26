@@ -2,6 +2,7 @@
   "name": "Heavy Bomb Payload",
   "range": 500,
   "penetration": 120,
+  "terrainDestruction": 12,
   "damage": 250,
   "suppression": 400,
   "rateOfFire": 0,

@@ -5,11 +5,12 @@ use catalog::{UnitType, catalog};
 use std::f32::consts::PI;
 use std::sync::Arc;
 
+pub(crate) mod assault;
 pub(crate) mod battery;
 pub(crate) mod bot;
 mod clock;
 mod combat;
-pub use combat::PendingShell;
+pub use combat::{PendingShell, PendingShot};
 mod deploy;
 mod estimate;
 pub(crate) mod feedback;
@@ -83,8 +84,9 @@ impl Unit {
 
 impl Default for State {
     fn default() -> Self {
-        let decks = &catalog().starters;
-        Self::fresh(1, 0, 1, [decks[0].clone(), decks[decks.len() / 2].clone()])
+        let all = catalog();
+        let decks = [0, 1].map(|team| all.starters[all.starter_for_seat(team, 0)].clone());
+        Self::fresh(1, 0, DEFAULT_DIFFICULTY, decks)
     }
 }
 
@@ -125,20 +127,24 @@ impl State {
             units: Vec::new(),
             combat: Vec::new(),
             shells: Vec::new(),
+            guidance: Vec::new(),
+            flares: Vec::new(),
             pending_shells: Vec::new(),
+            pending_shots: Vec::new(),
             smoke: Vec::new(),
             canisters: Vec::new(),
             combat_history: None,
             zones: vec![Control::default(); map.zones.len()],
             buildings,
+            terrain: Default::default(),
             defenses: Vec::new(),
-            overtime: false,
             winner: None,
             deliveries: Vec::new(),
             trains: Vec::new(),
             hangar: Vec::new(),
             cpu: Vec::new(),
             relay: None,
+            zone_shift: 0,
             next_id: 1,
             rng: map_id as u32 + 1,
             bot_memory: BotMemory::default(),
@@ -217,8 +223,8 @@ impl State {
             || !self.votes_empty()
             || self.view_team.is_some()
             || team > 1
-            || difficulty > 2
-            || self.team_size(team) >= 5
+            || difficulty >= DIFFICULTIES.len()
+            || self.team_size(team) >= TEAM_LIMIT
             || deck.validate().is_err()
         {
             return false;
@@ -254,7 +260,7 @@ impl State {
             || self.view_team.is_some()
             || !self.votes_empty()
             || !self.human_seats().contains(&seat)
-            || self.team_size(1 - self.team(seat)) >= 5
+            || self.team_size(1 - self.team(seat)) >= TEAM_LIMIT
             || self.units.iter().any(|u| human(u.owner))
             || self.hangar.iter().any(|u| human(u.owner))
         {
@@ -365,7 +371,10 @@ impl State {
                 },
             ) if seat == 0 => return usize::from(self.add_cpu(team, deck, difficulty)),
             (Phase::Lobby, Order::Setup { map, difficulty })
-                if seat == 0 && map < maps::COUNT && difficulty <= 2 && self.votes_empty() =>
+                if seat == 0
+                    && map < maps::COUNT
+                    && difficulty < DIFFICULTIES.len()
+                    && self.votes_empty() =>
             {
                 self.reset_battle(map, difficulty, false);
             }
@@ -390,6 +399,9 @@ impl State {
             }
             (Phase::Lobby, Order::ResetPlan) => self.reset_deployment(owner),
             (Phase::Lobby, Order::Starter) => return usize::from(self.deploy_starter(owner)),
+            (Phase::Lobby | Phase::Playing, Order::BuyPlane(card)) => {
+                return usize::from(self.buy_plane(owner, card));
+            }
             (Phase::Lobby | Phase::Playing, Order::Buy { card, pos }) => {
                 return usize::from(self.purchase(owner, &[(card, pos)]));
             }
@@ -413,6 +425,15 @@ impl State {
                     movement,
                 },
             ) => return usize::from(self.relaunch(owner, id, pos, gate, movement)),
+            (
+                Phase::Playing,
+                Order::LaunchPlanes {
+                    ids,
+                    pos,
+                    gate,
+                    movement,
+                },
+            ) => return usize::from(self.launch_planes(owner, &ids, pos, gate, movement)),
             (Phase::Playing, Order::Wave(wave)) => return usize::from(self.purchase(owner, &wave)),
             (
                 Phase::Lobby | Phase::Playing,
@@ -490,6 +511,20 @@ impl State {
             }
         }
         self.advance_units();
+        // Stagger discovery as units enter an old bombardment zone.
+        if self.combat_history.is_some() {
+            for i in (self.tick as usize % HZ as usize..self.terrain.craters().len())
+                .step_by(HZ as usize)
+            {
+                for team in 0..2 {
+                    if self.terrain.unseen(i, team)
+                        && self.observes_ground(team, self.terrain.craters()[i].pos)
+                    {
+                        self.terrain.reveal(i, team);
+                    }
+                }
+            }
+        }
         self.score();
         self.advance_trains();
         self.deliver();
@@ -503,7 +538,9 @@ impl State {
         }
         let team = self.team(seat);
         let mut view = self.clone();
+        view.terrain = self.terrain.observed(team);
         view.pending_shells.clear();
+        view.pending_shots.clear();
         view.smoke
             .retain(|c| c.team == team || self.sees_smoke(team, c.pos));
         view.canisters.retain(|c| {
@@ -513,6 +550,7 @@ impl State {
         if let Some(history) = view.combat_history.take() {
             // Cloning the host state shares history. Copy only this team's cues.
             view.combat.clone_from(&history[team].events);
+            view.flares.clone_from(&history[team].flares);
             view.shells = self.shell_sightings(team);
         }
         if seat >= 2 {
@@ -541,6 +579,12 @@ impl State {
             for report in &mut view.combat {
                 if let Some(source) = &mut report.source {
                     source.unit.owner = normalize(source.unit.owner);
+                    if let ShotStage::Flying {
+                        target: Some(unit), ..
+                    } = &mut source.stage
+                    {
+                        unit.owner = normalize(unit.owner);
+                    }
                 }
                 if let Some(target) = report
                     .impact
@@ -601,24 +645,27 @@ impl State {
             }
         }
         let visible: Vec<_> = view.units.iter().map(|u| u.id).collect();
+        view.guidance = self.visible_guidance(team, &visible);
         for u in &mut view.units {
+            u.close.filter(u.owner == team);
             u.movement_residual = [0.; 2];
+            u.last_step = [0.; 2];
+            u.hover_station = None;
             u.defense_heading = None;
             u.last_tow = None;
             // Preserve a friendly squad’s exposure timer without sharing the aim point
             // or any pre-contact shot history from opponents.
             u.shot = u
                 .shot
-                .filter(|&(when, _)| {
-                    u.owner == team && u.team == team && self.tick.saturating_sub(when) < 3 * HZ
-                })
+                .filter(|_| u.owner == team && u.team == team && u.exposure_ticks(self.tick) > 0)
                 .map(|(when, _)| (when, u.pos));
             u.plane_launch = None;
             u.battery.answered.clear();
-            u.smoke_service = 0;
-            u.refill_ticks = 0;
             if u.owner != team {
                 u.smoke_spent = false;
+                u.auto_smoke_disabled = false;
+                u.auto_evade_disabled = false;
+                u.flares_spent = false;
                 u.auto_refill = false;
             }
             u.retaliate = None;
@@ -657,6 +704,8 @@ impl State {
                 u.return_fire = false;
                 u.returning = false;
                 u.supply = 0;
+                u.smoke_service = 0;
+                u.refill_ticks = 0;
                 u.supply_points = 0;
                 u.elapsed = 0;
             } else {

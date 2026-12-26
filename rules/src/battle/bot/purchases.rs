@@ -45,7 +45,7 @@ impl State {
             let r = roles.entry(u.category.as_str()).or_default();
             r.deployed += 1;
             if goal.is_some_and(|p| inside(p, z.pos, z.size)) {
-                if pos.is_some_and(|p| inside(p, z.pos, z.size)) {
+                if pos.is_some_and(|p| inside(p, self.zone_position(z.pos), z.size)) {
                     r.local += 1;
                 } else {
                     r.approaching += 1;
@@ -132,7 +132,7 @@ impl State {
     ) -> Option<Purchase> {
         let team = self.side(owner);
         let (deck, _, stock) = self.account(owner);
-        let dest = self.map().zones[j].pos;
+        let dest = self.map().zones[j].objective;
         let coverage = self.coverage(owner, j);
         let empty = Coverage::default();
         let mut candidates = Vec::new();
@@ -154,6 +154,12 @@ impl State {
             let role = unit.category.as_str();
             let r = coverage.get(role).unwrap_or(&empty);
             let base = match role {
+                "INF"
+                    if unit.jump_pack() && flag.urban
+                        || unit.assault_bike() && flag.woods.is_some() =>
+                {
+                    6.5
+                }
                 "INF" if flag.urban || flag.woods.is_some() => 4. + c.veterancy as f32,
                 "INF" => 4.,
                 "TNK" => 3.,
@@ -211,9 +217,9 @@ impl State {
                 break;
             }
             let c = &deck.cards[i];
-            let movement = if c
-                .transport
-                .is_some_and(|t| style.use_roads(&catalog().units[t]))
+            let movement = if catalog().units[c.unit].assault_bike()
+                || c.transport
+                    .is_some_and(|t| style.use_roads(&catalog().units[t]))
             {
                 Travel::Fast
             } else {
@@ -256,7 +262,7 @@ impl Plan {
             && flag.contacts == 0
             && s.tick >= 2 * INCOME_TICKS
             && s.tick + 2 * INCOME_TICKS < s.regulation();
-        let reserve = if calm && self.defending() {
+        let reserve = if calm && (self.defending() || self.pressing()) {
             INCOME / 2
         } else {
             0
@@ -481,7 +487,7 @@ mod tests {
             s.map_id = i;
             let map = s.map();
             for team in 0..2 {
-                for z in &map.zones {
+                for z in map.zones.iter() {
                     let nearest = s.nearest_gate(team, z.pos);
                     let earliest = (0..map.entries[team].len())
                         .filter_map(|gate| {

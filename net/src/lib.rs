@@ -393,12 +393,12 @@ fn connected(state: State, present: Vec<usize>, path: Path, rtt_ms: Option<u32>)
 }
 
 const JOIN_TIMEOUT: Duration = Duration::from_secs(30);
-const INVITE_LIFE: Duration = Duration::from_secs(300);
+pub const INVITE_LIFE: Duration = Duration::from_secs(300);
 const RESUME_WINDOW: Duration = Duration::from_secs(30);
 // Version both the map and wire contract here. A mismatched build fails
 // during the QUIC handshake, before accepting any application messages.
 const ALPN: &[u8] = concat!(
-    "stellar-siege/conquest/41/rooms/",
+    "stellar-siege/conquest/55/rooms/",
     env!("CARGO_PKG_VERSION")
 )
 .as_bytes();

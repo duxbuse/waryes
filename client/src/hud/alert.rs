@@ -78,7 +78,7 @@ impl Layout {
             p.clamp(map.min + Vec2::splat(9.), map.max - Vec2::splat(9.))
         };
         if let Some(change) = g.feedback.flag {
-            let p = mark(g.map().zones[change.zone].pos);
+            let p = mark(g.state().zone_position(g.map().zones[change.zone].pos));
             let (icon, color) = if change.lost {
                 ("↓", LOSS)
             } else {

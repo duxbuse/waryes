@@ -55,11 +55,14 @@ fn step(
             if sequence.frames == 0 {
                 g.launch(Room::Practice);
                 g.perform(Action::Roster);
-                let action = hud::layout(&g)
-                    .iter()
-                    .find_map(|i| i.action.filter(|a| matches!(a, Action::Card(_))))
-                    .expect("available roster card");
-                g.cursor = Some(target(&g, action));
+            }
+            g.cursor = Some(target(&g, Action::Card(g.cards()[0])));
+            assert!(g.buying.is_none() && g.selected.is_empty());
+            "roster-hover"
+        }
+        4 => {
+            if sequence.frames == 0 {
+                g.cursor = Some(target(&g, Action::Card(g.cards()[0])));
                 mouse.press(Left);
             } else {
                 mouse.release(Left);
@@ -76,7 +79,7 @@ fn step(
         }
     };
     sequence.frames += 1;
-    let wait = if matches!(sequence.stage, 0 | 3) {
+    let wait = if matches!(sequence.stage, 0 | 3 | 4) {
         1.8
     } else {
         0.35

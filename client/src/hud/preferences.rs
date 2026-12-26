@@ -196,11 +196,7 @@ impl Layout {
         self.block([x, y, area.width(), area.height()], INK);
         self.text(
             [x + 6., y + 3., 488., 24.],
-            format!(
-                "{}    /    {fps}    /    {}",
-                g.key_label(Hotkey::Diagnostics),
-                g.settings.quality.name()
-            ),
+            format!("{fps}    /    {}", g.settings.quality.name()),
             14.,
             GREEN,
             CLEAR,

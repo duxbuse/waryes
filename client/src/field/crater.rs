@@ -1,4 +1,5 @@
-//! Permanent blast marks in terrain space, below models and the fog layer.
+//! Flat scorch marks for non-excavating hits. Only the authoritative
+//! terrain mesh cuts the ground or creates a raised rim.
 use super::*;
 
 impl Painter<'_> {
@@ -28,7 +29,6 @@ impl Painter<'_> {
         };
         let soot = vec3(0.012, 0.010, 0.009);
         let centre = point(Vec2::ZERO, 0.);
-        let detail = ((pixels - 3.) / 9.).clamp(0., 1.);
         let steps = if pixels < 3. {
             7
         } else if pixels < 10. {
@@ -53,36 +53,12 @@ impl Painter<'_> {
                     .tri(centre, point(a, 0.), point(b, 0.), soot * (1. + f));
                 continue;
             }
-            // The inner wall faces *into* the hole, reversing the sunlit
-            // side on the outer slope and giving the bowl its depth.
-            let light = (a + b).dot(vec2(-0.4, -0.3));
-            let shade = 0.48 + 0.55 * f;
-            let lip = |grain| (radius * 0.075).min(0.38) * (0.34 + 0.66 * grain);
-            let bottom = |ray, grain| point(ray * (0.30 + 0.14 * grain), 0.01);
-            let inner = |ray, grain| point(ray * 0.73, lip(grain));
-            let outer = |ray, grain| point(ray * (1.08 + 0.18 * grain), 0.02);
-            let (p, q) = (bottom(a, f), bottom(b, g));
-            let (r, s) = (inner(a, f), inner(b, g));
-            let (u, v) = (outer(a, f), outer(b, g));
-            let wall = soil * (0.38 - light * 0.26) * shade;
-            let rim = soil * (0.83 + light * 0.52) * shade;
-            self.ink.tri(centre, p, q, soot * (0.76 + 0.48 * f));
-            self.ink.tri(p, q, s, wall * 0.64);
-            self.ink.tri(p, s, r, wall);
-            self.ink.tri(r, s, u, rim);
-            self.ink.tri(s, v, u, rim * 0.69);
-            if detail > 0. && f > 0.28 {
-                // Loose chips beyond the lip, with tips pointing radially.
-                let root = a * (1.3 + g * 0.40);
-                let w = 0.084 * detail * f;
-                let left = point(root + a.perp() * w, 0.);
-                let right = point(root - a.perp() * w, 0.);
-                let tip = point(root + a * w * 2.7, 0.);
-                let top = point(root, lip(f) * detail * 0.43);
-                self.ink.tri(left, top, tip, soil * 0.95);
-                self.ink.tri(top, right, tip, soil * 0.39);
-                self.ink.tri(top, left, right, soil * 0.56);
-            }
+            let left = point(a * (0.38 + f * 0.3), 0.);
+            let right = point(b * (0.38 + g * 0.3), 0.);
+            let edge = soil * (0.28 + f * 0.34);
+            self.ink.tri(centre, left, right, soot * (1. + f));
+            self.ink.tri(left, point(a, 0.), right, edge);
+            self.ink.tri(right, point(a, 0.), point(b, 0.), edge);
         }
     }
 }

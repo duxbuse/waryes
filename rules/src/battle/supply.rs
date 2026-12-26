@@ -2,9 +2,8 @@
 //! recipients can never spend the same points on the same tick.
 use super::*;
 
-const SERVICE_TIME: u32 = 4 * HZ;
 const REPAIR_COST: u32 = 10;
-const SMOKE_COST: u32 = 10;
+const COUNTERMEASURE_COST: u32 = 10;
 
 impl Unit {
     /// Return (source, recipient) for either direction of a friendly right-click.
@@ -42,10 +41,10 @@ impl Unit {
             && self.data().id == "support_fob"
             && recipient.data().mobile_supply()
             && recipient.supply_points < recipient.data().supply_capacity)
-            || (stock >= SMOKE_COST
+            || (stock >= COUNTERMEASURE_COST
                 && self.data().mobile_supply()
                 && !self.can_fly()
-                && recipient.smoke_spent)
+                && (recipient.smoke_spent || recipient.flares_spent))
             || (stock >= REPAIR_COST && recipient.hp < recipient.data().hp)
             || recipient
                 .ammo
@@ -54,8 +53,15 @@ impl Unit {
                 .any(|(&n, w)| n < w.ammo && stock >= w.supply_cost)
     }
 
+    pub(super) fn at_supply_gate(&self, map: &maps::Map) -> bool {
+        map.entries[self.team]
+            .iter()
+            .any(|&p| distance(self.pos, p) <= map.size * 0.008)
+    }
+
     fn stopped_for_service(&self) -> bool {
         self.present()
+            && self.hover_station.is_none()
             && (self.orders.is_empty()
                 || matches!(
                     self.orders.first(),
@@ -155,7 +161,7 @@ impl State {
             return;
         };
         self.units[i].refill_ticks += 1;
-        if self.units[i].refill_ticks >= SERVICE_TIME {
+        if self.units[i].refill_ticks >= SUPPLY_SERVICE_TICKS {
             let transfer =
                 (capacity - self.units[i].supply_points).min(self.units[base].supply_points);
             self.units[base].supply_points -= transfer;
@@ -165,7 +171,7 @@ impl State {
     }
 
     pub(super) fn service_units(&mut self) {
-        let map = self.map();
+        let map = &self.map().clone();
         let sources: Vec<_> = self
             .units
             .iter()
@@ -183,14 +189,12 @@ impl State {
             self.refill_vehicle(i);
             let u = &self.units[i];
             let needs_service = u.needs_service();
-            if !needs_service && !u.smoke_spent {
+            if !needs_service && !u.smoke_spent && !u.flares_spent {
                 self.units[i].supply = 0;
                 self.units[i].smoke_service = 0;
                 continue;
             }
-            let at_gate = map.entries[u.team]
-                .iter()
-                .any(|&p| distance(u.pos, p) <= map.size * 0.008);
+            let at_gate = u.at_supply_gate(map);
             let nearby = sources.iter().filter_map(|&(j, r)| {
                 let source = &self.units[j];
                 (i != j
@@ -199,21 +203,22 @@ impl State {
                     && distance(source.pos, u.pos) <= r)
                     .then_some(j)
             });
-            // Only a truck can replace a squad grenade or hull smoke salvo.
+            // Aircraft carry flares in place of grenade or hull smoke.
             let truck = nearby.clone().find(|&j| {
                 let source = &self.units[j];
                 source.data().mobile_supply()
                     && !source.can_fly()
-                    && source.supply_points >= SMOKE_COST
+                    && source.supply_points >= COUNTERMEASURE_COST
             });
             let source = nearby.max_by_key(|&j| self.units[j].supply_points);
-            if u.smoke_spent
+            if (u.smoke_spent || u.flares_spent)
                 && let Some(j) = truck
             {
                 self.units[i].smoke_service += 1;
-                if self.units[i].smoke_service >= SERVICE_TIME {
-                    self.units[j].supply_points -= SMOKE_COST;
+                if self.units[i].smoke_service >= SUPPLY_SERVICE_TICKS {
+                    self.units[j].supply_points -= COUNTERMEASURE_COST;
                     self.units[i].smoke_spent = false;
+                    self.units[i].flares_spent = false;
                     self.units[i].smoke_service = 0;
                 }
             } else {
@@ -224,7 +229,7 @@ impl State {
                 continue;
             }
             self.units[i].supply += 1;
-            if self.units[i].supply >= SERVICE_TIME {
+            if self.units[i].supply >= SUPPLY_SERVICE_TICKS {
                 self.units[i].supply -= HZ;
                 if at_gate {
                     self.units[i].repair_and_rearm(u32::MAX);

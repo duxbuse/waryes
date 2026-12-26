@@ -63,7 +63,7 @@ fn every_board_projects_and_picks_objectives() {
     };
     for id in 0..maps::COUNT {
         g.view.state.map_id = id;
-        for zone in &g.map().zones {
+        for zone in g.map().zones.iter() {
             let back = Vec2::from(g.ground(g.project(zone.pos)));
             assert!(back.distance(zone.pos.into()) < g.map().size * 0.005);
         }
@@ -493,7 +493,7 @@ fn street_view_picks_the_rendered_surface_on_each_ridge() {
     for board in 0..maps::COUNT {
         g.view.state.map_id = board;
         g.zoom = g.max_zoom();
-        for site in &g.map().buildings {
+        for site in &g.map().clone().buildings {
             let target = Vec2::from(site.pos) + vec2(68., -41.);
             g.focus_point(target.to_array());
             let screen = g.project(target.into());

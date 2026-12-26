@@ -16,7 +16,7 @@ fn turn_towards(heading: &mut f32, gap: f32, limit: f32) -> bool {
 }
 
 // Fine traverse is relative to the deployed chassis, never the last shot.
-const BATTERY_ARC: f32 = 3_f32.to_radians() + 1e-6; // Include the boundary after atan2.
+const BATTERY_ARC: f32 = Battery::ARC_DEGREES.to_radians() + 1e-6; // Include the boundary after atan2.
 
 impl Unit {
     /// Read only the local commander's filtered clocks. A cooldown between

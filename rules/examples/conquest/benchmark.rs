@@ -21,7 +21,6 @@ pub(super) fn run(input: Value) -> Reply {
         ..Default::default()
     })?;
     let mut game = spec.begin(42, "ai-vs-ai")?;
-    let board = game.state.map();
     let mut samples = Vec::new();
     // Discard the warm-up batch, then measure five 300-tick batches.
     for batch in 0..6 {
@@ -34,6 +33,7 @@ pub(super) fn run(input: Value) -> Reply {
             game.step();
             ticks.push(start.elapsed().as_nanos());
             let state = &game.state;
+            let board = state.map();
             if !local {
                 let start = Instant::now();
                 black_box(state.for_seat(1));

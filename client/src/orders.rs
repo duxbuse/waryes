@@ -273,6 +273,10 @@ fn order_label(order: &Order) -> Option<&'static str> {
             Command::Refilling { .. } => return None,
             Command::AutoRefill(true) => "Auto-refill on",
             Command::AutoRefill(false) => "Auto-refill off",
+            Command::AutoSmoke(true) => "Auto smoke and reverse on",
+            Command::AutoSmoke(false) => "Auto smoke and reverse off",
+            Command::AutoEvade(true) => "Auto evade and flares on",
+            Command::AutoEvade(false) => "Auto evade and flares off",
             Command::Mount(_) if *queue => "Queued boarding",
             Command::Garrison(_) => "Occupy building",
             Command::Mount(_) => "Board transport",
@@ -291,6 +295,7 @@ fn order_label(order: &Order) -> Option<&'static str> {
             Command::SmokeShell(_) => "Smoke shell",
             Command::SmokeGrenade(_) => "Smoke grenade",
             Command::HullSmoke => "Hull smoke",
+            Command::Flares => "Deploy flares",
             Command::UnloadAt(_) => "Fast move and unload",
             Command::Reposition(_) => "Reposition",
             Command::FaceDefense(_) => "Face defence",
@@ -309,7 +314,8 @@ fn order_label(order: &Order) -> Option<&'static str> {
         Order::Disembark(_) => Some("Unload / exit"),
         Order::ToggleFire(_) => Some("Toggle hold fire"),
         Order::Buy { .. } | Order::Starter => Some("Deployment"),
-        Order::Relaunch { .. } => Some("Sortie"),
+        Order::BuyPlane(_) => Some("Airwing purchase"),
+        Order::Relaunch { .. } | Order::LaunchPlanes { .. } => Some("Sortie"),
         Order::Reinforce(_) => Some("Reinforcements"),
         Order::Rail(_) | Order::RailTo { .. } => Some("Train booking"),
         Order::SendTrain => Some("Send train"),
@@ -348,7 +354,7 @@ impl Game {
                 movement: Travel::Fast
             }
         ));
-        for _ in 0..3 * HZ {
+        for _ in 0..isle_rules::DELIVERY_DELAY_TICKS {
             s.step();
         }
         self.airwing = false;
@@ -392,7 +398,10 @@ impl Game {
                 | Order::ToggleFire(_)
         );
         let first_order = tactical.then_some(self.state().tick / HZ);
-        let deployment = matches!(order, Order::Buy { .. } | Order::Starter);
+        let deployment = matches!(
+            order,
+            Order::Buy { .. } | Order::BuyPlane(_) | Order::Starter
+        );
         let mut queued = false;
         let mut single = None;
         let destination = match &order {
@@ -428,7 +437,9 @@ impl Game {
                     _ => waypoint(*action),
                 }
             }
-            Order::Buy { pos: p, .. } | Order::Relaunch { pos: p, .. } => Some(*p),
+            Order::Buy { pos, .. }
+            | Order::Relaunch { pos, .. }
+            | Order::LaunchPlanes { pos, .. } => Some(*pos),
             Order::Formation { slots, queue, .. } if !slots.is_empty() => {
                 queued = *queue;
                 // After flank assignment the list follows unit IDs. Pulse a
@@ -653,14 +664,7 @@ impl Game {
     pub(super) fn clear_placement(&mut self) {
         self.cancel_pointer();
         self.buying = None;
-        self.relaunch = None;
-    }
-    fn airwing_fits(&self, cards: &[usize]) -> bool {
-        let planes = cards
-            .iter()
-            .filter(|&&i| catalog().units[self.deck().cards[i].unit].category == "AIR")
-            .count();
-        self.state().air_slots(self.team()).count() + planes <= isle_rules::AIRWING_LIMIT
+        self.selected_planes.clear();
     }
     pub(super) fn available(&self, card: usize) -> u32 {
         self.state().remaining[self.team()]
@@ -683,18 +687,18 @@ impl Game {
         );
         if self.selected.is_empty() {
             self.order_feedback.reject(None);
-            self.message("Select a unit first.");
+            self.message("No unit selected.");
             return;
         }
         if !self.order(order) {
             if self.order_feedback.new != Some(Response::Rejected) {
                 self.order_feedback.reject(None);
             }
-            self.message(&self.key_hint(if queue && self.session.is_none() {
-                "Cannot queue that order. Release {Queue} to replace the plan."
+            self.message(if queue && self.session.is_none() {
+                "Cannot queue that order."
             } else {
                 "No selected unit can take that order."
-            }));
+            });
         }
         self.finish_target(queue);
     }
@@ -742,9 +746,9 @@ impl Game {
     }
     fn ground_error(&self, pos: Point) -> &'static str {
         if self.map().ground(pos) {
-            "No space here. Choose clear ground."
+            "No space here."
         } else {
-            "Open water. Choose a bank or a crossing."
+            "Open water."
         }
     }
     pub(super) fn target(&mut self, pos: Point, queue: bool, contact: Option<u32>) {
@@ -753,28 +757,24 @@ impl Game {
         }
         if pos.iter().any(|p| p.abs() > self.map().size * 0.5) {
             self.order_feedback.reject(None);
-            self.message("Outside the map. Stay inside the brass line.");
+            self.message("Outside the map.");
             return;
         }
-        if let Some(id) = self.relaunch {
-            let order = Order::Relaunch {
-                id,
+        if !self.selected_planes.is_empty() {
+            let order = Order::LaunchPlanes {
+                ids: std::mem::take(&mut self.selected_planes),
                 pos,
                 gate: self.entry.gate(),
                 movement: self.mode.travel(),
             };
+            self.airwing = false;
             if !self.order(order) {
-                self.message("Plane unavailable. Check your Airwing.");
+                self.message("Flight unavailable.");
             }
             self.finish_target(false);
             return;
         }
         if let Some(i) = self.buying {
-            if !self.airwing_fits(&[i]) {
-                self.order_feedback.reject(Some(pos));
-                self.message("Airwing full. Nine planes maximum.");
-                return;
-            }
             if self.available(i) == 0 {
                 self.order_feedback.reject(Some(pos));
                 self.message("Not enough stock for that order.");
@@ -783,7 +783,7 @@ impl Game {
             let request = if self.state().phase == Phase::Lobby {
                 if !self.state().deployable(self.team(), i, pos) {
                     self.order_feedback.reject(Some(pos));
-                    self.message("Deploy on clear ground behind your line.");
+                    self.message("Invalid deployment position.");
                     return;
                 }
                 self.selecting = Some(self.state().next_id);
@@ -826,9 +826,7 @@ impl Game {
                         .train_for(self.team())
                         .and_then(|t| t.station)
                         .and_then(|i| self.station_blocker(i))
-                        .unwrap_or_else(|| {
-                            "Train unavailable. Choose Auto or a numbered gate.".into()
-                        });
+                        .unwrap_or_else(|| "Train unavailable.".into());
                     self.message(&reason);
                     return;
                 } else {
@@ -838,7 +836,7 @@ impl Game {
             let booking = matches!(request, Order::Rail(_));
             if !self.order(request) {
                 self.selecting = None;
-                self.message("Cannot place that order. Check your credits.");
+                self.message("Cannot place that order.");
             } else if booking {
                 // Keep repeat purchases on the same train. A full train must
                 // never silently turn the next click into a road purchase.
@@ -919,7 +917,7 @@ impl Game {
         queued: bool,
     ) -> Result<Command, &'static str> {
         if pos.iter().any(|p| p.abs() > self.map().size * 0.5) {
-            return Err("Outside the map. Stay inside the brass line.");
+            return Err("Outside the map.");
         }
         let clicked = contact.and_then(|id| self.unit(id));
         if (queued || matches!(self.mode, Mode::Move | Mode::Fast | Mode::Reverse))
@@ -951,7 +949,11 @@ impl Game {
             }
             Mode::SmokeShell | Mode::SmokeGrenade => {
                 let (action, reason) = if self.mode == Mode::SmokeGrenade {
-                    (Command::SmokeGrenade(pos), "Grenade out of range · 35 m")
+                    static RANGE_ERROR: std::sync::LazyLock<String> =
+                        std::sync::LazyLock::new(|| {
+                            format!("Grenade out of range · {} m", isle_rules::GRENADE_RANGE)
+                        });
+                    (Command::SmokeGrenade(pos), RANGE_ERROR.as_str())
                 } else {
                     (Command::SmokeShell(pos), "No loaded smoke gun in range")
                 };
@@ -974,6 +976,26 @@ impl Game {
         let order = if let Some(other) = clicked
             && other.team != self.team()
         {
+            if self.mode == Mode::Fast
+                && other.infantry_target()
+                && other.building.is_none()
+                && let Some(lead) = self.controlled_selection().next()
+                && self
+                    .controlled_selection()
+                    .all(|u| catalog().units[u.kind].assault_bike())
+            {
+                let contact = Vec2::from(other.pos);
+                let approach = contact - Vec2::from(lead.firing_position(queued));
+                let dir = approach
+                    .try_normalize()
+                    .unwrap_or_else(|| Vec2::from_angle(lead.heading));
+                let exit = [30., 20., 10.]
+                    .map(|d| (contact + dir * d).into())
+                    .into_iter()
+                    .find(|&p| self.map().segment_open(other.pos, p))
+                    .ok_or("No clear exit for a charge")?;
+                return Ok(Command::Fast(exit));
+            }
             Command::Attack(other.id)
         } else if let Some(other) = clicked
             && catalog().units[other.kind].capacity > 0
@@ -1068,7 +1090,7 @@ impl Game {
             Action::Setup => {
                 self.room = Room::Setup;
                 self.primary_friend = false;
-                if self.setup_team == 1 && self.team_size(0) < 5 {
+                if self.setup_team == 1 && self.team_size(0) < isle_rules::TEAM_LIMIT {
                     self.setup_team = 0;
                 }
                 self.deck_menu = None;
@@ -1159,7 +1181,9 @@ impl Game {
                     self.order(Order::Deck(self.chosen().clone()));
                 }
             }
-            Action::Difficulty => self.difficulty = (self.difficulty + 1) % 3,
+            Action::Difficulty => {
+                self.difficulty = (self.difficulty + 1) % isle_rules::DIFFICULTIES.len()
+            }
             Action::OpenDeployment => {
                 if let Some(session) = &self.session {
                     session.open_deployment();
@@ -1187,7 +1211,7 @@ impl Game {
             }
             Action::CpuLevel(team, index) => {
                 let cpu = &mut self.extra[team][index];
-                cpu.difficulty = (cpu.difficulty + 1) % 3;
+                cpu.difficulty = (cpu.difficulty + 1) % isle_rules::DIFFICULTIES.len();
             }
             Action::Menu => {
                 self.order_feedback = Default::default();
@@ -1282,27 +1306,36 @@ impl Game {
                 self.airwing = !self.airwing;
             }
             Action::TrackPlane(id) if self.airwing => {
+                self.clear_task();
                 self.airwing = false;
                 if let Some(pos) = self.unit(id).map(|u| u.pos) {
                     self.perform(Action::Select(id));
                     self.perform(Action::Focus(pos));
                 }
             }
-            Action::Relaunch(id) if self.airwing => {
-                self.airwing = false;
+            Action::RefundPlane(id) if self.airwing && self.orders_available() => {
+                self.order(Order::RefundPlane(id));
+            }
+            Action::TogglePlane(id) if self.airwing && self.orders_available() => {
                 let s = self.state();
-                if self.can_order()
+                if let Some(i) = self.selected_planes.iter().position(|&p| p == id) {
+                    self.selected_planes.remove(i);
+                    if self.selected_planes.is_empty() {
+                        self.reset_travel();
+                    }
+                } else if s.phase == Phase::Playing
                     && s.hangar
                         .iter()
                         .any(|a| a.owner == self.team() && a.id == id && a.ready <= s.tick)
                 {
                     self.selected.clear();
-                    self.relaunch = Some(id);
-                    self.mode = Mode::Move;
+                    if self.entry.rail() {
+                        self.entry = Entry::Auto;
+                    }
+                    self.selected_planes.push(id);
                 }
             }
             _ if !self.can_order() => {}
-            Action::DismissGuidance => self.guidance_dismissed = true,
             Action::SelectType(kind) => {
                 self.select_type(Some(kind));
             }
@@ -1335,9 +1368,6 @@ impl Game {
                 self.page = 0;
             }
             Action::Page(d) => self.page = cycle(self.page, d, self.cards().len().div_ceil(PAGE)),
-            Action::RefundPlane(id) => {
-                self.order(Order::RefundPlane(id));
-            }
             Action::Gate(gate) => {
                 self.entry = gate.map_or(Entry::Auto, Entry::Gate);
             }
@@ -1379,9 +1409,9 @@ impl Game {
                     self.clear_task();
                     return;
                 }
-                if self.state().phase == Phase::Playing
-                    && catalog().units[self.deck().cards[i].unit].speed == 0.
-                {
+                let card = self.deck().cards[i];
+                let unit = &catalog().units[card.unit];
+                if self.state().phase == Phase::Playing && unit.speed == 0. {
                     self.message("Place a supply base during deployment.");
                     return;
                 }
@@ -1390,24 +1420,28 @@ impl Game {
                     self.message("No stock left for this card.");
                     return;
                 }
-                if !self.airwing_fits(&[i]) {
+                if unit.category == "AIR"
+                    && self.state().air_slots(self.team()).count() >= isle_rules::AIRWING_LIMIT
+                {
                     self.order_feedback.reject(None);
-                    self.message("Airwing full. Nine planes maximum, including planned purchases.");
+                    self.message(&format!(
+                        "Airwing full. Maximum {} planes.",
+                        isle_rules::AIRWING_LIMIT
+                    ));
                     return;
                 }
-                if self.state().credits[self.team()] < self.deck().cards[i].cost() {
+                if self.state().credits[self.team()] < card.cost() {
                     self.order_feedback.reject(None);
-                    self.message("Insufficient funds. Wait for income or refund a unit.");
+                    self.message("Insufficient funds.");
                     return;
                 }
                 self.clear_task();
                 self.manual_selection();
-                if self.state().phase == Phase::Lobby
-                    && catalog().units[self.deck().cards[i].unit].category == "AIR"
-                {
-                    let pos = self.map().entries[self.team()][0];
-                    if self.order(Order::Buy { card: i, pos }) {
+                if unit.category == "AIR" {
+                    if self.order(Order::BuyPlane(i)) {
                         self.airwing = true;
+                    } else {
+                        self.message("Could not buy that plane.");
                     }
                     return;
                 }
@@ -1447,6 +1481,14 @@ impl Game {
             }
             Action::Command(Command::ReturnFire(_)) => {
                 self.issue_selection(Order::ToggleFire(self.selected.clone()))
+            }
+            Action::Command(action @ Command::AutoEvade(_)) if self.airwing => {
+                // Keep the ready flight selected for the destination click.
+                self.order(Order::Command {
+                    ids: self.selected_planes.clone(),
+                    action,
+                    queue: false,
+                });
             }
             Action::Command(c) => self.issue(c, false),
             Action::Target(p) => self.target(p, false, None),
@@ -1500,4 +1542,34 @@ fn reinforcement_entry_selection_dispatches_the_previewed_train_or_gate() {
     assert!(!g.selected.contains(&engine));
     g.select_at_id(engine);
     assert_eq!(g.inspected, Some(engine));
+}
+
+#[test]
+fn fast_click_carries_a_spur_past_infantry_while_normal_click_attacks() {
+    let mut g = Game::default();
+    g.view.state.phase = Phase::Playing;
+    let p = g.map().entries[0][0];
+    let target = [p[0] + 45., p[1]];
+    assert!(g.map().segment_open(target, [target[0] + 30., p[1]]));
+    for (team, name) in ["vanguard_spur", "sdf_militia"].iter().enumerate() {
+        let kind = catalog().units.iter().position(|u| u.id == *name).unwrap();
+        g.view.state.units.push(Unit {
+            id: team as u32 + 1,
+            owner: team,
+            team,
+            kind,
+            pos: [p, target][team],
+            hp: 6.,
+            morale: 100.,
+            ..Default::default()
+        });
+    }
+    g.selected = vec![1];
+    g.mode = Mode::Move;
+    assert_eq!(g.point_command(target, Some(2)), Ok(Command::Attack(2)));
+    g.mode = Mode::Fast;
+    assert_eq!(
+        g.point_command(target, Some(2)),
+        Ok(Command::Fast([target[0] + 30., target[1]]))
+    );
 }

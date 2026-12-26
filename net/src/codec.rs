@@ -4,8 +4,7 @@ use super::Receipts;
 use anyhow::{Result, ensure};
 use iroh::endpoint::RecvStream;
 use isle_rules::{
-    AIRWING_LIMIT, Action, Aircraft, DIG_IN_TICKS, HZ, INCOME, INCOME_TICKS, Order, START_CREDITS,
-    State, Unit,
+    AIRWING_LIMIT, Action, Aircraft, DIG_IN_TICKS, HZ, Order, State, Unit,
     catalog::{Deck, catalog},
     maps,
 };
@@ -72,7 +71,10 @@ pub fn read_order(bytes: &[u8]) -> Result<(u32, u64, Order)> {
 }
 
 fn validate_rosters(s: &State, team: usize) -> Result<u32> {
-    ensure!(s.cpu.len() <= 8, "Too many commanders");
+    ensure!(
+        s.cpu.len() <= isle_rules::PLAYER_LIMIT - s.decks.len(),
+        "Too many commanders"
+    );
     let mut counts = [0; 2];
     let stock = |deck: &Deck| deck.cards.iter().map(|c| c.quantity).sum::<u32>();
     ensure!(s.decks.iter().all(|d| d.validate().is_ok()), "Invalid deck");
@@ -88,11 +90,14 @@ fn validate_rosters(s: &State, team: usize) -> Result<u32> {
     );
     for c in &s.cpu {
         ensure!(
-            c.team < 2 && c.difficulty <= 2 && (c.human || !c.ready) && c.deck.validate().is_ok(),
+            c.team < 2
+                && c.difficulty < isle_rules::DIFFICULTIES.len()
+                && (c.human || !c.ready)
+                && c.deck.validate().is_ok(),
             "Invalid commander"
         );
         counts[c.team] += 1;
-        ensure!(counts[c.team] <= 4, "Too many allies");
+        ensure!(counts[c.team] < isle_rules::TEAM_LIMIT, "Too many allies");
         if c.team == team {
             max_orders += stock(&c.deck);
         }
@@ -134,8 +139,9 @@ fn validate_airwing(s: &State, team: usize) -> Result<()> {
             a.owner == team
                 && a.id > 0
                 && a.id < s.next_id
-                && a.ready <= s.tick + Aircraft::MAX_SERVICE_TICKS
-                && a.crew.veterancy <= 2
+                && a.ready <= s.tick + Aircraft::max_service_ticks()
+                && a.service_until.iter().all(|&end| end <= a.ready)
+                && a.crew.veterancy <= isle_rules::catalog::MAX_VETERANCY
                 && !s.hangar[..i].iter().any(|b| b.id == a.id)
                 && !s.units.iter().any(|u| u.id == a.id),
             "Invalid off-map aircraft"
@@ -148,7 +154,10 @@ fn validate_airwing(s: &State, team: usize) -> Result<()> {
             "Invalid aircraft delivery"
         );
         if let Some(c) = d.crew {
-            ensure!(c.veterancy <= 2, "Invalid crew");
+            ensure!(
+                c.veterancy <= isle_rules::catalog::MAX_VETERANCY,
+                "Invalid crew"
+            );
             claim(d.card)?;
         }
     }
@@ -177,17 +186,15 @@ fn validate_combat(s: &State, point: impl Fn(&[f32; 2]) -> bool) -> Result<()> {
     ensure!(
         s.smoke.iter().all(|c| c.team < 2
             && point(&c.pos)
-            && c.radius > 0.
-            && c.radius <= 100.
             && c.start <= s.tick
             && s.tick < c.end
-            && c.end - c.start <= 60 * HZ)
+            && c.matches_profile())
             && s.canisters.iter().all(|c| c.team < 2
                 && point(&c.pos)
                 && point(&c.origin)
                 && c.launched <= s.tick
                 && s.tick < c.landing
-                && c.landing - c.launched <= HZ),
+                && c.landing - c.launched == isle_rules::SmokeCanister::flight_ticks(c.grenade)),
         "Invalid smoke"
     );
     ensure!(
@@ -198,6 +205,23 @@ fn validate_combat(s: &State, point: impl Fn(&[f32; 2]) -> bool) -> Result<()> {
                 point(&[x, z]) && y.abs() <= s.map().size && (norm - 1.).abs() < 0.001
             }),
         "Invalid shell sighting"
+    );
+    ensure!(
+        s.guidance.len() <= MAX_COMBAT_EVENTS
+            && s.guidance.iter().all(|(id, aim)| *id > 0 && point(aim))
+            && s.guidance.windows(2).all(|pair| pair[0].0 < pair[1].0),
+        "Invalid missile correction"
+    );
+    ensure!(
+        s.flares.len() <= MAX_COMBAT_EVENTS
+            && s.flares.iter().all(|f| {
+                f.tick <= s.tick
+                    && s.tick - f.tick < isle_rules::FlareBurst::DURATION
+                    && point(&f.origin)
+                    && f.heading.is_finite()
+                    && catalog().units.get(f.kind).is_some_and(|d| d.can_fly())
+            }),
+        "Invalid flare burst"
     );
     // A snapshot may legitimately no longer contain the victim or the gun.
     let valid = |u: CombatUnit| {
@@ -224,6 +248,29 @@ fn validate_combat(s: &State, point: impl Fn(&[f32; 2]) -> bool) -> Result<()> {
                 valid(launch.unit) && launch.slot < catalog().units[launch.unit.kind].weapons.len(),
                 "Invalid launch"
             );
+            use isle_rules::ShotStage;
+            match launch.stage {
+                ShotStage::Flying {
+                    aim,
+                    target,
+                    landing,
+                } => {
+                    ensure!(
+                        e.impact.is_none()
+                            && point(&aim)
+                            && target.is_none_or(valid)
+                            && landing > e.tick
+                            && landing - e.tick
+                                <= isle_rules::Projectile::direct(
+                                    &catalog().units[launch.unit.kind].weapons[launch.slot].id
+                                )
+                                .ticks(f32::INFINITY),
+                        "Invalid direct flight"
+                    );
+                }
+                ShotStage::Landed => ensure!(e.impact.is_some(), "Missing projectile impact"),
+                ShotStage::Instant => {}
+            }
         }
         if let Some(hit) = e.impact {
             ensure!(
@@ -252,6 +299,14 @@ fn validate_combat(s: &State, point: impl Fn(&[f32; 2]) -> bool) -> Result<()> {
 }
 
 fn validate_fire_control(s: &State, u: &Unit, team: usize) -> Result<()> {
+    ensure!(
+        !u.auto_smoke_disabled || (u.owner == team && u.has_launcher()),
+        "Invalid automatic smoke setting"
+    );
+    ensure!(
+        !(u.flares_spent || u.auto_evade_disabled) || (u.owner == team && u.can_fly()),
+        "Invalid aircraft countermeasures"
+    );
     if u.owner != team {
         ensure!(
             u.weapons.is_empty()
@@ -271,8 +326,9 @@ fn validate_fire_control(s: &State, u: &Unit, team: usize) -> Result<()> {
         let timing = catalog().units[u.kind]
             .deployment
             .ok_or_else(|| anyhow::anyhow!("Unexpected artillery state"))?;
-        let valid_timer =
-            |ticks: u32, seconds: f32| (1..=(seconds * HZ as f32).round() as u32).contains(&ticks);
+        let valid_timer = |ticks: u32, seconds: f32| {
+            (1..=isle_rules::catalog::crew_ticks(seconds, 0)).contains(&ticks)
+        };
         ensure!(
             (!u.battery.counter_battery || u.can_counter_battery())
                 && (!u.battery.automatic || ground && u.battery.counter_battery)
@@ -323,12 +379,15 @@ pub fn read_view(bytes: &[u8]) -> Result<(State, Receipts)> {
     ensure!(bytes.len() <= MAX_SNAPSHOT_BYTES, "Oversize snapshot");
     let (mut s, receipts, damaged): (State, Receipts, Vec<(usize, f32)>) = decode(bytes)?;
     ensure!(
-        receipts.present.len() <= 10
-            && receipts.present.iter().all(|&id| id < 10)
+        receipts.present.len() <= isle_rules::PLAYER_LIMIT
+            && receipts
+                .present
+                .iter()
+                .all(|&id| id < isle_rules::PLAYER_LIMIT)
             && receipts.present.windows(2).all(|pair| pair[0] < pair[1])
-            && receipts.peers.len() <= 9
+            && receipts.peers.len() < isle_rules::PLAYER_LIMIT
             && receipts.peers.iter().all(|&(id, _, down, up)| id > 0
-                && id < 10
+                && id < isle_rules::PLAYER_LIMIT
                 && down <= 1000
                 && up.is_none_or(|loss| loss <= 1000))
             && receipts.groups.len() <= 64
@@ -340,10 +399,25 @@ pub fn read_view(bytes: &[u8]) -> Result<(State, Receipts)> {
         "Invalid group receipt"
     );
     ensure!(
-        s.map_id < maps::COUNT && s.round > 0 && s.difficulty <= 2,
+        s.map_id < maps::COUNT && s.round > 0 && s.difficulty < isle_rules::DIFFICULTIES.len(),
         "Unknown board"
     );
-    let map = s.map();
+    let possible_pulls =
+        s.tick.saturating_sub(isle_rules::RELAY_HOLD_TICKS) / isle_rules::RELAY_INTERVAL_TICKS;
+    ensure!(
+        u32::from(s.zone_shift.unsigned_abs())
+            <= possible_pulls.min(isle_rules::MAX_RELAY_SHIFTS as u32),
+        "Invalid zone shift"
+    );
+    let board = maps::get(s.map_id);
+    ensure!(
+        s.terrain.craters().iter().all(|hole| hole.radius > 0.
+            && hole.radius <= maps::Crater::MAX_RADIUS
+            && board.ground(hole.pos)
+            && board.shore(hole.pos) >= 0.),
+        "Invalid crater"
+    );
+    let map = &s.map().clone();
     ensure!(s.buildings.len() == s.defenses.len(), "Invalid field works");
     let mut buildings = State::initial_buildings(s.map_id).to_vec();
     let mut next = 0;
@@ -399,8 +473,7 @@ pub fn read_view(bytes: &[u8]) -> Result<(State, Receipts)> {
         );
     }
     ensure!(
-        s.credits[team] <= START_CREDITS + INCOME * (s.tick / INCOME_TICKS)
-            && s.deliveries.len() <= max_orders as usize,
+        s.credits[team] <= s.credits_issued() && s.deliveries.len() <= max_orders as usize,
         "Invalid economy"
     );
     for d in &s.deliveries {
@@ -413,27 +486,46 @@ pub fn read_view(bytes: &[u8]) -> Result<(State, Receipts)> {
                 && d.gate < map.entries[team].len()
                 && point(&d.pos)
                 && d.tick > s.tick
-                && d.tick <= s.tick + 3 * HZ * max_orders,
+                && d.tick <= s.tick + isle_rules::DELIVERY_DELAY_TICKS * max_orders,
             "Invalid delivery"
         );
     }
     if let Some(r) = &s.relay {
-        let warning = s.regulation() * 3 / 10;
+        let opening = r.opens / isle_rules::RELAY_INTERVAL_TICKS;
         ensure!(
             point(&r.pos)
                 && r.side.is_none_or(|side| side < 2)
-                && r.held <= 15 * HZ
-                && r.recovered.is_none_or(|n| n <= 30)
-                && r.opens == warning + 30 * HZ
-                && s.tick >= warning
+                && r.beneficiary.is_none_or(|team| team < 2)
+                && r.opens > 0
+                && r.opens < s.regulation()
+                && r.opens.is_multiple_of(isle_rules::RELAY_INTERVAL_TICKS)
+                && s.tick >= r.opens - isle_rules::RELAY_WARNING_TICKS
                 && s.tick < r.until
-                && r.until <= r.opens + isle_rules::RELAY_OPEN_TICKS + 5 * HZ
-                && r.until > r.opens,
+                && r.held <= isle_rules::RELAY_HOLD_TICKS
+                && r.held <= s.tick.saturating_sub(r.opens)
+                && r.resolved == (r.held == isle_rules::RELAY_HOLD_TICKS)
+                && (!r.resolved || r.side.is_some())
+                && (r.resolved || r.until == r.opens + isle_rules::RELAY_OPEN_TICKS)
+                && (!r.resolved
+                    || (r.opens + isle_rules::RELAY_HOLD_TICKS
+                        ..=s.tick.min(r.opens + isle_rules::RELAY_OPEN_TICKS))
+                        .contains(&r.until.saturating_sub(r.result_ticks()))),
             "Invalid relay"
+        );
+        // Roll back this result to bound the number of earlier pulls.
+        let delta = match r.pulling_team() {
+            Some(0) => -1,
+            Some(_) => 1,
+            None => 0,
+        };
+        ensure!(
+            u32::from((s.zone_shift - delta).unsigned_abs()) < opening,
+            "Invalid prior zone shift"
         );
     }
     let mut last = 0;
-    let mut occupancy = vec![(None, 0); s.buildings.len()];
+    let mut occupancy = vec![[0; 2]; s.buildings.len()];
+    let mut boarders = vec![false; s.buildings.len()];
     for u in &s.units {
         let (side, roster) = if u.owner < 2 {
             (u.owner, &s.decks[u.owner])
@@ -449,6 +541,7 @@ pub fn read_view(bytes: &[u8]) -> Result<(State, Receipts)> {
                 && u.id > last
                 && u.id < s.next_id
                 && u.born <= s.tick
+                && u.veterancy <= isle_rules::catalog::MAX_VETERANCY
                 && u.kind < catalog().units.len()
                 && (u.landing_ticks == 0
                     || (u.landing_ticks <= isle_rules::LANDING_TICKS
@@ -458,7 +551,7 @@ pub fn read_view(bytes: &[u8]) -> Result<(State, Receipts)> {
                 && u.hp.is_finite()
                 && u.alive()
                 && u.heading.is_finite()
-                && (0.0..=100.0).contains(&u.morale)
+                && (0.0..=isle_rules::Unit::MAX_MORALE).contains(&u.morale)
                 && point(&u.pos)
                 && u.path.iter().all(point)
                 && u.building.is_none_or(|b| b < s.buildings.len())
@@ -467,16 +560,37 @@ pub fn read_view(bytes: &[u8]) -> Result<(State, Receipts)> {
             "Invalid contact"
         );
         last = u.id;
+        let c = &u.close;
+        ensure!(
+            c.planting < isle_rules::PLANT_TICKS
+                && (c.planting == 0 || u.owner == team && u.sticky_ammo() > 0)
+                && (c.fuse == 0
+                    || u.vehicle_target()
+                        && c.fuse > s.tick
+                        && c.fuse <= s.tick.saturating_add(isle_rules::STICKY_FUSE_TICKS))
+                && (c.flight_ticks == 0
+                    || catalog().units[u.kind].jump_pack()
+                        && u.building.is_none()
+                        && u.mounted.is_none()
+                        && c.flight_ticks <= isle_rules::JUMP_TICKS)
+                && (c.jump_ready == 0
+                    || u.owner == team
+                        && catalog().units[u.kind].jump_pack()
+                        && c.jump_ready <= s.tick.saturating_add(isle_rules::JUMP_COOLDOWN)),
+            "Invalid assault state"
+        );
         if let Some(b) = u.building {
             let site = s
                 .building(b)
                 .ok_or_else(|| anyhow::anyhow!("Unknown building"))?;
-            let (side, count) = &mut occupancy[b];
+            let count = &mut occupancy[b][side];
+            boarders[b] |= catalog().units[u.kind].jump_pack() && !site.defensive;
             ensure!(
                 site.hp > 0.
                     && u.mounted.is_none()
                     && *count < site.capacity
-                    && *side.get_or_insert(u.team) == u.team,
+                    && u.infantry_target()
+                    && !catalog().units[u.kind].assault_bike(),
                 "Invalid garrison"
             );
             *count += 1;
@@ -505,7 +619,10 @@ pub fn read_view(bytes: &[u8]) -> Result<(State, Receipts)> {
         }
         ensure!(
             u.supply_points <= catalog().units[u.kind].supply_capacity
-                && (side == team || u.supply_points == 0)
+                && u.refill_ticks < isle_rules::SUPPLY_SERVICE_TICKS
+                && u.smoke_service < isle_rules::SUPPLY_SERVICE_TICKS
+                && (side == team
+                    || u.supply_points == 0 && u.refill_ticks == 0 && u.smoke_service == 0)
                 && (!u.auto_refill || u.owner == team && catalog().units[u.kind].mobile_supply()),
             "Invalid supply stock"
         );
@@ -516,9 +633,13 @@ pub fn read_view(bytes: &[u8]) -> Result<(State, Receipts)> {
         );
         validate_fire_control(&s, u, team)?;
         ensure!(
-            u.orders.len() <= 32
+            u.orders.len() <= isle_rules::MAX_ORDERS
                 && u.orders.iter().all(|order| match order {
-                    Action::CounterBattery(_) | Action::AutoRefill(_) => false,
+                    Action::CounterBattery(_)
+                    | Action::AutoRefill(_)
+                    | Action::AutoSmoke(_)
+                    | Action::AutoEvade(_)
+                    | Action::Flares => false,
                     Action::Refill => catalog().units[u.kind].mobile_supply(),
                     Action::Refilling { fob, home } =>
                         catalog().units[u.kind].mobile_supply()
@@ -604,6 +725,13 @@ pub fn read_view(bytes: &[u8]) -> Result<(State, Receipts)> {
             .all(|u| s.train_for(team).is_some_and(|t| t.engine == Some(u.id))),
         "Missing train manifest"
     );
+    ensure!(
+        occupancy
+            .iter()
+            .zip(boarders)
+            .all(|(counts, boarded)| boarded || counts.contains(&0)),
+        "Opposing garrisons without a roof assault"
+    );
     validate_airwing(&s, team)?;
     Ok((s, receipts))
 }
@@ -612,6 +740,43 @@ pub fn read_view(bytes: &[u8]) -> Result<(State, Receipts)> {
 mod tests {
     use super::*;
     use isle_rules::Relay;
+
+    #[test]
+    fn contested_roof_and_pack_cooldown_round_trip_in_the_guest_view() {
+        let mut s = State::default();
+        assert!(s.apply(1, Order::Deck(catalog().starters[6].clone())));
+        for seat in 0..2 {
+            assert!(s.apply(
+                seat,
+                Order::Buy {
+                    card: 0,
+                    pos: s.map().entries[seat][0]
+                }
+            ));
+            assert!(s.apply(seat, Order::Ready));
+        }
+        let roof = s.building(0).unwrap().pos;
+        for u in &mut s.units {
+            if u.mounted.take().is_some() {
+                u.pos = roof;
+                u.building = Some(0);
+                u.close.engaged = true;
+                if u.owner == 1 {
+                    u.close.jump_ready = s.tick + 4 * HZ;
+                }
+            }
+        }
+        let view = s.for_seat(1);
+        assert_eq!(view.units.iter().filter(|u| u.close.engaged).count(), 2);
+        assert_eq!(read_snapshot(&snapshot(&view).unwrap()[4..]).unwrap(), view);
+        let pack = view
+            .units
+            .iter()
+            .position(|u| u.close.jump_ready > 0)
+            .unwrap();
+        rejects(&view, |s| s.units[pack].close.flight_ticks = 1);
+        rejects(&view, |s| s.units[pack].close.jump_ready += 2 * HZ);
+    }
 
     #[test]
     fn guest_sees_command_helicopter_landing_progress() {
@@ -885,6 +1050,31 @@ mod tests {
     }
 
     #[test]
+    fn terrain_destruction_round_trips_and_rejects_invalid_holes() {
+        let mut s = State::default().for_seat(1);
+        let hole = maps::Crater {
+            pos: [-8600., -200.],
+            radius: 8.,
+        };
+        s.terrain = vec![hole].into();
+        let got = read_snapshot(&snapshot(&s).unwrap()[4..]).unwrap();
+        assert_eq!(got.terrain, s.terrain);
+        assert!(got.map().infantry_cover(hole.pos));
+        for radius in [-1., 0., f32::NAN, maps::Crater::MAX_RADIUS + 1.] {
+            rejects(&s, |view| {
+                view.terrain = vec![maps::Crater { radius, ..hole }].into()
+            });
+        }
+        rejects(&s, |view| {
+            view.terrain = vec![maps::Crater {
+                pos: [f32::NAN, 0.],
+                ..hole
+            }]
+            .into()
+        });
+    }
+
+    #[test]
     fn resupply_target_survives_guest_orders_and_snapshots() {
         let mut s = State::default();
         let pos = s.map().entries[1][1];
@@ -920,6 +1110,34 @@ mod tests {
         rejects(&view, |s| {
             s.units[0].orders[0] = Action::Resupply(s.next_id)
         });
+    }
+
+    #[test]
+    fn auto_smoke_is_an_immediate_guest_setting_for_launchers_only() {
+        let mut s = State::default();
+        let pos = s.map().entries[1][1];
+        for name in ["support_truck", "support_fob"] {
+            let card = s.decks[1]
+                .cards
+                .iter()
+                .position(|c| catalog().units[c.unit].id == name)
+                .unwrap();
+            assert!(s.apply(1, Order::Buy { card, pos }));
+        }
+        let toggle = Order::Command {
+            ids: s.units.iter().map(|u| u.id).collect(),
+            action: Action::AutoSmoke(false),
+            queue: false,
+        };
+        let bytes = order(1, 4, toggle).unwrap();
+        assert!(s.apply(1, read_order(&bytes[4..]).unwrap().2));
+        let view = s.for_seat(1);
+        assert!(view.units[0].auto_smoke_disabled);
+        assert!(!view.units[1].auto_smoke_disabled);
+        assert_eq!(read_snapshot(&snapshot(&view).unwrap()[4..]).unwrap(), view);
+        rejects(&view, |s| s.units[1].auto_smoke_disabled = true);
+        rejects(&view, |s| s.units[0].auto_evade_disabled = true);
+        rejects(&view, |s| s.units[0].orders.push(Action::AutoSmoke(false)));
     }
 
     #[test]
@@ -986,10 +1204,15 @@ mod tests {
         let pos = s.map().entries[1][1];
         assert!(s.apply(1, Order::Buy { card, pos }));
         s.units[0].supply_points = 513;
+        s.units[0].refill_ticks = HZ;
         let view = s.for_seat(1);
         assert_eq!(view.units[0].supply_points, 513);
+        assert_eq!(view.units[0].refill_ticks, HZ);
         assert_eq!(read_snapshot(&snapshot(&view).unwrap()[4..]).unwrap(), view);
         rejects(&view, |s| s.units[0].supply_points = 751);
+        rejects(&view, |s| {
+            s.units[0].refill_ticks = isle_rules::SUPPLY_SERVICE_TICKS
+        });
     }
 
     #[test]
@@ -998,20 +1221,31 @@ mod tests {
         s.smoke.push(isle_rules::SmokeScreen {
             team: 1,
             pos: [0.; 2],
-            radius: 15.,
+            radius: isle_rules::SmokeCanister::radius(true),
             start: 0,
-            end: 45 * HZ,
+            end: isle_rules::CANISTER_SMOKE_TICKS,
         });
         s.canisters.push(isle_rules::SmokeCanister {
             team: 1,
             origin: [0.; 2],
             pos: [5.; 2],
             launched: 0,
-            landing: HZ,
+            landing: isle_rules::SmokeCanister::flight_ticks(true),
             grenade: true,
         });
         assert_eq!(read_snapshot(&snapshot(&s).unwrap()[4..]).unwrap(), s);
         rejects(&s, |s| s.smoke[0].radius = f32::NAN);
+        rejects(&s, |s| s.smoke[0].end += 1);
+        for effect in catalog()
+            .units
+            .iter()
+            .flat_map(|u| &u.weapons)
+            .filter_map(|w| w.smoke)
+        {
+            s.smoke[0].radius = effect.radius;
+            s.smoke[0].end = effect.duration_ticks();
+            assert_eq!(read_snapshot(&snapshot(&s).unwrap()[4..]).unwrap(), s);
+        }
         rejects(&s, |s| s.canisters[0].landing = 0);
         rejects(&s, |s| s.canisters[0].pos = [f32::INFINITY; 2]);
     }
@@ -1161,13 +1395,52 @@ mod tests {
         let sample = CombatEvent {
             id: 1,
             tick: s.tick,
-            source: Some(Launch { unit, slot: 0 }),
+            source: Some(Launch::new(unit, 0)),
             impact: Some(Impact {
                 pos: opponent.pos,
                 unit: Some(opponent),
                 outcome: Outcome::Glance,
             }),
         };
+        let mut flying = sample;
+        flying.impact = None;
+        flying.source.as_mut().unwrap().stage = isle_rules::ShotStage::Flying {
+            aim: [30., 8.],
+            target: Some(opponent),
+            landing: s.tick + 12,
+        };
+        s.combat.push(flying);
+        s.guidance.push((flying.id, [25., 7.]));
+        s.flares.push(isle_rules::FlareBurst {
+            tick: s.tick,
+            origin: [20., 0.],
+            heading: 0.,
+            kind: catalog().units.iter().position(|d| d.can_fly()).unwrap(),
+        });
+        assert_eq!(read_snapshot(&snapshot(&s).unwrap()[4..]).unwrap(), s);
+        rejects(&s, |s| s.flares[0].heading = f32::NAN);
+        rejects(&s, |s| s.flares[0].kind = usize::MAX);
+        rejects(&s, |s| s.flares[0].tick += 1);
+        s.flares.clear();
+        rejects(&s, |s| s.guidance[0].1[0] = f32::INFINITY);
+        rejects(&s, |s| s.guidance.push(s.guidance[0]));
+        rejects(&s, |s| s.guidance[0].0 = 0);
+        s.guidance.clear();
+        rejects(&s, |s| s.combat[0].impact = sample.impact);
+        rejects(&s, |s| {
+            s.combat[0].source.as_mut().unwrap().stage = isle_rules::ShotStage::Landed
+        });
+        rejects(&s, |s| {
+            s.combat[0].source.as_mut().unwrap().stage = isle_rules::ShotStage::Flying {
+                aim: opponent.pos,
+                target: Some(CombatUnit {
+                    kind: usize::MAX,
+                    ..opponent
+                }),
+                landing: s.tick + 12,
+            }
+        });
+        s.combat.clear();
         let shell = isle_rules::ShellTrace {
             kind: isle_rules::ShellKind::Plasma,
             position: [0., 180., 0.],
@@ -1257,8 +1530,9 @@ mod tests {
         for seat in s.human_seats() {
             assert!(s.apply(seat, Order::Ready));
         }
-        let pos = s.map().entries[0][0];
-        assert!(s.apply(2, Order::Buy { card, pos }));
+        let request = order(1, 1, Order::BuyPlane(card)).unwrap();
+        let (_, _, purchase) = read_order(&request[4..]).unwrap();
+        assert!(s.apply(2, purchase));
         let check = |s: &State| {
             let view = s.for_seat(2);
             assert_eq!(view.air_slots(0).count(), 1);
@@ -1267,14 +1541,54 @@ mod tests {
             assert!(s.for_seat(1).hangar.is_empty());
             view
         };
+        let ready = check(&s);
+        assert!(ready.deliveries.is_empty());
+        assert!(!ready.hangar[0].crew.auto_evade_disabled);
+        let toggle = Order::Command {
+            ids: vec![ready.hangar[0].id],
+            action: Action::AutoEvade(false),
+            queue: false,
+        };
+        let bytes = order(1, 2, toggle).unwrap();
+        let toggle = read_order(&bytes[4..]).unwrap().2;
+        assert!(!s.apply(0, toggle.clone()));
+        assert!(s.apply(2, toggle));
+        assert!(check(&s).hangar[0].crew.auto_evade_disabled);
+        let pos = s.map().entries[0][0];
+        let launch = Order::LaunchPlanes {
+            ids: vec![ready.hangar[0].id],
+            pos,
+            gate: None,
+            movement: isle_rules::Travel::Normal,
+        };
+        let request = order(1, 2, launch.clone()).unwrap();
+        assert_eq!(read_order(&request[4..]).unwrap(), (1, 2, launch.clone()));
+        assert!(!s.apply(0, launch.clone()));
+        assert!(s.apply(2, launch));
         let incoming = check(&s);
+        assert!(incoming.deliveries[0].crew.unwrap().auto_evade_disabled);
         rejects(&incoming, |v| v.deliveries[0].crew = None);
-        for _ in 0..3 * HZ {
+        for _ in 0..isle_rules::DELIVERY_DELAY_TICKS {
             s.step();
         }
         s.units[0].points_destroyed = 385;
+        s.units[0].promotion_points = 19;
+        assert_eq!(check(&s).units[0].promotion_points, 19);
         assert_eq!(check(&s).units[0].points_destroyed, 385);
+        assert!(check(&s).units[0].auto_evade_disabled);
+        assert!(s.for_seat(0).units.iter().all(|u| !u.auto_evade_disabled));
         let id = s.units[0].id;
+        let burst = Order::Command {
+            ids: vec![id],
+            action: Action::Flares,
+            queue: false,
+        };
+        let bytes = order(1, 3, burst).unwrap();
+        let burst = read_order(&bytes[4..]).unwrap().2;
+        assert!(!s.apply(0, burst.clone()));
+        assert!(s.apply(2, burst));
+        assert!(check(&s).units[0].flares_spent);
+        rejects(&check(&s), |v| v.units[0].orders.push(Action::Flares));
         s.units[0].pos[0] = -s.map().size * 0.5 + 1.;
         s.units[0].heading = std::f32::consts::PI;
         assert!(s.apply(
@@ -1288,12 +1602,19 @@ mod tests {
         s.step();
         let view = check(&s);
         assert_eq!(view.hangar[0].crew.points_destroyed, 385);
+        assert_eq!(view.hangar[0].crew.promotion_points, 19);
+        assert!(view.hangar[0].crew.auto_evade_disabled);
         rejects(&view, |v| v.hangar[0].owner = 2);
         rejects(&view, |v| v.hangar[0].crew.slot = AIRWING_LIMIT);
         rejects(&view, |v| v.hangar[0].card = usize::MAX);
         rejects(&view, |v| v.hangar[0].ready = u32::MAX);
+        rejects(&view, |v| v.hangar[0].service_until[0] = u32::MAX);
         rejects(&view, |v| v.hangar.push(v.hangar[0].clone()));
-        for _ in 0..HZ {
+        assert_eq!(
+            view.hangar[0].ready,
+            s.tick + isle_rules::SUPPLY_SERVICE_TICKS
+        );
+        for _ in s.tick..view.hangar[0].ready {
             s.step();
         }
         let launch = Order::Relaunch {
@@ -1383,7 +1704,7 @@ mod tests {
         let s = incoming();
         assert_eq!(read_snapshot(&snapshot(&s).unwrap()[4..]).unwrap(), s);
         rejects(&s, |s| s.cpu[0].team = 2);
-        rejects(&s, |s| s.cpu[0].difficulty = 3);
+        rejects(&s, |s| s.cpu[0].difficulty = isle_rules::DIFFICULTIES.len());
         rejects(&s, |s| s.cpu[0].deck.division = usize::MAX);
         rejects(&s, |s| s.cpu = vec![s.cpu[0].clone(); 5]);
         rejects(&s, |s| s.units[0].owner = usize::MAX);
@@ -1435,6 +1756,26 @@ mod tests {
         rejects(&s, |s| s.view_team = Some(0));
         rejects(&s, |s| s.view_team = Some(usize::MAX));
         rejects(&s, |s| s.cpu[0].ready = true);
+    }
+
+    #[test]
+    fn snapshot_credit_limit_excludes_the_end_of_regulation() {
+        let mut s = State::default().for_seat(1);
+        s.tick = s.duration();
+        s.phase = isle_rules::Phase::Finished;
+        s.credits[1] = isle_rules::START_CREDITS
+            + (s.regulation() - 1) / isle_rules::INCOME_TICKS * isle_rules::INCOME;
+        assert_eq!(read_snapshot(&snapshot(&s).unwrap()[4..]).unwrap(), s);
+        rejects(&s, |s| s.credits[1] += 1);
+    }
+
+    #[test]
+    fn delivery_horizon_tracks_gate_delay_and_allied_stock() {
+        let mut s = incoming();
+        let stock = validate_rosters(&s, s.team(1)).unwrap();
+        s.deliveries[0].tick = s.tick + isle_rules::DELIVERY_DELAY_TICKS * stock;
+        assert_eq!(read_snapshot(&snapshot(&s).unwrap()[4..]).unwrap(), s);
+        rejects(&s, |s| s.deliveries[0].tick += 1);
     }
 
     #[test]
@@ -1496,19 +1837,47 @@ mod tests {
     fn validates_relay_timer_and_participants() {
         let mut s = incoming();
         s.deliveries.clear();
-        s.tick = s.regulation() * 3 / 10;
+        s.tick = 480 * HZ;
         s.relay = Some(Relay {
-            pos: [0., 0.],
-            opens: s.tick + 30 * HZ,
-            until: s.tick + 330 * HZ,
+            pos: [-2000., 0.],
+            opens: 600 * HZ,
+            until: 900 * HZ,
             ..Default::default()
         });
         assert_eq!(read_snapshot(&snapshot(&s).unwrap()[4..]).unwrap(), s);
         rejects(&s, |s| s.relay.as_mut().unwrap().pos[1] = f32::NAN);
         rejects(&s, |s| s.relay.as_mut().unwrap().side = Some(2));
         rejects(&s, |s| s.relay.as_mut().unwrap().held = 16 * HZ);
-        rejects(&s, |s| s.relay.as_mut().unwrap().recovered = Some(31));
+        rejects(&s, |s| s.relay.as_mut().unwrap().beneficiary = Some(2));
+        rejects(&s, |s| s.zone_shift = 1);
         rejects(&s, |s| s.relay.as_mut().unwrap().until = 0);
+        // A last-tick win keeps moving after the five-minute window closes.
+        s.tick = 915 * HZ;
+        s.zone_shift = 1;
+        let r = s.relay.as_mut().unwrap();
+        r.resolved = true;
+        r.side = Some(1);
+        r.held = isle_rules::RELAY_HOLD_TICKS;
+        r.until = 900 * HZ + r.result_ticks();
+        let view = read_snapshot(&snapshot(&s).unwrap()[4..]).unwrap();
+        assert_eq!(view.zone_offset_metres(), 250);
+        rejects(&s, |s| s.relay.as_mut().unwrap().until += 1);
+        s.relay = None;
+        s.tick = 660 * HZ;
+        s.zone_shift = 1;
+        let view = read_snapshot(&snapshot(&s).unwrap()[4..]).unwrap();
+        assert_eq!(view.map().zones[5].pos[0], 500.);
+        rejects(&s, |s| s.zone_shift = 2);
+        s.tick = 1080 * HZ;
+        s.relay = Some(Relay {
+            pos: [-2000., 0.],
+            beneficiary: Some(0),
+            opens: 1200 * HZ,
+            until: 1500 * HZ,
+            ..Default::default()
+        });
+        assert_eq!(read_snapshot(&snapshot(&s).unwrap()[4..]).unwrap(), s);
+        rejects(&s, |s| s.relay.as_mut().unwrap().opens += HZ);
     }
     #[test]
     fn rejects_invalid_map_and_unit_indices() {

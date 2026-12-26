@@ -131,6 +131,7 @@ impl Board {
                     &mut geo.land,
                     block.edge,
                     tint(paint, 0.9 + (seed % 4) as f32 * 0.048),
+                    !ruined && matches!(kind, b'p' | b'+' | b'r' | b'b' | b'c'),
                 );
             }
             if matches!(kind, b'x' | b'i') {
@@ -188,7 +189,7 @@ impl Board {
         layer(0.45, 0.02, 0xc5ab7b);
     }
 
-    fn paving(&self, land: &mut Batch, edge: [Vec2; 4], paint: u32) {
+    fn paving(&self, land: &mut Batch, edge: [Vec2; 4], paint: u32, lawn: bool) {
         let apron = [vec2(1., 1.), vec2(1., -1.), vec2(-1., -1.), vec2(-1., 1.)];
         let apron = std::array::from_fn(|i| edge[i] + apron[i] * (5. / self.scale));
         for i in 0..4 {
@@ -200,7 +201,11 @@ impl Board {
                 mix(0x37373e, self.paint.road, 0.14),
             );
         }
+        let start = land.points.len();
         self.drape(land, apron, 0.45, paint);
+        if lawn {
+            land.pasture(start);
+        }
     }
 
     fn park(&self, geo: &mut Geometry, p: Vec2, size: Vec2, seed: usize) {
@@ -257,6 +262,7 @@ impl Board {
                 self.lamp(geo, p + vec2(side, corner) * (13. * u));
             }
         }
+        let start = geo.land.points.len();
         let base = point(p, self.surface(p));
         geo.land
             .taper(base - Vec3::Y * 7. * u, 11. * u, 11. * u, 9. * u, 8, STONE);
@@ -270,6 +276,7 @@ impl Board {
         );
         geo.land
             .taper(base + Vec3::Y * 2. * u, 2.5 * u, 0.55 * u, 14. * u, 4, IRON);
+        geo.land.root(start, p);
     }
     fn slab(&self, land: &mut Batch, centre: Vec2, size: Vec2, shade: u32) {
         let corners = [vec2(-1., -1.), vec2(-1., 1.), vec2(1., 1.), vec2(1., -1.)]
@@ -280,6 +287,8 @@ impl Board {
     fn lamp(&self, geo: &mut Geometry, at: Vec2) {
         let u = self.scale.recip();
         let base = point(at, self.surface(at));
+        let post = geo.land.points.len();
+        let light = geo.fire.points.len();
         geo.land.taper(base, 0.55 * u, 0.23 * u, 6.2 * u, 4, IRON);
         geo.land.taper(
             base + Vec3::Y * 6.1 * u,
@@ -294,38 +303,24 @@ impl Board {
             vec3(1.2, 1.45, 1.2) * u,
             0xffb15b,
         );
+        geo.land.root(post, at);
+        geo.fire.root(light, at);
     }
 
     fn street_tree(&self, land: &mut Batch, at: Vec2, metres: f32) {
         let h = metres / self.scale;
-        let base = point(at, self.surface(at));
         let seed = woods::pattern((at * self.scale).round().as_ivec2());
-        if self.id != 3 && !seed.is_multiple_of(4) {
-            // A broad street canopy on the surveyed trunk, with the same
-            // top as the conifers. Share the orchard crown mesh.
-            let shade = mix(self.paint.pine[1], 0x869048, woods::byte(seed, 1) * 0.8);
-            super::estate::broadleaf(land, base, h * 0.51, h, shade);
-            return;
-        }
-        let start = land.points.len();
-        land.taper(base, 0.042 * h, 0.033 * h, 0.47 * h, 4, 0x493d37);
-        land.taper(
-            base + Vec3::Y * (0.16 * h),
-            0.29 * h,
-            0.,
-            0.69 * h,
-            6,
-            self.paint.pine[0],
-        );
-        land.taper(
-            base + Vec3::Y * (0.45 * h),
-            0.22 * h,
-            0.,
-            0.55 * h,
-            6,
-            self.paint.pine[1],
-        );
-        land.tree(start, base.y);
+        let (species, width, shade) = match seed % 10 {
+            0 => (Species::Fir, 0.32, self.paint.pine[1]),
+            1 | 2 => (Species::Spruce, 0.35, self.paint.pine[1]),
+            3 | 4 => (Species::Birch, 0.38, 0x8c9b51),
+            5 => (Species::Poplar, 0.26, 0x92a054),
+            _ => (Species::Oak, 0.52, 0x769349),
+        };
+        let season = [0x739653, 0x7f914e, 0xbd7436, 0x8da7ac, 0x95a651][self.id];
+        let leaf = mix(shade, season, 0.20 + 0.44 * woods::byte(seed, 1));
+        let leaf = mix(self.paint.pine[1], leaf, 0.45 + 0.51 * woods::byte(seed, 3));
+        self.plant_tree(land, at, h, h * width, leaf, species);
     }
 
     // Use the slope of the actual street so short stone fences climb
@@ -573,6 +568,7 @@ impl Board {
         }
         let industrial = matches!(plot.kind, b't' | b'w');
         let grade = if industrial { 0x63585c } else { self.lawn(v) };
+        let start = geo.land.points.len();
         let tone = 0.85 + 0.075 * ((v / 4) % 4) as f32;
         self.slab(
             &mut geo.land,
@@ -581,6 +577,7 @@ impl Board {
             tint(grade, tone),
         );
         if !industrial {
+            geo.land.pasture(start);
             self.back_garden(&mut geo.land, p, lot, plot);
         }
         let gate = vec2(plot.centre.x, p.y + h.y - 2. * u);
@@ -1015,6 +1012,72 @@ mod tests {
     use super::*;
 
     #[test]
+    fn street_trees_vary_their_crowns_at_the_same_height() {
+        let mut b = Board::new(0);
+        b.close_detail = true;
+        let mut profiles = std::collections::HashSet::new();
+        for i in 0..48 {
+            let p = vec2(i as f32 * 17., 23.) / b.scale;
+            let mut tree = Batch::default();
+            b.street_tree(&mut tree, p, 14.);
+            let base = point(p, b.surface(p));
+            let mut spread = [0; 4];
+            for &v in &tree.points {
+                let offset = (Vec3::from(v) - base) * b.scale;
+                assert!((-0.01..=14.01).contains(&offset.y));
+                let band = (offset.y / 3.5).min(3.) as usize;
+                spread[band] = spread[band].max((offset.xz().length() * 2.).round() as i32);
+            }
+            profiles.insert(spread);
+        }
+        assert!(
+            profiles.len() >= 12,
+            "only {} crown profiles",
+            profiles.len()
+        );
+    }
+
+    #[test]
+    fn close_terrain_marks_park_lawns_but_keeps_paths_static() {
+        use bevy::mesh::VertexAttributeValues;
+
+        let board = Board::new(0);
+        let (id, park) = (0..board.map.buildings.len())
+            .find_map(|id| {
+                let plan = board.layout(id);
+                plan.blocks
+                    .into_iter()
+                    .chain(plan.suburbs)
+                    .find(|b| b.kind == b'p')
+                    .map(|p| (id, p))
+            })
+            .unwrap();
+        let mut geo = Geometry::default();
+        board.district(&mut geo, id, false, None);
+        let mesh = geo.land.mesh();
+        let Some(VertexAttributeValues::Float32x4(colours)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+        else {
+            panic!()
+        };
+        let vertices = mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap();
+        let mut lawn = false;
+        for (&[x, _, z], colour) in vertices.iter().zip(colours) {
+            let p = vec2(x, z);
+            if park.edge.contains(&p) {
+                assert_eq!(colour[3], 1.);
+            }
+            if (p - park.centre).abs().cmplt(park.size * 0.5).all() && colour[3] < 0. {
+                lawn = true;
+            }
+        }
+        assert!(lawn);
+    }
+
+    #[test]
     fn residential_garden_beds_stay_inside_the_lot_and_clear_of_buildings() {
         let board = Board::new(1);
         let metre = 1. / board.scale;
@@ -1316,7 +1379,7 @@ mod tests {
             let mut land = Batch::default();
             for id in 0..b.map.buildings.len() {
                 for block in b.layout(id).blocks {
-                    b.paving(&mut land, block.edge, MORTAR);
+                    b.paving(&mut land, block.edge, MORTAR, false);
                 }
             }
             for &[a, c, d] in land.points.as_chunks::<3>().0 {

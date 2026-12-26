@@ -66,9 +66,10 @@ impl Map {
     }
 
     pub(super) fn connect_towns(&mut self, nodes: &[Point]) {
+        let atlas = self.atlas_mut();
         let end = |i: usize, toward: Point| {
             let p = nodes[i];
-            if let Some(town) = self.buildings.iter().find(|b| b.pos == p) {
+            if let Some(town) = atlas.buildings.iter().find(|b| b.pos == p) {
                 let [west, east, north, south] = town.portals();
                 let dx = toward[0] - p[0];
                 let dz = toward[1] - p[1];
@@ -80,7 +81,8 @@ impl Map {
                     south
                 }
             } else if i == 0 || i + 1 == nodes.len() {
-                self.roads
+                atlas
+                    .roads
                     .iter()
                     .map(|&edge| project(p, edge))
                     .min_by(|&a, &b| length(a, p).total_cmp(&length(b, p)))
@@ -90,7 +92,8 @@ impl Map {
             }
         };
         for (i, pair) in nodes.windows(2).enumerate() {
-            self.secondary_roads
+            atlas
+                .secondary_roads
                 .push([end(i, pair[1]), end(i + 1, pair[0])]);
         }
     }

@@ -10,7 +10,7 @@ impl Plan {
         let (owner, id) = (u.owner, u.id);
         let gate = s.nearest_entry(u.team, u.pos);
         let trip = distance(u.pos, gate);
-        let at_gate = trip <= s.map().size * 0.008;
+        let at_gate = u.at_supply_gate(s.map());
         let service = self.recovering.contains(&id);
         let mut reserves = unit
             .weapons

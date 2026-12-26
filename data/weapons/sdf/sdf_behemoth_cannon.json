@@ -2,6 +2,7 @@
   "name": "Behemoth Cannon",
   "range": 2000,
   "penetration": 250,
+  "terrainDestruction": 6,
   "damage": 100,
   "suppression": 400,
   "rateOfFire": 3,

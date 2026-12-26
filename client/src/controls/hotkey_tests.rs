@@ -53,7 +53,7 @@ fn all_hotkeys_have_distinct_click_targets_and_compatible_defaults() {
             assert!(hud::hit(&g, item.rect.center()) == Some(action));
             if let Action::Keys(KeyEdit::Listen(h)) = action {
                 assert_eq!(h.section(), section);
-                assert_eq!(item.caption().0, h.default_key().label());
+                assert_eq!(item.caption(), h.default_key().label());
                 assert!(
                     g.settings
                         .keys
@@ -71,7 +71,7 @@ fn all_hotkeys_have_distinct_click_targets_and_compatible_defaults() {
 }
 
 #[test]
-fn saved_hotkeys_change_orders_smoke_and_hints_without_changing_audio() {
+fn saved_hotkeys_change_controls_and_guide_but_leave_hud_labels_plain() {
     let mut g = Game::default();
     g.settings.master = 17;
     click(&mut g, Action::Settings);
@@ -89,13 +89,10 @@ fn saved_hotkeys_change_orders_smoke_and_hints_without_changing_audio() {
     assert!(
         items
             .iter()
-            .any(|i| i.caption() == ("Fast", Some("Ctrl+U")))
+            .any(|i| i.action == Some(Action::Mode(Mode::Fast)) && i.caption() == "Fast")
     );
-    assert!(
-        items
-            .iter()
-            .any(|i| i.caption().0.starts_with("G   Smoke shell"))
-    );
+    assert!(items.iter().any(|i| i.caption().starts_with("Smoke shell")));
+    assert!(items.iter().all(|i| i.caption() != "Ctrl+U"));
     press(&mut g, &[KeyF]);
     press(&mut g, &[KeyB]);
     assert!(g.mode == Mode::Move);
@@ -109,7 +106,7 @@ fn saved_hotkeys_change_orders_smoke_and_hints_without_changing_audio() {
     assert!(
         hud::layout(&g)
             .iter()
-            .any(|i| i.caption().0.contains("H holds fire"))
+            .any(|i| i.caption().contains("H holds fire"))
     );
 }
 
@@ -127,7 +124,7 @@ fn cancelling_a_conflict_preserves_both_orders_and_replacing_only_unbinds_the_sh
     assert!(
         hud::layout(&g)
             .iter()
-            .any(|i| i.caption().0.contains("unbind Stop"))
+            .any(|i| i.caption().contains("unbind Stop"))
     );
     press(&mut g, &[Escape]);
     assert!(!g.settings.keys.changed(H::Stop));

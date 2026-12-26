@@ -4,23 +4,42 @@ use super::*;
 
 const WIDTH: f32 = 172.;
 
-fn equipment(g: &Game) -> [bool; 6] {
-    let mut available = [false; 6];
-    if g.state().phase == Phase::Playing && g.selected_orders() && !g.placing() {
-        for u in g.controlled_selection().filter(|u| u.present()) {
-            available[0] |= catalog().units[u.kind]
-                .weapons
-                .iter()
-                .any(|w| w.smoke.is_some());
-            available[1] |= u.has_grenade();
-            available[2] |= u.has_launcher();
-            available[3] |= u.can_counter_battery();
-            available[4] |= catalog().units[u.kind].mobile_supply();
+fn equipment(g: &Game) -> [bool; 9] {
+    if !g.selected_orders() || g.placing() {
+        return [false; 9];
+    }
+    let playing = g.state().phase == Phase::Playing;
+    let mut shell = false;
+    let mut grenade = false;
+    let mut launcher = false;
+    let mut aircraft = false;
+    let mut manual_flares = false;
+    let mut counter = false;
+    let mut supply = false;
+    for u in g.controlled_selection().filter(|u| u.present()) {
+        launcher |= u.has_launcher();
+        aircraft |= u.can_fly();
+        if playing {
+            manual_flares |= u.can_fly() && u.auto_evade_disabled;
+            let data = &catalog().units[u.kind];
+            shell |= data.weapons.iter().any(|w| w.smoke.is_some());
+            grenade |= u.has_grenade();
+            counter |= u.can_counter_battery();
+            supply |= data.mobile_supply();
         }
     }
-    // Supply vehicles get both the manual trip and the automatic toggle.
-    available[5] = available[4];
-    available
+    // Crews can set their response during deployment and fire manually in battle.
+    [
+        shell,
+        grenade,
+        playing && launcher,
+        launcher,
+        manual_flares,
+        aircraft,
+        counter,
+        supply,
+        supply,
+    ]
 }
 
 pub(in crate::hud) fn area(g: &Game) -> Rect {
@@ -55,55 +74,57 @@ impl Layout {
             .controlled_selection()
             .filter(|u| u.present() && catalog().units[u.kind].mobile_supply())
             .all(|u| u.auto_refill);
+        let smoke = ToggleState::from_enabled(
+            g.controlled_selection()
+                .filter(|u| u.present() && u.has_launcher())
+                .map(|u| !u.auto_smoke_disabled),
+        );
+        let evade = ToggleState::from_enabled(
+            g.controlled_selection()
+                .filter(|u| u.present() && u.can_fly())
+                .map(|u| !u.auto_evade_disabled),
+        );
         let actions = [
+            ("Smoke shell", Action::Mode(Mode::SmokeShell)),
+            ("Smoke grenade", Action::Mode(Mode::SmokeGrenade)),
+            ("Hull smoke", Action::Command(Command::HullSmoke)),
             (
-                "Smoke shell",
-                Action::Mode(Mode::SmokeShell),
-                "One shared round per gun",
+                "Auto smoke",
+                Action::Command(Command::AutoSmoke(smoke != ToggleState::On)),
             ),
+            ("Flares", Action::Command(Command::Flares)),
             (
-                "Smoke grenade",
-                Action::Mode(Mode::SmokeGrenade),
-                "Throw up to 35 m · one use",
-            ),
-            (
-                "Hull smoke",
-                Action::Command(Command::HullSmoke),
-                "Fire forward · one use",
+                "Auto evade",
+                Action::Command(Command::AutoEvade(evade != ToggleState::On)),
             ),
             (
                 "Counter-battery",
                 Action::Command(Command::CounterBattery(!watching)),
-                "Barrage spotted guns or the firing position of any shell your team detects",
             ),
-            (
-                "Refill & return",
-                Action::Command(Command::Refill),
-                "Refill at the nearest stocked friendly FOB and return to this position",
-            ),
+            ("Refill & return", Action::Command(Command::Refill)),
             (
                 "Auto-refill",
                 Action::Command(Command::AutoRefill(!auto_refill)),
-                "When idle and empty, refill at stocked friendly FOBs and return to this post",
             ),
         ];
-        let shortcut = g.smoke_shortcut();
-        for (show, (title, action, tip)) in visible.into_iter().zip(actions) {
+        for (show, (title, action)) in visible.into_iter().zip(actions) {
             if !show {
                 continue;
             }
-            let key = if shortcut == Some(action) && g.settings.keys.get(Hotkey::Smoke).is_some() {
-                g.key_hint("{Smoke}   ")
-            } else {
-                String::new()
-            };
             let toggle = match action {
+                Action::Command(Command::AutoSmoke(_)) => Some(smoke),
+                Action::Command(Command::AutoEvade(_)) => Some(evade),
                 Action::Command(Command::CounterBattery(enable) | Command::AutoRefill(enable)) => {
-                    Some(!enable)
+                    Some(if enable {
+                        ToggleState::Off
+                    } else {
+                        ToggleState::On
+                    })
                 }
                 _ => None,
             };
-            let active = matches!(action, Action::Mode(m) if m == g.mode) || toggle == Some(true);
+            let active =
+                matches!(action, Action::Mode(m) if m == g.mode) || toggle == Some(ToggleState::On);
             let ready = g.eligible_count(action);
             let stock = if action == Action::Mode(Mode::SmokeShell) {
                 g.controlled_selection()
@@ -129,23 +150,32 @@ impl Layout {
             };
             let item = self.text(
                 [x + 3., y + 3., width - 6., 28.],
-                if let Some(enabled) = toggle {
-                    format!("{title} · {}", if enabled { "ON" } else { "OFF" })
+                if let Some(state) = toggle {
+                    state.caption(title)
                 } else {
-                    format!("{key}{title}   ·   {stock}")
+                    format!("{title}   ·   {stock}")
                 },
-                12.,
+                (width / 11.).min(12.),
                 ink,
                 if active { SELECTED } else { RAISED },
             );
             item.action = (ready > 0).then_some(action);
             item.disabled = ready == 0;
             if g.cursor.is_some_and(|p| item.rect.contains(p)) {
-                hint = Some(if ready == 0 {
-                    g.blocked_reason(action)
-                } else {
-                    tip.to_owned()
-                });
+                if ready == 0 {
+                    hint = Some(g.blocked_reason(action).into());
+                } else if action == Action::Command(Command::Flares) {
+                    hint = Some(format!(
+                        "{} · Fire flares without dodging",
+                        g.key_label(Hotkey::Smoke)
+                    ));
+                } else if let Action::Command(Command::AutoSmoke(enable)) = action {
+                    let verb = if enable { "Enable" } else { "Disable" };
+                    hint = Some(format!("{verb} auto smoke and reverse"));
+                } else if let Action::Command(Command::AutoEvade(enable)) = action {
+                    let verb = if enable { "Enable" } else { "Disable" };
+                    hint = Some(format!("{verb} auto dodge and flares"));
+                }
             }
             x += width;
         }

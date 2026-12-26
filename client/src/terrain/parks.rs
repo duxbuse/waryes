@@ -50,6 +50,7 @@ impl Board {
                 (18, 46),
                 (-37, 39),
             ];
+            let start = geo.land.points.len();
             for (a, b) in apron.iter().zip(apron.iter().cycle().skip(1)) {
                 let p = at(a.0 as f32, a.1 as f32);
                 let q = at(b.0 as f32, b.1 as f32);
@@ -60,6 +61,8 @@ impl Board {
                     if self.id == 3 { 0x879599 } else { 0x676245 },
                 );
             }
+
+            geo.land.pasture(start);
 
             let footpath = |mesh: &mut Batch, a: Vec2, b: Vec2, width: f32| {
                 let run = (b - a).normalize() * u * width * 0.5;
@@ -150,25 +153,7 @@ impl Board {
                 } else {
                     0x78824d
                 };
-                let start = geo.land.points.len();
-                geo.land.taper(p, 0.52 * u, 0.26 * u, h * 0.67, 5, 0xaa927c);
-                geo.land.taper(
-                    p + Vec3::Y * h * 0.44,
-                    h * 0.22,
-                    h * 0.31,
-                    h * 0.25,
-                    7,
-                    tint(paint, 0.75),
-                );
-                geo.land.taper(
-                    p + Vec3::Y * h * 0.69,
-                    h * 0.31,
-                    h * 0.18,
-                    h * 0.25,
-                    7,
-                    paint,
-                );
-                geo.land.tree(start, p.y);
+                self.plant_tree(&mut geo.land, p.xz(), h, h * 0.32, paint, Species::Birch);
             }
         }
     }

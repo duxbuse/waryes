@@ -353,6 +353,129 @@ fn queued_drag_appends_the_previewed_formation_even_if_shift_is_released_first()
 }
 
 #[test]
+fn buying_a_plane_mid_battle_waits_for_airwing_selection_before_targeting() {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    g.perform(Action::Vote);
+    assert_eq!(g.state().phase, Phase::Playing);
+    g.perform(Action::Roster);
+    let air = orders::CATEGORIES.iter().position(|&c| c == "AIR").unwrap();
+    g.perform(Action::Category(air));
+    let card = g.cards()[0];
+    let stock = g.available(card);
+    let balance = g.state().credits[0] - g.deck().cards[card].cost();
+    let p = button(&g, Action::Card(card));
+    click(&mut g, p, MouseButton::Left, false);
+    assert!(g.airwing && !g.placing());
+    assert!(g.order_feedback.pulse.is_none());
+    assert!(g.state().deliveries.is_empty());
+    let plane = &g.state().hangar[0];
+    assert_eq!(plane.card, card);
+    assert!(plane.ready <= g.state().tick);
+    assert_eq!(g.available(card), stock - 1);
+    assert_eq!(g.state().credits[0], balance);
+
+    let id = plane.id;
+    let p = button(&g, Action::TogglePlane(id));
+    click(&mut g, p, MouseButton::Left, false);
+    assert!(g.airwing, "keep the wing open to select more planes");
+    assert_eq!(g.selected_planes, [id]);
+    let p = g.field_rect().center();
+    let dest = g.ground(p);
+    click(&mut g, p, MouseButton::Left, false);
+    assert!(g.state().hangar.is_empty());
+    assert_eq!(g.state().deliveries[0].pos, dest);
+    assert_eq!(g.available(card), stock - 1);
+    assert_eq!(g.state().credits[0], balance);
+}
+
+fn button(g: &Game, action: Action) -> Vec2 {
+    hud::layout(g)
+        .into_iter()
+        .find(|i| i.action == Some(action))
+        .unwrap()
+        .rect
+        .center()
+}
+
+#[test]
+fn airwing_rows_toggle_and_one_map_click_sends_the_selection() {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    g.perform(Action::Vote);
+    let card = g
+        .deck()
+        .cards
+        .iter()
+        .position(|c| catalog().units[c.unit].category == "AIR")
+        .unwrap();
+    let s = g.sim.as_mut().unwrap();
+    s.remaining[0][card] = 2;
+    for _ in 0..2 {
+        assert!(s.apply(0, Order::BuyPlane(card)));
+    }
+    let ids = [s.hangar[0].id, s.hangar[1].id];
+    s.credits[0] = 0;
+    g.sync();
+    tap(&mut g, &[KeyO]);
+    let rows = ids.map(|id| button(&g, Action::TogglePlane(id)));
+    let target = g.field_rect().center() + vec2(55., 25.);
+    click(&mut g, target, MouseButton::Left, false);
+    assert!(g.airwing && g.state().deliveries.is_empty());
+    for p in [rows[0], rows[1], rows[0]] {
+        click(&mut g, p, MouseButton::Left, false);
+    }
+    assert_eq!(g.selected_planes, [ids[1]]);
+    tap(&mut g, &[Escape]);
+    assert!(!g.airwing && !g.placing());
+    assert_eq!(g.state().hangar.len(), 2);
+
+    tap(&mut g, &[KeyO]);
+    click(&mut g, rows[0], MouseButton::Left, false);
+    for action in [Action::Gate(Some(2)), Action::Mode(Mode::Fast)] {
+        let p = button(&g, action);
+        click(&mut g, p, MouseButton::Left, false);
+    }
+    let disable = Action::Command(Command::AutoEvade(false));
+    let p = button(&g, disable);
+    click(&mut g, p, MouseButton::Left, false);
+    assert_eq!(g.selected_planes, [ids[0]]);
+    assert!(g.state().hangar[0].crew.auto_evade_disabled);
+    assert!(!g.state().hangar[1].crew.auto_evade_disabled);
+    click(&mut g, rows[1], MouseButton::Left, false);
+    assert_eq!(g.selected_planes, ids);
+    assert!(
+        hud::layout(&g)
+            .iter()
+            .any(|i| i.caption() == "Auto evade · MIXED")
+    );
+    for action in [Action::Command(Command::AutoEvade(true)), disable] {
+        let p = button(&g, action);
+        click(&mut g, p, MouseButton::Left, false);
+    }
+    assert_eq!(g.selected_planes, ids);
+    let items = hud::layout(&g);
+    assert_eq!(
+        items.iter().filter(|i| i.caption() == "Selected").count(),
+        2
+    );
+    let empty = items.iter().find(|i| i.caption() == "Empty").unwrap();
+    click(&mut g, empty.rect.center(), MouseButton::Left, false);
+    assert!(g.state().deliveries.is_empty());
+    let dest = g.ground(target);
+    click(&mut g, target, MouseButton::Left, false);
+    assert!(!g.airwing && !g.placing());
+    assert!(g.state().hangar.is_empty());
+    assert_eq!(g.state().deliveries.len(), 2);
+    for d in &g.state().deliveries {
+        assert_eq!((d.pos, d.gate, d.movement), (dest, 2, Travel::Fast));
+        assert!(d.crew.unwrap().auto_evade_disabled);
+    }
+    assert_eq!(g.state().credits[0], 0);
+    assert_eq!(g.available(card), 0);
+}
+
+#[test]
 fn airwing_locates_evacuates_and_calls_the_same_plane_back_for_free() {
     let mut g = Game::default();
     g.launch(Room::Practice);
@@ -374,14 +497,6 @@ fn airwing_locates_evacuates_and_calls_the_same_plane_back_for_free() {
         .unwrap()
         .id;
     let stock = g.available(card);
-    let button = |g: &Game, action| {
-        hud::layout(g)
-            .into_iter()
-            .find(|i| i.action == Some(action))
-            .unwrap()
-            .rect
-            .center()
-    };
     tap(&mut g, &[KeyO]);
     assert!(g.airwing);
     let p = button(&g, Action::TrackPlane(id));
@@ -416,9 +531,9 @@ fn airwing_locates_evacuates_and_calls_the_same_plane_back_for_free() {
     }
     s.credits[0] = 0;
     g.sync();
-    let p = button(&g, Action::Relaunch(id));
+    let p = button(&g, Action::TogglePlane(id));
     click(&mut g, p, MouseButton::Left, false);
-    assert_eq!(g.relaunch, Some(id));
+    assert_eq!(g.selected_planes, [id]);
     assert!(g.buying.is_none());
     let dest = g.field_rect().center();
     click(&mut g, dest, MouseButton::Left, false);
@@ -972,7 +1087,7 @@ fn responsive_local_press_preview_and_release_reach_the_same_update() {
     assert!(game.unit(id).unwrap().orders.is_empty());
     assert!(
         hud::layout(game).iter().any(|item| item.action.is_none()
-            && item.caption().0 == game.order_caption().0
+            && item.caption() == game.order_caption().0
             && game.field_rect().contains(item.rect.center())),
         "missing order preview at {target}"
     );
@@ -1114,7 +1229,6 @@ fn responsive_guest_feedback_precedes_host_confirmation() {
 fn ally_badge_inspects_live_stats_without_taking_command_or_replacing_a_group() {
     let mut g = opening();
     g.perform(Action::Vote);
-    g.guidance_dismissed = true;
     g.sim = None;
     g.zoom = g.zoom_for_width(480.);
     g.focus_point([-8020., 0.]);
@@ -1148,7 +1262,7 @@ fn ally_badge_inspects_live_stats_without_taking_command_or_replacing_a_group() 
     assert_eq!(g.selected, [me]);
     assert_eq!(g.inspected, None);
     click(&mut g, badge, MouseButton::Left, false);
-    let has = |g: &Game, text: &str| hud::layout(g).iter().any(|i| i.caption().0.contains(text));
+    let has = |g: &Game, text: &str| hud::layout(g).iter().any(|i| i.caption().contains(text));
     assert!(has(&g, "ALLY"));
     assert_eq!(
         hud::stat_value(&hud::layout(&g), hud::Icon::Ammo),
@@ -1333,7 +1447,7 @@ fn smoke_controls_share_ammo_and_only_spend_the_requested_charge() {
     assert!(g.unit(4).unwrap().smoke_spent);
     assert_eq!(g.state().canisters.len(), 8);
     tap(&mut g, &[KeyB]);
-    assert!(g.notice.contains("supply truck"));
+    assert_eq!(g.notice, "Smoke depleted");
     assert_eq!(g.state().canisters.len(), 8);
 }
 
@@ -1401,7 +1515,12 @@ fn single_unit_right_drag_anchors_the_move_and_queues_the_facing() {
         mouse.press(MouseButton::Right);
         g.cursor = Some(p);
         g.pointer(&mouse, queue);
-        assert!(g.order_caption().0.contains("drag to face"));
+        let label = match mode {
+            Mode::Fast => "Fast move",
+            Mode::Reverse => "Reverse",
+            _ => "Move",
+        };
+        assert_eq!(g.order_caption(), (label, true));
         mouse.clear();
         g.cursor = Some(q);
         g.pointer(&mouse, false);
@@ -1444,7 +1563,7 @@ fn dragging_from_a_selected_tank_turns_it_in_place() {
     mouse.press(MouseButton::Right);
     g.cursor = Some(p);
     g.pointer(&mouse, false);
-    assert_eq!(g.order_caption(), ("Drag to turn in place", true));
+    assert_eq!(g.order_caption(), ("Turn in place", true));
     mouse.clear();
     g.cursor = Some(p + Vec2::Y * 90.);
     g.pointer(&mouse, false);
@@ -1782,6 +1901,152 @@ fn refill_button_sends_only_supply_units_and_accepts_shift() {
         }
         assert!(g.unit(gun).unwrap().orders.is_empty());
     }
+}
+
+fn aircraft_and_truck(heli_spent: bool) -> (Game, u32, [u32; 2]) {
+    let (mut g, truck, _) = supply_queue_fixture();
+    let s = g.sim.as_mut().unwrap();
+    let ids = ["vanguard_star_fighter", "vanguard_raven_hunter"].map(|name| {
+        let id = s.next_id;
+        s.next_id += 1;
+        s.units.push(Unit {
+            kind: catalog().units.iter().position(|k| k.id == name).unwrap(),
+            id,
+            hp: 5.,
+            morale: 100.,
+            flares_spent: heli_spent && name == "vanguard_raven_hunter",
+            pos: [-2200., 80.],
+            orders: vec![Command::Fast([2000., 80.])],
+            ..default()
+        });
+        id
+    });
+    g.sync();
+    (g, truck, ids)
+}
+
+#[test]
+fn manual_flares_share_b_without_spending_hull_smoke_or_interrupting_orders() {
+    let (mut g, truck, [plane, heli]) = aircraft_and_truck(false);
+    g.selected = vec![plane];
+    tap(&mut g, &[KeyB]);
+    assert!(!g.unit(plane).unwrap().flares_spent);
+    assert!(
+        !hud::layout(&g)
+            .iter()
+            .any(|i| i.caption().starts_with("Flares   ·"))
+    );
+    g.perform(Action::Command(Command::AutoEvade(false)));
+    g.selected = vec![truck, plane, heli];
+    tap(&mut g, &[KeyB]);
+    assert!(g.unit(plane).unwrap().flares_spent);
+    assert!(!g.unit(heli).unwrap().flares_spent);
+    tap(&mut g, &[KeyB]);
+    assert!(g.state().canisters.is_empty());
+    assert!(
+        hud::layout(&g)
+            .iter()
+            .any(|i| i.caption() == "Flares   ·   0" && i.action.is_none())
+    );
+
+    g.selected = vec![heli];
+    g.perform(Action::Command(Command::AutoEvade(false)));
+    let ready = hud::layout(&g)
+        .into_iter()
+        .find(|i| i.caption() == "Flares   ·   1")
+        .unwrap();
+    assert!(ready.action == Some(Action::Command(Command::Flares)));
+    click(&mut g, ready.rect.center(), MouseButton::Left, false);
+    assert!(g.unit(heli).unwrap().flares_spent);
+    assert_eq!(g.selected, [heli]);
+    for id in [plane, heli] {
+        assert_eq!(g.unit(id).unwrap().orders, [Command::Fast([2000., 80.])]);
+    }
+}
+
+#[test]
+fn auto_evade_is_on_by_default_and_only_controls_selected_aircraft() {
+    let (mut g, truck, ids) = aircraft_and_truck(true);
+    let toggle = |g: &mut Game, state: &str| {
+        let button = hud::layout(g)
+            .into_iter()
+            .find(|i| i.caption() == format!("Auto evade · {state}"))
+            .expect("aircraft should show automatic evasion status");
+        assert!(button.action.is_some());
+        assert!(hud::hit(g, button.rect.center()) == button.action);
+        click(g, button.rect.center(), MouseButton::Left, false);
+    };
+    g.selected = vec![truck, ids[0]];
+    toggle(&mut g, "ON");
+    g.selected.push(ids[1]);
+    toggle(&mut g, "MIXED");
+    toggle(&mut g, "ON");
+    g.selected = vec![ids[1]];
+    toggle(&mut g, "OFF");
+    assert!(!g.unit(truck).unwrap().auto_smoke_disabled);
+    assert!(!g.unit(truck).unwrap().auto_evade_disabled);
+    assert!(g.unit(ids[0]).unwrap().auto_evade_disabled);
+    assert!(!g.unit(ids[1]).unwrap().auto_evade_disabled);
+    assert!(!g.unit(ids[0]).unwrap().flares_spent);
+    assert!(g.unit(ids[1]).unwrap().flares_spent);
+    for id in ids {
+        assert_eq!(g.unit(id).unwrap().orders, [Command::Fast([2000., 80.])]);
+    }
+}
+
+#[test]
+fn auto_smoke_can_be_set_during_deployment_and_survives_battle_start() {
+    let mut g = opening();
+    let id = g
+        .state()
+        .units
+        .iter()
+        .find(|u| u.owner == g.team() && u.has_launcher() && u.present())
+        .unwrap()
+        .id;
+    g.selected = vec![id];
+    let button = hud::layout(&g)
+        .into_iter()
+        .find(|i| i.action == Some(Action::Command(Command::AutoSmoke(false))))
+        .unwrap();
+    click(&mut g, button.rect.center(), MouseButton::Left, false);
+    assert!(g.unit(id).unwrap().auto_smoke_disabled);
+    g.perform(Action::Vote);
+    assert_eq!(g.state().phase, Phase::Playing);
+    assert!(g.unit(id).unwrap().auto_smoke_disabled);
+}
+
+#[test]
+fn auto_smoke_switch_defaults_on_and_preserves_individual_vehicle_orders() {
+    let (mut g, truck, gun) = supply_queue_fixture();
+    g.selected = vec![truck];
+    let post = [-2290., 0.];
+    g.target(post, false, None);
+    let toggle = |g: &mut Game, state: &str| {
+        let button = hud::layout(g)
+            .into_iter()
+            .find(|i| i.caption() == format!("Auto smoke · {state}"))
+            .expect("selected vehicle should show automatic smoke status");
+        assert!(button.action.is_some());
+        assert!(hud::hit(g, button.rect.center()) == button.action);
+        click(g, button.rect.center(), MouseButton::Left, false);
+    };
+    toggle(&mut g, "ON");
+    assert!(g.state().canisters.is_empty());
+    tap(&mut g, &[KeyB]);
+    assert_eq!(g.state().canisters.len(), 3);
+    toggle(&mut g, "OFF");
+    toggle(&mut g, "ON");
+    g.selected.push(gun);
+    toggle(&mut g, "MIXED");
+    assert!(!g.unit(truck).unwrap().auto_smoke_disabled);
+    assert!(!g.unit(gun).unwrap().auto_smoke_disabled);
+    toggle(&mut g, "ON");
+    assert!(g.unit(truck).unwrap().auto_smoke_disabled);
+    assert!(g.unit(gun).unwrap().auto_smoke_disabled);
+    assert_eq!(g.unit(truck).unwrap().orders, [Command::Move(post)]);
+    assert!(g.unit(gun).unwrap().orders.is_empty());
+    assert_eq!(g.state().canisters.len(), 3);
 }
 
 #[test]

@@ -21,6 +21,8 @@ fn ink(phase: WeaponPhase, angle: f32) -> u32 {
     match phase {
         Ready => AIM,
         Turning if (angle * 8.).fract() < 0.5 => AIM,
+        // Leave a narrow gap at every tenth, including on the unfilled track.
+        Aiming(_) | Reloading(_) if !(0.16..0.84).contains(&(angle * 10.).fract()) => BACK,
         Aiming(f) if angle < f => AIM,
         Reloading(f) if angle < f => RELOAD,
         Firing { left, total } => {
@@ -39,7 +41,8 @@ fn ink(phase: WeaponPhase, angle: f32) -> u32 {
 
 // Each clock uses an inset square sampled at twice the HUD resolution.
 // Keep the polar coordinates constant across every unit and frame.
-const CELL: usize = 44;
+const MAX_DIAMETER: usize = 36;
+const CELL: usize = 2 * MAX_DIAMETER;
 const COLUMNS: usize = 16;
 const WIDTH: usize = CELL * COLUMNS;
 static SAMPLES: LazyLock<Vec<(f32, f32)>> = LazyLock::new(|| {
@@ -75,7 +78,7 @@ impl Tracks {
 
 impl Layout {
     // Use the actual marker position, including any offset to clear a badge.
-    // The whole track is hoverable, including gaps between burst segments.
+    // The whole track is hoverable, including gaps between segments.
     pub(super) fn ring_at(&self, unit: u32, point: Vec2) -> Option<usize> {
         self.0.iter().find_map(|item| {
             let dial = item.dial.as_ref()?;
@@ -131,20 +134,27 @@ impl Dial {
             .map(|slot| u.weapon_phase(slot))
             .filter(|&phase| active_color(phase).is_some())
             .collect();
-        // Adaptive UI fits small windows into a 1280 px logical viewport.
-        let diameter = match (selected, phases.len()) {
-            (false, _) if width <= 1280. => 10.,
-            (false, _) => 12.,
-            (true, 1..=2) => 17.,
-            (true, 3) => 19.,
-            (true, _) => 22.,
+        // Give each extra track room while keeping unselected formations compact.
+        let extra = (phases.len() - 1) as f32;
+        let base_diameter = if selected {
+            20. + 3. * extra
+        } else {
+            let base = if width <= 1280. { 12. } else { 14. };
+            base + 2. * extra
+        };
+        // Allow a pixel for heavier strokes and another 5% per track beyond three.
+        let diameter = if phases.len() > 1 {
+            let bonus = 0.05 * phases.len().saturating_sub(3) as f32;
+            base_diameter + 1. + (base_diameter * bonus).round()
+        } else {
+            base_diameter
         };
         Some(Self {
             unit: u.id,
             index,
             selected,
             highlighted: None,
-            diameter,
+            diameter: diameter.min(MAX_DIAMETER as f32),
             phases,
         })
     }
@@ -156,10 +166,12 @@ impl Dial {
 
     fn tracks(&self) -> Tracks {
         let n = self.phases.len() as f32;
-        let pitch = (self.diameter / 2. - 0.65) / (n + 0.99);
+        // With several weapons, trade some centre space for wider gaps.
+        let centre_space = if n > 1. { 0.10 } else { 0.65 };
+        let pitch = (self.diameter / 2. - 0.65) / (n + centre_space + 0.34);
         Tracks {
             pitch,
-            outer: pitch * (n + 0.65),
+            outer: pitch * (n + centre_space),
         }
     }
 
@@ -168,8 +180,9 @@ impl Dial {
         let radius = side / 2.;
         let tracks = self.tracks();
         let Tracks { pitch, outer } = tracks;
-        let half_line = (pitch * 0.34).clamp(0.48, 1.1);
-        let highlighted_width = (pitch * 0.44).clamp(0.55, 1.6);
+        let stroke = if self.phases.len() > 1 { 0.28 } else { 0.38 };
+        let half_line = (pitch * stroke).clamp(0.45, 1.35);
+        let highlighted_width = (pitch * (stroke + 0.10)).clamp(0.55, 1.8);
         let dot = if self.selected {
             (pitch * 0.55).min(0.95)
         } else {
@@ -284,6 +297,52 @@ mod tests {
     }
 
     #[test]
+    fn each_active_weapon_gets_more_room_on_the_dial() {
+        let mut gun = engaging(1, [0.; 2], "sdf_behemoth");
+        for count in (1..=5).rev() {
+            gun.weapons[count..].fill(WeaponState::default());
+            for (selected, width, sizes) in [
+                (true, 1280., [20., 24., 27., 31., 36.]),
+                (false, 1280., [12., 15., 17., 20., 23.]),
+                (false, 1440., [14., 17., 19., 22., 25.]),
+            ] {
+                let dial = Dial::active(&gun, selected, 0, width).unwrap();
+                assert_eq!(dial.diameter, sizes[count - 1]);
+                assert!(dial.rect().width() <= CELL as f32);
+            }
+        }
+    }
+
+    #[test]
+    fn selected_weapon_rings_keep_thick_strokes_and_dark_gaps() {
+        let mut gun = engaging(1, [0.; 2], "sdf_behemoth");
+        let mut pixels = vec![0; WIDTH * CELL * 4];
+        for count in (2..=5).rev() {
+            gun.weapons[count..].fill(WeaponState::default());
+            let mut dial = Dial::active(&gun, true, 0, 1440.).unwrap();
+            dial.phases.fill(WeaponPhase::Ready);
+            dial.draw(&mut pixels);
+            // Read from the centre to three o'clock at two samples per HUD pixel.
+            let start = CELL / 2 * WIDTH + CELL / 2;
+            let (rgba, _) = pixels.as_chunks::<4>();
+            let widths = |color: u32| {
+                rgba[start..start + dial.diameter as usize]
+                    .chunk_by(|a, b| a[..3] == b[..3])
+                    .filter(|run| run[0][..3] == color.to_be_bytes()[1..])
+                    .map(|run| run.len())
+                    .collect::<Vec<_>>()
+            };
+            let strokes = widths(AIM);
+            assert_eq!(strokes.len(), count);
+            assert!(strokes.iter().all(|&width| width >= 3));
+            // Exclude the space around the selection dot and the outer border.
+            let gaps = widths(BACK);
+            assert_eq!(gaps.len(), count + 1);
+            assert!(gaps[1..count].iter().all(|&width| width >= 2));
+        }
+    }
+
+    #[test]
     fn tremor_dial_only_shows_mounts_in_use() {
         use WeaponPhase::*;
         let mut gun = engaging(1, [0.; 2], "sdf_tremor_cannon");
@@ -325,9 +384,15 @@ mod tests {
             let dial = ui.iter().find_map(|i| i.dial.as_ref()).unwrap();
             let mut pixels = vec![0; WIDTH * CELL * 4];
             dial.draw(&mut pixels);
-            // Sample twelve o'clock on the outer and inner tracks of a 17 px dial.
-            [14, 9].map(|radius| {
-                let p = 4 * ((CELL / 2 - radius) * WIDTH + CELL / 2);
+            // Sample the first wedge at the centre of each active track.
+            let Tracks { outer, pitch } = dial.tracks();
+            [0, 1].map(|i| {
+                if i >= dial.phases.len() {
+                    return false;
+                }
+                let radius = (outer - i as f32 * pitch) * 2.;
+                let pos = dial.rect().center() + Vec2::from_angle(-0.2 * TAU) * radius;
+                let p = 4 * (pos.y as usize * WIDTH + pos.x as usize);
                 pixels[p..p + 3] == [255; 3]
             })
         };
@@ -358,10 +423,10 @@ mod tests {
             let ui = layout(&g);
             let dial = ui.iter().find(|i| i.dial.is_some()).unwrap().rect;
             for (offset, expected) in [
-                (vec2(7., 0.), Some("Earthshaker Cannon")),
-                (vec2(0., -4.), Some("Heavy Kinetic Rifle (Hull)")),
+                (vec2(10., 0.), Some("Earthshaker Cannon")),
+                (vec2(0., -6.), Some("Heavy Kinetic Rifle (Hull)")),
                 (Vec2::ZERO, None),
-                (vec2(7., 7.), None),
+                (vec2(9., 9.), None),
             ] {
                 let p = dial.center() + offset;
                 g.cursor = Some(p);
@@ -382,7 +447,7 @@ mod tests {
         g.view.state.units[0].weapons[0] = default();
         let ui = layout(&g);
         let dial = ui.iter().find(|i| i.dial.is_some()).unwrap().rect;
-        g.cursor = Some(dial.center() + Vec2::X * 6.);
+        g.cursor = Some(dial.center() + Vec2::X * 8.);
         assert!(
             layout(&g)
                 .iter()
@@ -416,7 +481,7 @@ mod tests {
         assert_eq!(highlights(&g), [(1, None), (2, Some(1))]);
         for item in &items {
             if let Some(dial) = &item.dial {
-                g.cursor = Some(item.rect.center() + Vec2::X * 8.);
+                g.cursor = Some(item.rect.center() + Vec2::X * 13.);
                 let expected = (dial.unit == 2).then_some(1);
                 assert_eq!(highlights(&g), [(1, None), (2, expected)]);
             }
@@ -437,9 +502,9 @@ mod tests {
         g.selected = vec![1];
         let center = [-8100., 0.];
         for (width, viewport, nearby) in [
-            (150., 1280., 10.),
-            (1500., 1440., 12.),
-            (12000., 1920., 12.),
+            (150., 1280., 15.),
+            (1500., 1440., 17.),
+            (12000., 1920., 17.),
         ] {
             g.size.x = viewport;
             g.zoom = g.zoom_for_width(width);
@@ -458,7 +523,7 @@ mod tests {
             let items = layout(&g);
             let dials: Vec<_> = items.iter().filter(|i| i.dial.is_some()).collect();
             assert_eq!(dials.len(), 2);
-            assert_eq!(dials[0].rect.width(), 22.);
+            assert_eq!(dials[0].rect.width(), 36.);
             assert_eq!(dials[1].rect.width(), nearby);
             assert_eq!(
                 dials[0].dial.as_ref().unwrap().phases,
@@ -484,7 +549,7 @@ mod tests {
         let mut images = Assets::default();
         let texture = images.add(sheet());
         let mut hud = Layout::default();
-        let unit = engaging(1, [0.; 2], "sdf_bastion_mbt");
+        let unit = engaging(1, [0.; 2], "sdf_behemoth");
         for index in 0..=COLUMNS {
             let mut dial = Dial::active(&unit, true, index, 1280.).unwrap();
             dial.phases[0] = if index == COLUMNS {
@@ -499,30 +564,39 @@ mod tests {
         assert_eq!(image.height(), CELL as u32 * 2);
         for (index, item) in hud.0.iter().enumerate() {
             let dial = item.dial.as_ref().unwrap();
-            assert_eq!(dial.diameter, 17.);
+            assert_eq!(dial.diameter, MAX_DIAMETER as f32);
             let uv = dial.rect();
             let pixel = |p: Vec2| {
                 let i = (p.y as usize * WIDTH + p.x as usize) * 4;
                 &image.data.as_ref().unwrap()[i..i + 4]
             };
             assert_eq!(pixel(uv.min)[3], 0);
-            let rim = pixel(uv.center() - Vec2::Y * 14.);
+            let rim = pixel(uv.center() + vec2(10., -31.));
             let color = if index == COLUMNS { RELOAD } else { AIM };
             assert_eq!(&rim[..3], &color.to_be_bytes()[1..]);
         }
     }
 
     #[test]
-    fn clockwise_from_twelve_with_one_gold_segment_per_remaining_round() {
+    fn aim_and_reload_fill_ten_wedges_clockwise_from_twelve() {
         use isle_rules::WeaponPhase::*;
         for (phase, color) in [(Aiming(0.25), AIM), (Reloading(0.25), RELOAD)] {
-            assert_eq!(ink(phase, 0.0), color);
+            for i in 0..10 {
+                assert_eq!(ink(phase, i as f32 / 10.), BACK);
+                let middle = (i as f32 + 0.5) / 10.;
+                assert_eq!(ink(phase, middle), if i < 2 { color } else { TRACK });
+            }
+            // Progress is continuous within the third wedge.
             assert_eq!(ink(phase, 0.249), color);
             assert_eq!(ink(phase, 0.251), TRACK);
-            assert_eq!(ink(phase, 0.99), TRACK);
         }
-        assert_eq!(ink(Aiming(0.), 0.), TRACK);
-        assert_eq!(ink(Reloading(1.), 0.999), RELOAD);
+        assert_eq!(ink(Aiming(0.), 0.05), TRACK);
+        assert_eq!(ink(Reloading(1.), 0.95), RELOAD);
+    }
+
+    #[test]
+    fn one_gold_segment_per_remaining_round() {
+        use isle_rules::WeaponPhase::*;
         for left in 0..=10 {
             for n in 0..10 {
                 let angle = (n as f32 + 0.5) / 10.;

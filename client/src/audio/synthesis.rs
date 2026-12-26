@@ -94,25 +94,15 @@ pub fn family(id: &str) -> Option<Sound> {
         | "vanguard_ion_cannon"
         | "vanguard_turbo_laser"
         | "vanguard_twin_heavy_laser_cannon" => Lance,
-        "sdf_at_launcher"
-        | "sdf_aa_rocket"
-        | "vanguard_at_launcher"
-        | "vanguard_typhoon_missile"
-        | "vanguard_rotary_missile" => Launcher,
-        "aa_airborne"
-        | "aa_heat"
-        | "aa_manpads"
-        | "aa_radar"
-        | "sdf_manpad_missile"
-        | "sdf_skystrike_missile"
-        | "sdf_hellstrike_missile"
-        | "vanguard_skyguard_missile"
-        | "vanguard_skyhammer_missile"
-        | "vanguard_skystrike_missile" => Missile,
-        "sdf_tactical_bomb" | "sdf_heavy_bomb_payload" | "vanguard_hellstorm_bomb" => Bomb,
+        "vanguard_sticky" => Bomb,
         "sdf_flamer" => Flamer,
         "vanguard_saw_blade" | "vanguard_shock_hammer" | "vanguard_walker_fist" => Melee,
-        _ => return None,
+        _ => match isle_rules::Projectile::direct(id) {
+            isle_rules::Projectile::Rocket => Launcher,
+            isle_rules::Projectile::Missile => Missile,
+            isle_rules::Projectile::Bomb => Bomb,
+            _ => return None,
+        },
     })
 }
 

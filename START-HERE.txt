@@ -46,9 +46,9 @@ Release on the same menu button to confirm. Drag off or press Esc to cancel.
 4. Only commanders can capture or contest flags. Hold for three seconds
    with a dismounted commander in good order. The flag stays yours until
    an opposing commander takes it. Flags pay every four seconds unless
-   contested or changing hands. Reach the target or lead at 51 minutes.
-   Allow about 45 minutes for a match. An unbeatable lead ends it early.
-   Close disputes can add 30 seconds.
+   contested or changing hands. Be first to 2,000 points or lead after
+   40 minutes. If both teams reach the target together, the higher score
+   wins. Equal scores at the end mean a draw.
 5. You have 1,500 credits at deployment and earn 200 each minute before
    regulation ends. Choose Reinforce, pick a card and click a destination.
    Unspent credits carry over.
@@ -57,11 +57,8 @@ Release on the same menu button to confirm. Drag off or press Esc to cancel.
 
 In battle, click Reinforce at the top left to open the card list.
 Close cards folds it away. Select a unit to see
-commands and their shortcuts. Adjust the size of the interface under
+commands. Adjust the size of the interface under
 Settings > Graphics > Interface size. Adaptive is the default.
-
-Watch the tip by the minimap for help with your first commander, flag and
-reinforcements. Click the cross to hide it for the rest of the session.
 
 Each map is 20 km across. A Transport Truck does 120 km/h on roads
 and 50 km/h off-road. One clear road kilometre takes 30 game seconds.
@@ -80,10 +77,24 @@ cards. Check the health bar and ammunition before giving an order.
 
 Use Fire ground (T) or Unload at (E) on the bottom command bar.
 Select squads and carriers together and right-click one of the carriers.
-Each squad boards the nearest available transport. While digging with Y,
-right-drag to face the wall. Unit alerts can focus the camera on a fight.
-The recovery relay lasts five minutes. Hover for details. Hold it for
-15 uncontested seconds to recover up to 30 points toward a tie.
+Each available carrier gets one squad before any gets a second.
+Pickups use planned route lengths, including detours around obstacles.
+While digging with Y, right-drag to face the wall. Unit alerts can
+focus the camera on a fight.
+
+Relays open at 10:00, 20:00 and 30:00 for five minutes each. Click the
+gold warning two minutes or one minute before opening to see the site.
+Look for R on the minimap. Click Relay inbound to watch the pod land.
+The gold ring spans the 440 m square. The corners count too. Any unit
+except a train can hold it for 15 uncontested seconds. The team
+behind at the first warning can pull all command zones 500 m toward
+home. The leader can deny it. On a tie either team can pull. Each
+pull moves the zones 500 m over 30 game seconds. Keep your commander
+inside the moving border to capture. Gold corners mark the destination.
+
+Each unit earns a rank when it destroys its own price in enemy units,
+up to its rank limit. A kill counts for at most one rank. Hover over
+points destroyed on the unit card to see progress.
 
 In the Armoury, click a card to inspect it or open its carrier list.
 Double-click or drag a roster entry onto the deck to add it.
@@ -131,6 +142,18 @@ direction of travel, including in reverse. At rest it shows facing.
 Use the minimap to trace links between towns. Only the marked crossings
 span water. Hold C over a pass to check sight along the slopes.
 
+CLOSE ASSAULT
+Use the Spur in 2nd Battle or dismount jetpack squads in 8th Assault.
+Right-click infantry to close and fight. F through infantry keeps a
+bike moving after a 30 m run-up. F also uses ready jump packs every
+five seconds on longer routes. Right-click a roof to jump inside.
+Suppress melee attackers before pulling back or risk a pursuit hit.
+
+Right-click armour within reach of cover. Hold within 8 m for 1.25 s
+after closing to 6 m. A rear sticky kills after two seconds. Shift-F
+and click an escape point to leave after planting. Watch for trucks
+and tanks running down pinned troops.
+
 Find commanders under INF, TNK and LOG. Each starter includes four to
 six commander cards. Each gives three INF deployments, two LOG vehicles
 or one TNK commander. Unload towed AA and MANPADS with Q. Select radar
@@ -147,12 +170,14 @@ seconds stopped at a friendly gate.
 Planes see exposed ground units up to 1,000 m away. Firing AA in the
 open reveals its position for up to three seconds. Allies can spot other ground targets
 for your planes. Hold C with a plane selected to see its air sight range.
-Opening planes wait in the Airwing. Press O for your nine slots.
+Click a plane under AIR to buy it. It waits in the Airwing until you
+call it in, even during battle. Press O for your nine slots.
 Refund planes here before launch. The horn and banner mark battle start.
 Choose Locate to select a plane and press V to evacuate. Planes also
 leave on low fuel, empty ammo or below 25% HP. They can be shot down
 on the way out. Airwing shows the longest service job and time left.
-Choose Call in free and click a destination once a plane is ready.
+Select one or more ready planes, then click a destination on the map.
+Click a selected plane again to deselect it. Esc cancels the selection.
 Only a loss frees a slot during battle. See Sorties in the F2 guide.
 
 Planes cruise at 600–1,800 km/h. Space cancels their orders and they circle

@@ -212,6 +212,8 @@ pub struct RailOption {
 }
 
 impl Train {
+    pub const DERAILMENT_HEALTH: f32 = 0.5;
+
     pub fn derailed(&self) -> bool {
         self.wrecked_wagons > 0
     }
@@ -398,7 +400,7 @@ impl State {
             pos,
             heading,
             hp: catalog().units[line.kind].hp,
-            morale: 100.,
+            morale: Unit::MAX_MORALE,
             born: self.tick,
             ..Default::default()
         });
@@ -462,7 +464,7 @@ impl State {
     fn discharge(&mut self, t: &mut Train, centre: Point) {
         // A rail bridge need not be passable to vehicles. Search outwards
         // from the wreck for a bank and scatter each survivor onto dry ground.
-        let map = self.map();
+        let map = &self.map().clone();
         let wreck = t.derailed().then(|| {
             let line = freight_line(self.map_id, t.team).unwrap();
             Vec2::from_angle(line.pose(t.metres).1)
@@ -490,7 +492,7 @@ impl State {
             let id = self.spawn_pair(t.owner, d.card, pos, None);
             if wreck.is_some() {
                 for i in start..self.units.len() {
-                    self.units[i].hp *= 0.5;
+                    self.units[i].hp *= Train::DERAILMENT_HEALTH;
                     if self.units[i].mounted.take().is_some() {
                         self.units[i].pos = next_spot(&self.units);
                     }

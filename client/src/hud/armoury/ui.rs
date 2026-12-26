@@ -153,38 +153,11 @@ pub(super) fn draw(l: &mut Layout, g: &Game) {
     }
     roster(l, a, MAX_POINTS.saturating_sub(points), &mut hover);
     l.block([0., 620., 1200., 1.], RULE);
-    let enlarged_hint;
-    let (message, colour) = if a.enlarged {
-        enlarged_hint =
-            g.key_hint("Select a unit or transport to inspect its model. {Back} returns to stats.");
-        (enlarged_hint.as_str(), MUTED)
-    } else if g
-        .gestures
-        .ui_press
-        .is_some_and(|p| matches!(p.action, Action::Armoury(Edit::Choice(_))))
-    {
-        (
-            "Drop on the deck in the middle to add this card. Double-click also adds it.",
-            GOLD,
-        )
-    } else if a.transports_open {
-        ("Hover to inspect a transport. Click to select it.", MUTED)
-    } else if !a.status.is_empty() {
-        (a.status.as_str(), GOLD)
-    } else if a.weapons {
-        ("Select Cards to return to your deck.", MUTED)
+    if !a.status.is_empty() {
+        l.label([16., 621., 766., 39.], short(&a.status, 91), 13., GOLD);
     } else if a.modified() {
-        (
-            "Unsaved draft. Save to select this deck. Starter decks stay unchanged.",
-            GOLD,
-        )
-    } else {
-        (
-            "Select a deck to use it in your next match. Clone it to make a separate copy.",
-            MUTED,
-        )
-    };
-    l.label([16., 621., 766., 39.], short(message, 91), 13., colour);
+        l.label([16., 621., 766., 39.], "Unsaved draft", 13., GOLD);
+    }
     l.text(
         [792., 621., 392., 39.],
         format!(
@@ -201,24 +174,18 @@ pub(super) fn draw(l: &mut Layout, g: &Game) {
             item.action = None;
             item.disabled = false;
         }
-        l.block([302., 231., 596., 218.], INK);
-        l.block([302., 231., 596., 2.], GOLD);
-        l.label([322., 247., 500., 42.], "Deck name", 18., IVORY);
+        l.block([302., 251., 596., 178.], INK);
+        l.block([302., 251., 596., 2.], GOLD);
+        l.label([322., 267., 500., 42.], "Deck name", 18., IVORY);
         l.text(
-            [322., 297., 556., 44.],
+            [322., 317., 556., 44.],
             format!("{buffer}▏"),
             15.,
             GOLD,
             RAISED,
         );
-        l.label(
-            [322., 349., 480., 32.],
-            g.key_hint("{ClearName} clears the name. {ApplyName} applies it."),
-            13.,
-            MUTED,
-        );
-        button(l, [620., 393., 118., 36.], "Cancel", Edit::Cancel, false);
-        button(l, [746., 393., 132., 36.], "Apply", Edit::Accept, true);
+        button(l, [620., 375., 118., 36.], "Cancel", Edit::Cancel, false);
+        button(l, [746., 375., 132., 36.], "Apply", Edit::Accept, true);
     }
     if a.transports_open {
         let opts = &a.entry().transports;
@@ -299,7 +266,7 @@ pub(super) fn draw(l: &mut Layout, g: &Game) {
                 [1081., top + 19., 104., 20.],
                 match carrier.weapons.len() {
                     0 => "Unarmed".into(),
-                    1 => "1 weapon".into(),
+                    1 => format!("{} weapon", carrier.weapons.len()),
                     n => format!("{n} weapons"),
                 },
                 12.,
@@ -515,7 +482,7 @@ fn army(l: &mut Layout, a: &Armoury, points: u32, hover: &mut inspect::Hover) {
     if deck.cards.is_empty() {
         l.text(
             [306., 340., 438., 65.],
-            "Choose your first unit from the roster.",
+            "No cards in this deck",
             17.,
             MUTED,
             CLEAR,

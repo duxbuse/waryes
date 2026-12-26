@@ -2,14 +2,21 @@ use super::*;
 use Action::*;
 
 mod flight;
+pub(super) use flight::MissileWarning;
 mod pickup;
 mod tow;
 pub(super) use tow::DRAWBAR;
 mod traffic;
 pub(super) use traffic::Traffic;
+pub(super) use traffic::radius as hull_radius;
 
 const BOARDING_RANGE: f32 = 3.;
-const MAX_ORDERS: usize = 32;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Evasion {
+    Air(MissileWarning),
+    ReverseFrom(Point),
+}
 
 impl UnitType {
     /// Ground crews improve their road and field speed. Aircraft cruise at rated speed.
@@ -148,6 +155,8 @@ impl Unit {
     }
 
     fn clear_route(&mut self) {
+        self.hover_station = None;
+        self.close.planting = 0;
         self.defense_heading = None;
         self.path.clear();
         self.movement_residual = [0.; 2];
@@ -163,17 +172,21 @@ impl Unit {
     }
 
     fn route_to(&self, map: &maps::Map, to: Point) -> Vec<Point> {
+        let fast = matches!(
+            self.orders.first(),
+            Some(Fast(_) | UnloadAt(_) | Sell | Pickup(_))
+        );
+        self.route_from(map, self.pos, to, fast)
+    }
+
+    fn route_from(&self, map: &maps::Map, from: Point, to: Point, fast: bool) -> Vec<Point> {
         let data = self.data();
         if self.can_fly() {
             vec![to]
-        } else if matches!(
-            self.orders.first(),
-            Some(Fast(_) | UnloadAt(_) | Sell | Pickup(_))
-        ) && data.speed > 0.
-        {
-            map.route_with_field_cost(self.pos, to, data.road / data.speed)
+        } else if fast && data.speed > 0. {
+            map.route_with_field_cost(from, to, data.road / data.speed)
         } else {
-            map.route(self.pos, to, false)
+            map.route(from, to, false)
         }
     }
 
@@ -419,6 +432,19 @@ impl State {
         if u.train() {
             return false;
         }
+        if matches!(action, AutoSmoke(_)) {
+            return u.present() && u.has_launcher();
+        }
+        if matches!(action, AutoEvade(_)) {
+            return u.present() && u.can_fly();
+        }
+        if action == Flares {
+            return self.phase == Phase::Playing
+                && u.present()
+                && u.airborne()
+                && u.auto_evade_disabled
+                && !u.flares_spent;
+        }
         if let Face(facing) = action {
             return u.can_take_waypoint()
                 && !u.can_fly()
@@ -509,7 +535,11 @@ impl State {
             Attack(id) => self.index(id).is_some_and(|i| {
                 let target = &self.units[i];
                 target.team != u.team
-                    && can_attack(target.target_class(), target.pos, u.looks_up_at(target))
+                    && (can_attack(target.target_class(), target.pos, u.looks_up_at(target))
+                        || u.building.is_none()
+                            && u.data().melee()
+                            && (target.infantry_target()
+                                || target.vehicle_target() && u.sticky_ammo() > 0))
                     && self.visible(target)
             }),
             AttackBuilding(id) => self.building(id).is_some_and(|site| {
@@ -517,7 +547,10 @@ impl State {
                     && self.known_site(u.team, id)
                     && can_attack(combat::TargetClass::Ground, site.pos, false)
             }),
-            Garrison(b) => u.can_enter_building() && self.available_building(b, u.team),
+            Garrison(b) => {
+                u.can_enter_building()
+                    && (self.available_building(b, u.team) || self.roof_entry(u, b))
+            }
             Ungarrison => u.building.is_some(),
             Refill => {
                 u.can_take_waypoint()
@@ -670,6 +703,16 @@ impl State {
         action: Action,
         queue: bool,
     ) -> usize {
+        if let AutoEvade(enabled) = action
+            && self.ready_flight(owner, ids)
+        {
+            for plane in &mut self.hangar {
+                if plane.owner == owner && ids.contains(&plane.id) {
+                    plane.crew.auto_evade_disabled = !enabled;
+                }
+            }
+            return ids.len();
+        }
         let Some(indices) = self.command_indices(owner, ids) else {
             return 0;
         };
@@ -681,40 +724,7 @@ impl State {
                 .iter()
                 .any(|&i| self.units[i].id == clicked && self.units[i].data().capacity > 0)
         {
-            let carriers = indices
-                .iter()
-                .copied()
-                .filter(|&j| self.units[j].data().capacity > 0)
-                .collect::<Vec<_>>();
-            let mut count = 0;
-            for i in indices {
-                let u = &self.units[i];
-                if !u.can_board() {
-                    continue;
-                }
-                let nearest = carriers
-                    .iter()
-                    .map(|&j| &self.units[j])
-                    .filter(|c| {
-                        self.may_order(u, Mount(c.id))
-                            && self
-                                .units
-                                .iter()
-                                .filter(|v| {
-                                    v.id != u.id
-                                        && (v.mounted == Some(c.id)
-                                            || v.orders.contains(&Mount(c.id)))
-                                })
-                                .count()
-                                < c.data().capacity as usize
-                    })
-                    .min_by_key(|c| (distance(u.pos, c.pos).to_bits(), c.id))
-                    .map(|c| c.id);
-                if let Some(id) = nearest {
-                    count += self.command_units(owner, vec![i], Mount(id), queue);
-                }
-            }
-            return count;
+            return self.group_pickup(owner, indices, queue);
         }
         // A squad can plan both the drop and its next target before pickup.
         // The carrier owns the plan until it actually unloads the crew.
@@ -872,6 +882,11 @@ impl State {
             match action {
                 FaceDefense(angle) => u.defense_heading = Some(angle.rem_euclid(2. * PI)),
                 Reposition(p) => {
+                    let Some(p) = self.reposition_spot(&self.units[i], p) else {
+                        accepted -= 1;
+                        continue;
+                    };
+                    let u = &mut self.units[i];
                     let id = u.id;
                     u.stop();
                     u.pos = p;
@@ -883,6 +898,9 @@ impl State {
                 }
                 SmokeGrenade(p) => self.deploy_smoke(i, Some(p)),
                 HullSmoke => self.deploy_smoke(i, None),
+                Flares => self.deploy_flares(i, self.tick),
+                AutoSmoke(enabled) => u.auto_smoke_disabled = !enabled,
+                AutoEvade(enabled) => u.auto_evade_disabled = !enabled,
                 Stop => u.stop(),
                 // A repeated group order starts the remaining squads without
                 // erasing work or attacks already queued behind the dig.
@@ -1037,7 +1055,7 @@ impl State {
         spots
     }
 
-    fn plan(&mut self, i: usize) {
+    pub(super) fn plan(&mut self, i: usize) {
         // Resolve a queued trip at departure, after preceding moves.
         let u = &self.units[i];
         if u.orders.first() == Some(&Refill) {
@@ -1081,9 +1099,10 @@ impl State {
         }
     }
 
-    fn next_order(&mut self, i: usize) {
+    pub(super) fn next_order(&mut self, i: usize) {
         let u = &mut self.units[i];
         u.battery.end_mission();
+        u.close.planting = 0;
         let waypoint = u.orders.first().and_then(|a| a.waypoint()).is_some();
         if !u.orders.is_empty() {
             // Consume only the targets attached to this drop. Later legs
@@ -1214,7 +1233,7 @@ impl State {
     }
 
     fn perform(&mut self, i: usize, action: Action, traffic: &Traffic) {
-        let map = self.map();
+        let map = &self.map().clone();
         if matches!(action, Mount(_) | Garrison(_) | Ungarrison) && self.units[i].pack() {
             return;
         }
@@ -1458,9 +1477,43 @@ impl State {
         self.next_order(i);
     }
 
+    fn evade_missile(&mut self, i: usize, evasion: Evasion, traffic: &Traffic) {
+        let map = &self.map().clone();
+        match evasion {
+            Evasion::Air(warning) => {
+                if !self.units[i].flares_spent {
+                    // Automatic reactions only see the previous completed tick.
+                    self.deploy_flares(i, self.tick - 1);
+                }
+                self.units[i].evade(map.size, warning);
+            }
+            Evasion::ReverseFrom(origin) => {
+                use glam::Vec2;
+                let u = &self.units[i];
+                let pos = Vec2::from(u.pos);
+                let threat = (Vec2::from(origin) - pos)
+                    .try_normalize()
+                    .unwrap_or_else(|| Vec2::from_angle(u.heading));
+                if !u.smoke_spent {
+                    self.launch_smoke(i, None, threat.to_angle());
+                }
+                let u = &mut self.units[i];
+                u.clear_aim();
+                // Use normal reverse speed, steering and clearance. Keep the
+                // planned route intact, including orders given during the dodge.
+                let edge = Vec2::splat(map.size * 0.5);
+                let goal = (pos - threat * 15.).clamp(-edge, edge);
+                let path = std::mem::replace(&mut u.path, vec![goal.into()]);
+                u.drive(map, true, traffic);
+                u.path = path;
+            }
+        }
+    }
+
     pub(super) fn advance_units(&mut self) {
-        let map = self.map();
+        let map = &self.map().clone();
         self.service_units();
+        let zone_offset = self.zone_slide_offset();
         let mut traffic = Traffic::new(&self.units);
         for i in 0..self.units.len() {
             if !self.units[i].present() || self.units[i].train() {
@@ -1469,11 +1522,12 @@ impl State {
             let u = &mut self.units[i];
             let start = u.pos;
             let heading = u.heading;
+            let evasion = u.missile_warning(&self.pending_shots, self.tick);
             if u.plane() {
                 if u.needs_evac(self.tick, map.size) {
                     u.evacuate(map.size);
                 }
-                if u.evacuating() {
+                if u.evacuating() && evasion.is_none() {
                     u.drive(map, false, &traffic);
                     continue;
                 }
@@ -1482,12 +1536,30 @@ impl State {
             for cooldown in &mut u.timers {
                 *cooldown = if *cooldown > 0. { *cooldown - STEP } else { 0. };
             }
-            if u.morale < 100. {
+            if let Some(warning) = evasion {
+                self.evade_missile(i, warning, &traffic);
+                traffic.finish(i, &self.units[i]);
+                continue;
+            }
+            if u.resume_hover() {
+                traffic.finish(i, u);
+                continue;
+            }
+            if u.close.flight_ticks > 0 {
+                self.fly_pack(i);
+                traffic.finish(i, &self.units[i]);
+                continue;
+            }
+            if u.morale < Unit::MAX_MORALE {
                 self.recover(i, &traffic);
             }
             if !self.units[i].routing {
                 if self.units[i].battery.counter_battery {
                     self.counter_battery(i);
+                }
+                if self.close_order(i, &traffic) {
+                    traffic.finish(i, &self.units[i]);
+                    continue;
                 }
                 // Player orders take priority. Capture the post only when
                 // the vehicle is empty and ready to leave.
@@ -1537,7 +1609,10 @@ impl State {
                 && !u.routing
                 && u.orders.is_empty()
                 && u.pos == start
-                && map.zones.iter().any(|z| inside(u.pos, z.pos, z.size))
+                && map
+                    .zones
+                    .iter()
+                    .any(|z| inside(u.pos, [z.pos[0] + zone_offset, z.pos[1]], z.size))
                 && map.walkable(u.pos)
             {
                 u.landing_ticks += 1;
@@ -1546,8 +1621,11 @@ impl State {
         }
         // Sample all ground positions after movement, before unloading
         // passengers from destroyed vehicles or removing combat losses.
+        self.resolve_contacts(&traffic);
+        traffic.record_motion(&mut self.units);
         self.observe_incoming();
         self.land_shells();
+        self.land_shots();
         for i in 0..self.units.len() {
             if let Some(id) = self.units[i].mounted
                 && let Some(carrier) = self.index(id)
@@ -1577,7 +1655,7 @@ impl State {
     }
 
     fn recover(&mut self, i: usize, traffic: &Traffic) {
-        let map = self.map();
+        let map = &self.map().clone();
         let u = &self.units[i];
         let commander = self.units.iter().any(|c| {
             c.team == u.team
@@ -1588,8 +1666,8 @@ impl State {
         });
         let gain = u.data().recovery_factor(u.veterancy);
         if !u.routing {
-            self.units[i].morale =
-                (u.morale + 2. * gain * STEP + if commander { 0.1 } else { 0. }).min(100.);
+            self.units[i].morale = (u.morale + 2. * gain * STEP + if commander { 0.1 } else { 0. })
+                .min(Unit::MAX_MORALE);
             return;
         }
         let hidden = !self.visible(u);
@@ -1600,9 +1678,9 @@ impl State {
         let rate = 2. * if hidden { 2. } else { 1. } * if map.cover(u.pos) > 0. { 2. } else { 1. };
         let u = &mut self.units[i];
         u.morale += STEP * (rate * gain + if commander { 10. } else { 0. });
-        if u.morale >= 30. || !enemy_exists {
+        if u.morale >= Unit::RALLY_MORALE || !enemy_exists {
             u.routing = false;
-            u.morale = 30.;
+            u.morale = Unit::RALLY_MORALE;
             u.path.clear();
             return;
         }

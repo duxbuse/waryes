@@ -12,6 +12,7 @@
     "maxSpread": 22
   },
   "penetration": 180,
+  "terrainDestruction": 7,
   "damage": 100,
   "suppression": 500,
   "rateOfFire": 8,

@@ -54,7 +54,7 @@ impl Board {
         PLANS[self.id].get_or_init(|| self.survey_paddocks())
     }
 
-    pub(super) fn meadow_hedges(&self, land: &mut Batch, tile: IVec2) {
+    pub(super) fn meadow_fences(&self, land: &mut Batch, tile: IVec2) {
         for &Meadow {
             plot: [a, b, c, d],
             seed,
@@ -73,12 +73,11 @@ impl Board {
             let width = (7.0 / (self.scale * a.distance(d).min(b.distance(c)))).min(0.12);
             let left = mid - along;
             let right = mid + along;
-            self.hedge(
-                land,
-                [left, right, right + (c - b) * width, left + (d - a) * width],
-                seed as usize,
-                None,
-            );
+            let ends = [
+                left + (d - a) * (0.5 * width),
+                right + (c - b) * (0.5 * width),
+            ];
+            self.fence(land, ends, Fence::SplitRail, seed, None);
         }
     }
 
@@ -432,14 +431,14 @@ fn rough_uplands_are_left_open_above_the_cultivated_valleys() {
 }
 
 #[test]
-fn hedges_stay_in_the_streaming_margin_and_below_tree_height() {
+fn fences_stay_in_the_streaming_margin_and_below_tree_height() {
     let b = Board::new(0);
     let mut count = 0;
     for x in -20..-16 {
         for y in -12..-9 {
             let tile = ivec2(x, y);
             let mut land = Batch::default();
-            b.meadow_hedges(&mut land, tile);
+            b.meadow_fences(&mut land, tile);
             count += land.points.len();
             for [x, y, z] in land.points {
                 let p = vec2(x, z);

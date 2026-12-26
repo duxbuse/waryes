@@ -181,9 +181,9 @@ impl Link {
                     codec::receive(&mut self.rx, codec::MAX_SNAPSHOT_BYTES),
                 )
                 .await??;
-                if bytes.len() <= 13 && bytes.first() == Some(&0) {
+                if bytes.len() <= super::room::MAX_ROSTER_BYTES && bytes.first() == Some(&0) {
                     output.send_replace(super::Lobby::read(&bytes)?);
-                } else if bytes.len() <= 11 {
+                } else if bytes.len() <= super::room::MAX_WAITING_BYTES {
                     let (present, status) = super::room::read_waiting(&bytes)?;
                     output.send_modify(|v| {
                         v.connected = false;

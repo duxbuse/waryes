@@ -14,6 +14,13 @@ pub(super) type Surface = ExtendedMaterial<StandardMaterial, Wind>;
 pub(super) struct Wind {
     #[uniform(100)]
     metres: f32,
+    #[texture(101)]
+    #[sampler(102)]
+    turf: Handle<Image>,
+    #[texture(103, sample_type = "u_int")]
+    pub(super) damage: Handle<Image>,
+    #[uniform(104)]
+    layer: u32,
 }
 
 impl MaterialExtension for Wind {
@@ -27,6 +34,10 @@ impl MaterialExtension for Wind {
         Self::vertex_shader()
     }
 
+    fn prepass_fragment_shader() -> ShaderRef {
+        Self::vertex_shader()
+    }
+
     fn fragment_shader() -> ShaderRef {
         Self::vertex_shader()
     }
@@ -37,11 +48,24 @@ pub(super) fn install(app: &mut App) {
     app.add_plugins(MaterialPlugin::<Surface>::default());
 }
 
-pub(super) fn surface(base: StandardMaterial) -> Surface {
+pub(super) fn surface(
+    base: StandardMaterial,
+    grain: &grain::Grain,
+    ground: bool,
+    woodland: bool,
+) -> Surface {
+    let layer = if base.unlit {
+        3
+    } else {
+        u32::from(ground) + u32::from(woodland)
+    };
     Surface {
         base,
         extension: Wind {
             metres: water::METRES,
+            turf: grain.turf.clone(),
+            damage: grain.damage.clone(),
+            layer,
         },
     }
 }

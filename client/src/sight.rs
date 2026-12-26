@@ -93,8 +93,18 @@ impl Game {
             return None;
         }
         let selected = observer.map(|u| &catalog().units[u.kind]);
-        let radius = selected.map_or(2000., |u| u.ground_sight().unwrap_or(0.));
-        let optics = selected.and_then(|u| RINGS.iter().position(|r| r.0 == u.optics));
+        let radius = selected.map_or_else(
+            || {
+                catalog()
+                    .optics_tiers
+                    .iter()
+                    .map(|tier| tier.1)
+                    .fold(0., f32::max)
+            },
+            |u| u.ground_sight().unwrap_or(0.),
+        );
+        let optics =
+            selected.and_then(|u| catalog().optics_tiers.iter().position(|r| r.0 == u.optics));
         // Limit the survey to a disc covering the visible part of the map.
         let bounds = self.visible_world();
         let c = Vec2::from(origin) * self.scale();
@@ -128,15 +138,9 @@ use bevy::{
     tasks::{ComputeTaskPool, ParallelSliceMut},
 };
 
-// The unselected preview shows all optics tiers. Selected units use their
-// actual ranges from the simulation catalogue.
-pub(crate) const RINGS: [(&str, f32, u32); 5] = [
-    ("Poor", 1200., 0xff4949),
-    ("Normal", 1500., 0xff9933),
-    ("Good", 1650., 0xffdd33),
-    ("Very Good", 1800., 0x99dd33),
-    ("Exceptional", 2000., 0x33cc55),
-];
+// Only colours belong to the renderer. Tier names and values come from the catalogue.
+const OPTICS_COLORS: &[u32] = &[0xff4949, 0xff9933, 0xffdd33, 0x99dd33, 0x33cc55];
+const STEALTH_COLORS: &[u32] = &[0x66ccff, 0x33cc55, 0x99dd33, 0xffdd33, 0xff9933, 0xff4949];
 
 const MAX_RAYS: usize = 4096;
 const DEPTH: usize = 512;
@@ -147,21 +151,20 @@ const MASKED: [u8; 4] = [225, 42, 44, 95];
 
 impl Preview {
     pub fn rings(self) -> impl Iterator<Item = (&'static str, f32, u32)> {
-        let stealth = [
-            ("None", 1., 0x66ccff),
-            ("Poor", 0.92, 0x33cc55),
-            ("Medium", 0.75, 0x99dd33),
-            ("Good", 0.52, 0xffdd33),
-            ("Very Good", 0.40, 0xff9933),
-            ("Exceptional", 0.25, 0xff4949),
-        ];
-        let selected = self.optics.is_some();
-        RINGS.into_iter().filter(move |_| !selected).chain(
-            stealth
-                .into_iter()
-                .filter(move |_| selected)
-                .map(move |(n, m, c)| (n, (m * self.radius).round(), c)),
-        )
+        let data = catalog();
+        let (tiers, colors) = if self.optics.is_some() {
+            (&data.stealth_tiers, STEALTH_COLORS)
+        } else {
+            (&data.optics_tiers, OPTICS_COLORS)
+        };
+        tiers.iter().enumerate().map(move |(i, (name, value))| {
+            let radius = if self.optics.is_some() {
+                isle_rules::catalog::sight_after_stealth(self.radius, *value, 1.).round()
+            } else {
+                *value
+            };
+            (name.as_str(), radius, colors[i.min(colors.len() - 1)])
+        })
     }
 
     fn texture_size(self) -> Extent3d {
@@ -410,7 +413,19 @@ mod tests {
         g.selected.clear();
         g.cursor = Some(g.field_rect().center() + Vec2::X * 51.);
         let all = g.preview(&keys).unwrap();
-        assert_eq!((all.optics, all.radius), (None, 2000.));
+        assert_eq!(all.optics, None);
+        let data = catalog();
+        assert_eq!(all.rings().count(), data.optics_tiers.len());
+        for ((label, radius, _), (name, range)) in all.rings().zip(&data.optics_tiers) {
+            assert_eq!(label, name);
+            assert_eq!(radius, *range);
+            assert!(radius <= all.radius);
+        }
+        assert_eq!(selected.rings().count(), data.stealth_tiers.len());
+        for ((label, radius, _), (name, stealth)) in selected.rings().zip(&data.stealth_tiers) {
+            assert_eq!(label, name);
+            assert_eq!(radius, (selected.radius * (1. - stealth)).round());
+        }
         assert_ne!(selected.origin, all.origin);
         keys.release(KeyCode::KeyC);
         assert!(g.preview(&keys).is_none());
@@ -589,7 +604,7 @@ mod tests {
                     + (72. * DEPTH as f32 / tile.tile_radius) as usize);
             assert_eq!(&pixels[i..i + 4], &tint);
             assert!(
-                hud::layout(&g).iter().any(|i| i.caption().0 == label),
+                hud::layout(&g).iter().any(|i| i.caption() == label),
                 "{label}"
             );
         }
@@ -790,7 +805,7 @@ mod tests {
             assert_eq!(
                 legend
                     .iter()
-                    .any(|i| i.caption().0.contains("One tree · 65% range")),
+                    .any(|i| i.caption().contains("One tree · 65% range")),
                 label == "Airborne"
             );
             for text in [
@@ -798,10 +813,7 @@ mod tests {
                 "Woods & roofs · 100 m",
                 "Looking up",
             ] {
-                assert!(
-                    legend.iter().any(|i| i.caption().0.contains(text)),
-                    "{text}"
-                );
+                assert!(legend.iter().any(|i| i.caption().contains(text)), "{text}");
             }
         }
         let heli = g.view.state.units.iter_mut().find(|u| u.id == id).unwrap();
@@ -811,7 +823,7 @@ mod tests {
         assert!(
             !hud::layout(&g)
                 .iter()
-                .any(|i| i.caption().0.contains("Woods & roofs"))
+                .any(|i| i.caption().contains("Woods & roofs"))
         );
     }
 }
@@ -821,7 +833,6 @@ fn sight_legend_leaves_objective_and_commander_clickable() {
     let mut g = Game::default();
     g.launch(Room::Practice);
     g.perform(Action::Vote);
-    g.guidance_dismissed = true;
     g.selected.clear();
     let pos = g.map().zones[5].pos;
     g.zoom = g.zoom_for_width(1500.);
@@ -914,12 +925,8 @@ fn selected_sight_snaps_to_a_secondary_roof_and_displays_stealth_ranges() {
     assert_eq!(p.origin, pos);
     g.sight = Some(p);
     let legend = hud::layout(&g);
-    assert!(
-        legend
-            .iter()
-            .any(|i| i.caption().0.contains("LINE OF SIGHT"))
-    );
-    assert!(legend.iter().any(|i| i.caption().0.contains("Garrison")));
+    assert!(legend.iter().any(|i| i.caption().contains("LINE OF SIGHT")));
+    assert!(legend.iter().any(|i| i.caption().contains("Garrison")));
     let rings: Vec<_> = p.rings().collect();
     assert_eq!(rings.len(), 6);
     assert_eq!(rings[0].1, p.radius);

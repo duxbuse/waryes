@@ -263,17 +263,22 @@ impl Obstacles {
         self
     }
 
-    pub(super) fn at(&self, p: Vec2) -> Option<Solid> {
+    pub(super) fn at(&self, map: &Map, p: Vec2) -> Option<Solid> {
         if self.starts.is_empty() {
             return None;
         }
         let [x, z] = self.cell(p);
-        self.items(x, z).copied().find(|b| b.contains(p))
+        self.items(x, z)
+            .copied()
+            .find(|b| b.contains(p) && map.standing(b))
     }
 
-    pub(super) fn collision(&self, from: Point, to: Point) -> Option<(Solid, f32)> {
+    pub(super) fn collision(&self, map: &Map, from: Point, to: Point) -> Option<(Solid, f32)> {
         self.trace(from, to, |solid, p, inv, _| {
-            solid.clip(p, inv).map(|(start, _)| start)
+            solid
+                .clip(p, inv)
+                .filter(|_| map.standing(solid))
+                .map(|(start, _)| start)
         })
     }
 
@@ -333,6 +338,10 @@ impl Obstacles {
 }
 
 impl Map {
+    fn standing(&self, solid: &Solid) -> bool {
+        solid.foliage_radius().is_none() || !self.cleared(solid.centre.into())
+    }
+
     fn visit_facilities(&self, mut emit: impl FnMut(&'static str, Vec2, Vec2, f32)) {
         let scale = self.size / 100.;
         for park in self.parks {
@@ -447,6 +456,9 @@ impl Map {
                     if p.cmplt(lo).any() || p.cmpge(hi).any() || grid.cell(p) != [i, j] {
                         continue;
                     }
+                    if self.cleared(p.into()) {
+                        continue;
+                    }
                     match b.kind {
                         Kind::Pine(key, far) if far || detail => emit(p, key, false),
                         Kind::Birch(key) if detail => emit(p, key, true),
@@ -458,8 +470,8 @@ impl Map {
     }
 
     /// Trace a short distance back towards the aircraft. Roofs cast a
-    /// rectangular shadow, crowns a rounded one. A single crown filters
-    /// vision. A second overlapping crown obscures the ground completely.
+    /// rectangular shadow, crowns a rounded one. Overlapping crowns can
+    /// obscure the ground completely.
     pub fn air_sight(&self, from: Point, to: Point, intact: impl Fn(usize) -> bool) -> AirSight {
         let p = Vec2::from(to);
         let ray = Vec2::from(from) - p;
@@ -473,7 +485,7 @@ impl Map {
             return AirSight::Clear;
         }
         let [x, z] = grid.cell(p);
-        let mut result = AirSight::Clear;
+        let mut crowns = 0;
         for &b in grid.items(x, z) {
             let reach = b.shadow_length();
             let delta = b.centre - p;
@@ -497,21 +509,25 @@ impl Map {
                     return AirSight::Blocked;
                 }
             } else if let Some(radius) = b.foliage_radius() {
-                if delta.length_squared() > (radius + reach).powi(2) {
+                if delta.length_squared() > (radius + reach).powi(2) || !self.standing(&b) {
                     continue;
                 }
                 let length = d2.sqrt();
                 let axis = ray / length.max(f32::EPSILON);
                 let along = delta.dot(axis).clamp(0., reach.min(length));
                 if (delta - axis * along).length_squared() <= radius * radius {
-                    if result == AirSight::Partial {
+                    crowns += 1;
+                    if crowns > AIR_TREE_LIMIT {
                         return AirSight::Blocked;
                     }
-                    result = AirSight::Partial;
                 }
             }
         }
-        result
+        if crowns == 0 {
+            AirSight::Clear
+        } else {
+            AirSight::Partial
+        }
     }
 
     pub(super) fn obstructed(
@@ -522,9 +538,9 @@ impl Map {
         rise: f32,
         intact: impl Fn(usize) -> bool,
     ) -> bool {
-        // The first trunk is transparent. From woodland, so is the second.
         // A trunk spans multiple bins but always refers to the same solid.
-        let mut trees: [Option<&Solid>; 2] = [None; 2];
+        let mut trees = [None; WOODLAND_TREE_LIMIT];
+        let mut count = 0;
         let ray = Vec2::from(b) - Vec2::from(a);
         let length_sq = ray.length_squared();
         if length_sq == 0. {
@@ -559,16 +575,23 @@ impl Map {
                     return None;
                 }
                 if foliage.is_some() {
-                    if trees.iter().flatten().any(|seen| std::ptr::eq(*seen, s)) {
+                    if !self.standing(s) {
                         return None;
                     }
-                    match &mut trees {
-                        [first @ None, _] => *first = Some(s),
-                        [_, second @ None] if self.cover(a) > WOODLAND_THRESHOLD => {
-                            *second = Some(s)
-                        }
-                        _ => return Some(start),
+                    if trees[..count]
+                        .iter()
+                        .flatten()
+                        .any(|seen| std::ptr::eq(*seen, s))
+                    {
+                        return None;
                     }
+                    if count >= WOODLAND_TREE_LIMIT
+                        || (count >= OPEN_TREE_LIMIT && self.cover(a) <= WOODLAND_THRESHOLD)
+                    {
+                        return Some(start);
+                    }
+                    trees[count] = Some(s);
+                    count += 1;
                     return None;
                 }
                 Some(start)
@@ -658,7 +681,7 @@ impl Map {
     /// A roof selects its own garrison. Keep streets and garden trees
     /// available for ordinary orders even inside a settlement.
     pub fn structure_at(&self, p: Point) -> Option<usize> {
-        let b = self.obstacles.at(p.into())?;
+        let b = self.obstacles.at(self, p.into())?;
         if let Kind::Structure(id) = b.kind {
             Some(id)
         } else {
@@ -667,7 +690,7 @@ impl Map {
     }
 
     pub fn walkable(&self, p: Point) -> bool {
-        self.ground(p) && self.obstacles.at(p.into()).is_none()
+        self.ground(p) && self.obstacles.at(self, p.into()).is_none()
     }
 
     /// A click on a roof or tree resolves to the nearest accessible side.
@@ -676,7 +699,7 @@ impl Map {
         if !self.ground(p) {
             return None;
         }
-        let Some(b) = self.obstacles.at(p.into()) else {
+        let Some(b) = self.obstacles.at(self, p.into()) else {
             return Some(p);
         };
         let v = Vec2::from(p);
@@ -713,13 +736,13 @@ mod tests {
             },
             None,
         );
-        for (i, sample) in map.samples.iter_mut().enumerate() {
+        for (i, sample) in map.atlas_mut().samples.iter_mut().enumerate() {
             *sample = Sample {
                 cover: if i % SIDE > SIDE / 2 { 1. } else { 0. },
                 ..Sample::default()
             };
         }
-        map.skyline = sight::Skyline::default();
+        map.atlas_mut().skyline = sight::Skyline::default();
         let solids = items
             .iter()
             .map(|&(x, kind)| Solid {
@@ -730,7 +753,7 @@ mod tests {
                 kind,
             })
             .collect();
-        map.obstacles = Obstacles {
+        map.atlas_mut().obstacles = Obstacles {
             scale: SIDE_BINS as f32 / map.size,
             solids,
             ..Obstacles::default()
@@ -764,7 +787,7 @@ mod tests {
                 top,
             });
         }
-        m.obstacles = grid.indexed();
+        m.atlas_mut().obstacles = grid.indexed();
         assert_eq!(m.structure_above([0., 10.], [0.75, 0.], |_| true), Some(1));
         assert_eq!(
             m.structure_above([0., 10.], [0.75, 0.], |i| i == 0),
@@ -817,17 +840,48 @@ mod tests {
         );
         assert!(!map.clear_sight(field, woods));
         assert!(map.clear_sight(woods, field));
-        assert!(map.obstacles.collision(field, woods).is_some());
+        assert!(map.obstacles.collision(&map, field, woods).is_some());
+    }
+
+    #[test]
+    fn terrain_destruction_allows_squads_to_fire_over_a_deep_crater_rim() {
+        let mut map = strip(&[]);
+        let mut terrain = Terrain::default();
+        let pos = [0., 10.];
+        terrain.dig(pos, Crater::MAX_RADIUS, [true, false]);
+        map.damage = terrain.map_for(0, 0).damage.clone();
+        assert!(map.infantry_cover(pos));
+        assert!(map.clear_sight(pos, [1200., 10.]));
+        assert!(map.clear_sight([1200., 10.], pos));
+    }
+
+    #[test]
+    fn terrain_destruction_opens_sight_and_movement_through_felled_trees() {
+        let mut map = strip(&[
+            (0., Kind::Pine(1, true)),
+            (10., Kind::Birch(2)),
+            (13., Kind::Fixture),
+        ]);
+        let from = [-100., 10.];
+        let to = [100., 10.];
+        assert!(!map.clear_sight(from, to));
+        assert!(!map.segment_open(from, [11., 10.]));
+        let mut terrain = Terrain::default();
+        terrain.dig([5., 10.], 12., [true, false]);
+        map.damage = terrain.map_for(0, 0).damage.clone();
+        assert!(map.clear_sight(from, [11., 10.]));
+        assert!(map.segment_open(from, [11., 10.]));
+        assert!(!map.segment_open(from, to), "the fixture is still solid");
     }
 
     #[test]
     fn foliage_crosses_bin_edges_without_widening_the_trunk() {
         // Just across the z=0 bin edge, out of reach of the trunk box.
         let mut map = strip(&[(3., Kind::Pine(0, false)), (23., Kind::Tree)]);
-        for tree in &mut map.obstacles.solids {
+        for tree in &mut map.atlas_mut().obstacles.solids {
             tree.centre.y = 1.25;
         }
-        map.obstacles = map.obstacles.indexed();
+        map.atlas_mut().obstacles = std::mem::take(&mut map.atlas_mut().obstacles).indexed();
         let from = [-50., -0.25];
         let to = [50., -0.25];
         assert!(
@@ -839,7 +893,7 @@ mod tests {
             map.clear_sight([-50., -0.75], [50., -0.75]),
             "a 2 m gap stays clear"
         );
-        assert!(map.obstacles.collision(from, to).is_none());
+        assert!(map.obstacles.collision(&map, from, to).is_none());
     }
 
     #[test]

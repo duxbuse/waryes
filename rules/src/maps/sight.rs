@@ -130,8 +130,11 @@ impl Map {
         let steps = (length(from, to) * 2. * MID / self.size)
             .ceil()
             .clamp(2., 300.) as usize;
-        let eye = self.height(from) + 2.;
-        let rise = self.height(to) + 2. - eye;
+        // Squads fire from the side of a deep hollow. Keep half a metre
+        // exposed above the old grade so the rim cannot blind both sides.
+        let eye_level = |p| self.original_height(p) + 2. - self.crater_depth(p).min(1.5);
+        let eye = eye_level(from);
+        let rise = eye_level(to) - eye;
         for i in 1..steps {
             let t = i as f32 / steps as f32;
             if self.height(interpolate(from, to, t)) > eye + rise * t {

@@ -332,8 +332,9 @@ impl Overlay {
         let eyes = self.eyes.clone();
         let smoke = self.smoke.clone();
         let intact = self.buildings.clone();
+        let map = map.clone();
         self.pending = Some(AsyncComputeTaskPool::get().spawn(async move {
-            raster.render(map, &intact, &eyes, &smoke, None);
+            raster.render(&map, &intact, &eyes, &smoke, None);
             raster
         }));
         None
@@ -535,7 +536,7 @@ mod tests {
     #[test]
     fn overhead_observers_reveal_woods_and_roofs_only_within_a_hundred_metres() {
         let mut s = State::default();
-        let map = s.map();
+        let map = &s.map().clone();
         let mut raster = Raster::default();
         let mut intact = vec![true; map.site_count()];
         s.units.push(Unit {

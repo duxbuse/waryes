@@ -722,7 +722,7 @@ mod tests {
         state.combat.push(CombatEvent {
             id: 1,
             tick: state.tick,
-            source: Some(Launch { unit, slot: 1 }),
+            source: Some(Launch::new(unit, 1)),
             impact: Some(Impact {
                 pos: [150., 0.],
                 unit: None,

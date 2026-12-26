@@ -1,7 +1,9 @@
 //! Five authored battlefields. The source coordinates in each plate are
 //! percentages of the width, with the origin at the centre. Gameplay always
 //! uses metres. Heights, roads, crossings and cover are shared with Bevy.
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
+mod damage;
+pub use damage::{Crater, Terrain};
 
 mod atlas;
 pub use atlas::PLAYABLE_SIZE;
@@ -44,6 +46,11 @@ pub const GATE_SHEDS: [(f32, f32); 5] = [
 pub const WOODLAND_THRESHOLD: f32 = 0.1;
 /// Maximum horizontal spotting distance under a canopy or intact roof.
 pub const OVERHEAD_COVER_RANGE: f32 = 100.;
+/// Distinct tree crowns a ground sight line can cross before it is blocked.
+pub const OPEN_TREE_LIMIT: usize = 1;
+pub const WOODLAND_TREE_LIMIT: usize = 2;
+/// Maximum number of intervening crowns that still allow partial air sight.
+pub const AIR_TREE_LIMIT: usize = 1;
 pub const TREE_SIGHT_FACTOR: f32 = 0.65;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,6 +74,45 @@ pub fn get(index: usize) -> &'static Map {
         map.resize(PLAYABLE_SIZE as f32);
         map
     })
+}
+
+/// Each cumulative layout shares the atlas, tracks and navigation graph.
+pub(crate) fn match_map(index: usize, shift: i8) -> &'static Map {
+    const LIMIT: i8 = crate::MAX_RELAY_SHIFTS;
+    const LAYOUTS: usize = 2 * LIMIT as usize + 1;
+    static SHIFTED: [[OnceLock<Map>; LAYOUTS]; COUNT] =
+        [const { [const { OnceLock::new() }; LAYOUTS] }; COUNT];
+    if shift == 0 || !(-LIMIT..=LIMIT).contains(&shift) {
+        return get(index);
+    }
+    SHIFTED[index][(shift + LIMIT) as usize].get_or_init(|| {
+        let base = get(index);
+        let mut map = base.clone();
+        for zone in Arc::make_mut(&mut map.zones) {
+            zone.pos[0] += crate::RELAY_SHIFT_METRES as f32 * f32::from(shift);
+            zone.objective = base.capture_destination(zone);
+        }
+        map
+    })
+}
+
+impl Map {
+    /// Keep the physical rectangle exact. A river or building under the new
+    /// centre should never send commanders to a point outside that rectangle.
+    fn capture_destination(&self, zone: &Zone) -> Point {
+        if self.walkable(zone.pos) {
+            return zone.pos;
+        }
+        let [x, z] = zone.pos;
+        let [w, h] = zone.size.map(|n| (n / 100.) as i32);
+        (-w..=w)
+            .flat_map(|i| (-h..=h).map(move |j| (i, j)))
+            .map(|(i, j)| ([x + i as f32 * 50., z + j as f32 * 50.], i * i + j * j))
+            .filter(|&(p, _)| self.walkable(p))
+            .min_by_key(|&(_, d)| d)
+            .expect("each authored relay layout has accessible ground")
+            .0
+    }
 }
 
 // Bake the atlas at its design scale so fixed-size freight yards, farms,
@@ -105,10 +151,12 @@ pub fn watercourses(index: usize) -> impl Iterator<Item = (f32, [Point; 2])> {
         })
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Zone {
     pub name: &'static str,
     pub pos: Point,
+    /// Walkable destination inside the rectangle, even when its centre is water.
+    pub objective: Point,
     pub size: Point,
     pub points: u32,
 }
@@ -203,13 +251,34 @@ struct Sample {
     cover: f32,
 }
 
-#[derive(Debug)]
+/// A cheap snapshot for a movement or sight pass. Every match shares the
+/// immutable atlas, while impacts replace just that match's spatial index.
+#[derive(Clone, Debug)]
 pub struct Map {
+    pub zones: Arc<[Zone]>,
+    atlas: Arc<Atlas>,
+    damage: Option<Arc<damage::Cells>>,
+}
+
+impl std::ops::Deref for Map {
+    type Target = Atlas;
+    fn deref(&self) -> &Atlas {
+        &self.atlas
+    }
+}
+
+impl Map {
+    fn atlas_mut(&mut self) -> &mut Atlas {
+        Arc::get_mut(&mut self.atlas).expect("only change the atlas during map construction")
+    }
+}
+
+#[derive(Debug)]
+pub struct Atlas {
     pub index: Option<usize>,
     pub name: &'static str,
     pub description: &'static str,
     pub size: f32,
-    pub zones: Vec<Zone>,
     pub buildings: Vec<Building>,
     pub entries: [Vec<Point>; 2],
     pub roads: Vec<[Point; 2]>,
@@ -263,23 +332,13 @@ impl Map {
             .iter()
             .flat_map(|(r, chain)| lines(chain).into_iter().map(|edge| (*r * scale, edge)))
             .collect::<Vec<_>>();
-        let mut map = Self {
+        let atlas = Atlas {
             index: map_index,
             name: plate.name,
             parks: map_index.map_or(&[], parks::parks),
             reservoirs: map_index.map_or(&[], water::reservoirs),
             description: plate.description,
             size: plate.size as f32,
-            zones: plate
-                .flags
-                .iter()
-                .map(|&(name, x, z, w, h, points)| Zone {
-                    name,
-                    pos: metres((x, z)),
-                    size: metres((w, h)),
-                    points,
-                })
-                .collect(),
             entries: plate.gates.map(|g| g.map(metres).into()),
             roads: plate.route.iter().flat_map(|c| lines(c)).collect(),
             secondary_roads: Vec::new(),
@@ -334,6 +393,21 @@ impl Map {
             skyline: sight::Skyline::default(),
         };
 
+        let mut map = Self {
+            zones: plate
+                .flags
+                .iter()
+                .map(|&(name, x, z, w, h, points)| Zone {
+                    name,
+                    pos: metres((x, z)),
+                    objective: metres((x, z)),
+                    size: metres((w, h)),
+                    points,
+                })
+                .collect(),
+            atlas: Arc::new(atlas),
+            damage: None,
+        };
         for chain in plate.lanes {
             let nodes: Vec<_> = chain.iter().copied().map(metres).collect();
             map.connect_towns(&nodes);
@@ -346,6 +420,7 @@ impl Map {
 
         // Sample the fixed outlines once. The half-percent lattice supports
         // constant-time terrain queries by large groups of moving units.
+        let reservoirs = map.reservoirs;
         let shore_at = |p: Point| {
             let distance = water
                 .iter()
@@ -355,7 +430,7 @@ impl Map {
                 return distance;
             };
             let bank = water::channel(index, p.map(|v| v / scale), distance / scale);
-            water::shore(map.reservoirs, p, scale).min(bank * scale)
+            water::shore(reservoirs, p, scale).min(bank * scale)
         };
         let heights = plate.relief.bake();
         for j in 0..SIDE {
@@ -386,7 +461,7 @@ impl Map {
                 {
                     cover = 0.;
                 }
-                map.samples.push(Sample {
+                let sample = Sample {
                     y,
                     shore,
                     road,
@@ -395,67 +470,71 @@ impl Map {
                         .map(|&edge| offset(p, edge))
                         .fold(map.size, f32::min),
                     cover,
-                });
+                };
+                map.atlas_mut().samples.push(sample);
             }
         }
-        map.banks = map.bake_banks(shore_at);
+        map.atlas_mut().banks = map.bake_banks(shore_at);
         if let Some(index) = map_index {
-            map.railway = Railway::read(&map, index);
-            map.plant_lanes = map.plan_water_lanes();
-            map.obstacles = obstacles::Obstacles::read(&map, index);
-            map.town_streets = map.plan_streets(index);
+            map.atlas_mut().railway = Railway::read(&map, index);
+            map.atlas_mut().plant_lanes = map.plan_water_lanes();
+            map.atlas_mut().obstacles = obstacles::Obstacles::read(&map, index);
+            map.atlas_mut().town_streets = map.plan_streets(index);
         } else {
             // Scaled prototypes have the original landmark footprints only.
-            map.skyline = sight::Skyline::read(&map);
+            map.atlas_mut().skyline = sight::Skyline::read(&map);
         }
-        map.graph = navigation::Graph::read(&map);
+        map.atlas_mut().graph = navigation::Graph::read(&map);
         map
     }
 
     fn resize(&mut self, width: f32) {
         let factor = width / self.size;
         let scale = |p: &mut Point| *p = p.map(|v| v * factor);
-        self.size = width;
-        for s in &mut self.samples {
+        for z in Arc::make_mut(&mut self.zones) {
+            scale(&mut z.pos);
+            z.objective = z.pos;
+            scale(&mut z.size);
+        }
+        let atlas = self.atlas_mut();
+        atlas.size = width;
+        for s in &mut atlas.samples {
             s.y *= factor;
             s.shore *= factor;
             s.road *= factor;
             s.secondary *= factor;
         }
-        for z in &mut self.zones {
-            scale(&mut z.pos);
-            scale(&mut z.size);
-        }
         let mut portals = Vec::new();
-        for b in &mut self.buildings {
+        for b in &mut atlas.buildings {
             let mut original = b.portals();
             original.iter_mut().for_each(scale);
             scale(&mut b.pos);
             scale(&mut b.size);
             portals.extend(original.into_iter().zip(b.portals()));
         }
-        for g in &mut self.groves {
+        for g in &mut atlas.groves {
             scale(&mut g.pos);
             scale(&mut g.radii);
         }
-        self.entries.iter_mut().flatten().for_each(scale);
-        self.roads
+        atlas.entries.iter_mut().flatten().for_each(scale);
+        atlas
+            .roads
             .iter_mut()
-            .chain(&mut self.secondary_roads)
+            .chain(&mut atlas.secondary_roads)
             .flatten()
             .for_each(scale);
         // Keep road nodes bit-identical to exits computed in playable metres.
-        for endpoint in self.secondary_roads.iter_mut().flatten() {
+        for endpoint in atlas.secondary_roads.iter_mut().flatten() {
             if let Some((_, portal)) = portals.iter().find(|(old, _)| old == endpoint) {
                 *endpoint = *portal;
             }
         }
-        for p in self.plant_lanes.iter_mut().flatten() {
+        for p in atlas.plant_lanes.iter_mut().flatten() {
             *p *= factor;
         }
-        self.railway.resize(factor);
-        self.obstacles.resize(factor);
-        self.graph = navigation::Graph::read(self);
+        atlas.railway.resize(factor);
+        atlas.obstacles.resize(factor);
+        self.atlas_mut().graph = navigation::Graph::read(self);
     }
 
     fn cell(&self, p: Point) -> (usize, Point) {
@@ -475,9 +554,13 @@ impl Map {
         lo + (pair(index + SIDE) - lo) * v
     }
 
-    /// Plane of the terrain triangle under p. The mesh splits each quad
-    /// from northwest to southeast. Sight and draped scenery share this.
     pub fn height(&self, p: Point) -> f32 {
+        self.original_height(p) - self.crater_depth(p)
+    }
+
+    /// Plane of the terrain triangle under p. The mesh splits each quad
+    /// from northwest to southeast.
+    fn original_height(&self, p: Point) -> f32 {
         let (index, [u, v]) = self.cell(p);
         let along = if u > v { 1 } else { SIDE };
         self.samples[index].y * (1. - u.max(v))
@@ -504,7 +587,11 @@ impl Map {
         self.value(p, |s| s.secondary)
     }
     pub fn cover(&self, p: Point) -> f32 {
-        self.value(p, |s| s.cover)
+        if self.cleared(p) {
+            0.
+        } else {
+            self.value(p, |s| s.cover)
+        }
     }
     /// The supporting terrain only. Use walkable for unit placement, or
     /// segment_open to test a move against the structures on top of it.

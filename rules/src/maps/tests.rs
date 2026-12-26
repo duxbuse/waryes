@@ -8,7 +8,7 @@ fn the_five_boards_serve_every_entry() {
         assert!((6..=12).contains(&m.zones.len()));
         for start in m.entries.iter().flatten() {
             assert!(m.walkable(*start));
-            for zone in &m.zones {
+            for zone in m.zones.iter() {
                 assert!(m.walkable(zone.pos), "{} {}", m.name, zone.name);
                 for fast in [false, true] {
                     let path = m.route(*start, zone.pos, fast);

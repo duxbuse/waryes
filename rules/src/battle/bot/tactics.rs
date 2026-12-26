@@ -375,6 +375,111 @@ impl State {
     }
 }
 
+impl State {
+    /// Stop a march only for a currently visible target within one short
+    /// rush. Never consult hidden garrison occupants or ammunition.
+    pub(super) fn assault_orders(&mut self, owner: usize) {
+        for i in 0..self.units.len() {
+            let a = &self.units[i];
+            if a.owner != owner
+                || !(a.data().jump_pack() || a.data().assault_bike())
+                || !a.present()
+                || a.routing
+                || a.suppressed()
+                || a.return_fire
+                || a.building.is_some()
+                || a.close.flight_ticks > 0
+                || a.close.engaged
+                || a.close.planting > 0
+                || !matches!(
+                    a.orders.as_slice(),
+                    [] | [Action::Move(_) | Action::Fast(_) | Action::DigIn]
+                )
+            {
+                continue;
+            }
+            let jump = a.data().jump_pack() && a.close.jump_ready <= self.tick;
+            let covered = self.map().cover(a.pos) > maps::WOODLAND_THRESHOLD;
+            let reach = if jump {
+                JUMP_RANGE
+            } else if a.data().assault_bike() {
+                if covered { 155. } else { 85. }
+            } else {
+                30.
+            };
+            let Some((_, target)) = self
+                .units
+                .iter()
+                .filter_map(|t| {
+                    if t.team == a.team
+                        || !t.present()
+                        || t.close.flight_ticks > 0
+                        || t.close.fuse > 0
+                    {
+                        return None;
+                    }
+                    let d = distance(a.pos, t.pos);
+                    if d > reach
+                        || !(t.infantry_target() || t.vehicle_target() && a.sticky_ammo() > 0)
+                        || t.building.is_some_and(|b| !jump || !self.roof_entry(a, b))
+                        || !self.visible(t)
+                    {
+                        return None;
+                    }
+                    let exposed_rear = t.vehicle_target() && t.hull_face(a.pos, d) == 2;
+                    let score = d - if exposed_rear || t.data().commander {
+                        40.
+                    } else {
+                        0.
+                    };
+                    Some((score, t))
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+            else {
+                continue;
+            };
+            let (id, attack) = (a.id, Action::Attack(target.id));
+            let d = distance(a.pos, target.pos);
+            let mut via = None;
+            if target.vehicle_target() && d > 8. && target.hull_face(a.pos, d) != 2 {
+                let facing = Vec2::from_angle(target.heading);
+                let rear = Vec2::from(target.pos) - facing * 5.;
+                if !self.map().walkable(rear.into()) {
+                    continue;
+                }
+                if jump && distance(a.pos, rear.into()) <= JUMP_RANGE {
+                    via = Some(rear.into());
+                } else if a.data().assault_bike() {
+                    // Angle past the side before turning in behind the hull.
+                    let flank = [1., -1.]
+                        .map(|s| rear + facing.perp() * s * 14.)
+                        .into_iter()
+                        .find(|p| {
+                            self.map().segment_open(a.pos, (*p).into())
+                                && self.map().segment_open((*p).into(), rear.into())
+                        });
+                    let Some(p) = flank else { continue };
+                    if !self.command(owner, &[id], Action::Fast(p.into()), false) {
+                        continue;
+                    }
+                    self.command(owner, &[id], Action::Fast(rear.into()), true);
+                    self.command(owner, &[id], attack, true);
+                    continue;
+                } else {
+                    continue;
+                }
+            }
+            if let Some(p) = via {
+                if self.command(owner, &[id], Action::Fast(p), false) {
+                    self.command(owner, &[id], attack, true);
+                }
+            } else {
+                self.command(owner, &[id], attack, false);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

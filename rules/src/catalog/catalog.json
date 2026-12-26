@@ -1,4 +1,53 @@
 {
+  "optics_tiers": [
+    [
+      "Poor",
+      1200
+    ],
+    [
+      "Normal",
+      1500
+    ],
+    [
+      "Good",
+      1650
+    ],
+    [
+      "Very Good",
+      1800
+    ],
+    [
+      "Exceptional",
+      2000
+    ]
+  ],
+  "stealth_tiers": [
+    [
+      "None",
+      0
+    ],
+    [
+      "Poor",
+      0.08
+    ],
+    [
+      "Medium",
+      0.25
+    ],
+    [
+      "Good",
+      0.48
+    ],
+    [
+      "Very Good",
+      0.6
+    ],
+    [
+      "Exceptional",
+      0.75
+    ]
+  ],
+  "cover_stealth_tiers": 1,
   "units": [
     {
       "id": "sdf_armored_transport",
@@ -74,6 +123,7 @@
           "range": 25000,
           "accuracy": 0.6,
           "moving_accuracy": null,
+          "terrain_destruction": 9,
           "artillery": {
             "blastRadius": 56,
             "minSpread": 14,
@@ -433,6 +483,7 @@
           "range": 5000,
           "accuracy": 0.6,
           "moving_accuracy": null,
+          "terrain_destruction": 7,
           "artillery": {
             "blastRadius": 35,
             "minSpread": 3,
@@ -517,6 +568,7 @@
           "range": 2000,
           "accuracy": 0.6,
           "moving_accuracy": 0.24,
+          "terrain_destruction": 6,
           "damage": 100,
           "penetration": 250,
           "suppression": 400,
@@ -538,6 +590,7 @@
           "range": 5000,
           "accuracy": 0.6,
           "moving_accuracy": null,
+          "terrain_destruction": 7,
           "artillery": {
             "blastRadius": 35,
             "minSpread": 3,
@@ -891,6 +944,7 @@
           "range": 2050,
           "accuracy": 0.81,
           "moving_accuracy": null,
+          "guided": true,
           "plane_aim": 3.8,
           "damage": 7,
           "penetration": 55,
@@ -1267,6 +1321,7 @@
           "range": 2050,
           "accuracy": 0.81,
           "moving_accuracy": 0.45,
+          "guided": true,
           "plane_aim": 3.8,
           "damage": 7,
           "penetration": 55,
@@ -1343,6 +1398,7 @@
           "range": 2000,
           "accuracy": 0.5,
           "moving_accuracy": null,
+          "guided": true,
           "damage": 150,
           "penetration": 250,
           "suppression": 80,
@@ -1663,6 +1719,7 @@
           "range": 4300,
           "accuracy": 0.9,
           "moving_accuracy": null,
+          "guided": true,
           "damage": 9,
           "penetration": 55,
           "suppression": 32,
@@ -2057,6 +2114,7 @@
           "range": 750,
           "accuracy": 0.3,
           "moving_accuracy": null,
+          "guided": true,
           "helicopter_range": 2100,
           "plane_aim": 3.1,
           "accuracy_per_rank": 0.25,
@@ -2116,6 +2174,7 @@
           "range": 750,
           "accuracy": 0.3,
           "moving_accuracy": null,
+          "guided": true,
           "helicopter_range": 2100,
           "plane_aim": 3.1,
           "accuracy_per_rank": 0.25,
@@ -2174,6 +2233,7 @@
           "range": 750,
           "accuracy": 0.3,
           "moving_accuracy": null,
+          "guided": true,
           "helicopter_range": 2100,
           "plane_aim": 3.1,
           "accuracy_per_rank": 0.25,
@@ -2429,6 +2489,7 @@
           "range": 3800,
           "accuracy": 0.88,
           "moving_accuracy": 0.75,
+          "guided": true,
           "damage": 8,
           "penetration": 55,
           "suppression": 30,
@@ -2485,6 +2546,7 @@
           "range": 3800,
           "accuracy": 0.88,
           "moving_accuracy": 0.75,
+          "guided": true,
           "damage": 8,
           "penetration": 55,
           "suppression": 30,
@@ -2560,6 +2622,7 @@
           "range": 100,
           "accuracy": 0.6,
           "moving_accuracy": 0.48,
+          "guided": true,
           "damage": 60,
           "penetration": 100,
           "suppression": 50,
@@ -2710,6 +2773,7 @@
           "range": 100,
           "accuracy": 0.45,
           "moving_accuracy": 0.34,
+          "guided": true,
           "damage": 25,
           "penetration": 30,
           "suppression": 40,
@@ -2785,6 +2849,7 @@
           "range": 2000,
           "accuracy": 0.5,
           "moving_accuracy": 0.38,
+          "guided": true,
           "damage": 150,
           "penetration": 250,
           "suppression": 80,
@@ -2842,6 +2907,7 @@
           "range": 40000,
           "accuracy": 0.85,
           "moving_accuracy": null,
+          "terrain_destruction": 14,
           "damage": 500,
           "penetration": 500,
           "suppression": 1000,
@@ -2895,6 +2961,7 @@
           "range": 100,
           "accuracy": 0.5,
           "moving_accuracy": null,
+          "guided": true,
           "damage": 25,
           "penetration": 30,
           "suppression": 30,
@@ -3055,6 +3122,7 @@
           "range": 500,
           "accuracy": 0.3,
           "moving_accuracy": 0.24,
+          "terrain_destruction": 12,
           "damage": 250,
           "penetration": 120,
           "suppression": 400,
@@ -3172,6 +3240,7 @@
           "range": 2000,
           "accuracy": 0.5,
           "moving_accuracy": 0.38,
+          "guided": true,
           "damage": 150,
           "penetration": 250,
           "suppression": 80,
@@ -3597,6 +3666,7 @@
           "range": 2700,
           "accuracy": 0.88,
           "moving_accuracy": null,
+          "guided": true,
           "damage": 8,
           "penetration": 55,
           "suppression": 30,
@@ -3688,6 +3758,7 @@
           "range": 20000,
           "accuracy": 0.68,
           "moving_accuracy": null,
+          "terrain_destruction": 8,
           "artillery": {
             "blastRadius": 48,
             "minSpread": 8,
@@ -4002,6 +4073,7 @@
           "range": 40000,
           "accuracy": 0.67,
           "moving_accuracy": null,
+          "terrain_destruction": 10,
           "artillery": {
             "blastRadius": 60,
             "minSpread": 6,
@@ -6334,6 +6406,7 @@
           "range": 15000,
           "accuracy": 0.3,
           "moving_accuracy": null,
+          "terrain_destruction": 7,
           "artillery": {
             "blastRadius": 30,
             "minSpread": 4,
@@ -6510,7 +6583,9 @@
       "id": "vanguard_jetpack_assault",
       "name": "Jetpack Assault Squad",
       "category": "INF",
-      "tags": [],
+      "tags": [
+        "jump_pack"
+      ],
       "cost": 50,
       "forward": 0,
       "hp": 10,
@@ -6551,7 +6626,7 @@
           "salvo_length": 3,
           "ammo": 20,
           "supply_cost": 1,
-          "count": 5,
+          "count": 2,
           "turret": false,
           "air": false,
           "ground": true,
@@ -6559,24 +6634,51 @@
         },
         {
           "id": "vanguard_saw_blade",
-          "name": "Astartes Saw-Blade",
-          "range": 10,
-          "accuracy": 0.9,
-          "moving_accuracy": 0.55,
-          "damage": 5,
-          "penetration": 15,
-          "suppression": 20,
-          "rate": 60,
+          "name": "Powered saw",
+          "range": 8,
+          "accuracy": 1,
+          "moving_accuracy": null,
+          "damage": 4,
+          "penetration": 0,
+          "suppression": 16,
+          "rate": 40,
           "reload": 0,
-          "aim": 0.1,
+          "aim": 0.5,
           "salvo_length": 1,
-          "ammo": 20,
+          "ammo": 1,
           "supply_cost": 0,
-          "count": 5,
+          "count": 1,
           "turret": false,
           "air": false,
           "ground": true,
-          "smoke": null
+          "smoke": null,
+          "tags": [
+            "melee"
+          ]
+        },
+        {
+          "id": "vanguard_sticky",
+          "name": "Sticky bomb",
+          "range": 6,
+          "accuracy": 1,
+          "moving_accuracy": null,
+          "damage": 12,
+          "penetration": 0,
+          "suppression": 20,
+          "rate": 12,
+          "reload": 0,
+          "aim": 1.25,
+          "salvo_length": 1,
+          "ammo": 2,
+          "supply_cost": 15,
+          "count": 1,
+          "turret": false,
+          "air": false,
+          "ground": true,
+          "smoke": null,
+          "tags": [
+            "sticky"
+          ]
         }
       ]
     },
@@ -6584,7 +6686,9 @@
       "id": "vanguard_jetpack_squad",
       "name": "Jetpack Squad",
       "category": "INF",
-      "tags": [],
+      "tags": [
+        "jump_pack"
+      ],
       "cost": 50,
       "forward": 0,
       "hp": 10,
@@ -6625,7 +6729,7 @@
           "salvo_length": 3,
           "ammo": 20,
           "supply_cost": 1,
-          "count": 5,
+          "count": 2,
           "turret": false,
           "air": false,
           "ground": true,
@@ -6633,24 +6737,51 @@
         },
         {
           "id": "vanguard_saw_blade",
-          "name": "Astartes Saw-Blade",
-          "range": 10,
-          "accuracy": 0.9,
-          "moving_accuracy": 0.55,
-          "damage": 5,
-          "penetration": 15,
-          "suppression": 20,
-          "rate": 60,
+          "name": "Powered saw",
+          "range": 8,
+          "accuracy": 1,
+          "moving_accuracy": null,
+          "damage": 4,
+          "penetration": 0,
+          "suppression": 16,
+          "rate": 40,
           "reload": 0,
-          "aim": 0.1,
+          "aim": 0.5,
           "salvo_length": 1,
-          "ammo": 20,
+          "ammo": 1,
           "supply_cost": 0,
-          "count": 5,
+          "count": 1,
           "turret": false,
           "air": false,
           "ground": true,
-          "smoke": null
+          "smoke": null,
+          "tags": [
+            "melee"
+          ]
+        },
+        {
+          "id": "vanguard_sticky",
+          "name": "Sticky bomb",
+          "range": 6,
+          "accuracy": 1,
+          "moving_accuracy": null,
+          "damage": 12,
+          "penetration": 0,
+          "suppression": 20,
+          "rate": 12,
+          "reload": 0,
+          "aim": 1.25,
+          "salvo_length": 1,
+          "ammo": 1,
+          "supply_cost": 15,
+          "count": 1,
+          "turret": false,
+          "air": false,
+          "ground": true,
+          "smoke": null,
+          "tags": [
+            "sticky"
+          ]
         }
       ]
     },
@@ -6816,6 +6947,7 @@
           "range": 750,
           "accuracy": 0.3,
           "moving_accuracy": null,
+          "guided": true,
           "helicopter_range": 2100,
           "plane_aim": 3.1,
           "accuracy_per_rank": 0.25,
@@ -6875,6 +7007,7 @@
           "range": 750,
           "accuracy": 0.3,
           "moving_accuracy": null,
+          "guided": true,
           "helicopter_range": 2100,
           "plane_aim": 3.1,
           "accuracy_per_rank": 0.25,
@@ -6933,6 +7066,7 @@
           "range": 750,
           "accuracy": 0.3,
           "moving_accuracy": null,
+          "guided": true,
           "helicopter_range": 2100,
           "plane_aim": 3.1,
           "accuracy_per_rank": 0.25,
@@ -6994,6 +7128,7 @@
           "range": 1800,
           "accuracy": 0.6,
           "moving_accuracy": null,
+          "guided": true,
           "damage": 70,
           "penetration": 120,
           "suppression": 60,
@@ -7218,6 +7353,7 @@
           "range": 2050,
           "accuracy": 0.81,
           "moving_accuracy": 0.45,
+          "guided": true,
           "plane_aim": 3.8,
           "damage": 7,
           "penetration": 55,
@@ -7411,6 +7547,7 @@
           "range": 100,
           "accuracy": 0.6,
           "moving_accuracy": 0.36,
+          "guided": true,
           "damage": 4,
           "penetration": 20,
           "suppression": 200,
@@ -7685,6 +7822,7 @@
           "range": 2050,
           "accuracy": 0.81,
           "moving_accuracy": null,
+          "guided": true,
           "plane_aim": 3.8,
           "damage": 7,
           "penetration": 55,
@@ -7700,6 +7838,110 @@
           "air": true,
           "ground": false,
           "smoke": null
+        }
+      ]
+    },
+    {
+      "id": "vanguard_spur",
+      "name": "Spur Assault Bike",
+      "category": "INF",
+      "tags": [
+        "assault_bike",
+        "fast"
+      ],
+      "cost": 45,
+      "forward": 0,
+      "hp": 6,
+      "road": 180,
+      "speed": 90,
+      "rotation": 12,
+      "armor": [
+        5,
+        5,
+        0,
+        0
+      ],
+      "optics": "Normal",
+      "stealth_rating": "Medium",
+      "sight": 1500,
+      "stealth": 0.25,
+      "commander": false,
+      "covered_stealth": 0.48,
+      "aura": 0,
+      "capacity": 0,
+      "can_be_transported": false,
+      "transport_size": 1,
+      "model_count": 1,
+      "veterancy_bonus": 0.1,
+      "weapons": [
+        {
+          "id": "vanguard_kinetic_pistol",
+          "name": "Kinetic Pistol",
+          "range": 250,
+          "accuracy": 0.5,
+          "moving_accuracy": 0.2,
+          "damage": 2,
+          "penetration": 10,
+          "suppression": 8,
+          "rate": 40,
+          "reload": 1.5,
+          "aim": 0.3,
+          "salvo_length": 3,
+          "ammo": 20,
+          "supply_cost": 1,
+          "count": 1,
+          "turret": false,
+          "air": false,
+          "ground": true,
+          "smoke": null
+        },
+        {
+          "id": "vanguard_saw_blade",
+          "name": "Powered saw",
+          "range": 8,
+          "accuracy": 1,
+          "moving_accuracy": null,
+          "damage": 4,
+          "penetration": 0,
+          "suppression": 16,
+          "rate": 40,
+          "reload": 0,
+          "aim": 0.5,
+          "salvo_length": 1,
+          "ammo": 1,
+          "supply_cost": 0,
+          "count": 1,
+          "turret": false,
+          "air": false,
+          "ground": true,
+          "smoke": null,
+          "tags": [
+            "melee"
+          ]
+        },
+        {
+          "id": "vanguard_sticky",
+          "name": "Sticky bomb",
+          "range": 6,
+          "accuracy": 1,
+          "moving_accuracy": null,
+          "damage": 12,
+          "penetration": 0,
+          "suppression": 20,
+          "rate": 12,
+          "reload": 0,
+          "aim": 1.25,
+          "salvo_length": 1,
+          "ammo": 1,
+          "supply_cost": 15,
+          "count": 1,
+          "turret": false,
+          "air": false,
+          "ground": true,
+          "smoke": null,
+          "tags": [
+            "sticky"
+          ]
         }
       ]
     },
@@ -7761,6 +8003,7 @@
           "range": 100,
           "accuracy": 0.7,
           "moving_accuracy": 0.56,
+          "guided": true,
           "damage": 45,
           "penetration": 80,
           "suppression": 40,
@@ -8032,6 +8275,7 @@
           "range": 2700,
           "accuracy": 0.88,
           "moving_accuracy": null,
+          "guided": true,
           "damage": 8,
           "penetration": 55,
           "suppression": 30,
@@ -8088,6 +8332,7 @@
           "range": 3800,
           "accuracy": 0.88,
           "moving_accuracy": 0.75,
+          "guided": true,
           "damage": 8,
           "penetration": 55,
           "suppression": 30,
@@ -8144,6 +8389,7 @@
           "range": 3800,
           "accuracy": 0.88,
           "moving_accuracy": 0.75,
+          "guided": true,
           "damage": 8,
           "penetration": 55,
           "suppression": 30,
@@ -8219,6 +8465,7 @@
           "range": 100,
           "accuracy": 0.65,
           "moving_accuracy": 0.52,
+          "guided": true,
           "damage": 50,
           "penetration": 80,
           "suppression": 50,
@@ -8294,6 +8541,7 @@
           "range": 1800,
           "accuracy": 0.6,
           "moving_accuracy": 0.33,
+          "guided": true,
           "damage": 70,
           "penetration": 120,
           "suppression": 60,
@@ -8411,6 +8659,7 @@
           "range": 20000,
           "accuracy": 0.62,
           "moving_accuracy": null,
+          "terrain_destruction": 8,
           "artillery": {
             "blastRadius": 37,
             "minSpread": 7,
@@ -8495,6 +8744,7 @@
           "range": 100,
           "accuracy": 0.4,
           "moving_accuracy": 0.32,
+          "terrain_destruction": 12,
           "damage": 400,
           "penetration": 200,
           "suppression": 600,
@@ -8549,6 +8799,7 @@
           "range": 2500,
           "accuracy": 0.8,
           "moving_accuracy": 0.64,
+          "terrain_destruction": 14,
           "damage": 500,
           "penetration": 400,
           "suppression": 200,
@@ -8705,6 +8956,7 @@
           "range": 4300,
           "accuracy": 0.9,
           "moving_accuracy": null,
+          "guided": true,
           "damage": 9,
           "penetration": 55,
           "suppression": 32,
@@ -10985,7 +11237,7 @@
           ],
           "transports": [
             116,
-            120
+            121
           ]
         },
         {
@@ -11078,7 +11330,7 @@
           ]
         },
         {
-          "unit": 121,
+          "unit": 122,
           "max_cards": 4,
           "availability": [
             6,
@@ -11088,7 +11340,7 @@
           "transports": []
         },
         {
-          "unit": 123,
+          "unit": 124,
           "max_cards": 2,
           "availability": [
             4,
@@ -11118,7 +11370,7 @@
           "transports": []
         },
         {
-          "unit": 126,
+          "unit": 127,
           "max_cards": 3,
           "availability": [
             2,
@@ -11128,7 +11380,7 @@
           "transports": []
         },
         {
-          "unit": 127,
+          "unit": 128,
           "max_cards": 3,
           "availability": [
             2,
@@ -11158,7 +11410,7 @@
           "transports": []
         },
         {
-          "unit": 122,
+          "unit": 123,
           "max_cards": 3,
           "availability": [
             6,
@@ -11198,7 +11450,7 @@
           "transports": []
         },
         {
-          "unit": 118,
+          "unit": 119,
           "max_cards": 3,
           "availability": [
             2,
@@ -11231,7 +11483,7 @@
           "transports": []
         },
         {
-          "unit": 132,
+          "unit": 133,
           "max_cards": 2,
           "availability": [
             6,
@@ -11244,7 +11496,7 @@
           ]
         },
         {
-          "unit": 128,
+          "unit": 129,
           "max_cards": 2,
           "availability": [
             4,
@@ -11264,7 +11516,7 @@
           "transports": []
         },
         {
-          "unit": 133,
+          "unit": 134,
           "max_cards": 2,
           "availability": [
             2,
@@ -11313,7 +11565,7 @@
           ]
         },
         {
-          "unit": 124,
+          "unit": 125,
           "max_cards": 1,
           "availability": [
             2,
@@ -11411,7 +11663,7 @@
             2
           ],
           "transports": [
-            120,
+            121,
             71
           ]
         }
@@ -11491,7 +11743,7 @@
           "transports": []
         },
         {
-          "unit": 123,
+          "unit": 124,
           "max_cards": 2,
           "availability": [
             12,
@@ -11520,7 +11772,7 @@
           ],
           "transports": [
             71,
-            120
+            121
           ]
         },
         {
@@ -11631,7 +11883,7 @@
           "transports": [
             80,
             71,
-            120
+            121
           ]
         },
         {
@@ -11655,7 +11907,7 @@
             2
           ],
           "transports": [
-            120,
+            121,
             71
           ]
         },
@@ -11700,7 +11952,7 @@
           "transports": []
         },
         {
-          "unit": 131,
+          "unit": 132,
           "max_cards": 1,
           "availability": [
             1,
@@ -11718,7 +11970,7 @@
             1
           ],
           "transports": [
-            120,
+            121,
             71
           ]
         },
@@ -11753,7 +12005,7 @@
           "transports": []
         },
         {
-          "unit": 130,
+          "unit": 131,
           "max_cards": 1,
           "availability": [
             1,
@@ -11763,7 +12015,7 @@
           "transports": []
         },
         {
-          "unit": 127,
+          "unit": 128,
           "max_cards": 2,
           "availability": [
             2,
@@ -11773,7 +12025,7 @@
           "transports": []
         },
         {
-          "unit": 118,
+          "unit": 119,
           "max_cards": 1,
           "availability": [
             1,
@@ -11806,7 +12058,7 @@
           "transports": []
         },
         {
-          "unit": 132,
+          "unit": 133,
           "max_cards": 2,
           "availability": [
             6,
@@ -11819,7 +12071,7 @@
           ]
         },
         {
-          "unit": 128,
+          "unit": 129,
           "max_cards": 2,
           "availability": [
             4,
@@ -11829,7 +12081,7 @@
           "transports": []
         },
         {
-          "unit": 133,
+          "unit": 134,
           "max_cards": 2,
           "availability": [
             2,
@@ -11956,12 +12208,12 @@
             2
           ],
           "transports": [
-            120,
+            121,
             71
           ]
         },
         {
-          "unit": 129,
+          "unit": 130,
           "max_cards": 1,
           "availability": [
             3,
@@ -12058,7 +12310,7 @@
           ],
           "transports": [
             71,
-            120
+            121
           ]
         },
         {
@@ -12070,7 +12322,7 @@
             1
           ],
           "transports": [
-            120,
+            121,
             71
           ]
         },
@@ -12097,7 +12349,7 @@
           ],
           "transports": [
             73,
-            119
+            120
           ]
         },
         {
@@ -12110,7 +12362,7 @@
           ],
           "transports": [
             71,
-            119
+            120
           ]
         },
         {
@@ -12123,7 +12375,7 @@
           ],
           "transports": [
             71,
-            119
+            120
           ]
         },
         {
@@ -12136,7 +12388,7 @@
           ],
           "transports": [
             71,
-            119
+            120
           ]
         },
         {
@@ -12149,7 +12401,7 @@
           ],
           "transports": [
             71,
-            119
+            120
           ]
         },
         {
@@ -12206,7 +12458,7 @@
           "transports": []
         },
         {
-          "unit": 121,
+          "unit": 122,
           "max_cards": 2,
           "availability": [
             12,
@@ -12224,7 +12476,7 @@
             2
           ],
           "transports": [
-            120,
+            121,
             71
           ]
         },
@@ -12239,7 +12491,7 @@
           "transports": []
         },
         {
-          "unit": 126,
+          "unit": 127,
           "max_cards": 2,
           "availability": [
             2,
@@ -12249,7 +12501,7 @@
           "transports": []
         },
         {
-          "unit": 118,
+          "unit": 119,
           "max_cards": 1,
           "availability": [
             2,
@@ -12297,12 +12549,12 @@
             2
           ],
           "transports": [
-            120,
+            121,
             71
           ]
         },
         {
-          "unit": 122,
+          "unit": 123,
           "max_cards": 1,
           "availability": [
             12,
@@ -12312,7 +12564,7 @@
           "transports": []
         },
         {
-          "unit": 123,
+          "unit": 124,
           "max_cards": 1,
           "availability": [
             6,
@@ -12332,7 +12584,7 @@
           "transports": []
         },
         {
-          "unit": 131,
+          "unit": 132,
           "max_cards": 1,
           "availability": [
             2,
@@ -12377,7 +12629,7 @@
           "transports": []
         },
         {
-          "unit": 132,
+          "unit": 133,
           "max_cards": 2,
           "availability": [
             6,
@@ -12390,7 +12642,7 @@
           ]
         },
         {
-          "unit": 128,
+          "unit": 129,
           "max_cards": 2,
           "availability": [
             4,
@@ -12410,7 +12662,7 @@
           "transports": []
         },
         {
-          "unit": 133,
+          "unit": 134,
           "max_cards": 2,
           "availability": [
             2,
@@ -12459,7 +12711,7 @@
           ]
         },
         {
-          "unit": 124,
+          "unit": 125,
           "max_cards": 1,
           "availability": [
             2,
@@ -12557,17 +12809,27 @@
             2
           ],
           "transports": [
-            120,
+            121,
             71
           ]
         },
         {
-          "unit": 129,
+          "unit": 130,
           "max_cards": 1,
           "availability": [
             3,
             2,
             1
+          ],
+          "transports": []
+        },
+        {
+          "unit": 118,
+          "max_cards": 2,
+          "availability": [
+            6,
+            4,
+            2
           ],
           "transports": []
         }
@@ -12659,8 +12921,8 @@
             2
           ],
           "transports": [
-            119,
-            120
+            120,
+            121
           ]
         },
         {
@@ -12672,7 +12934,7 @@
             0
           ],
           "transports": [
-            119,
+            120,
             72
           ]
         },
@@ -12685,7 +12947,7 @@
             3
           ],
           "transports": [
-            119
+            120
           ]
         },
         {
@@ -12697,7 +12959,7 @@
             0
           ],
           "transports": [
-            119,
+            120,
             71
           ]
         },
@@ -12710,7 +12972,7 @@
             0
           ],
           "transports": [
-            119,
+            120,
             71
           ]
         },
@@ -12723,7 +12985,7 @@
             0
           ],
           "transports": [
-            119,
+            120,
             72
           ]
         },
@@ -12736,7 +12998,7 @@
             0
           ],
           "transports": [
-            119,
+            120,
             71
           ]
         },
@@ -12751,7 +13013,7 @@
           "transports": []
         },
         {
-          "unit": 122,
+          "unit": 123,
           "max_cards": 4,
           "availability": [
             6,
@@ -12781,7 +13043,7 @@
           "transports": []
         },
         {
-          "unit": 118,
+          "unit": 119,
           "max_cards": 2,
           "availability": [
             2,
@@ -12841,7 +13103,7 @@
           "transports": []
         },
         {
-          "unit": 121,
+          "unit": 122,
           "max_cards": 3,
           "availability": [
             6,
@@ -12851,7 +13113,7 @@
           "transports": []
         },
         {
-          "unit": 123,
+          "unit": 124,
           "max_cards": 2,
           "availability": [
             6,
@@ -12871,7 +13133,7 @@
           "transports": []
         },
         {
-          "unit": 126,
+          "unit": 127,
           "max_cards": 2,
           "availability": [
             2,
@@ -12881,7 +13143,7 @@
           "transports": []
         },
         {
-          "unit": 127,
+          "unit": 128,
           "max_cards": 2,
           "availability": [
             2,
@@ -12901,7 +13163,7 @@
           "transports": []
         },
         {
-          "unit": 131,
+          "unit": 132,
           "max_cards": 1,
           "availability": [
             2,
@@ -12919,7 +13181,7 @@
             1
           ],
           "transports": [
-            119
+            120
           ]
         },
         {
@@ -12947,7 +13209,7 @@
           "transports": []
         },
         {
-          "unit": 132,
+          "unit": 133,
           "max_cards": 2,
           "availability": [
             6,
@@ -12960,7 +13222,7 @@
           ]
         },
         {
-          "unit": 128,
+          "unit": 129,
           "max_cards": 2,
           "availability": [
             4,
@@ -12980,7 +13242,7 @@
           "transports": []
         },
         {
-          "unit": 133,
+          "unit": 134,
           "max_cards": 2,
           "availability": [
             2,
@@ -13029,7 +13291,7 @@
           ]
         },
         {
-          "unit": 124,
+          "unit": 125,
           "max_cards": 2,
           "availability": [
             3,
@@ -13049,7 +13311,7 @@
           "transports": []
         },
         {
-          "unit": 125,
+          "unit": 126,
           "max_cards": 1,
           "availability": [
             2,
@@ -13147,7 +13409,7 @@
             2
           ],
           "transports": [
-            120,
+            121,
             71
           ]
         }
@@ -14104,7 +14366,7 @@
         {
           "unit": 109,
           "quantity": 4,
-          "transport": 120,
+          "transport": 121,
           "veterancy": 1
         },
         {
@@ -14156,7 +14418,7 @@
           "veterancy": 2
         },
         {
-          "unit": 123,
+          "unit": 124,
           "quantity": 3,
           "transport": null,
           "veterancy": 0
@@ -14168,19 +14430,19 @@
           "veterancy": 1
         },
         {
-          "unit": 127,
+          "unit": 128,
           "quantity": 1,
           "transport": null,
           "veterancy": 2
         },
         {
-          "unit": 131,
+          "unit": 132,
           "quantity": 1,
           "transport": null,
           "veterancy": 1
         },
         {
-          "unit": 128,
+          "unit": 129,
           "quantity": 4,
           "transport": null,
           "veterancy": 0
@@ -14212,7 +14474,7 @@
         {
           "unit": 103,
           "quantity": 3,
-          "transport": 120,
+          "transport": 121,
           "veterancy": 1
         },
         {
@@ -14251,13 +14513,13 @@
         {
           "unit": 93,
           "quantity": 8,
-          "transport": 119,
+          "transport": 120,
           "veterancy": 1
         },
         {
           "unit": 91,
           "quantity": 8,
-          "transport": 119,
+          "transport": 120,
           "veterancy": 1
         },
         {
@@ -14267,19 +14529,19 @@
           "veterancy": 0
         },
         {
-          "unit": 123,
+          "unit": 124,
           "quantity": 3,
           "transport": null,
           "veterancy": 0
         },
         {
-          "unit": 83,
-          "quantity": 6,
-          "transport": 119,
+          "unit": 118,
+          "quantity": 4,
+          "transport": null,
           "veterancy": 1
         },
         {
-          "unit": 129,
+          "unit": 130,
           "quantity": 2,
           "transport": null,
           "veterancy": 0
@@ -14297,7 +14559,7 @@
           "veterancy": 1
         },
         {
-          "unit": 121,
+          "unit": 122,
           "quantity": 8,
           "transport": null,
           "veterancy": 1
@@ -14341,13 +14603,13 @@
         {
           "unit": 97,
           "quantity": 3,
-          "transport": 120,
+          "transport": 121,
           "veterancy": 0
         },
         {
           "unit": 109,
           "quantity": 4,
-          "transport": 120,
+          "transport": 121,
           "veterancy": 1
         },
         {
@@ -14357,25 +14619,25 @@
           "veterancy": 0
         },
         {
-          "unit": 126,
+          "unit": 127,
           "quantity": 2,
           "transport": null,
           "veterancy": 0
         },
         {
-          "unit": 118,
+          "unit": 119,
           "quantity": 2,
           "transport": null,
           "veterancy": 0
         },
         {
-          "unit": 124,
+          "unit": 125,
           "quantity": 2,
           "transport": null,
           "veterancy": 0
         },
         {
-          "unit": 128,
+          "unit": 129,
           "quantity": 4,
           "transport": null,
           "veterancy": 0
@@ -14440,13 +14702,13 @@
         {
           "unit": 101,
           "quantity": 8,
-          "transport": 119,
+          "transport": 120,
           "veterancy": 1
         },
         {
           "unit": 100,
           "quantity": 4,
-          "transport": 119,
+          "transport": 120,
           "veterancy": 1
         },
         {
@@ -14456,7 +14718,7 @@
           "veterancy": 1
         },
         {
-          "unit": 122,
+          "unit": 123,
           "quantity": 4,
           "transport": null,
           "veterancy": 1
@@ -14476,7 +14738,7 @@
         {
           "unit": 109,
           "quantity": 4,
-          "transport": 119,
+          "transport": 120,
           "veterancy": 1
         },
         {
@@ -14488,7 +14750,7 @@
         {
           "unit": 93,
           "quantity": 8,
-          "transport": 119,
+          "transport": 120,
           "veterancy": 1
         },
         {
@@ -14528,13 +14790,13 @@
           "veterancy": 0
         },
         {
-          "unit": 123,
+          "unit": 124,
           "quantity": 3,
           "transport": null,
           "veterancy": 0
         },
         {
-          "unit": 128,
+          "unit": 129,
           "quantity": 4,
           "transport": null,
           "veterancy": 0
@@ -14558,31 +14820,31 @@
           "veterancy": 0
         },
         {
+          "unit": 128,
+          "quantity": 2,
+          "transport": null,
+          "veterancy": 0
+        },
+        {
           "unit": 127,
           "quantity": 2,
           "transport": null,
           "veterancy": 0
         },
         {
-          "unit": 126,
+          "unit": 119,
           "quantity": 2,
           "transport": null,
           "veterancy": 0
         },
         {
-          "unit": 118,
-          "quantity": 2,
-          "transport": null,
-          "veterancy": 0
-        },
-        {
-          "unit": 124,
+          "unit": 125,
           "quantity": 3,
           "transport": null,
           "veterancy": 0
         },
         {
-          "unit": 133,
+          "unit": 134,
           "quantity": 2,
           "transport": null,
           "veterancy": 0
@@ -14612,7 +14874,7 @@
           "veterancy": 0
         },
         {
-          "unit": 125,
+          "unit": 126,
           "quantity": 2,
           "transport": null,
           "veterancy": 0
@@ -14620,7 +14882,7 @@
         {
           "unit": 103,
           "quantity": 3,
-          "transport": 120,
+          "transport": 121,
           "veterancy": 0
         },
         {
@@ -14669,13 +14931,13 @@
           "veterancy": 1
         },
         {
-          "unit": 121,
+          "unit": 122,
           "quantity": 4,
           "transport": null,
           "veterancy": 1
         },
         {
-          "unit": 123,
+          "unit": 124,
           "quantity": 3,
           "transport": null,
           "veterancy": 0
@@ -14711,7 +14973,7 @@
           "veterancy": 1
         },
         {
-          "unit": 122,
+          "unit": 123,
           "quantity": 4,
           "transport": null,
           "veterancy": 1
@@ -14741,7 +15003,7 @@
           "veterancy": 1
         },
         {
-          "unit": 132,
+          "unit": 133,
           "quantity": 6,
           "transport": 71,
           "veterancy": 0
@@ -14761,7 +15023,7 @@
         {
           "unit": 103,
           "quantity": 3,
-          "transport": 120,
+          "transport": 121,
           "veterancy": 0
         },
         {
@@ -14771,19 +15033,19 @@
           "veterancy": 0
         },
         {
-          "unit": 124,
+          "unit": 125,
           "quantity": 2,
           "transport": null,
           "veterancy": 0
         },
         {
-          "unit": 127,
+          "unit": 128,
           "quantity": 2,
           "transport": null,
           "veterancy": 0
         },
         {
-          "unit": 118,
+          "unit": 119,
           "quantity": 2,
           "transport": null,
           "veterancy": 0

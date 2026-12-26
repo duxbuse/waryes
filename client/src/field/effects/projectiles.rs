@@ -183,7 +183,12 @@ impl Painter<'_> {
                 if !models::Kind::Battery.uses_icon(self.metres_per_pixel)
                     && !matches!(kind, ShellKind::Plasma | ShellKind::Ion)
                 {
-                    self.trail(path, shot, 0., air);
+                    let length = if matches!(kind, ShellKind::Missile | ShellKind::Rocket) {
+                        self.rocket_length()
+                    } else {
+                        0.
+                    };
+                    self.trail(path, shot, length, air);
                 }
                 let position = path.at(progress);
                 if progress < 1.
@@ -219,27 +224,61 @@ impl Painter<'_> {
         ((p - self.eye * 1.02).xz() / self.g.scale()).to_array()
     }
 
-    fn trail(&self, path: Trajectory, shot: &Shot, nozzle: f32, air: &mut atmosphere::Air) {
+    fn trail(&self, path: Trajectory, shot: &Shot, length: f32, air: &mut atmosphere::Air) {
         // Match the atmosphere's near-camera cutoff and cap work per round.
         if self.g.metres_per_pixel() >= 3.5 {
             return;
         }
         let enemy_shell = matches!(shot.flight, Flight::Shell { .. })
             && self.g.view.state.side(shot.launch.unit.owner) != self.g.team();
+        let visible = |p| {
+            !enemy_shell
+                || self
+                    .g
+                    .state()
+                    .observes_ground(self.g.team(), self.shell_ground(p))
+        };
+        let travel = shot.flight.travel();
+        let progress = (shot.age / travel).min(1.);
+        let mut nozzle = progress;
+        if length > 0. {
+            // Sample backwards from the motor along the same arc as the model,
+            // including the turn after a near miss. Stop at the first unseen point.
+            let speed = path
+                .at(progress + 0.005)
+                .distance(path.at(progress - 0.005))
+                * 100.;
+            nozzle -= length / speed.max(self.pixel);
+            let cooling = (shot.age - travel).max(0.) / SMOKE_FADE;
+            if nozzle <= 0. || shot.age >= travel + SMOKE_FADE {
+                return;
+            }
+            let span = nozzle.min((1. - cooling) * SMOKE_FADE / travel);
+            let width = (length * 0.065).max(self.pixel);
+            let samples = (0..=24).map(|i| {
+                let t = progress - span * i as f32 / 24.;
+                let axis = path.direction(t);
+                let p = path.at(t) - axis * length;
+                let age = cooling + (progress - t) * travel / SMOKE_FADE;
+                let across = axis.cross(self.eye).normalize_or_zero();
+                (
+                    p,
+                    across * width * (1. + age * 2.5),
+                    0.82 * (1. - age).powi(2),
+                )
+            });
+            air.missile_trail(samples.take_while(|&(p, _, _)| visible(p)));
+        }
         path.wisps(
             shot.kind,
             self.pixel,
-            (shot.age / shot.flight.travel()).min(1.) - nozzle,
+            nozzle,
             shot.seed,
-            shot.age - shot.flight.travel(),
+            shot.age - travel,
             |p, radius, alpha| {
-                if !enemy_shell
-                    || self
-                        .g
-                        .state()
-                        .observes_ground(self.g.team(), self.shell_ground(p))
-                {
-                    air.exhaust(p, radius, alpha);
+                if visible(p) {
+                    // A faint smoky halo leaves the white motor trail readable.
+                    air.exhaust(p, radius, if length > 0. { alpha * 0.16 } else { alpha });
                 }
             },
         );
@@ -254,14 +293,7 @@ impl Painter<'_> {
         let size = (17. * self.pixel + 9. * self.g.scale())
             .min(39. * self.pixel)
             .min(distance * 0.32);
-        let speed = if path.turn.is_some() {
-            let u = t.min(1.);
-            self.pixel
-                .max(path.at(u + 0.005).distance(path.at(u - 0.005)) * 100.)
-        } else {
-            distance
-        };
-        self.trail(path, shot, size / speed, air);
+        self.trail(path, shot, size, air);
         if t >= 1. {
             return;
         }

@@ -107,6 +107,11 @@ impl Map {
         field_cost: f32,
         prefer_roads: bool,
     ) -> f32 {
+        if self.damage.is_some() {
+            let path =
+                self.route_with_field_cost(from, to, if prefer_roads { field_cost } else { 1. });
+            return self.travel_cost(from, &path, field_cost);
+        }
         let key = RouteKey {
             from: from.map(f32::to_bits),
             to: to.map(f32::to_bits),
@@ -153,7 +158,7 @@ impl Map {
     /// Check both the continuous shoreline and the swept footprint. Checking
     /// only the endpoints would allow a unit to cross an intervening trunk.
     pub fn segment_open(&self, from: Point, to: Point) -> bool {
-        self.ground_segment(from, to) && self.obstacles.collision(from, to).is_none()
+        self.ground_segment(from, to) && self.obstacles.collision(self, from, to).is_none()
     }
     fn broad_path(&self, from: Point, to: Point) -> Vec<Point> {
         if self.ground_segment(from, to) {

@@ -164,6 +164,6 @@ fn reinforcement_acknowledges_gate_and_movement_before_spending() {
     assert_eq!(game.state.deliveries[1].pos, initial.map().entries[0][gate]);
     assert_eq!(
         game.state.deliveries[1].tick,
-        game.state.deliveries[0].tick + 3 * HZ
+        game.state.deliveries[0].tick + isle_rules::DELIVERY_DELAY_TICKS
     );
 }

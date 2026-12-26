@@ -13,7 +13,6 @@ pub(super) fn install(app: &mut App, folder: PathBuf) {
     g.settings.fog = true;
     g.launch(Room::Practice);
     g.sim = None;
-    g.guidance_dismissed = true;
     g.opening_view = false;
     let unit = |kind: &str| {
         let k = catalog().units.iter().position(|v| v.id == kind).unwrap();

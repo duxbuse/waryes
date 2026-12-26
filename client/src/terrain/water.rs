@@ -54,7 +54,7 @@ impl Board {
         let surface = Surface {
             base: StandardMaterial {
                 perceptual_roughness: 0.38,
-                reflectance: 0.32,
+                reflectance: 0.24,
                 ..default()
             },
             extension: Water {
@@ -127,4 +127,26 @@ pub(super) fn waves() -> Image {
         let foam = pigment(p, 16, 16) + 0.4 * pigment(p, 64, 64);
         [slope.x * 3., slope.y * 1.6, height(p), foam].map(|v| (127.5 + v * 238.) as u8)
     })
+}
+
+#[test]
+fn deep_channel_colour_does_not_repeat_in_regular_bands() {
+    let board = Board::new(0);
+    // Compare equally deep water along Black Isle's eastern channel.
+    // The original cosine repeated its light and dark bands every 1.4 km.
+    let mut adjacent = 0.;
+    let mut distant = 0.;
+    let mut samples = 0;
+    for i in -48..-14 {
+        let p = vec2(11., i as f32 * 0.5);
+        let points = [p, p + Vec2::Y * 3.5, p + Vec2::Y * 7.];
+        if points.iter().all(|&q| board.shore(q) < -2.3) {
+            let [a, b, c] = points.map(|q| (board.sea_color(q) & 255) as f32);
+            adjacent += (b - a).abs();
+            distant += (c - a).abs();
+            samples += 1;
+        }
+    }
+    assert!(samples >= 12);
+    assert!(distant > 0.5 * adjacent, "{distant} vs {adjacent}");
 }

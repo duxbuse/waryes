@@ -123,12 +123,19 @@ impl Game {
         self.eligible_count(action) > 0
     }
 
-    pub(crate) fn blocked_reason(&self, action: Action) -> String {
-        self.key_hint(self.blocked_hint(action))
-    }
-    fn blocked_hint(&self, action: Action) -> &'static str {
+    pub(crate) fn blocked_reason(&self, action: Action) -> &'static str {
         if self.selected.is_empty() {
-            return "Select a unit first";
+            return "No unit selected";
+        }
+        if action == Action::Command(Command::Flares) {
+            return if self
+                .controlled_selection()
+                .any(|u| u.present() && u.airborne() && u.auto_evade_disabled)
+            {
+                "Flares depleted"
+            } else {
+                "Aircraft must be airborne"
+            };
         }
         if self.controlled_selection().all(Unit::evacuating) {
             return "Already evacuating";
@@ -156,7 +163,7 @@ impl Game {
                         && !self.map().walkable(u.pos)
                 }) =>
             {
-                "Unload on clear ground"
+                "No clear ground to unload"
             }
             Action::Command(Command::Unload)
                 if self
@@ -176,11 +183,11 @@ impl Game {
                         && u.mounted.is_some_and(|id| self.selected.contains(&id))
                         && catalog().units[u.kind].category == "INF"
                 }) {
-                    "Unload infantry first [{Unload}]"
+                    "Infantry aboard"
                 } else if self.controlled_selection().any(|u| u.dug_in) {
-                    "Dug in · Exit [{Unload}]"
+                    "Already dug in"
                 } else if self.controlled_selection().any(|u| u.building.is_some()) {
-                    "Exit the building first [{Unload}]"
+                    "Inside a building"
                 } else {
                     "Needs dismounted INF"
                 }
@@ -202,13 +209,13 @@ impl Game {
             Action::Mode(Mode::SmokeGrenade) | Action::Command(Command::HullSmoke)
                 if self.controlled_selection().any(|u| u.smoke_spent) =>
             {
-                "Rearm near a supply truck"
+                "Smoke depleted"
             }
             Action::Mode(Mode::SmokeGrenade) => "Needs troops on foot",
             Action::Command(Command::HullSmoke) => "Needs a ground vehicle",
-            Action::Mode(Mode::UnloadAt) => "Load troops first",
+            Action::Mode(Mode::UnloadAt) => "No troops aboard",
             Action::Mode(_) if self.controlled_selection().all(|u| u.building.is_some()) => {
-                "Exit the building first"
+                "Inside a building"
             }
             Action::Mode(_) => "No unit can move",
             _ => "Units unavailable",
@@ -219,7 +226,7 @@ impl Game {
         if self.toolbar_enabled(action) {
             Some(action)
         } else {
-            self.message(&self.blocked_reason(action));
+            self.message(self.blocked_reason(action));
             self.order_feedback.reject(None);
             None
         }

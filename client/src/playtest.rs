@@ -4,7 +4,6 @@ mod awareness;
 mod clarity;
 mod eligibility;
 mod freight;
-mod guidance;
 mod impacts;
 mod interaction;
 mod manoeuvre;
@@ -71,10 +70,6 @@ pub fn install(app: &mut App) {
     }
     if scene == "spectacle" {
         spectacle::install(app, folder);
-        return;
-    }
-    if scene == "guidance" {
-        guidance::install(app, folder);
         return;
     }
     if scene == "awareness" {
@@ -315,6 +310,61 @@ fn sight_pair(scene: &str) -> bool {
 fn prepare_scene(g: &mut Game, scene: &str) {
     match scene {
         "tour" | "menu" | "guest" => {}
+        "relay" | "relay-close" | "relay-away" | "relay-drop" | "zone-slide" => {
+            g.launch(Room::Practice);
+            g.paused = true;
+            let s = g.sim.as_mut().unwrap();
+            s.phase = Phase::Playing;
+            s.scores = [321, 419];
+            s.tick = isle_rules::RELAY_INTERVAL_TICKS - isle_rules::RELAY_WARNING_TICKS - 1;
+            s.step();
+            let pos = s.relay.as_ref().unwrap().pos;
+            if scene == "zone-slide" {
+                // End a real uncontested hold with both sides owning flags.
+                for (flag, team) in [(0, 0), (1, 1), (2, 0), (3, 1), (4, 1)] {
+                    s.zones[flag].owner = Some(team);
+                }
+                let kind = catalog()
+                    .units
+                    .iter()
+                    .position(|u| u.id == "sdf_trooper")
+                    .unwrap();
+                let profile = &catalog().units[kind];
+                s.units.push(Unit {
+                    id: 1,
+                    kind,
+                    pos,
+                    hp: profile.hp,
+                    ammo: profile.weapons.iter().map(|w| w.ammo).collect(),
+                    morale: 100.,
+                    ..default()
+                });
+                s.tick = s.relay.as_ref().unwrap().opens;
+                for _ in 0..isle_rules::RELAY_HOLD_TICKS - 2 * HZ {
+                    s.step();
+                }
+                g.sync();
+                g.zoom = g.zoom_for_width(10400.);
+                g.focus_point([-800., -2400.]);
+                return;
+            }
+            if scene == "relay-away" {
+                s.tick += isle_rules::RELAY_WARNING_TICKS - isle_rules::RELAY_REMINDER_TICKS;
+            } else if scene == "relay-close" {
+                s.tick += isle_rules::RELAY_WARNING_TICKS;
+            }
+            g.sync();
+            g.zoom = g.zoom_for_width(if scene == "relay-close" {
+                2. * isle_rules::RELAY_SIZE
+            } else {
+                4200.
+            });
+            g.focus_point(if scene == "relay-away" {
+                [5200., 4600.]
+            } else {
+                pos
+            });
+        }
         "impacts" => {
             g.launch(Room::Practice);
             g.sim = None; // Drive a frozen, already-filtered presentation fixture.
@@ -341,7 +391,6 @@ fn prepare_scene(g: &mut Game, scene: &str) {
             g.sim = None;
             g.view.state.phase = Phase::Playing;
             g.view.state.tick = HZ;
-            g.guidance_dismissed = true;
             g.opening_view = false;
             g.zoom = g.zoom_for_width(width * g.map().size / 100.);
             g.focus_point(g.atlas_position(x, z));
@@ -457,7 +506,7 @@ fn prepare_scene(g: &mut Game, scene: &str) {
             } else {
                 Vec2::from(g.atlas_position(-24., -38.)) - Vec2::Y * 300.
             };
-            let map = g.map();
+            let map = &g.map().clone();
             let start = map.nearby_ground((centre - Vec2::X * 145.).into()).unwrap();
             let end = map.nearby_ground((centre + Vec2::X * 145.).into()).unwrap();
             let id = g.selected[0];
@@ -624,7 +673,6 @@ fn prepare_scene(g: &mut Game, scene: &str) {
         }
         scene if sight_pair(scene) => {
             g.launch(Room::Practice);
-            g.guidance_dismissed = true;
             g.paused = true;
             let s = g.sim.as_mut().unwrap();
             s.host_on_ember = !matches!(scene, "ambush" | "treetops" | "windows");
@@ -703,7 +751,6 @@ fn prepare_scene(g: &mut Game, scene: &str) {
             g.launch(Room::Practice);
             g.perform(Action::Starter);
             g.perform(Action::Vote);
-            g.guidance_dismissed = true;
             let town = g.atlas_position(-4., -4.);
             let s = g.sim.as_mut().unwrap();
             let building = (scene != "cover").then(|| s.map().structure_at(town).unwrap());
@@ -779,6 +826,67 @@ fn drive(
     }
     assert!(g.view.error.is_none(), "{:?}", g.view.error);
     let done = match name.as_str() {
+        "relay-drop" | "zone-slide" => {
+            // Record the full pull at 15 fps and the faster drop at 30 fps. Keep the camera
+            // fixed for the pull so the change is clear against the terrain.
+            keys.reset_all();
+            buttons.reset_all();
+            g.cursor = None;
+            t.settled_frames += 1;
+            if secs < 5. || t.settled_frames < 55 {
+                return;
+            }
+            let frame = t.stage;
+            let slide = name == "zone-slide";
+            let frames = if slide {
+                15 * (2 + (isle_rules::RELAY_SLIDE_TICKS + isle_rules::RELAY_RESULT_TICKS) / HZ)
+                    as usize
+            } else {
+                10 * 30
+            };
+            if frame == frames {
+                t.capture = Some(Instant::now());
+                return;
+            }
+            let prefix = if slide {
+                let s = g.sim.as_mut().unwrap();
+                for _ in 0..HZ / 15 {
+                    s.step();
+                }
+                assert_eq!(s.zone_shift, if frame + 1 >= 2 * 15 { -1 } else { 0 });
+                g.sync();
+                "slide"
+            } else {
+                let seconds = frame as f32 / 30.;
+                let ease = |t: f32| {
+                    let x = t.clamp(0., 1.);
+                    x * x * (3. - 2. * x)
+                };
+                let s = g.sim.as_mut().unwrap();
+                let site = s.relay.as_ref().unwrap();
+                let pos = site.pos;
+                s.tick = site.opens - 13 * HZ / 2 + frame as u32 * HZ / 30;
+                g.sync();
+                let width = 4800.
+                    - 3900. * ease((seconds - 0.8) / 3.8)
+                    - 710. * ease((seconds - 4.65) / 1.65)
+                    + 690. * ease((seconds - 8.) / 1.9);
+                g.zoom = g.zoom_for_width(width);
+                g.focus_point(pos);
+                "drop"
+            };
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(
+                    t.folder.join(format!("{prefix}-{frame:03}.png")),
+                ));
+            t.stage += 1;
+            false
+        }
+        "relay" | "relay-close" | "relay-away" => {
+            t.settled_frames += 1;
+            t.settled_frames >= 90 && secs > 7.
+        }
         "impacts" => {
             // Loading the renderer can take longer than the first timer on
             // a cold launch. Wait for frames as well as wall time.
@@ -1221,10 +1329,7 @@ fn encounter(g: &mut Game, index: usize) {
     state.combat = vec![CombatEvent {
         id: 1,
         tick: state.tick,
-        source: (!hidden).then(|| Launch {
-            unit: CombatUnit::from(&gun),
-            slot: 0,
-        }),
+        source: (!hidden).then(|| Launch::new(CombatUnit::from(&gun), 0)),
         impact: Some(Impact {
             pos: target.pos,
             unit: Some(CombatUnit::from(&target)),

@@ -98,9 +98,60 @@ impl Painter<'_> {
         }
     }
 
+    fn flare_burst(&mut self, burst: isle_rules::FlareBurst) {
+        let elapsed = self.g.state().tick.saturating_sub(burst.tick);
+        let scale = self.g.scale();
+        let origin = Vec2::from(burst.origin) * scale;
+        if elapsed >= isle_rules::FlareBurst::DURATION
+            || !self.visible.inflate(160. * scale).contains(origin)
+        {
+            return;
+        }
+        let model = models::classify(&catalog().units[burst.kind]);
+        let release = self.ground(origin)
+            + Vec3::Y * (model.altitude() + model.metres()) * scale
+            + self.eye * 1.02;
+        let age = elapsed as f32 / isle_rules::HZ as f32;
+        let fade = (1. - elapsed as f32 / isle_rules::FlareBurst::DURATION as f32).sqrt();
+        let radius = (1.25 * scale).max(2.3 * self.pixel) * fade;
+        // Pairs peel off in a fan. Keep the leading pair on the same
+        // horizontal tracks the simulation uses for diverted missiles.
+        for side in [-1., 1.] {
+            for i in 0..3 {
+                let t = age - i as f32 * 0.055;
+                if t < 0. {
+                    continue;
+                }
+                let point = |time: f32| {
+                    let drift = Vec2::from(burst.position(time, side * (1. - i as f32 * 0.27)))
+                        * scale
+                        - origin;
+                    let drop = (6. + 3. * i as f32) * time + 4.9 * time * time;
+                    release + vec3(drift.x, -drop * scale, drift.y)
+                };
+                let head = point(t);
+                if t > 0. {
+                    self.ink.line(
+                        point((t - 0.16).max(0.)),
+                        head,
+                        radius * 0.46,
+                        self.glow(FIRE * fade),
+                    );
+                }
+                self.burst(head, radius * 1.8, self.glow(FIRE * fade), 5, side * 0.1);
+                self.burst(head, radius, self.glow(WHITE * fade), 5, 0.);
+            }
+        }
+    }
+
     pub(super) fn combat(&mut self, air: &mut atmosphere::Air) {
         let overview = self.g.metres_per_pixel() > 50.;
         let scale = self.g.scale();
+        if !overview {
+            for &burst in &self.g.state().flares {
+                self.flare_burst(burst);
+            }
+        }
         let bounds = self.visible;
         let depth = (self.rotation * Vec3::Z).xz();
         let projected = |pos: Point, unit: Option<CombatUnit>| {
@@ -122,6 +173,7 @@ impl Painter<'_> {
             let age = effect.age;
             let seed = shot_seed(e.id);
             let source = e.source.map(|s| projected(s.unit.pos, Some(s.unit)));
+            // Only the host can steer a round after launch.
             let impact = effect.visual_impact();
             let target = impact.map(|i| projected(i.pos, i.unit));
             let source_visible = source.is_some_and(|p| bounds.contains(p));
@@ -174,7 +226,7 @@ impl Painter<'_> {
                 if travelling && let Some(end) = end {
                     self.projectile(s, end, air);
                 }
-                if age < 0.115 {
+                if age < 0.115 && s.launch.stage != isle_rules::ShotStage::Landed {
                     self.fire(s, end, source_visible, air);
                 }
             }
@@ -502,7 +554,7 @@ mod tests {
         let event = CombatEvent {
             id: 5,
             tick: 1,
-            source: Some(Launch { unit, slot }),
+            source: Some(Launch::new(unit, slot)),
             impact: outcome.map(|outcome| Impact {
                 pos: [280., 0.],
                 unit: None,
@@ -539,6 +591,46 @@ mod tests {
         assert_ne!(mortar, shell);
         assert!(plasma.iter().any(|c| c[2] > 1. && c[2] > 2. * c[0]));
         assert_ne!(plasma, mortar);
+    }
+
+    #[test]
+    fn aircraft_flares_spread_fade_and_respect_reduced_flashes() {
+        let mut g = Game::default();
+        g.launch(Room::Practice);
+        g.view.state.phase = Phase::Playing;
+        g.zoom = g.zoom_for_width(600.);
+        g.focus_point([0., 0.]);
+        for name in ["sdf_nova_aa", "vanguard_raven_hunter"] {
+            g.view.state.flares = vec![isle_rules::FlareBurst {
+                origin: [0., 0.],
+                kind: catalog().units.iter().position(|u| u.id == name).unwrap(),
+                tick: 0,
+                heading: 0.,
+            }];
+            let mut draw = |tick, reduced| {
+                g.view.state.tick = tick;
+                g.settings.reduced_flashes = reduced;
+                let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all());
+                let mut painter = Painter::begin(&g, &mut mesh);
+                painter.combat(&mut default());
+                painter.ink.finish(&mut mesh);
+                mesh
+            };
+            let start = draw(0, false);
+            let full = draw(24, false);
+            assert!(full.count_vertices() > start.count_vertices());
+            let dim = draw(24, true);
+            let bevy::mesh::VertexAttributeValues::Float32x4(colors) =
+                dim.attribute(Mesh::ATTRIBUTE_COLOR).unwrap()
+            else {
+                panic!()
+            };
+            assert!(colors.iter().all(|c| c[..3].iter().all(|v| *v <= 1.001)));
+            assert_eq!(
+                draw(isle_rules::FlareBurst::DURATION, false).count_vertices(),
+                0
+            );
+        }
     }
 
     #[test]
@@ -585,7 +677,7 @@ mod tests {
             let event = CombatEvent {
                 id: 1,
                 tick: 1,
-                source: Some(Launch { unit, slot: 0 }),
+                source: Some(Launch::new(unit, 0)),
                 impact: Some(Impact {
                     pos: [2000., 0.],
                     unit: None,
@@ -644,7 +736,7 @@ mod tests {
             event: CombatEvent {
                 id: 1,
                 tick: 1,
-                source: Some(Launch { unit, slot: 0 }),
+                source: Some(Launch::new(unit, 0)),
                 impact: None,
             },
             age: 0.02,
@@ -674,10 +766,7 @@ mod tests {
         let e = CombatEvent {
             id: 313,
             tick: 1,
-            source: Some(Launch {
-                unit: unit(1, "sdf_cloudguard", -80.),
-                slot: 0,
-            }),
+            source: Some(Launch::new(unit(1, "sdf_cloudguard", -80.), 0)),
             impact: Some(Impact {
                 unit: Some(target),
                 pos: target.pos,
@@ -828,7 +917,7 @@ mod tests {
             let event = CombatEvent {
                 id,
                 tick: 1,
-                source: Some(Launch { unit: gun, slot: 0 }),
+                source: Some(Launch::new(gun, 0)),
                 impact: Some(Impact {
                     pos: target.pos,
                     unit: Some(target),
@@ -916,6 +1005,7 @@ mod tests {
             airborne: false,
         };
         let gun = Launch {
+            stage: Default::default(),
             unit: CombatUnit {
                 pos: [-180., 0.],
                 owner: 1,

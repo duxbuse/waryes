@@ -2,10 +2,10 @@ mod airwing;
 mod alert;
 pub mod armoury;
 mod board;
-mod guidance;
 mod guide;
 mod icons;
 mod interaction;
+mod logistics;
 mod minimap;
 mod preferences;
 mod presentation;
@@ -23,6 +23,35 @@ pub(super) use board::{hit, mini, over_roster, panel_at, selection_area, target_
 pub(super) use interaction::Target;
 use isle_net::Path;
 use isle_rules::{HZ, Phase, catalog::catalog, maps};
+
+#[derive(Clone, Copy, PartialEq)]
+enum ToggleState {
+    On,
+    Off,
+    Mixed,
+}
+
+impl ToggleState {
+    fn from_enabled(mut values: impl Iterator<Item = bool>) -> Self {
+        let first = values.next().unwrap_or(false);
+        if values.any(|v| v != first) {
+            Self::Mixed
+        } else if first {
+            Self::On
+        } else {
+            Self::Off
+        }
+    }
+
+    fn caption(self, title: &str) -> String {
+        let state = match self {
+            Self::On => "ON",
+            Self::Off => "OFF",
+            Self::Mixed => "MIXED",
+        };
+        format!("{title} · {state}")
+    }
+}
 
 fn weapon_range(w: &isle_rules::catalog::Weapon) -> String {
     if w.artillery.is_some() {
@@ -52,6 +81,10 @@ fn travel_speed(card: isle_rules::catalog::Card) -> String {
         "{label} {} km/h",
         compact_number(mover.road * mover.speed_factor(card.veterancy))
     )
+}
+
+fn tick_seconds(ticks: u32) -> String {
+    compact_number(ticks as f32 / HZ as f32)
 }
 
 fn crew_seconds(seconds: f32, rank: u32) -> String {
@@ -144,13 +177,8 @@ pub(crate) struct Item {
 }
 
 impl Item {
-    pub(crate) fn caption(&self) -> (&str, Option<&str>) {
-        if self.icon.is_some()
-            && let Some((text, key)) = self.content.split_once("   ")
-        {
-            return (text, Some(key));
-        }
-        (&self.content, None)
+    pub(crate) fn caption(&self) -> &str {
+        &self.content
     }
 
     fn background(&self) -> Color {
@@ -388,7 +416,7 @@ pub fn paint(
                 || last.regular() != item.regular()
         }) {
             commands.entity(text).insert((
-                Text::new(item.caption().0),
+                Text::new(item.caption()),
                 TextFont {
                     font: if item.regular() {
                         assets.regular.clone()
@@ -428,12 +456,12 @@ impl Layout {
     }
     fn pause(&mut self, g: &Game) {
         let x = g.size.x * 0.5 - 308.;
-        let y = g.size.y * 0.5 - 244.;
-        self.block([x, y, 616., 488.], INK);
+        let y = g.size.y * 0.5 - 90.;
+        self.block([x, y, 616., 180.], INK);
         self.label([x + 26., y + 15., 370., 49.], "Match menu", 28., GOLD);
         self.small(
             [x + 395., y + 23., 195., 37.],
-            g.key_hint("{Guide}   Field guide"),
+            "Field guide",
             Action::Guide(Some(0)),
             false,
         );
@@ -447,36 +475,15 @@ impl Layout {
             16.,
             MUTED,
         );
-        for (i, line) in [
-            "{Starter} deploys your starter. Right-click a flag to plan an advance.",
-            "Hold a zone with CMD for 3s. Captured flags pay every 4s.",
-            "Drag a selection. {Save1} saves group 1. {Queue} queues orders.",
-            "{Move} move   •   {Fast} fast move   •   {Reverse} reverse   •   {Stop} stop",
-            "{Unload} unload or exit   •   {UnloadAt} unload at   •   {Fire} hold fire   •   {Smoke} smoke",
-            "Right-click a transport to board or a building to occupy.",
-            "{Dig} dig in   •   {Sell} sell   •   {Ground} fire ground   •   {Airwing} Airwing",
-            "{Pan} pans. {Cycle} cycles types. {Inspect} inspects. {ResetView} fits the map.",
-            "{Pause} pauses solo play. {Guide} opens the field guide.",
-        ]
-        .iter()
-        .enumerate()
-        {
-            self.label(
-                [x + 26., y + 103. + i as f32 * 31., 566., 27.],
-                g.key_hint(line),
-                15.,
-                IVORY,
-            );
-        }
         self.small(
-            [x + 26., y + 418., 131., 44.],
+            [x + 26., y + 110., 131., 44.],
             "Settings",
             Action::Settings,
             false,
         );
         let playing = g.view.state.phase == Phase::Playing && g.history.cursor.is_none();
         self.small(
-            [x + 165., y + 418., 157., 44.],
+            [x + 165., y + 110., 157., 44.],
             if playing { "Forfeit" } else { "Leave game" },
             if playing {
                 Action::Forfeit
@@ -486,7 +493,7 @@ impl Layout {
             false,
         );
         self.button(
-            [x + 330., y + 418., 260., 44.],
+            [x + 330., y + 110., 260., 44.],
             "Resume",
             Action::Resume,
             true,
@@ -588,6 +595,22 @@ mod tests {
         assert!(!shows(&g, "Match menu"));
         g.perform(Action::Guide(None));
         assert!(shows(&g, "Match menu"));
+        let labels = layout(&g)
+            .into_iter()
+            .filter(|item| !item.content.is_empty())
+            .map(|item| item.content)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            labels,
+            [
+                "Match menu",
+                "Field guide",
+                "Solo play paused",
+                "Settings",
+                "Leave game",
+                "Resume"
+            ]
+        );
     }
 
     #[test]

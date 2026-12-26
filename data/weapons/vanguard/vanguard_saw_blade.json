@@ -1,17 +1,20 @@
 {
-  "name": "Astartes Saw-Blade",
-  "range": 10,
-  "penetration": 15,
-  "damage": 5,
-  "suppression": 20,
-  "rateOfFire": 60,
-  "accuracy": 0.9,
-  "movingAccuracy": 0.55,
-  "aimTime": 0.1,
+  "name": "Powered saw",
+  "range": 8,
+  "penetration": 0,
+  "damage": 4,
+  "suppression": 16,
+  "rateOfFire": 40,
+  "accuracy": 1,
+  "movingAccuracy": 1,
+  "aimTime": 0.5,
   "reloadTime": 0,
   "salvoLength": 1,
   "supplyCost": 0,
   "id": "vanguard_saw_blade",
   "isAntiAir": false,
-  "canTargetGround": true
+  "canTargetGround": true,
+  "tags": [
+    "melee"
+  ]
 }

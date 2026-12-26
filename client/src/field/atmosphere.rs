@@ -1,10 +1,17 @@
 //! Near-camera atmosphere. Only current, visible vehicle poses and confirmed
 //! impact reports contribute. The transparent mesh never participates in picking.
 use super::*;
+use std::collections::VecDeque;
 
 const UP: Vec3 = vec3(0., 0.6, -0.8);
 const MAX_WAKES: usize = 24;
 const MAX_FLASHES: usize = 32;
+const VAPOUR: Vec3 = vec3(0.78, 0.89, 1.);
+
+struct Exhaust {
+    tick: u32,
+    outlets: [Vec3; 2],
+}
 
 fn detail(g: &Game) -> f32 {
     if !g.field_open()
@@ -24,6 +31,9 @@ pub(super) struct Air {
     detail: f32,
     visible: bool,
     staging: Option<Mesh>,
+    contrails: Sightings<VecDeque<Exhaust>>,
+    missile_samples: Vec<(Vec3, Vec3, f32)>,
+    missile_trails: Vec<std::ops::Range<usize>>,
     wakes: Vec<(Transform, f32, f32, u32)>,
     clouds: Vec<(Vec3, f32, Vec3, f32)>,
     flashes: Vec<(Vec3, f32, Vec3, f32)>,
@@ -34,10 +44,26 @@ impl Air {
     pub fn begin(&mut self, g: &Game, dt: f32) {
         self.clock = (self.clock + dt).rem_euclid(3600.);
         self.detail = detail(g);
+        self.contrails.begin(g, dt);
+        self.missile_samples.clear();
+        self.missile_trails.clear();
         self.wakes.clear();
         self.flashes.clear();
         self.clouds.clear();
         self.reduced = g.settings.reduced_flashes;
+    }
+
+    // Keep all missiles in a single reusable buffer, separate from the smoke budget.
+    pub fn missile_trail(&mut self, samples: impl Iterator<Item = (Vec3, Vec3, f32)>) {
+        if self.detail == 0. || self.missile_trails.len() >= 64 {
+            return;
+        }
+        let start = self.missile_samples.len();
+        self.missile_samples.extend(samples);
+        let end = self.missile_samples.len();
+        if end > start + 1 {
+            self.missile_trails.push(start..end);
+        }
     }
 
     pub fn exhaust(&mut self, p: Vec3, radius: f32, alpha: f32) {
@@ -56,6 +82,38 @@ impl Air {
             return;
         }
         self.flashes.push((floor, radius, tint, intensity));
+    }
+
+    // Keep tracking a flyby until even its oldest exhaust is offscreen.
+    pub fn trail_margin(&self, u: &Unit, metres_per_pixel: f32) -> f32 {
+        if self.detail > 0. && u.plane() && !models::Kind::Jet.uses_icon(metres_per_pixel) {
+            catalog().units[u.kind].road_mps() / metres_per_pixel
+        } else {
+            0.
+        }
+    }
+
+    pub fn jet(&mut self, g: &Game, u: &Unit, body: Transform) {
+        if self.detail == 0. {
+            return;
+        }
+        // Sample both engine outlets after the airframe has banked.
+        let tick = g.state().tick;
+        let outlets = [-0.88, 0.88].map(|z| body.transform_point(vec3(-1.95, 1.1, z)));
+        let mut trail = self.contrails.previous.remove(&u.id).unwrap_or_default();
+        if let Some(last) = trail.back() {
+            if position_jump(u, (outlets[0] - last.outlets[0]).xz() / g.scale()) {
+                trail.clear();
+            } else if last.tick == tick {
+                // Interpolation can update the head several times per simulation tick.
+                trail.pop_back();
+            }
+        }
+        while trail.front().is_some_and(|p| tick - p.tick > HZ) {
+            trail.pop_front();
+        }
+        trail.push_back(Exhaust { tick, outlets });
+        self.contrails.current.insert(u.id, trail);
     }
 
     pub fn vehicle(&mut self, u: &Unit, t: Transform, pose: motion::Pose) {
@@ -118,12 +176,16 @@ impl Air {
         art: &Art,
         meshes: &mut Assets<Mesh>,
         commands: &mut Commands,
+        arrival: Option<relay::Arrival>,
     ) {
         let title = g.room == Room::Home && g.settings.quality != settings::Quality::Low;
         let mut enabled = title
+            || arrival.is_some()
             || g.field_open() && !g.state().smoke.is_empty()
             || !self.flashes.is_empty()
             || !self.clouds.is_empty()
+            || !self.missile_trails.is_empty()
+            || self.contrails.current.values().any(|trail| trail.len() > 1)
             || (self.detail > 0. && (!g.feedback.burns.is_empty() || !self.wakes.is_empty()));
         if enabled {
             // Reuse two sets of buffers. A frame with only offscreen burns or
@@ -177,6 +239,18 @@ impl Air {
                     }
                 }
                 smoke::screens(&mut ink, g, camera);
+                if let Some(a) = arrival {
+                    a.draw(g, camera, &mut ink);
+                }
+                for range in &self.missile_trails {
+                    let samples = self.missile_samples[range.clone()]
+                        .iter()
+                        .map(|&(p, offset, opacity)| (p, offset, opacity * self.detail));
+                    ink.ribbon(VAPOUR, samples);
+                }
+                for trail in self.contrails.current.values().filter(|t| t.len() > 1) {
+                    contrail(&mut ink, g, *camera.forward(), trail, self.detail);
+                }
                 for &(body, speed, heading, id) in &self.wakes {
                     dust(
                         &mut ink,
@@ -203,6 +277,29 @@ impl Air {
                 Visibility::Hidden
             });
         }
+    }
+}
+
+fn contrail(ink: &mut Marks, g: &Game, forward: Vec3, trail: &VecDeque<Exhaust>, detail: f32) {
+    let scale = g.scale();
+    let tick = g.state().tick;
+    let start_width = 0.8_f32.max(g.metres_per_pixel());
+    for side in 0..2 {
+        let samples = trail.iter().enumerate().map(|(i, p)| {
+            let prev = trail[i.saturating_sub(1)].outlets[side];
+            let next = trail[(i + 1).min(trail.len() - 1)].outlets[side];
+            let across = forward.cross(next - prev).normalize_or_zero();
+            let age = (tick - p.tick) as f32 / HZ as f32;
+            let drift = vec3(0.54, 0., 0.84) * (3. * age * age);
+            let width = start_width + 3.6 * age;
+            let opacity = detail * 0.62 * (1. - age).powi(2);
+            (
+                p.outlets[side] + drift * scale,
+                across * width * scale,
+                opacity,
+            )
+        });
+        ink.ribbon(VAPOUR, samples);
     }
 }
 
@@ -380,6 +477,161 @@ fn wreck(ink: &mut Marks, p: Vec3, m: f32, seed: f32, opacity: f32) {
 mod tests {
     use super::*;
 
+    fn jet_scene() -> (App, Unit) {
+        let mut g = Game::default();
+        g.launch(Room::Practice);
+        g.view.state.phase = Phase::Playing;
+        g.settings.quality = settings::Quality::High;
+        g.zoom = g.zoom_for_width(600.);
+        g.focus_point([0., 0.]);
+        let jet = Unit {
+            id: 12,
+            hp: 12.,
+            kind: catalog()
+                .units
+                .iter()
+                .position(|u| u.id == "sdf_nova_aa")
+                .unwrap(),
+            ..default()
+        };
+        let mut clock = Time::<Real>::default();
+        clock.advance_by(std::time::Duration::from_millis(33));
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .insert_resource(clock)
+            .insert_resource(g)
+            .add_systems(Startup, setup)
+            .add_systems(Update, animate);
+        (app, jet)
+    }
+
+    #[test]
+    fn contrails_follow_visible_jets_and_reset_on_lost_contact() {
+        let (mut app, jet) = jet_scene();
+        let mut frame = |x: Option<f32>| {
+            let mut g = app.world_mut().resource_mut::<Game>();
+            g.view.state.tick += 2;
+            g.view.state.units = x
+                .map(|x| Unit {
+                    pos: [x, 0.],
+                    ..jet.clone()
+                })
+                .into_iter()
+                .collect();
+            app.update();
+            let world = app.world();
+            let art = world.resource::<Art>();
+            *world.get::<Visibility>(art.haze_entity).unwrap()
+        };
+        assert_eq!(frame(Some(0.)), Visibility::Hidden);
+        assert_eq!(frame(Some(10.)), Visibility::Visible);
+        assert_eq!(frame(None), Visibility::Hidden);
+        assert_eq!(frame(Some(60.)), Visibility::Hidden);
+        assert_eq!(frame(Some(70.)), Visibility::Visible);
+    }
+
+    #[test]
+    fn contrails_form_two_soft_fading_tracks_through_a_turn() {
+        use bevy::mesh::VertexAttributeValues;
+        let (mut app, mut jet) = jet_scene();
+        for i in 0..=36 {
+            let mut g = app.world_mut().resource_mut::<Game>();
+            g.view.state.tick += 2;
+            jet.heading = 0.35 - i as f32 * 0.032;
+            jet.pos = [
+                -100. - 210. * jet.heading.sin(),
+                210. * (jet.heading.cos() - 0.85),
+            ];
+            g.view.state.units = vec![jet.clone()];
+            app.update();
+        }
+        let world = app.world();
+        let art = world.resource::<Art>();
+        let mesh = world.resource::<Assets<Mesh>>().get(&art.haze).unwrap();
+        let VertexAttributeValues::Float32x4(colors) =
+            mesh.attribute(Mesh::ATTRIBUTE_COLOR).unwrap()
+        else {
+            panic!()
+        };
+        let VertexAttributeValues::Float32x3(points) =
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap()
+        else {
+            panic!()
+        };
+        let n = colors.len() / 2;
+        assert_eq!(n, (HZ as usize / 2 + 1) * 3);
+        for track in colors.chunks_exact(n) {
+            assert_eq!(track[1][3], 0.);
+            assert!(track[n - 2][3] > 0.5);
+            assert!(
+                track
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .all(|row| row[0][3] == 0. && row[2][3] == 0.)
+            );
+        }
+        let head = |i| Vec3::from(points[i]);
+        let spacing = head(n - 2).distance(head(2 * n - 2)) / world.resource::<Game>().scale();
+        assert!((7.3..7.5).contains(&spacing));
+    }
+
+    #[test]
+    fn missile_contrail_has_a_bright_core_and_fades_after_impact() {
+        use isle_rules::{CombatEvent, CombatUnit, Impact, Launch, Outcome};
+        let (mut app, _) = jet_scene();
+        let mut g = app.world_mut().resource_mut::<Game>();
+        let gun = CombatUnit {
+            id: 1,
+            owner: 0,
+            pos: [-280., 0.],
+            airborne: false,
+            kind: catalog()
+                .units
+                .iter()
+                .position(|u| u.id == "sdf_centurion_mk3")
+                .unwrap(),
+        };
+        let event = CombatEvent {
+            id: 5,
+            tick: 1,
+            source: Some(Launch::new(gun, 2)),
+            impact: Some(Impact {
+                pos: [280., 0.],
+                unit: None,
+                outcome: Outcome::Unaffected,
+            }),
+        };
+        g.feedback.playback(&[event], 0., true);
+        let duration = g.feedback.active[0].flight.travel();
+        let mut brightness = |age: f32| {
+            app.world_mut().resource_mut::<Game>().feedback.active[0].age = age;
+            app.update();
+            let world = app.world();
+            let art = world.resource::<Art>();
+            if *world.get::<Visibility>(art.haze_entity).unwrap() == Visibility::Hidden {
+                return 0.;
+            }
+            let mesh = world.resource::<Assets<Mesh>>().get(&art.haze).unwrap();
+            let bevy::mesh::VertexAttributeValues::Float32x4(colors) =
+                mesh.attribute(Mesh::ATTRIBUTE_COLOR).unwrap()
+            else {
+                panic!()
+            };
+            colors
+                .iter()
+                .filter(|c| c[2] > c[0] && c[2] >= 0.95)
+                .map(|c| c[3])
+                .fold(0., f32::max)
+        };
+        let flying = brightness(duration * 0.65);
+        assert!(flying > 0.5);
+        let fading = brightness(duration + feedback::SMOKE_FADE * 0.5);
+        assert!(fading > 0. && fading < flying);
+        assert_eq!(brightness(duration + feedback::SMOKE_FADE), 0.);
+    }
+
     #[test]
     fn parked_tank_exhaust_freezes_on_pause_and_leaves_with_the_tank() {
         let mut g = Game::default();
@@ -547,7 +799,7 @@ mod tests {
             event: CombatEvent {
                 id: 1,
                 tick: 1,
-                source: Some(Launch { unit, slot: 0 }),
+                source: Some(Launch::new(unit, 0)),
                 impact: None,
             },
             age: 0.,

@@ -28,7 +28,7 @@ Only commanders can capture or contest a flag. A commander must be dismounted an
 
 The **101st Airborne** and **8th Assault** can fly an INF command squad in a Grav-Lander or Kestrel respectively. Use **Q** to unload before capture. These divisions, **10th Scout** and **2nd Battle Motorised** also have dedicated **LOG** command helicopters. The Petrel and Shrike each cost 145 credits, have 4 HP and provide two deployments per card. Stop on clear ground inside a flag to land automatically in two seconds. Only a landed helicopter can capture or contest. A movement order takes it airborne again, with two seconds to lift off before it travels.
 
-CPU decks with flying commanders aim to field one flyer and one ground commander. Ground-only decks aim for three commanders. They split between available flags, count incoming reinforcements and guard higher-value flags while earning a majority of the points available each scoring tick.
+CPU decks with flying commanders aim to field one flyer and one ground commander. Ground-only decks aim for three commanders. They split between available flags and count incoming reinforcements. With a secure scoring majority and a comfortable lead, the CPU sends a commander and spare ground troops to take the remaining flags one at a time. Threatened holdings take priority, and the CPU protects a winning lead in the last five minutes.
 
 Air power decks with a flying commander send up to two mounted infantry squads to a valuable midfield flag. The first digs in or takes cover near the landing zone. The second covers the enemy approach. Available gunships screen the approaches, and scouts search the edges of contested flags. After securing its first flag, the flying commander waits nearby until armed infantry have taken cover, they can match visible ground contacts and the approach is clear of known threats. The opening ends on capture, loss of the command team or loss of all assigned squads. The time limit is 12 minutes or the estimated flight to staging and landing plus two minutes, whichever is longer.
 
@@ -66,6 +66,20 @@ Only **212th Heavy Armor** can field the Behemoth. The Fortress is currently una
 
 Planes fire only within 45° either side of the nose. On an attack run they fly past the target and bank around for another pass. Fast Move keeps them on course. Planes keep flying while aiming or between orders. **Space** cancels their orders and they circle at half cruise speed. Helicopters can hover. Confirmed hits reduce health, including small losses from glancing hits. Even misses can reduce morale. At **20 morale or less**, a unit is suppressed and cannot fire. At **0 morale**, it retreats. A retreating unit rallies at 30 morale.
 
+### Close assault
+
+**2nd Battle** fields Spur Assault Bikes. Give them 30 m of straight approach at 60 km/h or more for a 5 HP charge. Right-click infantry to stop and fight. Press **F** and click beyond the squad to slash through and keep moving. With only Spurs selected, **F** on exposed infantry also plots an exit. Bikes count as infantry for cover and close combat, but cannot board transports or enter buildings.
+
+**8th Assault** fields Jetpack Squads and Jetpack Assault Squads. Dismount first. A jump covers up to 120 m in one second and recharges five seconds from takeoff. **Fast Move** jumps whenever ready, walking between jumps and saving the pack for a final walk under 12 m. Right-click infantry to jump onto them for landing damage and repeat the slam during an outdoor fight. Use **F** to jump away when ready. Right-click a building or its occupants to enter through the roof and fight inside. Field defences have no roof.
+
+Melee troops lock nearby enemies within 8 m. A full-strength saw hits for 4 HP after half a second, then every 1.5 seconds. Fleeing infantry risk a 10 HP pursuit strike. Suppress the attackers before pulling back. Keep a supporting squad behind the front line.
+
+**Sticky bombs** require an attack order on a vehicle. Get within 6 m, then stay still and within 8 m for 1.25 seconds. Steering the hull before attachment changes the plate hit. The two-second fuse keeps running if the attacker dies. Front hits cost 4 HP, side hits cost 12 HP and rear hits destroy the vehicle. A Spur or Jetpack Squad carries one bomb and Jetpack Assault carries two. Use cover and queue Fast Move with **Shift** to leave after attachment.
+
+Trucks and tanks can run over enemies. Alert infantry try to sidestep a clear approach. Pinned troops risk 7 HP of damage. Vehicle collisions cost both sides 2 HP. Skimmers clear ground traffic.
+
+The CPU favours bikes around woods and packs in built-up areas. It looks for visible infantry and exposed rear armour, steers bikes around a flank or jumps behind the hull, and lets a squad finish attaching its bomb.
+
 ### Combat feedback
 
 Fixed guns need the unit to face its target. Squads and helicopters can turn as they move. The Armoury lists each unit’s **Turret °/s** speed relative to the hull. Crews can aim while turning, but each round waits for the gun to line up, even during a burst. A blue dashed ring means the gun has finished aiming and is still turning.
@@ -74,9 +88,19 @@ When the main gun targets an enemy more than 90° off the nose, a stationary gro
 
 **Move** stops to engage enemies and resumes the route when clear. **Fast Move** and **Reverse** allow units to fire while travelling. A dash (`-`) for moving accuracy means the weapon must stop to aim and fire. This includes sniper rifles, MANPADS, ground anti-tank launchers, mortars and other heavy support weapons. Other guns on the same unit can still fire on the move. Each weapon uses its moving accuracy when the shooter travels during the firing tick. A unit waiting in traffic uses stationary accuracy. Planes always use moving accuracy, even while circling. In the Armoury, **Accuracy** lists stationary first and moving second. For example, the Battle Cannon drops from 50% to 20% before range, cover and morale modifiers.
 
+**Unguided direct fire** uses the weapon’s base accuracy at half range, twice that value at point blank and 40% of it at maximum range. A trained stationary Battle Cannon has a 90% chance at 175 m, 50% at 875 m and 20% at 1,750 m before other modifiers.
+
+**Veterancy** adds 5 percentage points per rank to direct fire after range adjustment, up to 100%, before cover, morale and anti-air modifiers. At 1,750 m the Battle Cannon hits 25% of the time for a Veteran crew and 30% for an Elite crew. The bonus also applies while moving and to guided missiles. The Armoury and battlefield Weapons panel include the rank bonus. Hover over accuracy in battle to compare shots at 10%, 50% and 100% of each gun’s range.
+
+**Guided missiles** keep their accuracy at every distance. A stationary Typhoon has a base 60% chance anywhere within reach. Cover, morale and the type of aircraft targeted can still affect hit chances. MANPADS use their fixed rank values. Artillery keeps its separate spread and blast rules.
+
 Look above your units for **weapon rings**. Only active weapons appear, with the highest penetration on the outside. Blue fills clockwise while aiming and stays full when locked. Gold segments count down the shots left in a burst. Green fills clockwise during reload. Idle weapons and guns holding fire against armour have no ring. Open **F2 → Weapons** for the key.
 
 Each gun checks range and the armour facing it. A Bastion can keep its cannon on a tank while its hull gun engages exposed infantry. A gun that cannot penetrate holds fire until it has a viable target. Press **Z** to toggle **Hold fire** for the selection. Units continue aiming, including at ordered targets, and only shoot back at an attacker. Press **Z** again to resume free fire with any completed aim intact. For units other than artillery, queuing another order after **Fire ground** lets each eligible gun finish one volley before moving on.
+
+Bullets, cannon rounds, missiles and bombs spend ammunition at launch. Damage, suppression and kills resolve on impact. A shot can land after its gunner is destroyed. Beams and close-contact strikes connect immediately.
+
+Gunners lead moving targets. Unguided shots keep their initial aim point, so changing speed or direction after launch can dodge them. Guided missiles adjust their aim during flight, but a hard turn can take an aircraft beyond the missile’s steering limit. A target that clears the impact point avoids both damage and suppression. Shots that reach the target still use the usual accuracy and armour checks. **Fire ground** checks who is at the selected point when the round arrives.
 
 At close zoom, watch a hull gun sweep dust across the front of a target. Glancing cannon rounds scatter sparks and can ricochet off armour. A laser miss against a unit looks like a glance. The beam catches the edge of the armour and continues skyward or strikes the ground beyond it. A true glancing hit can cost HP. A miss can still suppress the unit.
 
@@ -124,15 +148,23 @@ At launch, each shell picks a landing point within that circle and keeps it even
 
 **Smoke** blocks ground sight in both directions for **45 seconds from landing**. Units within 8 m can still see one another. Smoke causes no damage and cannot stop incoming rounds. The buttons above the toolbar show remaining rounds or ready charges for your selection.
 
-Press **B** to use smoke. If a selection has multiple options, press **B** again while aiming to advance to the next ready option. The command bar marks the next one with **B**. You can also click any ready option directly.
+With ground units selected, press **B** to use smoke. Press **B** again while aiming to advance to the next ready option. You can also click any ready option directly. If the selection includes aircraft with **Auto evade** off, **B** controls flares instead.
 
 - **Smoke shell** lets you choose a target. Each eligible mortar or howitzer fires one round at the chosen point using its normal aim time, arc, range, spread and recon guidance. Explosive and smoke rounds draw from the same stock. Normal resupply restores it.
 - **Smoke grenade** lets you choose where to throw. Each dismounted squad has one throw within the dashed 35 m circle.
 - **Hull smoke** immediately fires a vehicle’s launchers forward in a fan without interrupting movement. Each vehicle carries one salvo. During deployment J still repositions units.
 
+**Auto smoke** is on by default for vehicles with hull smoke launchers. Select vehicles during deployment or battle and click **Auto smoke** to toggle both automatic smoke and reverse. **Mixed** means the selected vehicles have different settings. Click once to enable them all, or twice to disable them all. Manual smoke and reverse remain available either way.
+
+With Auto smoke on, crews fire smoke towards an incoming guided missile and reverse away from the launch direction. Trained, veteran and elite crews react in 0.20, 0.15 and 0.10 seconds respectively. Vehicles with an empty launcher still reverse. Once the threat passes, the crew resumes its orders.
+
+**Anti-tank guided missiles (ATGMs)** adjust their aim while the launcher has line of sight to the target. A smoke screen across that line, other cover blocking the shot or the loss of the launcher permanently breaks guidance. The missile continues towards its last aim point with up to 25 m of sideways error. A lucky hit is still possible. Hull smoke takes half a second to form, so a close-range missile can arrive first.
+
 For another grenade or hull salvo, stop within 30 m of a stationary friendly supply truck for four seconds. Gates, supply helicopters and FOBs cannot replace personal smoke charges.
 
-Heavy rounds that strike land can leave craters for the rest of the match. Replays show them from the time of impact. Water strikes throw up spray. The game resolves direct fire at firing time. A ricochet or a falling missile cannot hit a second unit. Craters leave movement, cover and sight unchanged. When only the impact is visible, the effect gives no direction or weapon type.
+Weapons with a **Crater** radius in the armoury can clear trees and excavate infantry cover. Move a foot squad into the hollow for cover automatically. The terrain inspector identifies the protected area. Repeated strikes near the centre enlarge the hole up to a 24 m radius. Cleared trunks stop blocking movement and sight. Each side remembers the damage it has seen.
+
+To enable this effect for a ground weapon, set `terrainDestruction` in its JSON file to the first crater’s radius in metres. This setting is independent of structural damage. Other impacts can leave flat scorch marks. Smoke, water impacts and air bursts leave terrain intact.
 
 Stereo fire follows the camera. The main gun has a low rolling blast while the hull gun has a shorter mechanical report. Both can sound together. Impacts have their own position. A hidden gun gives no muzzle sound or flash. The game still shows the impact on your own unit. Replays preserve the shots and impacts reported to your seat. Playback includes combat effects and sounds. Seeking is silent.
 
@@ -182,25 +214,47 @@ Stop in range for four seconds to repair and rearm. Hover over **Ammo** in the A
 
 ### Airwing
 
-Buy a plane under **AIR**. Opening purchases wait in the Airwing. Refund them there during deployment or call them in free after the horn. Press **O** or click **Airwing** to see the nine slots each player owns. A plane occupies one slot from purchase through delivery, flight, evacuation and servicing. A loss frees its slot but uses up the purchased plane. Helicopters can hover. Find command helicopters under **LOG** and other helicopters under **HEL**.
+Click a plane under **AIR** to buy it and open the Airwing. The plane waits there, even if the battle has already started. During deployment you can refund it. In battle, click one or more ready planes in the Airwing, then click the battlefield once to send them to the same destination. Click a selected plane again to deselect it. Press **O** or click **Airwing** to see the nine slots each player owns. A plane occupies one slot from purchase through delivery, flight, evacuation and servicing. A loss frees its slot but uses up the purchased plane. Helicopters can hover. Find command helicopters under **LOG** and other helicopters under **HEL**.
 
 Helicopters cruise at **150–350 km/h** and planes at **600–1,800 km/h**. The Armoury shows the cruise speed for each aircraft. Crew rank leaves that speed unchanged. A 1,800 km/h interceptor covers 500 metres per game second. Planes bank into turns and change heading by up to 45° per game second, so reversing direction takes at least four game seconds. Faster planes need more room to turn. Planes circling between orders fly at half cruise speed.
 
+**Auto evade** is on by default for planes and helicopters. Select aircraft on the battlefield or ready planes in the Airwing and click **Auto evade** to toggle automatic dodging and flares together. **Mixed** means the selected aircraft have different settings. Click once to enable them all, or twice to disable them all. Planes remember the setting through Airwing service.
+
+With **Auto evade** off, press **B** or click **Flares** to fire immediately without changing course or orders. The number on the button counts selected airborne aircraft with manual control and a burst ready. Each spends its burst even if no missile is tracking it. In mixed groups, **B** stays assigned to flares even when empty. Use the smoke buttons to fire ground smoke separately.
+
+With Auto evade on, planes and airborne helicopters try to dodge incoming guided missiles. Planes bank at full speed. Helicopters move sideways across the missile’s path at their rated speed. Trained pilots react after **0.30 s**, veterans after **0.20 s** and elite pilots after **0.10 s**. A missile can still catch them.
+
+Once the threat passes, pilots resume their orders, including any changes you made during the dodge. Idle helicopters return to their original hover position. Landed command helicopters stay on the ground.
+
+Each aircraft carries **one flare burst**. The pilot fires it automatically at the start of a dodge. Each guided missile already tracking that aircraft has a **40% chance** to follow the flares. A failed burst still uses the charge. Later missiles can still be dodged. Select the aircraft to check its remaining flares.
+
+To reload helicopter flares, stop within **30 m** of a friendly supply truck for **4 seconds**. The truck spends **10 supply points**, just like a tank smoke refill. Planes reload during Airwing service, which takes at least four seconds after a burst.
+
 Use **Locate** to select a plane. Press **V** to evacuate it. Planes also head home if their HP drops below 25%, every weapon runs dry or fuel reaches the return reserve. They remain vulnerable until they cross their home edge. The fuel display counts down in seconds. A plane burns five fuel units per second and reserves 15% or the flight home plus five seconds, whichever is greater.
 
-Off the map, refuelling, repairs and rearming run together. The full jobs take 120, 180 and 90 seconds respectively, scaled by the fractions of fuel, HP and total ammunition missing at exit. Airwing shows the longest job and its countdown. Once ready, choose **Call in free** and click a destination. The plane returns with full HP, fuel and ammo, and keeps its rank, kills and points destroyed. The regular gate queue applies. The purchase cards show only unbought stock.
+Off the map, refuelling, repairs and rearming run together. The full jobs take 120, 180 and 90 seconds respectively, scaled by the fractions of fuel, HP and total ammunition missing at exit. Airwing shows the longest job and its countdown. Once ready, a plane can fly again at no extra cost. The plane returns with full HP, fuel and ammo, and keeps its rank, kills and points destroyed. Planes enter the regular gate queue in the order you selected them. The purchase cards show only unbought stock.
 
 ## The five maps
 
-| Battlefield | Width | Flags | Regulation | Routes |
+| Battlefield | Width | Flags | Time limit | Routes |
 | --- | ---: | ---: | ---: | --- |
-| Black Isle | 20 km | 7 | 51 min | Cross the monastery island or split across the outer bridges. |
-| Cinder Ward | 20 km | 8 | 51 min | Two canals divide a dense factory town and its cathedral square. |
-| Iron Basin | 20 km | 8 | 51 min | Commit to the foundry belt or take an outer ridge past the slag lakes. |
-| Bleak Sound | 20 km | 9 | 51 min | Cross the frozen fjord at the docks or take the upland pass. |
-| The Crown | 20 km | 12 | 51 min | Follow the ring roads between forts or climb to the citadel. |
+| Black Isle | 20 km | 7 | 40 min | Cross the monastery island or split across the outer bridges. |
+| Cinder Ward | 20 km | 8 | 40 min | Two canals divide a dense factory town and its cathedral square. |
+| Iron Basin | 20 km | 8 | 40 min | Commit to the foundry belt or take an outer ridge past the slag lakes. |
+| Bleak Sound | 20 km | 9 | 40 min | Cross the frozen fjord at the docks or take the upland pass. |
+| The Crown | 20 km | 12 | 40 min | Follow the ring roads between forts or climb to the citadel. |
 
-Allow about **45 minutes** for a battle at normal speed, plus deployment. The regulation clock runs for 51 minutes on every map. Reaching the points target or taking an insurmountable lead ends the game early. A close dispute can add 30 seconds. The target equals 17 minutes of scoring from all flags. The recovery relay check happens at 15m 18s. After a 30-second warning, the relay is open for five minutes. Hold it uncontested for 15 seconds to recover up to 30 points toward a tie. Hover over the relay for details. Income still arrives every minute through minute 50.
+The first team to reach **2,000 points** wins. Every battle ends after at most **40 minutes** of game time, excluding deployment. At the time limit or if both teams reach the target on the same payout, the higher score wins. Equal scores mean a draw. There is no overtime.
+
+**Relays open at 10:00, 20:00 and 30:00** if the battle is still running. Both teams see the same site two minutes before it opens and get a reminder with one minute to go. Click the gold banner to focus the camera. It gives a distance and compass bearing from the nearest flag. A gold ring spans the full 440 m width. The square marks the capture boundary, including the corners outside the ring. The **R** on the minimap marks the centre.
+
+Click **Relay inbound** in the final seven seconds to watch the pod descend. Its shields fold out into solar panels and the antenna rises as the relay opens. The landing deals no damage. The ring fills with the holding team’s colour. Reduced flashes keeps the descent and dust but removes the bright impact and sparks.
+
+At the first warning, the trailing team gets a site on its side of midfield, within 5 km of the centre line. That team can pull every command zone 500 m toward its home edge. The leader can claim the site to deny the pull. A tie places the site near midfield and lets either team earn the pull. The location and eligibility stay fixed through score changes. Hover over the label to see your team's reward.
+
+The site stays open for five minutes. Hold it uncontested for 15 seconds with any unit except a train. The clock pauses while both teams are present. Each pull adds to previous moves, so a pull the other way cancels one earlier move. Ownership, flag values and railway locations stay unchanged. Income arrives every minute through minute 39.
+
+After a successful pull, flags, boundaries, labels and minimap markers slide **500 m over 30 game seconds**. Capture and scoring follow the moving borders. Gold corners mark the destination. Watch the countdown and keep your commander inside the moving zone. Click a flag label to target its destination, or click **Zones moving** to focus on the destination of the nearest flag to the relay.
 
 The authored layouts live in [atlas.rs](rules/src/maps/atlas.rs). Fixed road segments, occupation sites, approaches, elevations, forests, water and crossings feed both the renderer and the rules. The game lobby offers the same five maps for every mode. The brass perimeter follows the map edge. The minimap shades open water and leaves bridge decks open. In tall windows the deck and orders move below the battlefield. Simulation seeds affect CPU decisions and combat. They never select terrain, objectives or routes.
 
@@ -212,7 +266,7 @@ Woodland follows different contours on each approach. The same tree positions go
 
 Open **Settings → Hotkeys** from the main menu or match menu. Choose a section, click a binding and press a key, optionally with **Ctrl**, **Shift** or **Alt**. To use a modifier on its own, press and release it. **Esc** cancels capture. Choose **Use Esc** to assign Escape itself.
 
-If a shortcut is already in use, **Replace binding** clears the listed conflicts. Battle and replay can use the same shortcut. **Unbind** removes a shortcut, **Default** restores one and **Restore all hotkeys** resets just the keyboard controls. Choose **Save & return** to keep your changes. The command bar and field guide follow your bindings. The keys listed in this file are the defaults.
+If a shortcut is already in use, **Replace binding** clears the listed conflicts. Battle and replay can use the same shortcut. **Unbind** removes a shortcut, **Default** restores one and **Restore all hotkeys** resets just the keyboard controls. Choose **Save & return** to keep your changes. The field guide follows your bindings. The keys listed in this file are the defaults.
 
 ## Map scale and camera
 
@@ -220,7 +274,7 @@ Choose **Settings → Graphics → Interface size**. **Adaptive** is the default
 
 In a wide window, open **Unit cards** at the top left during deployment or **Reinforce** during battle. The arrows beside the deck name change decks before your first purchase. Scroll over the button or the open cards to change pages. **Close cards** folds the list away without disturbing placement. **Esc** cancels a pending order first, then closes the list. In tall windows the cards stay docked below the map.
 
-Select a unit or start placing an order to show the command bar. The small letters above the commands are keyboard shortcuts.
+Select a unit or start placing an order to show the command bar.
 
 Deployment frames at least 7.1 km across at the middle gate. Wider windows include more ground so the approaches stay clear of the command bar. **Home** fits the full map. **Shift+Tab** or **Inspect** frames 480 m around a selected unit, or the closest friendly unit to the centre if none are selected. Use the wheel or trackpad to zoom towards the pointer, down to 120 m across. Over the deck, scrolling changes pages. Click the minimap to refocus. The ruler and optional grid share a horizontal distance in metres or kilometres.
 
@@ -230,7 +284,7 @@ Press **?** for controls. **Tab** cycles the types in a mixed selection. Click a
 
 Release over the same menu button to confirm a click. Drag off it or press **Esc** to cancel. **Esc** also cancels a pending terrain order or restores the selection you had before a drag. A gold edge identifies the active roster card. Unavailable cards and commands are dimmed.
 
-The lobby map shows flag names and values. The deployment button explains what **Enter** will do with your current force. In the first round, the tip beside the minimap helps you select a commander, find a flag and send reinforcements. A flag shortcut moves the camera and leaves orders intact. Dismiss the tips with **×** for the rest of the session.
+The lobby map shows flag names and values.
 
 In a solo match, use **Pause** or click the speed multiplier to cycle through 1×, 2×, 4× and 8×. Arrival times appear while reinforcements are on the way. In the last three minutes or when either side reaches 90% of the goal, watch the score gap and each side’s current points per four seconds.
 
@@ -240,7 +294,7 @@ Press the left mouse button to select a unit immediately. Drag to preview the gr
 
 With **a group** selected, right-click to gather ground units around the point. Spacing follows the widest hull in the group. Right-drag to distribute units along a curved line. **Shift + right-drag** appends the formation to the current orders. **Shift + right-click** still queues a single destination. The host checks each formation and receives all positions in one message. Right-click cancels placement of a card. See [the control reference](START-HERE.txt) for the roster shortcuts.
 
-The unit card shows health, morale, rank, ammunition, points destroyed, speed, armour, sight and weapon range. Destroying an enemy earns its individual purchase price on the tracker. Hover over the points to see the kill count used for promotions. A gold mark on the morale bar shows where weapons stop firing. Hover over an icon or its number for the full name and details. Ground speeds are rated road and field speeds in km/h, in that order. Aircraft show cruise speed. Armour shows front, side and rear protection, with top armour on hover. Hover over the crosshair for ranges by target type.
+The unit card shows health, morale, rank, ammunition, points destroyed, speed, armour, sight and weapon range. Destroying an enemy earns its individual purchase price on the tracker. Hover over the points to see kills and progress toward the next rank. A unit earns one rank for each multiple of its own price destroyed, up to its rank limit. Each kill contributes at most the unit’s own price toward promotion. Partial progress carries over, including between sorties. Squads and transports earn ranks separately. A gold mark on the morale bar shows where weapons stop firing. Hover over an icon or its number for the full name and details. Ground speeds are rated road and field speeds in km/h, in that order. Aircraft show cruise speed. Armour shows front, side and rear protection, with top armour on hover. Hover over the crosshair for ranges by target type.
 
 **Weapons** lists every mount in descending penetration order. Read the highlighted rows from top to bottom to match the rings from outside to inside. Each row shows base damage, penetration, accuracy, range, ammunition, reload time, rate of fire, aim time and suppression. Hover over a ring to highlight its weapon on the card, or hover over an active weapon’s row to highlight its ring above the unit. Hover over an icon or value for an explanation of that stat. Rate of fire is rounds per minute during firing. Aim time includes veterancy bonuses, with separate helicopter and plane times where applicable. Suppression is the base morale loss per hit. A dash for accuracy means the weapon must stop to fire. During a reload the clock counts down the remaining seconds. Click the **Weapons** heading to fold or reopen the list. The same card works for allies and visible enemies. Enemy ammunition stays hidden.
 
@@ -250,7 +304,7 @@ Groups use their starting positions to reduce crossings. A point order keeps the
 
 **J** relocates a deployment inside its legal area. **L** or **Delete** refunds it with its cargo. A dotted gold line marks extra reach when placing or repositioning recon. The solid line remains the ordinary front. A low war horn and a banner mark the start. The Sound effects slider controls the horn. Alerts show when units come under fire or are destroyed.
 
-With infantry selected, **right-click a building** to occupy it or **right-click a transport** to board. The squad and its own transport move to meet. A vehicle can pause its route for pickup and resume it after boarding. For a group, the carrier goes to the closest ready squad first. **Shift + right-click** keeps a moving transport on its planned route. An idle one waits until the squad reaches the boarding order. You can still board an ally’s vehicle without redirecting it. The squad checks capacity on arrival. Select squads and carriers together and right-click one carrier to distribute squads to their nearest available seats. Choose **Unload at** (**E**) beside **Unload** on the bottom bar for a fast move and drop. Shift-click the destination to queue a drop after the boarding order.
+With infantry selected, **right-click a building** to occupy it or **right-click a transport** to board. The squad and its own transport move to meet. A vehicle can pause its route for pickup and resume it after boarding. A carrier with several pickups goes first to the ready squad with the shortest route. **Shift + right-click** keeps a moving transport on its planned route. An idle one waits until the squad reaches the boarding order. You can still board an ally’s vehicle without redirecting it. The squad checks capacity on arrival. Select squads and carriers together and right-click one carrier. Each available carrier gets one squad before any gets a second. The game pairs carriers and squads to minimize the total distance along planned routes, including road detours and river crossings. Queued pickups use the last planned waypoints. Choose **Unload at** (**E**) beside **Unload** on the bottom bar for a fast move and drop. Shift-click the destination to queue a drop after the boarding order.
 
 **To load, form up and fire**, right-click your transport with the gun selected. For several guns, select them and their trucks together and right-click one of the trucks. **Shift + right-drag** the destination line. Each reserved truck takes one slot. A single drag with one gun sets a destination and heading. Normal travel keeps the gun attached. Press **Shift + Q** to queue unloading there, then **Shift + T** and click a target for the deployed crews. You can release Shift before choosing the target. Alternatively, press **T** and Shift-click the target. The same modifiers work on the command bar. A fast tow already includes unloading.
 
@@ -317,7 +371,7 @@ The [atlas](rules/src/maps/atlas.rs) names 193 places across the five battlefiel
 - [Water supplies](rules/src/maps/water.rs) assign each settlement a municipal reservoir. The 46 basins include 18 larger ones serving cities. Hover over a settlement to see its water source or over a reservoir to see how many settlements it serves. Reservoirs block ground movement. The buried mains stay off the map and minimap. Water consumption and production are outside the simulation.
 - [Protected areas](rules/src/maps/parks.rs) include one national park, one forest reserve and one nature reserve per battlefield. The woodland contributes cover. Trails stay open. The ranger buildings and tree trunks affect ground movement.
 
-Main streets meet the [intercity roads](rules/src/maps/roads.rs) at fixed entrances. Each mapped roof has its own garrison and health, including ranger buildings, rail sheds, industrial buildings and pump houses. Destroying a building ejects its occupants. Adjacent houses stay available. Field defences have their own health. Trees, roads, rail lines, pipes, offshore intakes and terrain have no separate damage state. The accelerated match pace, movement ranges and objective boundaries are unchanged.
+Main streets meet the [intercity roads](rules/src/maps/roads.rs) at fixed entrances. Each mapped roof has its own garrison and health, including ranger buildings, rail sheds, industrial buildings and pump houses. Destroying a building ejects its occupants. Adjacent houses stay available. Field defences have their own health. Cratering weapons can clear trees and lower the ground. Roads, rail lines, pipes and offshore intakes have no separate damage state. The accelerated match pace, movement ranges and objective boundaries are unchanged.
 
 ### Ground movement and line of sight
 
@@ -351,7 +405,7 @@ Guided AA vehicles and AA helicopters have Good ground optics (1,650 m) and Exce
 
 ## What runs where
 
-- [**Rules**](rules/src/lib.rs) drive the 60 Hz clock, team visibility, movement, combat, unit ownership, transport, resupply, garrisons, defenses, captures, income, overtime, Lost Transmission and AI. Up to five commanders per team have independent cards, orders, stocks and budgets. A rematch swaps sides.
+- [**Rules**](rules/src/lib.rs) drive the 60 Hz clock, team visibility, movement, combat, unit ownership, transport, resupply, garrisons, defenses, captures, income, Lost Transmission and AI. Up to five commanders per team have independent cards, orders, stocks and budgets. A rematch swaps sides.
 - **Game data** lives in [data/](data/). Starter decks in [starters.json](data/starters.json) refer to divisions and units by stable ID. After editing the JSON, run `python3 rules/src/catalog/export.py` from the root and commit [the generated catalogue](rules/src/catalog/catalog.json) with the source change. Keep the protocol version in sync when roster indices change. Building and playing use the embedded catalogue directly. The checked-in export contains 127 unit profiles, eight divisions and eight starters. The Armoury supports SS1 deck codes, transport and rank variants, local results, inspection, comparison and mirrored CPU trials.
 - [**Client**](client/src/main.rs) renders a filtered player view. The same orders feed the local simulation or the host. Tactical replays sample visible models and public board state every second, on flag changes and on kills. The client also records filtered combat events and the final result. Leaving or starting a new round clears the replay.
 - [**Network**](net/src/lib.rs) runs on a Tokio worker. Choose **Play** to configure the teams. **Switch team** appears on your own row. Hosts and guests can move themselves before deployment. Your deck follows you and everyone else stays in place. A full team cannot take another player. Fill both teams before deploying. The same roster and map remain in the lobby for both host and guests. The host can change maps and add CPUs until opening deployment. Each guest chooses a deck and deploys privately from the other team. The top-right corner shows the worst link’s latency and packet loss. Hover to see each guest’s statistics. Down measures traffic to the guest and Up measures traffic from the guest. Everyone locks in to start. A player's forfeit ends the match for the team.
@@ -408,6 +462,8 @@ Use `ISLE_SCENE=freight` with the playtest build and an empty `ISLE_SHOTS` direc
 
 Use `ISLE_SCENE=weapon-rings` with the playtest build and an empty `ISLE_SHOTS` directory for a split engagement, held hull gun, aircraft pass, five-weapon tank, eleven-tank formation and a Tremor Cannon firing at the ground and engaging infantry. Add `ISLE_MOVIE=1` for 705 frames at 30 fps. Practice targets have extra health and morale and no ammunition. The simulation drives weapon timing and targeting.
 
+Use `ISLE_SCENE=relay`, `relay-away` or `relay-close` to inspect the two-minute warning, the offscreen one-minute reminder or the open relay at close zoom. Use `ISLE_SCENE=relay-drop` with `ISLE_SHOTS` to record 300 frames of the descent and deployment at 30 fps. Only this staged scene moves the camera automatically. Use `ISLE_SCENE=zone-slide` to record a successful capture and the full 30-second pull from a fixed viewpoint at 15 fps.
+
 Use `ISLE_SCENE=impacts` with the playtest build and an empty `ISLE_SHOTS` directory to capture ten combat examples. They use staged reports at a fixed time and cover misses, glances, penetrations, destruction, a hidden attacker, an airborne target, zoom levels, a commander warning and reduced flashes. Playtest builds are silent. Use a regular release build for live audio.
 
 Use `ISLE_SCENE=visibility` to record a moving helicopter’s sight boundary, the ground after it leaves and a diagonal vehicle bearing at two zoom levels. Use `passing` for a scout overtaking a slower tank on a highway. Use `grove-edge` and `grove-road` to inspect woodland margins on Cinder Ward and Black Isle.
@@ -418,7 +474,7 @@ For FPS comparisons, run the same scene and window size on both builds with `ISL
 
 Use `ISLE_SCENE=clarity` for a blocked attack, suppression, routing, an under-fire alert, a camera jump, a commander alert, queued boarding, a staged reinforcement wait and refusal, a partial move over water, replay status badges, an AA lock and arrival times. Use `ISLE_SCENE=replay-motion` for 120 frames at 30 fps showing a close-up walk, pause and repeated seek.
 
-Use `ISLE_SCENE=guidance` for a scripted first capture, reinforcement and solo speed controls. Use `ISLE_SCENE=spectacle` for seven staged combat stills at two zoom levels. Add `ISLE_MOVIE=1` to write 180 frames at 30 fps and a six-second stereo mix of effects and the fifth track in `spectacle.s16` at 48 kHz. Device output stays disabled.
+Use `ISLE_SCENE=spectacle` for seven staged combat stills at two zoom levels. Add `ISLE_MOVIE=1` to write 180 frames at 30 fps and a six-second stereo mix of effects and the fifth track in `spectacle.s16` at 48 kHz. Device output stays disabled.
 
 Use `ISLE_SCENE=inspection` or `weapons` to check transport and squad profiles. Use `aim`, `stealth` or `morale` to inspect hover details. Use `compare` for pinned stats, `behemoth` for five weapon mounts and `antiair` for split aim times. Use `turntable` for a full 22-second rotation at 24 fps (`turn-%03d.png`), and `swapped` to see the host switch teams with the other players in place. Use `ambush` and `approach` for opposite player views of two squads 72 m apart with two trees between them. Use `graze` and `flank` to move the field observer 2.5 m and 4 m sideways, respectively. Compare `canopy` and `treetops` for helicopter and infantry views of the forest, or `roofs` and `windows` for the same test at a garrison. Use `east` and `west` to reverse the view across the same roof, or `skimmer` to compare low hover with flight. Use `cover` for a concealed squad at a treeline, `garrison` for its view from a building, `roof` for the same building at street level and `sight` to compare optics without a selection. Each of these writes a `-base.png` capture before holding **C**. Use `opening` for the start banner and a four-second offline stereo mix in `opening.s16` (48 kHz signed 16-bit little-endian).
 

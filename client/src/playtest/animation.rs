@@ -139,10 +139,7 @@ fn frame(
         s.combat.push(CombatEvent {
             id: 1,
             tick: s.tick,
-            source: Some(Launch {
-                unit: CombatUnit::from(&s.units[0]),
-                slot: 0,
-            }),
+            source: Some(Launch::new(CombatUnit::from(&s.units[0]), 0)),
             impact: Some(Impact {
                 pos: s.units[1].pos,
                 unit: Some(CombatUnit::from(&s.units[1])),

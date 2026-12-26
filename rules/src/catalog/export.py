@@ -14,6 +14,7 @@ DATA = HERE.parents[2] / "data"
 SIGHT = {"Poor": 1200, "Normal": 1500, "Good": 1650, "Very Good": 1800, "Exceptional": 2000}
 STEALTH = {"None": 0, "Poor": 0.08, "Medium": 0.25, "Good": 0.48, "Very Good": 0.60, "Exceptional": 0.75}
 STEALTH_TIERS = tuple(STEALTH)
+COVER_STEALTH_TIERS = 1
 
 
 def source(category):
@@ -45,6 +46,9 @@ def generate():
         w = weapons[slot["weaponId"]]
         smoke = w.get("smokeEffect")
         artillery = w.get("artillery")
+        radius = w.get("terrainDestruction")
+        if radius is not None:
+            assert type(radius) in (float, int) and 0 < radius <= 24 and w["canTargetGround"], w["id"]
         if artillery is not None:
             assert type(artillery["blastRadius"]) is int and 0 < artillery["blastRadius"] <= 65535, w["id"]
             assert 0 <= artillery["minSpread"] <= artillery["maxSpread"] <= w["range"], w["id"]
@@ -52,6 +56,8 @@ def generate():
         return dict(
             id=w["id"], name=w["name"], range=reach, accuracy=w["accuracy"],
             moving_accuracy=None if slot.get("stationaryOnly") else w["movingAccuracy"],
+            **({"guided": True} if w.get("isGuided") and artillery is None else {}),
+            **({"terrain_destruction": radius} if radius is not None else {}),
             **({"artillery": artillery} if artillery is not None else {}),
             **({"helicopter_range": w["helicopterRange"]} if "helicopterRange" in w else {}),
             **({"plane_aim": w["planeAimTime"]} if "planeAimTime" in w else {}),
@@ -74,7 +80,7 @@ def generate():
             assert type(turret_speed) is int and turret_speed > 0, f"{u['id']} needs a positive turretDegPerSec"
         else:
             assert turret_speed is None, f"{u['id']} has no turret"
-        next_tier = min(STEALTH_TIERS.index(u["stealth"]) + 1, len(STEALTH_TIERS) - 1)
+        next_tier = min(STEALTH_TIERS.index(u["stealth"]) + COVER_STEALTH_TIERS, len(STEALTH_TIERS) - 1)
         return dict(
             id=u["id"], name=u["name"], category=u["category"], tags=u["tags"],
             cost=u["cost"], forward=u["forwardDeploy"], hp=u["health"],
@@ -114,6 +120,9 @@ def generate():
 
     builtins = starters(ids, division_ids)
     return dict(
+        optics_tiers=list(SIGHT.items()),
+        stealth_tiers=list(STEALTH.items()),
+        cover_stealth_tiers=COVER_STEALTH_TIERS,
         units=[unit(u) for u in rows.values()],
         divisions=[division(d) for d in divisions.values()],
         openings={deck["id"]: deck.pop("opening") for deck in builtins},

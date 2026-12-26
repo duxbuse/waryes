@@ -2,9 +2,7 @@
 //! Movement and order changes must not reset a crew's deployment clock.
 use super::*;
 
-fn ticks(seconds: f32, rank: u32) -> u32 {
-    (catalog::crew_time(seconds, rank) * HZ as f32).round() as u32
-}
+use catalog::crew_ticks;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum Emplacement {
@@ -30,19 +28,19 @@ impl Unit {
     pub fn setup_ticks(&self) -> u32 {
         self.data()
             .deployment
-            .map_or(0, |t| ticks(t.setup, self.veterancy))
+            .map_or(0, |t| crew_ticks(t.setup, self.veterancy))
     }
 
     pub fn pack_ticks(&self) -> u32 {
         self.data()
             .deployment
-            .map_or(0, |t| ticks(t.pack, self.veterancy))
+            .map_or(0, |t| crew_ticks(t.pack, self.veterancy))
     }
 
     pub fn hitch_ticks(&self) -> u32 {
         self.data()
             .deployment
-            .map_or(0, |t| ticks(t.hitch, self.veterancy))
+            .map_or(0, |t| crew_ticks(t.hitch, self.veterancy))
     }
 
     pub(super) fn advance_battery(&mut self) {
@@ -65,6 +63,8 @@ impl Unit {
 }
 
 impl Battery {
+    pub const ARC_DEGREES: f32 = 3.;
+
     pub(super) fn ready(&self) -> bool {
         matches!(self.position, Emplacement::Ready | Emplacement::Fired)
     }
@@ -90,10 +90,7 @@ impl Unit {
     }
 
     pub fn volley_size(&self) -> u32 {
-        self.data()
-            .weapons
-            .first()
-            .map_or(0, |w| w.salvo_length.max(3))
+        self.data().volley_size()
     }
 
     pub(super) fn ready_to_aim(&self) -> bool {

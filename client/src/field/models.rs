@@ -4,6 +4,9 @@ use bevy::prelude::*;
 use isle_rules::catalog::{AirDefence, UnitType};
 use std::f32::consts::FRAC_PI_2;
 
+mod assault;
+mod relay;
+pub(super) use relay::relay;
 mod tanks;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -34,8 +37,10 @@ pub(super) enum Kind {
     Base,
     FieldGun,
     SupplyTruck,
+    Bike,
+    JumpSquad,
 }
-pub(super) const KINDS: [Kind; 26] = [
+pub(super) const KINDS: [Kind; 28] = [
     Kind::Scout,
     Kind::Guard,
     Kind::Titan,
@@ -62,14 +67,20 @@ pub(super) const KINDS: [Kind; 26] = [
     Kind::Base,
     Kind::FieldGun,
     Kind::SupplyTruck,
+    Kind::Bike,
+    Kind::JumpSquad,
 ];
 
 impl Kind {
+    pub(super) fn squad(self) -> bool {
+        matches!(self, Self::Squad | Self::JumpSquad)
+    }
     /// Metres per local mesh unit. Hulls share modelling conventions, but a
     /// squad's helmet height and a crawler's wheelbase are different rulers.
     pub(super) fn metres(self) -> f32 {
         match self {
-            Self::Squad => 1.2,
+            Self::Squad | Self::JumpSquad => 1.2,
+            Self::Bike => 1.,
             Self::Scout | Self::SupplyTruck => 2.1,
             Self::Guard
             | Self::Carrier
@@ -146,6 +157,8 @@ pub(super) fn classify(data: &UnitType) -> Kind {
             "vanguard_missile_tank" => Kind::MissileTank,
             _ => Kind::Titan,
         },
+        "INF" if data.jump_pack() => Kind::JumpSquad,
+        "INF" if data.assault_bike() => Kind::Bike,
         "INF" if data.can_be_transported => Kind::Squad,
         _ => Kind::Scout,
     }
@@ -155,7 +168,7 @@ pub(super) fn classify(data: &UnitType) -> Kind {
 // independently controlled hulls. Only squads deploy multiple figures.
 pub(crate) fn deployed(unit: &UnitType) -> String {
     match classify(unit) {
-        Kind::Squad => {
+        Kind::Squad | Kind::JumpSquad => {
             let n = unit.model_count.max(1);
             format!("{n} troop{}", if n == 1 { "" } else { "s" })
         }
@@ -262,6 +275,7 @@ impl Hull {
         light: u32,
         stride: Option<f32>,
         crouch: f32,
+        jump: bool,
         positions: impl IntoIterator<Item = (f32, f32, bool)>,
     ) {
         for (x, z, leader) in positions {
@@ -270,6 +284,9 @@ impl Hull {
             let bend = crouch.clamp(0., 1.);
             let bob = stride.map_or(0., |t| t.sin().abs() * 0.045) - 0.36 * bend;
             let origin = vec3(x, bob, z);
+            if jump {
+                self.pack(origin, paint, light);
+            }
             for side in [-1., 1.] {
                 let (forward, lift) = step(stride, -side);
                 let foot = vec3(x + forward * 0.28, lift * 0.14, z + side * 0.18);
@@ -574,13 +591,20 @@ pub(super) struct Parts {
     pub barrel: Option<Mesh>,
 }
 
-pub(super) fn soldier(team: usize, leader: bool, stride: Option<f32>, crouch: f32) -> Mesh {
+pub(super) fn soldier(
+    team: usize,
+    leader: bool,
+    jump: bool,
+    stride: Option<f32>,
+    crouch: f32,
+) -> Mesh {
     let mut hull = Hull::default();
     hull.soldiers(
         [0x269fff, 0xfa481d][team],
         [AZURE, EMBER][team],
         stride,
         crouch,
+        jump,
         [(0., 0., leader)],
     );
     hull.0.unwrap()
@@ -598,7 +622,7 @@ pub(super) fn parts(team: usize, kind: Kind, stride: Option<f32>) -> Parts {
 /// Preview colours identify a faction before the player picks a team.
 pub(super) fn preview(faction: usize, kind: Kind, troops: u32) -> Mesh {
     let (paint, light) = [(0x26bc97, 0x9effdc), (0xe29b33, 0xffda90)][faction];
-    if kind == Kind::Squad {
+    if kind.squad() {
         let mut hull = Hull::default();
         let across = troops.min(3);
         // Keep the rows staggered so the rear rank is visible during the turn.
@@ -609,7 +633,7 @@ pub(super) fn preview(faction: usize, kind: Kind, troops: u32) -> Mesh {
             let z = (i % across) as f32 - (width - 1) as f32 / 2.;
             (x, z * 1.32 + (row % 2) as f32 * 0.34, i == 0)
         });
-        hull.soldiers(paint, light, None, 0., positions);
+        hull.soldiers(paint, light, None, 0., kind == Kind::JumpSquad, positions);
         hull.0.unwrap()
     } else {
         painted_parts(kind, None, paint, light).assembled()
@@ -637,7 +661,15 @@ fn painted_parts(kind: Kind, stride: Option<f32>, paint: u32, light: u32) -> Par
         | Kind::MissileTank => {
             return tanks::build(kind, paint, light);
         }
-        Kind::Squad => hull.soldiers(paint, light, stride, 0., [(0., 0., true)]),
+        Kind::Bike => hull.bike(paint, light),
+        Kind::Squad | Kind::JumpSquad => hull.soldiers(
+            paint,
+            light,
+            stride,
+            0.,
+            kind == Kind::JumpSquad,
+            [(0., 0., true)],
+        ),
         Kind::Walker => hull.walker(paint, light, stride),
         Kind::Towed | Kind::TrackedAA | Kind::FieldGun => {
             let base = if kind != Kind::TrackedAA {
@@ -1019,6 +1051,8 @@ fn chassis_and_infantry_dimensions_use_the_same_metre_as_the_map() {
                     "each independently placed soldier needs a single body"
                 );
             }
+            Kind::Bike => assert!((2.8..=3.2).contains(&size.x) && size.y < 2.),
+            Kind::JumpSquad => assert!((1.9..=2.3).contains(&size.y) && size.z < 1.9),
             Kind::Walker => assert!((6.0..=10.).contains(&size.y)),
             Kind::Behemoth => assert!((53.0..=59.).contains(&size.x)),
             Kind::BastionHunter => assert!((15.0..=16.).contains(&size.x)),
@@ -1126,7 +1160,7 @@ fn tank_has_a_barrel_ahead_of_the_chassis() {
 fn suppression_poses_lower_the_helmets_and_keep_both_feet_planted() {
     let mut last = f32::INFINITY;
     for i in 0..=super::CROUCH_STEPS {
-        let m = soldier(0, false, None, i as f32 / super::CROUCH_STEPS as f32);
+        let m = soldier(0, false, false, None, i as f32 / super::CROUCH_STEPS as f32);
         let vertices = m
             .attribute(Mesh::ATTRIBUTE_POSITION)
             .unwrap()

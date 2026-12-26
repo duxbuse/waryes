@@ -24,19 +24,29 @@
   "weapons": [
     {
       "weaponId": "vanguard_kinetic_pistol",
-      "count": 5,
+      "count": 2,
       "maxAmmo": 20,
       "turretMounted": false
     },
     {
       "weaponId": "vanguard_saw_blade",
-      "count": 5,
-      "maxAmmo": 20,
-      "turretMounted": false
+      "count": 1,
+      "maxAmmo": 1,
+      "turretMounted": false,
+      "stationaryOnly": true
+    },
+    {
+      "weaponId": "vanguard_sticky",
+      "count": 1,
+      "maxAmmo": 1,
+      "turretMounted": false,
+      "stationaryOnly": true
     }
   ],
   "category": "INF",
-  "tags": [],
+  "tags": [
+    "jump_pack"
+  ],
   "isCommander": false,
   "commanderAuraRadius": 0,
   "transportCapacity": 0,

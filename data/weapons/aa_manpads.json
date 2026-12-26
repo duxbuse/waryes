@@ -13,6 +13,7 @@
   "reloadTime": 2.0,
   "salvoLength": 1,
   "supplyCost": 40,
+  "isGuided": true,
   "isAntiAir": true,
   "canTargetGround": false,
   "helicopterRange": 2100,

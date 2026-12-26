@@ -2,6 +2,7 @@
   "name": "Turbo-laser Destructor",
   "range": 2500,
   "penetration": 400,
+  "terrainDestruction": 14,
   "damage": 500,
   "suppression": 200,
   "rateOfFire": 4,

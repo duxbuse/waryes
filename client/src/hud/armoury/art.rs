@@ -80,7 +80,10 @@ impl WeaponArt {
             | "aa_radar"
             | "aa_airborne"
             | "aa_heat" => Seeker,
-            "sdf_tactical_bomb" | "sdf_heavy_bomb_payload" | "vanguard_hellstorm_bomb" => Bomb,
+            "sdf_tactical_bomb"
+            | "sdf_heavy_bomb_payload"
+            | "vanguard_hellstorm_bomb"
+            | "vanguard_sticky" => Bomb,
             "sdf_infantry_mortar" | "vanguard_plasma_mortar_weapon" => Mortar,
             "sdf_cannon_120mm"
             | "sdf_long_barrel_cannon"

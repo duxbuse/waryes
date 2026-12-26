@@ -30,6 +30,10 @@ impl Objective {
         self.contacts.max(3)
     }
 
+    pub fn needs_reinforcements(&self) -> bool {
+        self.local + self.approaching < self.support_needed()
+    }
+
     pub fn support(&mut self, role: Role, p: Point) {
         match role {
             Role::Armour => {
@@ -115,7 +119,7 @@ impl State {
                     ..Default::default()
                 };
                 for e in enemies {
-                    if inside(e.pos, z.pos, z.size.map(|w| w + 1600.)) {
+                    if inside(e.pos, self.zone_position(z.pos), z.size.map(|w| w + 1600.)) {
                         if e.confidence < 1. {
                             flag.risk += e.confidence;
                             if e.airborne {
@@ -153,7 +157,7 @@ impl State {
                         && !catalog().units[self.account(u.owner).0.cards[u.card].unit].commander)
                 {
                     let z = &map.zones[j];
-                    if !u.airborne() && inside(u.pos, z.pos, z.size) {
+                    if !u.airborne() && inside(u.pos, self.zone_position(z.pos), z.size) {
                         flags[j].local += 1;
                     } else {
                         flags[j].approaching += 1;
@@ -265,7 +269,7 @@ mod tests {
     #[test]
     fn flag_edges_garrisons_and_queued_support_all_count() {
         let mut s = State::default();
-        let z = &s.map().zones[0];
+        let z = &maps::get(s.map_id).zones[0];
         let p = [z.pos[0] + z.size[0] * 0.5, z.pos[1]];
         let card = s.decks[0]
             .cards

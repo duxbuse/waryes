@@ -66,9 +66,14 @@ impl Craters {
         } else {
             Vec2::from(hit.pos)
         };
+        let remaining = if launch.stage == isle_rules::ShotStage::Landed {
+            flight.travel() - flight.contact_time()
+        } else {
+            flight.travel()
+        };
         let landing_tick = event
             .tick
-            .saturating_add((flight.travel() * HZ as f32).ceil() as u32);
+            .saturating_add((remaining * HZ as f32).ceil() as u32);
         self.insert(state, event.id, pos, radius, landing_tick);
     }
 
@@ -131,7 +136,7 @@ impl Painter<'_> {
                         .iter()
                         .find(|fx| fx.event.id == c.id)
                         .map_or(tick >= c.landing_tick, |fx| fx.impact_age() >= 0.);
-                    if landed {
+                    if landed && !g.map().cleared(c.pos.into()) {
                         self.crater(c.pos.to_array(), c.radius, shot_seed(c.id));
                     }
                 }
@@ -155,7 +160,7 @@ mod tests {
         CombatEvent {
             id: 1,
             tick: HZ,
-            source: Some(Launch { unit, slot: 0 }),
+            source: Some(Launch::new(unit, 0)),
             impact: Some(Impact {
                 pos: [-3480., 812.],
                 unit: None,

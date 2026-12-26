@@ -15,16 +15,19 @@ fn row_height(w: &Weapon) -> f32 {
 }
 
 pub(super) fn area(g: &Game) -> Rect {
-    if g.history.cursor.is_some() || g.placing() {
-        return Rect::EMPTY;
-    }
-    let Some(u) = g
-        .inspected_unit()
-        .or_else(|| g.selected.first().and_then(|&id| g.unit(id)))
-    else {
+    let kind = if let Some(index) = hovered_card(g) {
+        g.deck().cards[index].unit
+    } else if g.history.cursor.is_none()
+        && !g.placing()
+        && let Some(u) = g
+            .inspected_unit()
+            .or_else(|| g.selected.first().and_then(|&id| g.unit(id)))
+    {
+        u.kind
+    } else {
         return Rect::EMPTY;
     };
-    let weapons = &catalog().units[u.kind].weapons;
+    let weapons = &catalog().units[kind].weapons;
     if weapons.is_empty() {
         return Rect::EMPTY;
     }
@@ -76,17 +79,40 @@ fn hint(
             ),
         ),
         Icon::Accuracy => {
-            let moving = w.moving_accuracy.map_or_else(
-                || "Must stop to fire".into(),
-                |a| format!("Moving   {:.0}%", a * 100.),
-            );
-            (
-                "Accuracy",
-                format!(
-                    "Base chance to hit\nStationary   {:.0}%\n{moving}",
-                    w.accuracy_at(u.veterancy) * 100.
-                ),
-            )
+            let falloff = w.uses_direct_falloff();
+            let header = if w.guided {
+                "Guided · All ranges"
+            } else if falloff {
+                "At 10% / 50% / 100% range"
+            } else {
+                "Base chance to hit"
+            };
+            let odds = |base: f32| {
+                let percentages = [0.1, 0.5, 1.].map(|fraction| {
+                    format!(
+                        "{:.0}%",
+                        100. * w.range_accuracy(base, fraction, u.veterancy)
+                    )
+                });
+                percentages.join(" / ")
+            };
+            let (stationary, moving) = if falloff {
+                (odds(w.accuracy), w.moving_accuracy.map(odds))
+            } else {
+                let percent = |a: f32| format!("{:.0}%", a * 100.);
+                (
+                    percent(w.accuracy_at(u.veterancy)),
+                    w.moving_accuracy_at(u.veterancy).map(percent),
+                )
+            };
+            let moving =
+                moving.map_or_else(|| "Must stop to fire".into(), |a| format!("Moving   {a}"));
+            let mut text = format!("{header}\nStationary   {stationary}\n{moving}");
+            let bonus = w.accuracy_bonus(u.veterancy);
+            if bonus > 0. {
+                text.push_str(&format!("\nRank bonus included   +{:.0} pts", 100. * bonus));
+            }
+            ("Accuracy", text)
         }
         Icon::Range => {
             let mut lines = Vec::new();
@@ -176,9 +202,11 @@ impl Layout {
         self.block([x, top, WIDTH, panel.height()], INK);
         let header = self.text([x, top, WIDTH, 25.], "   WEAPONS", 13., GOLD, NAVY);
         header.left = true;
-        header.action = Some(Action::ToggleWeapons);
-        let toggle = if g.weapons_folded { "+" } else { "−" };
-        self.text([x + WIDTH - 30., top, 30., 25.], toggle, 16., GOLD, CLEAR);
+        if hovered_card(g).is_none() {
+            header.action = Some(Action::ToggleWeapons);
+            let toggle = if g.weapons_folded { "+" } else { "−" };
+            self.text([x + WIDTH - 30., top, 30., 25.], toggle, 16., GOLD, CLEAR);
+        }
         if g.weapons_folded {
             return;
         }
@@ -233,7 +261,7 @@ impl Layout {
                 if highlighted { GOLD } else { ink },
             );
             let accuracy = if moving {
-                w.moving_accuracy
+                w.moving_accuracy_at(u.veterancy)
             } else {
                 Some(w.accuracy_at(u.veterancy))
             };

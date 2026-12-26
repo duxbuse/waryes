@@ -12,6 +12,7 @@
   "reloadTime": 4,
   "salvoLength": 1,
   "supplyCost": 80,
+  "isGuided": true,
   "isAntiAir": true,
   "canTargetGround": false
 }

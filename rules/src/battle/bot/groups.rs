@@ -80,7 +80,10 @@ impl Plan {
             .filter(|u| {
                 eligible(u)
                     && (u.orders.is_empty() || s.tick.saturating_sub(u.born) < 30 * HZ)
-                    && !map.zones.iter().any(|z| inside(u.pos, z.pos, z.size))
+                    && !map
+                        .zones
+                        .iter()
+                        .any(|z| inside(u.pos, s.zone_position(z.pos), z.size))
             })
             .collect::<Vec<_>>();
         if let Some(id) = self.reserve
@@ -109,7 +112,13 @@ impl Plan {
             }
             let z = &map.zones[g.flag];
             let c = &s.zones[g.flag];
-            let here = |id: &u32| inside(s.units[s.index(*id).unwrap()].pos, z.pos, z.size);
+            let here = |id: &u32| {
+                inside(
+                    s.units[s.index(*id).unwrap()].pos,
+                    s.zone_position(z.pos),
+                    z.size,
+                )
+            };
             let arrived = g.members.iter().any(here);
             if arrived {
                 g.transition(
@@ -226,7 +235,7 @@ impl Plan {
         }
         let g = self.groups.iter().find(|g| g.members.contains(&u.id))?;
         let z = &s.map().zones[g.flag];
-        if inside(u.pos, z.pos, z.size) {
+        if inside(u.pos, s.zone_position(z.pos), z.size) {
             return None;
         }
         match g.stage {

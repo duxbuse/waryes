@@ -74,14 +74,28 @@ impl State {
                 if let Some(j) = zone_at(dest) {
                     assigned[j].get_or_insert(mover.id);
                 }
-            } else if let Some(j) = zone_at(mover.pos) {
+            } else if let Some(j) = map
+                .zones
+                .iter()
+                .position(|z| inside(mover.pos, self.zone_position(z.pos), z.size))
+            {
                 assigned[j] = Some(mover.id);
             }
         }
         assigned
     }
 
-    fn next_flag(&self, team: usize, pos: Point, assigned: &[Option<u32>]) -> Option<usize> {
+    fn next_flag(
+        &self,
+        team: usize,
+        pos: Point,
+        assigned: &[Option<u32>],
+        plan: &Plan,
+    ) -> Option<usize> {
+        // Commit one commander at a time, including queued replacements.
+        if plan.pressing() {
+            return plan.focus.filter(|&j| assigned[j].is_none());
+        }
         let map = self.map();
         (0..self.zones.len())
             .filter(|&j| self.zones[j].owner != Some(team) && assigned[j].is_none())
@@ -90,9 +104,8 @@ impl State {
             })
     }
 
-    // A majority of flag value can win without sending every commander
-    // across the map. Release guards when a loss changes that calculation.
-    fn holds_majority(&self, team: usize) -> bool {
+    // Only count flags that are currently paying points.
+    pub(super) fn holds_majority(&self, team: usize) -> bool {
         let flags = &self.map().zones;
         let total: u32 = flags.iter().map(|z| z.points).sum();
         let held: u32 = flags
@@ -119,7 +132,7 @@ impl State {
         if !catalog().units[card.unit].commander {
             return false;
         }
-        let map = self.map();
+        let map = &self.map().clone();
         if !u.data().commander && !loaded {
             // Keep the carrier beside its dismounted squad for the next leg.
             return self.units.iter().any(|v| {
@@ -167,6 +180,7 @@ impl State {
         if u.orders.is_empty()
             && at.is_some_and(|j| self.zones[j].owner == Some(team) && map.zones[j].points > 1)
             && !plan.urgent()
+            && !plan.pressing()
             && self.holds_majority(team)
         {
             return true;
@@ -186,7 +200,7 @@ impl State {
                     || plan.report.phase == strategy::PhasePlan::Counterattack
                         && self.zones[j].owner == Some(1 - team))
         });
-        if let Some(j) = focus.or_else(|| self.next_flag(team, u.pos, assigned)) {
+        if let Some(j) = focus.or_else(|| self.next_flag(team, u.pos, assigned, plan)) {
             if u.on_foot()
                 && let Some(carrier) = self.units.iter().find(|v| {
                     v.owner == owner
@@ -200,7 +214,7 @@ impl State {
                 })
             {
                 self.command(owner, &[id], Action::Mount(carrier.id), false);
-            } else if self.command(owner, &[id], Action::Fast(map.zones[j].pos), false) {
+            } else if self.command(owner, &[id], Action::Fast(map.zones[j].objective), false) {
                 assigned[j] = Some(id);
             }
         } else if !u.orders.is_empty() {
@@ -242,13 +256,13 @@ impl State {
             Preference::Flying
         };
         if active < commander_limit(deck)
-            && let Some(j) = self.next_flag(self.side(owner), gate, assigned)
+            && let Some(j) = self.next_flag(self.side(owner), gate, assigned, plan)
             && let Some(card) = command_card(deck, stock, preference, credit)
         {
             if credit < deck.cards[card].cost() {
                 return false;
             }
-            let pos = self.map().zones[j].pos;
+            let pos = self.map().zones[j].objective;
             let stations = plan.rail_stations(self, owner);
             if let Some((purchase, _)) =
                 self.purchase_route(owner, card, pos, Travel::Fast, &stations)

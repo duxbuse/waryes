@@ -9,6 +9,8 @@ use bevy::{
 #[derive(Clone, Default)]
 pub(super) struct Grain {
     pub ground: Handle<Image>,
+    pub damage: Handle<Image>,
+    pub turf: Handle<Image>,
     pub waves: Handle<Image>,
     pub fields: Handle<Image>,
     pub woodland: Handle<Image>,
@@ -17,6 +19,8 @@ impl Grain {
     pub fn load(images: &mut Assets<Image>) -> Self {
         Self {
             ground: images.add(ground()),
+            damage: images.add(damage::mask(&[])),
+            turf: images.add(turf()),
             waves: images.add(water::waves()),
             fields: images.add(meadows::texture()),
             woodland: images.add(woods::texture()),
@@ -51,6 +55,44 @@ fn ground() -> Image {
             + 0.27 * pigment(q, 64, 128)
             + 0.22 * pigment(q, 256, 256)
             + grit * 0.25
+    })
+}
+
+// A close layer independent of the kilometre-scale ground and parcel UVs.
+// Draw tapered strokes in little fans. Wrap every stroke before filtering
+// so a tuft crossing the tile edge keeps both its root and its tips.
+fn turf() -> Image {
+    const N: usize = 1024;
+    let mut blades = vec![0.; N * N];
+    for i in 0..14_000 {
+        let root = vec2(grain(i, 1), grain(i, 2)) * N as f32;
+        let lean = grain(i, 3) * 1.6;
+        let light = grain(i, 4);
+        for j in 0..4 {
+            let slope = lean + (j as f32 - 1.5) * 0.48;
+            let height = 12. + 11. * grain(i, 5 + j);
+            let value = light * 0.56 + grain(i, 9 + j) * 0.86;
+            for k in 0..height as i32 {
+                let t = k as f32 / height;
+                let tone = value + (t - 0.4) * 0.64;
+                let x = root.x + slope * k as f32;
+                let y = (root.y as i32 - k) as usize & (N - 1);
+                for dx in -1..=1 {
+                    let col = x.round() as i32 + dx;
+                    let coverage = (1.85 - 1.2 * t - (col as f32 - x).abs()).clamp(0., 1.);
+                    let pixel = &mut blades[y * N + (col as usize & (N - 1))];
+                    *pixel += (tone - *pixel) * coverage;
+                }
+            }
+        }
+    }
+    rgba::<N>(|p| {
+        let [x, y] = (p * N as f32).as_uvec2().to_array();
+        let strokes = blades[y as usize * N + x as usize];
+        let clumps = pigment(p, 128, 128);
+        let dry = pigment(p, 16, 16);
+        let grit = grain(x, y);
+        [strokes, clumps, dry, grit].map(|v| ((0.5 + v) * 255.) as u8)
     })
 }
 

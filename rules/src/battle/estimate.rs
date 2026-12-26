@@ -44,11 +44,47 @@ pub(super) fn travel_ticks(
     ticks_at_pace(metres, pace, movement == Travel::Reverse)
 }
 
+// A travel jump replaces the walking route on every landing. Estimate
+// unobstructed flight and field pace between launches, including the first
+// partial cooldown. Filtered clients do not receive the private landing point.
+fn jump_travel_ticks(u: &Unit, goal: Point, now: u32) -> Option<u32> {
+    let pace = u.data().field_mps() * u.data().speed_factor(u.veterancy);
+    let mut elapsed = u.close.flight_ticks;
+    let mut remaining = distance(u.pos, goal) - JUMP_RANGE * elapsed as f32 / JUMP_TICKS as f32;
+    let mut wait = u
+        .close
+        .jump_ready
+        .saturating_sub(now.saturating_add(elapsed));
+    while remaining > 0. {
+        let walk = ticks_at_pace(remaining, pace, false)?;
+        if walk <= wait {
+            return elapsed.checked_add(walk);
+        }
+        remaining -= wait as f32 * pace * STEP;
+        if remaining < assault::MIN_TRAVEL_JUMP {
+            return elapsed.checked_add(walk);
+        }
+        elapsed += wait + JUMP_TICKS;
+        remaining -= JUMP_RANGE;
+        wait = JUMP_COOLDOWN - JUMP_TICKS;
+    }
+    Some(elapsed)
+}
+
 impl State {
     /// Time remaining on this order alone. Keep the actual waypoints, including
     /// any road detours, and ignore future combat or traffic delays.
     pub fn remaining_travel_ticks(&self, u: &Unit) -> Option<u32> {
-        if !u.present() || u.path.is_empty() {
+        if !u.present() {
+            return None;
+        }
+        if let Some(&Action::Fast(goal)) = u.orders.first()
+            && u.data().jump_pack()
+            && (u.close.flight_ticks > 0 || !u.path.is_empty())
+        {
+            return jump_travel_ticks(u, goal, self.tick);
+        }
+        if u.path.is_empty() {
             return None;
         }
         let reverse = match u.orders.first()? {
@@ -237,7 +273,7 @@ mod tests {
         s.tick = d.tick;
         s.deliveries.push(d.clone());
         s.deliver();
-        let map = s.map();
+        let map = maps::get(s.map_id);
         let truck = &mut s.units[0];
         let mut elapsed = 0;
         while !truck.path.is_empty() && elapsed < 20 * 60 * HZ {

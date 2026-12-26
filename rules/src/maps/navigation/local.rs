@@ -97,7 +97,7 @@ impl Map {
             if nodes.len() > 4_000 {
                 return false;
             }
-            let hit = self.obstacles.collision(pos.into(), to);
+            let hit = self.obstacles.collision(self, pos.into(), to);
             if hit.is_none() && self.ground_segment(pos.into(), to) {
                 let mut backwards = vec![to];
                 let mut at = id;

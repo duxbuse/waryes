@@ -2,7 +2,8 @@
 //! active deck until it validates and saves successfully.
 use super::*;
 use bevy::clipboard::Clipboard;
-use isle_rules::catalog::{Card, Deck, Division, Entry, catalog};
+use isle_rules::catalog::{Card, DECK_NAME_LIMIT, Deck, Division, Entry, RANKS, catalog};
+use std::sync::LazyLock;
 use storage::Library;
 use trial::Trial;
 
@@ -24,7 +25,6 @@ const CARDS: usize = 11;
 const DECKS: usize = 8;
 const ROSTER: usize = 6;
 const CATEGORIES: [&str; 8] = ["LOG", "INF", "TNK", "REC", "AA", "ART", "HEL", "AIR"];
-const RANKS: [&str; 3] = ["Trained", "Veteran", "Elite"];
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Edit {
@@ -117,7 +117,7 @@ impl Armoury {
             enlarged: false,
             last_click: None,
             pinned_rank: 0,
-            opponent: 4,
+            opponent: catalog().starter_for_seat(1, 0),
             trial: Trial::default(),
             inspecting: false,
             analysis: false,
@@ -230,7 +230,7 @@ impl Armoury {
             Edit::Import => match clipboard.fetch_text().poll_result() {
                 Some(Ok(code)) => storage::import(&code).map(|deck| {
                     self.set_draft(deck);
-                    self.status = "Imported a copy. Review and save to use it.".into();
+                    self.status = "Imported an unsaved copy.".into();
                 }),
                 _ => Err("Copy an SS1 deck code first".into()),
             },
@@ -373,7 +373,7 @@ impl Armoury {
                 self.pinned = self.pinned.is_none().then(|| self.focus());
                 self.pinned_rank = self.choice.veterancy;
             }
-            DeckTitle => self.status = "Double-click the title to rename this deck.".into(),
+            DeckTitle => {}
             Cards => self.weapons = false,
             Weapons => self.weapons = true,
             Select(id) => self.load(id),
@@ -381,7 +381,7 @@ impl Armoury {
             Clone => {
                 self.draft.id = storage::unique_id();
                 self.draft.name = copy_name(&self.draft.name);
-                self.status = "Editing a copy. Save to add it to the library.".into();
+                self.status = "Editing an unsaved copy.".into();
             }
             New => {
                 self.set_draft(Deck {
@@ -390,7 +390,7 @@ impl Armoury {
                     division: self.draft.division,
                     ..Default::default()
                 });
-                self.status = "Add cards from the division roster.".into();
+                self.status = "New deck".into();
             }
             Save => self.save()?,
             Delete if self.selected >= catalog().starters.len() => {
@@ -504,10 +504,11 @@ impl Armoury {
 
 fn copy_name(original: &str) -> String {
     let mut text = original.to_owned();
-    while text.encode_utf16().count() > 35 {
+    let suffix = " copy";
+    while text.encode_utf16().count() + suffix.encode_utf16().count() > DECK_NAME_LIMIT {
         text.pop();
     }
-    text + " copy"
+    text + suffix
 }
 
 /// The same candidate drives the stats, weapons and rotating model.
@@ -593,7 +594,7 @@ impl Armoury {
                     _ => continue,
                 }
             };
-            if text.encode_utf16().count() < 40 {
+            if text.encode_utf16().count() < DECK_NAME_LIMIT {
                 text.push(ch);
             }
         }

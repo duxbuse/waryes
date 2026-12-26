@@ -159,7 +159,7 @@ mod tests {
                 assert!(lines.lines.iter().any(|l| l.a.distance(hill.into()) < 150.));
                 let grade = hud::layout(g)
                     .iter()
-                    .any(|i| i.caption().0.ends_with("% grade"));
+                    .any(|i| i.caption().ends_with("% grade"));
                 assert_eq!(grade, !los, "{held:?}");
             }
         };

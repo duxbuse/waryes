@@ -1,7 +1,37 @@
 use super::*;
 use crate::DEPLOYMENT_FRONT as FRONT;
 use std::collections::VecDeque;
-const DELAY: u32 = 3 * HZ;
+const DEPLOYMENT_GAP: f32 = 12.;
+
+impl Aircrew {
+    fn new(slot: usize, veterancy: u32) -> Self {
+        Self {
+            slot,
+            auto_evade_disabled: false,
+            kills: 0,
+            points_destroyed: 0,
+            promotion_points: 0,
+            veterancy,
+        }
+    }
+}
+
+// Allow for the whole deployed model, including a gun trailing its truck.
+fn deployment_radius(card: catalog::Card) -> f32 {
+    let units = &catalog().units;
+    let mover = &units[card.transport.unwrap_or(card.unit)];
+    if card.transport.is_some() && units[card.unit].towed() {
+        DEPLOYMENT_GAP / 2. + movement::DRAWBAR
+    } else if mover.id == "sdf_behemoth" {
+        36.
+    } else if mover.helicopter {
+        15.
+    } else if mover.category == "TNK" {
+        10.
+    } else {
+        DEPLOYMENT_GAP / 2.
+    }
+}
 
 impl State {
     pub(super) fn reset_deployment(&mut self, owner: usize) {
@@ -84,6 +114,55 @@ impl State {
             && sign(team) * (pos[0] - self.deployment_edge(owner, card)) >= 0.
             && (sign(team) * pos[0] >= map.size * FRONT
                 || !map.zones.iter().any(|z| inside(pos, z.pos, z.size)))
+    }
+
+    fn deployed_footprints(&self, team: usize, moving: Option<u32>) -> Vec<(Point, f32)> {
+        self.units
+            .iter()
+            .filter(|u| u.team == team && u.present() && Some(u.id) != moving)
+            .map(|u| {
+                let card = self.account(u.owner).0.cards[u.card];
+                (u.pos, deployment_radius(card))
+            })
+            .collect()
+    }
+
+    // Keep a clear click exact. Otherwise fill compact rings, starting along
+    // the front so repeated placements stay close to the requested depth.
+    fn deployment_spot(
+        &self,
+        owner: usize,
+        card: usize,
+        center: Point,
+        occupied: &[(Point, f32)],
+    ) -> Option<Point> {
+        let radius = deployment_radius(self.account(owner).0.cards[card]);
+        let clear = |p| occupied.iter().all(|&(q, r)| distance(p, q) >= radius + r);
+        if clear(center) {
+            return Some(center);
+        }
+        for ring in 1..=8 {
+            let reach = (DEPLOYMENT_GAP + 1.) * ring as f32;
+            // Sample between the six usual neighbours to fit around obstacles.
+            let samples = 24 * ring;
+            for slot in 0..samples {
+                let angle = slot as f32 * 2. * PI / samples as f32;
+                let p = [
+                    center[0] + reach * angle.sin(),
+                    center[1] + reach * angle.cos(),
+                ];
+                if self.deployable(owner, card, p) && clear(p) && self.map().segment_open(center, p)
+                {
+                    return Some(p);
+                }
+            }
+        }
+        None
+    }
+
+    pub(super) fn reposition_spot(&self, u: &Unit, center: Point) -> Option<Point> {
+        let occupied = self.deployed_footprints(u.team, Some(u.id));
+        self.deployment_spot(u.owner, u.card, center, &occupied)
     }
 
     // Rotate roles after inserting the built-in opening. Repeated ranks and transports keep independent card stock.
@@ -179,11 +258,13 @@ impl State {
                             z,
                         ];
                         if self.deployable(owner, index, point)
-                            && !batch.iter().any(|&(_, p)| distance(point, p) < 12.)
+                            && !batch
+                                .iter()
+                                .any(|&(_, p)| distance(point, p) < DEPLOYMENT_GAP)
                             && !self
                                 .units
                                 .iter()
-                                .any(|u| u.team == team && distance(point, u.pos) < 12.)
+                                .any(|u| u.team == team && distance(point, u.pos) < DEPLOYMENT_GAP)
                         {
                             site = Some(point);
                             break 'spot;
@@ -228,6 +309,63 @@ impl State {
         self.buy_batch(owner, batch, None)
     }
 
+    fn charge_cards(&mut self, owner: usize, cards: impl IntoIterator<Item = usize>) -> bool {
+        let (deck, mut balance, available) = self.account(owner);
+        let mut stock = available.to_vec();
+        for index in cards {
+            let Some(card) = deck.cards.get(index) else {
+                return false;
+            };
+            let Some(next) = balance.checked_sub(card.cost()) else {
+                return false;
+            };
+            if stock.get(index).copied().unwrap_or(0) == 0 {
+                return false;
+            }
+            balance = next;
+            stock[index] -= 1;
+        }
+        if owner < 2 {
+            self.credits[owner] = balance;
+            self.remaining[owner] = stock;
+        } else {
+            let cpu = &mut self.cpu[owner - 2];
+            cpu.credits = balance;
+            cpu.remaining = stock;
+        }
+        true
+    }
+
+    pub(super) fn buy_plane(&mut self, owner: usize, index: usize) -> bool {
+        let Some(&card) = self.account(owner).0.cards.get(index) else {
+            return false;
+        };
+        if catalog().units[card.unit].category != "AIR" {
+            return false;
+        }
+        let Some(slot) = self.free_air_slots(owner).pop() else {
+            return false;
+        };
+        if !self.charge_cards(owner, [index]) {
+            return false;
+        }
+        self.add_to_hangar(owner, index, Aircrew::new(slot, card.veterancy));
+        true
+    }
+
+    fn add_to_hangar(&mut self, owner: usize, card: usize, crew: Aircrew) {
+        self.hangar.push(Aircraft {
+            id: self.next_id,
+            owner,
+            card,
+            crew,
+            service: Service::Refuel,
+            service_until: [0; 3],
+            ready: self.tick,
+        });
+        self.next_id += 1;
+    }
+
     pub(super) fn buy_batch(
         &mut self,
         owner: usize,
@@ -250,17 +388,18 @@ impl State {
             return false;
         }
         let team = self.side(owner);
-        let (deck, mut balance, available) = self.account(owner);
-        let mut stock = available.to_vec();
+        let deck = self.account(owner).0;
         let mut slots = self.free_air_slots(owner);
-        let mut crews = Vec::with_capacity(batch.len());
-        for &Reinforcement {
-            card: index,
-            pos: dest,
-            gate,
-            ..
-        } in batch
-        {
+        let mut occupied =
+            (self.phase == Phase::Lobby).then(|| self.deployed_footprints(team, None));
+        let mut purchases = Vec::with_capacity(batch.len());
+        for mut item in batch.iter().copied() {
+            let Reinforcement {
+                card: index,
+                pos: dest,
+                gate,
+                ..
+            } = item;
             if gate.is_some_and(|i| i >= self.map().entries[team].len()) {
                 return false;
             }
@@ -270,10 +409,9 @@ impl State {
             if station.is_some() && (gate.is_some() || !card.rail_eligible()) {
                 return false;
             }
-            if stock.get(index).copied().unwrap_or(0) == 0
-                || !dest
-                    .iter()
-                    .all(|v| v.is_finite() && v.abs() <= self.map().size * 0.5)
+            if !dest
+                .iter()
+                .all(|v| v.is_finite() && v.abs() <= self.map().size * 0.5)
                 || self.phase == Phase::Lobby && !self.deployable(owner, index, dest)
                 || self.phase == Phase::Playing && catalog().units[card.unit].speed == 0.
                 || self.phase == Phase::Playing
@@ -282,49 +420,34 @@ impl State {
             {
                 return false;
             }
-            crews.push(if catalog().units[card.unit].category == "AIR" {
+            let crew = if catalog().units[card.unit].category == "AIR" {
                 let Some(slot) = slots.pop() else {
                     return false;
                 };
-                Some(Aircrew {
-                    slot,
-                    kills: 0,
-                    points_destroyed: 0,
-                    veterancy: card.veterancy,
-                })
+                Some(Aircrew::new(slot, card.veterancy))
             } else {
+                if let Some(occupied) = &mut occupied {
+                    let Some(pos) = self.deployment_spot(owner, index, dest, occupied) else {
+                        return false;
+                    };
+                    occupied.push((pos, deployment_radius(*card)));
+                    item.pos = pos;
+                }
                 None
-            });
-            let Some(next) = balance.checked_sub(card.cost()) else {
-                return false;
             };
-            balance = next;
-            stock[index] -= 1;
+            purchases.push((item, crew));
         }
-        if owner < 2 {
-            self.credits[owner] = balance;
-            self.remaining[owner] = stock;
-        } else {
-            let cpu = &mut self.cpu[owner - 2];
-            cpu.credits = balance;
-            cpu.remaining = stock;
+        if !self.charge_cards(owner, batch.iter().map(|item| item.card)) {
+            return false;
         }
         if let Some(stop) = station {
             self.load_train(owner, stop, batch);
             return true;
         }
-        for (&item, crew) in batch.iter().zip(crews) {
+        for (item, crew) in purchases {
             if self.phase == Phase::Lobby {
                 if let Some(crew) = crew {
-                    self.hangar.push(Aircraft {
-                        id: self.next_id,
-                        owner,
-                        card: item.card,
-                        crew,
-                        service: Service::Refuel,
-                        ready: 0,
-                    });
-                    self.next_id += 1;
+                    self.add_to_hangar(owner, item.card, crew);
                 } else {
                     self.spawn_pair(owner, item.card, item.pos, None);
                 }
@@ -342,7 +465,7 @@ impl State {
             .rev()
             .find(|d| d.team == team && d.gate == gate)
             .map_or(self.tick, |d| d.tick.max(self.tick));
-        last + DELAY
+        last + DELIVERY_DELAY_TICKS
     }
 
     pub(super) fn enqueue(&mut self, owner: usize, item: Reinforcement, crew: Option<Aircrew>) {
@@ -383,7 +506,7 @@ impl State {
                 pos,
                 hp: data.hp,
                 supply_points: data.supply_capacity,
-                morale: 100.,
+                morale: Unit::MAX_MORALE,
                 heading: if team == 0 { 0. } else { PI },
                 mounted,
                 born: self.tick,
@@ -407,8 +530,10 @@ impl State {
         if let Some(crew) = crew {
             let u = self.units.last_mut().unwrap();
             u.air_slot = Some(crew.slot);
+            u.auto_evade_disabled = crew.auto_evade_disabled;
             u.kills = crew.kills;
             u.points_destroyed = crew.points_destroyed;
+            u.promotion_points = crew.promotion_points;
             u.veterancy = crew.veterancy;
         }
         id
@@ -433,6 +558,65 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_deployment_spaces_transports_around_the_click() {
+        let mut game = State::default();
+        let pos = game.map().entries[0][0];
+        for _ in 0..8 {
+            assert!(game.apply(0, Order::Buy { card: 0, pos }));
+        }
+        assert_eq!(game.units.len(), 16);
+        assert_eq!(game.units[0].pos, pos);
+        let (pairs, _) = game.units.as_chunks::<2>();
+        for (i, [carrier, passenger]) in pairs.iter().enumerate() {
+            assert_eq!(passenger.mounted, Some(carrier.id));
+            assert_eq!(passenger.pos, carrier.pos);
+            assert!(game.deployable(0, carrier.card, carrier.pos));
+            assert!(distance(pos, carrier.pos) <= 48.);
+            for [other, _] in &pairs[..i] {
+                assert!(distance(carrier.pos, other.pos) >= 12.);
+            }
+        }
+    }
+
+    #[test]
+    fn deployment_batch_reserves_space_at_the_front_before_spawning() {
+        let mut game = State::default();
+        let pos = [game.deployment_edge(0, 0), game.map().entries[0][0][1]];
+        assert!(game.purchase(0, &[(0, pos); 4]));
+        let mut placed = Vec::new();
+        for u in game.units.iter().filter(|u| u.present()) {
+            assert!(game.deployable(0, u.card, u.pos));
+            assert!(placed.iter().all(|&p| distance(p, u.pos) >= 12.));
+            placed.push(u.pos);
+        }
+        assert_eq!(placed.len(), 4);
+    }
+
+    #[test]
+    fn reposition_keeps_clear_of_allies_and_ignores_its_own_transport_pair() {
+        let mut game = State::default();
+        assert!(game.add_guest(0, game.decks[0].clone()));
+        let pos = game.map().entries[0][0];
+        assert!(game.apply(2, Order::Buy { card: 0, pos }));
+        let id = game.next_id;
+        let start = game.map().entries[0][1];
+        assert!(game.apply(
+            0,
+            Order::Buy {
+                card: 0,
+                pos: start
+            }
+        ));
+        assert!(game.command(0, &[id], Action::Reposition([pos[0] + 1., pos[1]]), false));
+        let landing = game.units[2].pos;
+        assert!((12.0..=28.0).contains(&distance(landing, pos)));
+        assert_eq!(game.units[0].pos, pos);
+        assert_eq!(game.units[3].pos, landing);
+        assert!(game.command(0, &[id], Action::Reposition(landing), false));
+        assert_eq!(game.units[2].pos, landing);
+    }
 
     #[test]
     fn cancel_a_deployed_card_once_including_all_its_passengers() {

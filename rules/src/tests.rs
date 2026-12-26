@@ -48,15 +48,31 @@ fn wave_uses_the_chosen_route_and_rejects_a_bad_gate_atomically() {
 }
 
 #[test]
-fn every_board_uses_the_same_51_minute_clock_and_scaled_target() {
+fn every_board_has_a_40_minute_limit_and_a_2000_point_goal() {
     for map_id in 0..maps::COUNT {
         let state = State {
             map_id,
             ..Default::default()
         };
-        let payout: u32 = state.map().zones.iter().map(|z| z.points).sum();
-        assert_eq!(state.regulation(), 51 * 60 * HZ, "{}", state.map().name);
-        assert_eq!(state.goal(), 255 * payout);
-        assert_eq!((state.regulation() - 1) / INCOME_TICKS, 50);
+        assert_eq!(state.duration(), 40 * 60 * HZ, "{}", state.map().name);
+        assert_eq!(state.goal(), 2_000);
+        assert_eq!((state.regulation() - 1) / INCOME_TICKS, 39);
     }
+}
+
+#[test]
+fn default_match_uses_the_first_starter_of_each_faction() {
+    let all = catalog::catalog();
+    let first = &all.starters[0];
+    let faction = |deck: &Deck| &all.divisions[deck.division].faction;
+    let other = all
+        .starters
+        .iter()
+        .position(|d| faction(d) != faction(first))
+        .unwrap();
+    assert_eq!(first.opponent(), other);
+    assert_eq!(
+        State::default().decks,
+        [first.clone(), all.starters[other].clone()]
+    );
 }

@@ -3,6 +3,7 @@
 mod atmosphere;
 mod buildings;
 mod crater;
+mod daylight;
 mod effects;
 mod freight;
 pub(crate) use effects::Craters;
@@ -10,6 +11,7 @@ mod marks;
 mod models;
 mod motion;
 mod preview;
+mod relay;
 mod smoke;
 mod squads;
 use super::*;
@@ -31,8 +33,10 @@ pub(super) struct Art {
     chassis: Vec<Handle<Mesh>>,
     rigs: Vec<Rig>,
     riflemen: [Rig; 2],
+    jumpers: [Rig; 2],
     previews: preview::Gallery,
     freight: [[usize; 3]; 2],
+    relay: [usize; 3],
     earthworks: usize,
     paint: Handle<StandardMaterial>,
     markings: Handle<Mesh>,
@@ -52,16 +56,22 @@ struct Rig {
 }
 
 impl Rig {
-    fn infantry(team: usize, leader: bool, store: &mut impl FnMut(Mesh) -> usize) -> Self {
-        let body = store(models::soldier(team, leader, None, 0.));
+    fn infantry(
+        team: usize,
+        leader: bool,
+        jump: bool,
+        store: &mut impl FnMut(Mesh) -> usize,
+    ) -> Self {
+        let body = store(models::soldier(team, leader, jump, None, 0.));
         for i in 0..STEPS {
             let phase = std::f32::consts::TAU * i as f32 / STEPS as f32;
-            store(models::soldier(team, leader, Some(phase), 0.));
+            store(models::soldier(team, leader, jump, Some(phase), 0.));
         }
         for i in 1..=CROUCH_STEPS {
             store(models::soldier(
                 team,
                 leader,
+                jump,
                 None,
                 i as f32 / CROUCH_STEPS as f32,
             ));
@@ -81,6 +91,7 @@ pub(super) fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
 ) {
+    let sky = daylight::MENU;
     commands.spawn((
         Camera3d::default(),
         Projection::Orthographic(OrthographicProjection {
@@ -95,7 +106,7 @@ pub(super) fn setup(
             ..Bloom::OLD_SCHOOL
         },
         DistanceFog {
-            color: Color::srgba(0.23, 0.28, 0.37, 0.63),
+            color: sky.haze,
             directional_light_color: Color::NONE,
             falloff: FogFalloff::Linear {
                 start: 95.,
@@ -105,14 +116,14 @@ pub(super) fn setup(
         },
     ));
     commands.insert_resource(GlobalAmbientLight {
-        color: Color::srgb(0.58, 0.68, 1.),
-        brightness: 405.,
+        color: sky.ambient,
+        brightness: sky.brightness,
         ..default()
     });
     commands.spawn((
         DirectionalLight {
-            color: Color::srgb(0.8, 0.86, 1.),
-            illuminance: 3900.,
+            color: sky.sun,
+            illuminance: sky.illuminance,
             shadow_maps_enabled: true,
             ..default()
         },
@@ -122,7 +133,7 @@ pub(super) fn setup(
             ..default()
         }
         .build(),
-        Transform::from_xyz(-55., 61., -41.).looking_at(Vec3::ZERO, Vec3::Y),
+        sky.pose(),
     ));
     let mut chassis = vec![];
     let mut rigs = Vec::new();
@@ -132,8 +143,13 @@ pub(super) fn setup(
     };
     for team in 0..2 {
         for kind in models::KINDS {
-            if kind == models::Kind::Squad {
-                rigs.push(Rig::infantry(team, true, &mut store));
+            if kind.squad() {
+                rigs.push(Rig::infantry(
+                    team,
+                    true,
+                    kind == models::Kind::JumpSquad,
+                    &mut store,
+                ));
                 continue;
             }
             let parts = models::parts(team, kind, None);
@@ -157,9 +173,11 @@ pub(super) fn setup(
             });
         }
     }
-    let riflemen = std::array::from_fn(|team| Rig::infantry(team, false, &mut store));
+    let riflemen = std::array::from_fn(|team| Rig::infantry(team, false, false, &mut store));
+    let jumpers = std::array::from_fn(|team| Rig::infantry(team, false, true, &mut store));
     let previews = preview::Gallery::new(&mut store);
     let freight = std::array::from_fn(|team| models::rolling_stock(team).map(&mut store));
+    let relay = models::relay().map(&mut store);
     let earthworks = chassis.len();
     for heavy in [false, true] {
         for ruined in [false, true] {
@@ -207,8 +225,10 @@ pub(super) fn setup(
         chassis,
         rigs,
         riflemen,
+        jumpers,
         previews,
         freight,
+        relay,
         earthworks,
         paint: mats.add(StandardMaterial {
             perceptual_roughness: 0.61,
@@ -261,6 +281,7 @@ pub(super) struct Pool {
     visible: usize,
     field: bool,
     quality: Option<settings::Quality>,
+    daylight: daylight::Cycle,
     poses: motion::Poses,
     air: atmosphere::Air,
 }
@@ -316,6 +337,9 @@ pub(super) fn position_jump(u: &Unit, delta: Vec2) -> bool {
 /// The navigation road band includes verges, so measure the actual lane.
 fn vehicle_lift(g: &Game, p: Vec2) -> f32 {
     let map = g.map();
+    if map.cleared(p.into()) {
+        return 0.;
+    }
     let radius = terrain::PAVEMENT_METRES * 0.5;
     let at_gate = map
         .entries
@@ -340,7 +364,9 @@ fn vehicle_lift(g: &Game, p: Vec2) -> f32 {
 }
 
 fn elevation(g: &Game, u: &Unit, p: Vec2) -> f32 {
-    if u.airborne() || g.metres_per_pixel() > 3. {
+    if u.close.flight_ticks > 0 {
+        u.close.height()
+    } else if u.airborne() || g.metres_per_pixel() > 3. {
         role(u).altitude() * (1. - u.landing_ticks as f32 / isle_rules::LANDING_TICKS as f32)
     } else {
         vehicle_lift(g, p)
@@ -751,12 +777,19 @@ pub(super) fn animate(
     mut commands: Commands,
     art: Res<Art>,
     (mut pool, mut squads): (Local<Pool>, Local<squads::Squads>),
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut camera: Single<(Entity, &mut Transform, &mut Projection), With<Camera3d>>,
-    mut sun: Single<(&mut DirectionalLight, &mut CascadeShadowConfig)>,
+    (mut meshes, mut ambient): (ResMut<Assets<Mesh>>, ResMut<GlobalAmbientLight>),
+    mut camera: Single<(Entity, &mut Transform, &mut Projection, &mut DistanceFog), With<Camera3d>>,
+    mut sun: Single<
+        (
+            &mut DirectionalLight,
+            &mut CascadeShadowConfig,
+            &mut Transform,
+        ),
+        Without<Camera3d>,
+    >,
 ) {
     let center = g.center();
-    let (id, pose, projection) = &mut *camera;
+    let (id, pose, projection, fog) = &mut *camera;
     let quality = g.settings.quality;
     if pool.quality != Some(quality) {
         commands.insert_resource(DirectionalLightShadowMap {
@@ -793,7 +826,15 @@ pub(super) fn animate(
             viewport_width: g.span(),
         };
     }
-    let (light, shadows) = &mut *sun;
+    let (light, shadows, sun_pose) = &mut *sun;
+    if let Some(sky) = pool.daylight.advance(&g) {
+        light.color = sky.sun;
+        light.illuminance = sky.illuminance;
+        **sun_pose = sky.pose();
+        ambient.color = sky.ambient;
+        ambient.brightness = sky.brightness;
+        fog.color = sky.haze;
+    }
     if light.shadow_maps_enabled != g.settings.shadows {
         light.shadow_maps_enabled = g.settings.shadows;
     }
@@ -836,6 +877,7 @@ pub(super) fn animate(
     squads.begin(&g, seconds);
     pool.air
         .begin(&g, if g.room == Room::Home { seconds } else { dt });
+    let arrival = pool.field.then(|| relay::Arrival::at(&g)).flatten();
     if pool.field {
         let mut mesh = meshes.get_mut(&art.markings).expect("field markings");
         let mut painter = Painter::begin(&g, &mut mesh);
@@ -856,7 +898,7 @@ pub(super) fn animate(
                     continue;
                 }
             } else if u.mounted.is_some() {
-                if squads::Squads::near(&g, p) && role(u) == models::Kind::Squad {
+                if squads::Squads::near(&g, p) && role(u).squad() {
                     squads.inside(u);
                 }
                 continue;
@@ -868,6 +910,7 @@ pub(super) fn animate(
             let projected = unit_anchor(&g, u, p.into());
             // The Behemoth's gun can remain on screen well past the hull centre.
             let margin = margin.max(3.6 * role(u).metres() / painter.metres_per_pixel);
+            let margin = margin.max(pool.air.trail_margin(u, painter.metres_per_pixel));
             if projected.min_element() < -margin || (g.size - projected).min_element() < -margin {
                 continue;
             }
@@ -883,12 +926,12 @@ pub(super) fn animate(
                 continue;
             }
             if u.building.is_some() {
-                if class == models::Kind::Squad {
+                if class.squad() {
                     squads.inside(u);
                 }
                 continue;
             }
-            if class == models::Kind::Squad {
+            if class.squad() {
                 let squad = squads.update(&g, u, p / scale, dt);
                 for (part, pose) in squad.figures(&painter, &art, u, kind) {
                     pool.place(&mut commands, &art, count, part, pose);
@@ -900,6 +943,9 @@ pub(super) fn animate(
             let motion = pool.poses.update(&g, u, p / scale, dt);
             pool.air.vehicle(u, t, motion);
             let (body, t) = motion.body(u, t, rig);
+            if class == models::Kind::Jet {
+                pool.air.jet(&g, u, t);
+            }
             pool.place(&mut commands, &art, count, body, t);
             count += 1;
             if let Some(mount) = rig.mount {
@@ -915,10 +961,14 @@ pub(super) fn animate(
                 }
             }
         }
-        painter.trains(&art, |part, transform| {
+        let mut place = |part, transform| {
             pool.place(&mut commands, &art, count, part, transform);
             count += 1;
-        });
+        };
+        painter.trains(&art, &mut place);
+        if let Some(drop) = &arrival {
+            painter.relay(&art, drop, &mut place);
+        }
         // The footprint of an empty or ruined site still matches its hit box.
         let state = g.state();
         for id in g.map().site_count()..state.buildings.len() {
@@ -962,7 +1012,14 @@ pub(super) fn animate(
         }
         painter.ink.finish(&mut mesh);
     }
-    pool.air.draw(&g, pose, &art, &mut meshes, &mut commands);
+    pool.air.draw(
+        &g,
+        pose,
+        &art,
+        &mut meshes,
+        &mut commands,
+        arrival.filter(relay::Arrival::emitting),
+    );
     for &(id, _) in pool.slots.iter().take(pool.visible).skip(count) {
         commands.entity(id).insert(Visibility::Hidden);
     }
@@ -1226,7 +1283,7 @@ fn a_crater_survives_the_blast_and_seeking_back_hides_it_until_landing() {
     g.view.state.combat.push(CombatEvent {
         id: 1,
         tick: HZ,
-        source: Some(Launch { unit: gun, slot: 0 }),
+        source: Some(Launch::new(gun, 0)),
         impact: Some(Impact {
             pos,
             unit: None,

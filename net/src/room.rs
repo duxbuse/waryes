@@ -8,13 +8,17 @@ use super::{
     wire::{Admission, Claim},
 };
 use iroh::{Endpoint, endpoint::Connection};
-use isle_rules::{HZ, Order, State};
+use isle_rules::{HZ, Order, PLAYER_LIMIT, State};
 use std::time::Duration;
 use tokio::{
     sync::{mpsc, watch},
     task::JoinSet,
     time::{Instant, interval, timeout},
 };
+
+// Roster header (tag, map, seat) or reconnect count, plus one byte per player.
+pub(super) const MAX_ROSTER_BYTES: usize = 3 + PLAYER_LIMIT;
+pub(super) const MAX_WAITING_BYTES: usize = 1 + PLAYER_LIMIT;
 
 pub(super) enum Event {
     Order(usize, u32, u64, Order),
@@ -120,7 +124,9 @@ impl Lobby {
     pub fn switch_target(&self) -> Option<usize> {
         let me = self.seats.get(self.me)?;
         let target = 1 - me.team;
-        (me.present && !me.cpu && self.seats.iter().filter(|s| s.team == target).count() < 5)
+        (me.present
+            && !me.cpu
+            && self.seats.iter().filter(|s| s.team == target).count() < isle_rules::TEAM_LIMIT)
             .then_some(target)
     }
 
@@ -141,7 +147,7 @@ impl Lobby {
     pub(super) fn read(bytes: &[u8]) -> anyhow::Result<View> {
         use anyhow::ensure;
         ensure!(
-            (5..=13).contains(&bytes.len()) && bytes[0] == 0,
+            (5..=MAX_ROSTER_BYTES).contains(&bytes.len()) && bytes[0] == 0,
             "Invalid roster size"
         );
         let map = bytes[1] as usize;
@@ -172,7 +178,9 @@ impl Lobby {
             });
         }
         ensure!(
-            counts.into_iter().all(|n| n <= 5) && present.contains(&0) && present.contains(&me),
+            counts.into_iter().all(|n| n <= isle_rules::TEAM_LIMIT)
+                && present.contains(&0)
+                && present.contains(&me),
             "Invalid roster"
         );
         let status = if counts.contains(&0) {
@@ -192,7 +200,7 @@ impl Lobby {
 }
 
 // While awaiting reconnects, a short control frame replaces state snapshots.
-// No game state can encode to eleven or fewer bytes. The frame contains only
+// Game snapshots are larger than either control frame. The frame contains only
 // the expected count and occupied indices. Tickets never go to other guests.
 fn waiting(present: &[usize], total: usize) -> Vec<u8> {
     let mut packet = ((present.len() + 1) as u32).to_le_bytes().to_vec();
@@ -206,11 +214,11 @@ pub(super) fn read_waiting(bytes: &[u8]) -> anyhow::Result<(Vec<usize>, String)>
         anyhow::bail!("Empty room message")
     };
     anyhow::ensure!(
-        (2..=10).contains(&total)
+        (2..=PLAYER_LIMIT).contains(&usize::from(total))
             && seats.len() <= total as usize
             && seats.first() == Some(&0)
             && seats.windows(2).all(|pair| pair[0] < pair[1])
-            && seats.last().is_some_and(|&n| n < 10),
+            && seats.last().is_some_and(|&n| usize::from(n) < PLAYER_LIMIT),
         "Invalid waiting room"
     );
     Ok((
@@ -226,7 +234,7 @@ pub(super) fn read_waiting(bytes: &[u8]) -> anyhow::Result<(Vec<usize>, String)>
 fn publish(
     seats: &[Seat],
     state: &State,
-    receipts: &[Receipts; 10],
+    receipts: &[Receipts; PLAYER_LIMIT],
     output: &Output,
     host_lobby: bool,
 ) -> Result<()> {
@@ -320,7 +328,7 @@ pub(super) async fn host(
         .skip(1)
         .map(|id| Seat::new(ep, lan, id))
         .collect::<Result<Vec<_>>>()?;
-    if seats.is_empty() || seats.len() > 9 {
+    if seats.is_empty() || seats.len() >= PLAYER_LIMIT {
         return Err("Invalid number of players");
     }
     let (events, mut incoming) = mpsc::channel(128);

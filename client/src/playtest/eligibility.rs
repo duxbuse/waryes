@@ -63,7 +63,7 @@ fn arrange(g: &mut Game, ids: [u32; 3], stage: usize) {
     g.cursor = Some(match stage {
         0 => hud::layout(g)
             .into_iter()
-            .find(|item| item.action.is_none() && item.caption().0 == "Unload")
+            .find(|item| item.action.is_none() && item.caption() == "Unload")
             .expect("a tank has no cargo to unload")
             .rect
             .center(),

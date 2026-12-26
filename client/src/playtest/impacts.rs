@@ -171,10 +171,10 @@ fn stage(g: &mut Game, frame: i32) {
     state.combat.push(CombatEvent {
         id: frame as u32 + 1,
         tick: state.tick,
-        source: Some(Launch {
-            unit: CombatUnit::from(&state.units[gun]),
-            slot: usize::from(cut == 0),
-        }),
+        source: Some(Launch::new(
+            CombatUnit::from(&state.units[gun]),
+            usize::from(cut == 0),
+        )),
         impact: Some(Impact {
             pos: victim.pos,
             unit: Some(CombatUnit::from(victim)),
@@ -239,6 +239,7 @@ fn crater_stage(g: &mut Game, frame: i32) {
     }
     state.units.clear();
     state.combat.clear();
+    let mut holes = vec![];
     // Stagger the three launches to land together. The tank remains in frame for scale.
     for (id, name, when, x, z, tx, tz) in [
         (1, "sdf_tremor_cannon", 12, 475., 22., 21., -8.),
@@ -255,14 +256,19 @@ fn crater_stage(g: &mut Game, frame: i32) {
             morale: 100.,
             ..default()
         };
+        if frame >= 28
+            && let Some(radius) = catalog().units[kind].weapons[0].terrain_destruction
+        {
+            holes.push(maps::Crater {
+                pos: [centre[0] + tx, centre[1] + tz],
+                radius,
+            });
+        }
         if frame == when {
             state.combat.push(CombatEvent {
                 id,
                 tick: state.tick,
-                source: Some(Launch {
-                    unit: CombatUnit::from(&gun),
-                    slot: 0,
-                }),
+                source: Some(Launch::new(CombatUnit::from(&gun), 0)),
                 impact: Some(Impact {
                     pos: [centre[0] + tx, centre[1] + tz],
                     unit: None,
@@ -272,6 +278,7 @@ fn crater_stage(g: &mut Game, frame: i32) {
         }
         state.units.push(gun);
     }
+    state.terrain = holes.into();
 }
 
 #[test]
@@ -301,6 +308,7 @@ fn crater_salvo_reaches_visible_land_and_outlasts_the_blast() {
             hits.push((event.tick, audio::family(&gun.id).unwrap()));
         }
     }
+    assert_eq!(g.state().terrain.craters().len(), 2);
     assert_eq!(hits.len(), 3);
     assert!(hits.windows(2).all(|pair| pair[0].0 < pair[1].0));
     assert_eq!(hits[0].1, audio::Sound::Artillery);

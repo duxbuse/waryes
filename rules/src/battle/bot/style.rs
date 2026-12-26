@@ -41,10 +41,12 @@ impl PlayStyle {
             match unit.category.as_str() {
                 "INF" => {
                     infantry += weight;
-                    if c.veterancy >= 2 {
+                    if c.veterancy >= catalog::MAX_VETERANCY {
                         elite += weight;
                     }
-                    if let Some(t) = c.transport {
+                    if unit.assault_bike() {
+                        fast += weight;
+                    } else if let Some(t) = c.transport {
                         let carrier = &units[t];
                         if carrier.can_fly() {
                             air += weight;
@@ -122,7 +124,7 @@ impl PlayStyle {
             Self::Motorised => fast_transport(mover),
             Self::InfantrySupport => card.cost() <= 80,
             Self::TankPush => unit.armor[0] >= 150.,
-            Self::UrbanInfantry => card.veterancy >= 2,
+            Self::UrbanInfantry => card.veterancy >= catalog::MAX_VETERANCY,
             Self::AirPower => mover.can_fly(),
             Self::Recon => mover.forward > 0. || unit.forward > 0.,
             Self::CombinedArms => false,

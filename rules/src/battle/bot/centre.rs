@@ -171,7 +171,7 @@ impl Centre {
                     && u.on_foot()
                     && u.building.is_some()
                     && objectives::can_guard(u)
-                    && inside(u.pos, z.pos, z.size)
+                    && inside(u.pos, s.zone_position(z.pos), z.size)
             })
             .count();
         defenders > 0
@@ -182,7 +182,11 @@ impl Centre {
             && defenders
                 >= risks
                     .iter()
-                    .filter(|c| !c.airborne && c.confidence == 1. && inside(c.pos, z.pos, z.size))
+                    .filter(|c| {
+                        !c.airborne
+                            && c.confidence == 1.
+                            && inside(c.pos, s.zone_position(z.pos), z.size)
+                    })
                     .count()
     }
 
@@ -372,7 +376,9 @@ impl Plan {
             return;
         }
         c.released |= s.map().zones.iter().zip(&s.zones).any(|(z, control)| {
-            control.owner == Some(team) && !control.contested && inside(flyer.pos, z.pos, z.size)
+            control.owner == Some(team)
+                && !control.contested
+                && inside(flyer.pos, s.zone_position(z.pos), z.size)
         });
     }
 }
@@ -603,7 +609,7 @@ mod tests {
     fn opening_force_secures_cover_before_the_flyer_enters() {
         for deck in [3, 6] {
             let mut s = opening(deck);
-            let z = &s.map().zones[5];
+            let z = &maps::get(s.map_id).zones[5];
             let mut defended = false;
             while s.tick < 20 * INCOME_TICKS && s.zones[5].owner != Some(0) {
                 s.step();

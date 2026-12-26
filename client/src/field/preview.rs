@@ -1,6 +1,7 @@
 //! Armoury turntable. Fit the entire revolution once, including turrets,
 //! barrels and rotors, so a rotating chassis never changes apparent scale.
 use super::*;
+#[cfg(test)]
 use models::Kind;
 
 const ELEVATION: f32 = 0.49;
@@ -66,7 +67,7 @@ pub(super) struct Gallery {
 fn key(id: usize, faction: usize) -> (usize, usize, u32) {
     let unit = &catalog().units[id];
     let kind = models::classify(unit);
-    let troops = if kind == Kind::Squad {
+    let troops = if kind.squad() {
         unit.model_count.max(1)
     } else {
         1

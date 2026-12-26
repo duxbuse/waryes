@@ -50,7 +50,7 @@ impl State {
         // Deliveries append at the end of the previous step. Choose a route
         // before their first movement tick, even between strategy decisions.
         if self.tick > 0 {
-            let map = self.map();
+            let map = &self.map().clone();
             for u in self
                 .units
                 .iter_mut()
@@ -67,9 +67,15 @@ impl State {
         if self.tick.is_multiple_of(HZ / 2) {
             self.relocate_batteries(owner);
         }
-        let interval = [720, 420, 240][difficulty];
+        // Strategy review and tactical reaction periods, in seconds.
+        const PERIODS: [(u32, u32); DIFFICULTIES.len()] = [(12, 3), (7, 2), (4, 1)];
+        let (review_seconds, reaction_seconds) = PERIODS[difficulty];
+        let interval = review_seconds * HZ;
         let review = self.tick.is_multiple_of(interval) || self.tick.is_multiple_of(INCOME_TICKS);
-        let reaction = [3, 2, 1][difficulty] * HZ;
+        let reaction = reaction_seconds * HZ;
+        if review || self.tick.is_multiple_of(reaction) {
+            self.assault_orders(owner);
+        }
         if review || self.tick.is_multiple_of(reaction) && self.needs_smoke(owner) {
             if self.bot_memory.plans.len() <= owner {
                 self.bot_memory.plans.resize_with(owner + 1, Plan::default);
@@ -88,7 +94,7 @@ impl State {
 
     fn decide(&mut self, owner: usize, plan: &mut Plan) {
         let team = self.side(owner);
-        let map = self.map();
+        let map = &self.map().clone();
         let style = PlayStyle::from_deck(self.account(owner).0);
         let swift = matches!(style, PlayStyle::Recon | PlayStyle::AirPower);
         let enemies = self.contacts(team);
@@ -125,7 +131,7 @@ impl State {
         let mut relay = self
             .relay
             .as_ref()
-            .filter(|r| r.recovered.is_none() && self.scores[team] < self.scores[1 - team])
+            .filter(|r| !r.resolved && r.can_pull(team))
             .map(|r| r.pos);
         for i in 0..self.units.len() {
             let u = &self.units[i];
@@ -133,6 +139,14 @@ impl State {
                 continue;
             }
             let id = u.id;
+            if u.close.engaged
+                || u.close.flight_ticks > 0
+                || u.missile_warning(&self.pending_shots, self.tick + 1)
+                    .is_some()
+                || u.data().melee() && matches!(u.orders.last(), Some(Action::Attack(_)))
+            {
+                continue;
+            }
             if u.data().supply_capacity > 0 || supplied.contains(&id) {
                 continue;
             }
@@ -155,7 +169,10 @@ impl State {
                 continue;
             }
             let u = &self.units[i];
-            let at = map.zones.iter().position(|z| inside(u.pos, z.pos, z.size));
+            let at = map
+                .zones
+                .iter()
+                .position(|z| inside(u.pos, self.zone_position(z.pos), z.size));
             if u.building.is_some() {
                 // Free an excess garrison only if it can actually reach the
                 // objective. Keep the last guard on the flag.
@@ -380,8 +397,18 @@ impl State {
         for (i, assignment) in free {
             let u = &self.units[i];
             let role = self.field_role(u);
-            let Some(j) =
-                assignment.or_else(|| self.priority(team, u.pos, &flags, style, role, &risks))
+            // Nearby friendly flags normally win on travel cost. Send spare
+            // ground troops with the commander once the guards are in place.
+            let push_support = plan.pressing()
+                && !u.can_fly()
+                && !u.indirect()
+                && matches!(role, Role::Infantry | Role::Recon | Role::Armour);
+            let Some(j) = assignment
+                .or_else(|| {
+                    plan.focus
+                        .filter(|&j| push_support && flags[j].needs_reinforcements())
+                })
+                .or_else(|| self.priority(team, u.pos, &flags, style, role, &risks))
             else {
                 let fallback = if u.plane() {
                     Action::Evacuate
@@ -391,7 +418,7 @@ impl State {
                 self.command(owner, &[u.id], fallback, false);
                 continue;
             };
-            let mut dest = map.zones[j].pos;
+            let mut dest = map.zones[j].objective;
             if flags[j].incoming > 0 && !u.can_counter_battery() {
                 dest = self
                     .formation(dest, 1 + flags[j].incoming)
@@ -417,11 +444,12 @@ impl State {
             // Armed mechanized escorts stop to fight. Other loaded
             // transports keep moving until the passengers can deploy.
             let escort = style == PlayStyle::Mechanized && !u.data().weapons.is_empty();
-            let action = if tow || loaded && !escort {
-                Action::Fast(dest)
-            } else {
-                Action::Move(dest)
-            };
+            let action =
+                if tow || loaded && !escort || u.data().jump_pack() || u.data().assault_bike() {
+                    Action::Fast(dest)
+                } else {
+                    Action::Move(dest)
+                };
             let nearby = close_to_enemy(u.pos);
             if self.command(owner, &[u.id], action, false) {
                 if !nearby {
@@ -429,6 +457,9 @@ impl State {
                 }
                 flags[j].support(role, dest);
                 flags[j].incoming += 1;
+                if push_support {
+                    flags[j].approaching += 1;
+                }
             }
         }
         let gate = map.entries[team][1];

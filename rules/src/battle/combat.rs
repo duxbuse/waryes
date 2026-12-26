@@ -4,6 +4,8 @@ use super::*;
 use catalog::{AirDefence, Weapon};
 mod artillery;
 pub use artillery::PendingShell;
+mod direct;
+pub use direct::PendingShot;
 mod mounts;
 
 // A projectile retains its launch conditions even after its gun moves,
@@ -75,18 +77,21 @@ impl Mark {
 }
 
 impl Unit {
-    fn facing_armour(&self, origin: Point, d: f32, anti_air: bool) -> f32 {
+    pub(super) fn hull_face(&self, origin: Point, d: f32) -> usize {
         let dot = ((self.pos[0] - origin[0]) * self.heading.cos()
             + (self.pos[1] - origin[1]) * self.heading.sin())
             / d.max(0.0001);
-        let face = if dot < -0.7 {
+        if dot < -0.7 {
             0
         } else if dot > 0.7 {
             2
         } else {
             1
-        };
-        let armour = self.data().armor[face];
+        }
+    }
+
+    fn facing_armour(&self, origin: Point, d: f32, anti_air: bool) -> f32 {
+        let armour = self.data().armor[self.hull_face(origin, d)];
         if anti_air && self.airborne() {
             armour * 0.25
         } else {
@@ -94,6 +99,10 @@ impl Unit {
         }
     }
 
+    pub const EXPOSURE_TICKS: u32 = 3 * HZ;
+    pub const MAX_MORALE: f32 = 100.;
+    pub const ROUT_MORALE: f32 = 0.;
+    pub(super) const RALLY_MORALE: f32 = 30.;
     pub const SUPPRESSED_MORALE: f32 = 20.;
 
     /// Suppression blocks firing without clearing the weapon's aim.
@@ -104,19 +113,27 @@ impl Unit {
     /// A quiet foot unit benefits from extra stealth in woods and occupied sites.
     /// Return the remaining exposure in ticks, or None outside that cover.
     pub fn concealment_delay(&self, state: &State) -> Option<u32> {
-        (self.present() && self.on_foot() && self.cover(state) > maps::WOODLAND_THRESHOLD)
+        (self.present() && self.infantry_target() && self.cover(state) > maps::WOODLAND_THRESHOLD)
             .then(|| self.exposure_ticks(state.tick))
     }
 
-    fn exposure_ticks(&self, tick: u32) -> u32 {
+    pub(super) fn spawn_protected(&self, tick: u32) -> bool {
+        self.born != 0 && tick.saturating_sub(self.born) < 2 * HZ
+    }
+
+    pub(super) fn exposure_ticks(&self, tick: u32) -> u32 {
         self.shot.map_or(0, |(when, _)| {
-            (3 * HZ).saturating_sub(tick.saturating_sub(when))
+            Self::EXPOSURE_TICKS.saturating_sub(tick.saturating_sub(when))
         })
     }
 
     fn cover(&self, state: &State) -> f32 {
-        if let Some(site) = self.building.and_then(|b| state.building(b)) {
+        if self.close.flight_ticks > 0 {
+            0.
+        } else if let Some(site) = self.building.and_then(|b| state.building(b)) {
             if site.heavy { 0.8 } else { 0.5 }
+        } else if self.on_foot() && self.mounted.is_none() && state.map().infantry_cover(self.pos) {
+            0.4
         } else {
             state.map().cover(self.pos)
         }
@@ -132,24 +149,30 @@ impl Unit {
         self.data().category == "ART" || self.data().tags.iter().any(|t| t == "indirect_fire")
     }
 
-    fn power(&self) -> f32 {
+    pub(super) fn power(&self) -> f32 {
         let count = self.data().model_count.max(1) as f32;
         (self.hp / self.data().hp * count).ceil().clamp(1., count) / count
+    }
+
+    pub fn promotion_cost(&self) -> Option<u32> {
+        let d = self.data();
+        let limit = d.max_veterancy.unwrap_or(catalog::MAX_VETERANCY);
+        (self.veterancy < limit && d.cost > 0).then_some(d.cost)
     }
 
     fn credit_kill(&mut self, value: u32) {
         self.kills += 1;
         self.points_destroyed += value;
-        let rank = if self.kills >= 7 {
-            2
-        } else {
-            u32::from(self.kills >= 3)
+        let Some(cost) = self.promotion_cost() else {
+            return;
         };
-        let rank = rank.min(self.data().max_veterancy.unwrap_or(2));
-        if rank > self.veterancy {
-            self.veterancy = rank;
+        // Preserve earlier progress but never bank extra ranks from one kill.
+        self.promotion_points += value.min(cost);
+        if self.promotion_points >= cost {
+            self.promotion_points -= cost;
+            self.veterancy += 1;
             self.hp = (self.hp + self.data().hp * 0.2).min(self.data().hp);
-            self.morale = (self.morale + 30.).min(100.);
+            self.morale = (self.morale + 30.).min(Self::MAX_MORALE);
         }
     }
 
@@ -225,7 +248,7 @@ impl Unit {
 }
 
 impl AirDefence {
-    // A target class modifier for the game’s instant hit roll. A fast pass
+    // A target class modifier for the hit roll. A fast pass
     // also shortens the time available to finish aiming.
     fn accuracy_factor(self, target: &Unit) -> f32 {
         match (self, target.target_class()) {
@@ -280,10 +303,10 @@ impl Weapon {
 
     fn aim_ticks(&self, class: TargetClass, rank: u32) -> f32 {
         let seconds = match class {
-            TargetClass::Plane => self.plane_aim.unwrap_or(self.aim),
-            _ => self.aim,
+            TargetClass::Plane => self.plane_aim_at(rank),
+            _ => self.aim_at(rank),
         };
-        catalog::crew_time(seconds, rank) * HZ as f32
+        seconds * HZ as f32
     }
 
     // Short-range payloads can take longer to aim than it takes to fly
@@ -299,6 +322,10 @@ impl Weapon {
 
     fn supports(&self, class: TargetClass) -> bool {
         self.damage > 0.
+            && !self
+                .tags
+                .iter()
+                .any(|t| matches!(t.as_str(), "melee" | "sticky"))
             && match class {
                 TargetClass::Ground => self.ground,
                 TargetClass::Plane | TargetClass::Helicopter => self.air,
@@ -310,7 +337,7 @@ impl Weapon {
             && match class {
                 TargetClass::Ground => self.in_ground_range(d),
                 TargetClass::Plane => d <= self.range,
-                TargetClass::Helicopter => d <= self.helicopter_range.unwrap_or(self.range),
+                TargetClass::Helicopter => d <= self.helicopter_reach(),
             }
     }
 }
@@ -375,7 +402,7 @@ impl State {
                 u.can_reach(TargetClass::Ground, distance(p, target)) && self.clear_sight(p, target)
             })
         };
-        let map = self.map();
+        let map = &self.map().clone();
         let u = &mut self.units[i];
         u.clear_aim();
         u.elapsed += 1;
@@ -394,6 +421,16 @@ impl State {
                 .clear_sight_with(from, to, |id| self.buildings[id] > 0.)
     }
 
+    fn direct_sight(&self, shooter: &Unit, target: &Unit) -> bool {
+        if target.airborne() {
+            true
+        } else if shooter.airborne() || shooter.looks_up_at(target) {
+            !smoke_blocks(&self.smoke, shooter.pos, target.pos)
+        } else {
+            self.clear_sight(shooter.pos, target.pos)
+        }
+    }
+
     pub(super) fn visible(&self, u: &Unit) -> bool {
         if !u.present() {
             return false;
@@ -401,7 +438,11 @@ impl State {
         let fired = u.exposure_ticks(self.tick) > 0;
         let manpads = u.data().air_defence == Some(AirDefence::Manpads);
         let airborne = u.airborne();
-        let cover = if u.on_foot() { u.cover(self) } else { 0. };
+        let cover = if u.infantry_target() {
+            u.cover(self)
+        } else {
+            0.
+        };
         // Foot units gain one tier in woodland or occupied sites, capped
         // at Exceptional. The terrain's own concealment still applies.
         let stealth = if !fired && cover > maps::WOODLAND_THRESHOLD {
@@ -422,10 +463,13 @@ impl State {
             } else {
                 0.35
             };
+            if u.building.is_some() && u.building == observer.building {
+                return true;
+            }
             let reduction = if observer.on_foot() { 0.55 } else { 1. };
             let profile = observer.data();
             let sight = if airborne {
-                profile.air_optics.unwrap_or(profile.sight)
+                profile.air_optical_range()
             } else {
                 if observer.plane()
                     && u.plane_launch.is_some_and(|(tick, aircraft)| {
@@ -444,8 +488,9 @@ impl State {
             };
             // Allow one float step for rounding at the inclusive edge.
             // For example, 1,500 m with 60% stealth rounds just below 600 m.
-            let optics =
-                (sight * (1. - exposure * stealth) * (1. - exposure * cover * reduction)).next_up();
+            let optics = (catalog::sight_after_stealth(sight, stealth, exposure)
+                * (1. - exposure * cover * reduction))
+                .next_up();
             let distance_limit = if u.plane() {
                 optics.max(profile.plane_sight).max(profile.air_sight)
             } else if airborne {
@@ -486,12 +531,7 @@ impl State {
         if !u.can_engage(target, d, slot, moved) || !self.visible(target) {
             return None;
         }
-        ((u.indirect() && slot.is_none_or(|s| s == 0))
-            || target.airborne()
-            || (u.looks_up_at(target) || u.airborne())
-                && !smoke_blocks(&self.smoke, u.pos, target.pos)
-            || self.clear_sight(u.pos, target.pos))
-        .then_some(d)
+        ((u.indirect() && slot.is_none_or(|s| s == 0)) || self.direct_sight(u, target)).then_some(d)
     }
 
     // A mount already tracking a second contact can finish its burst when
@@ -585,7 +625,7 @@ impl State {
         start_heading: f32,
     ) -> bool {
         let u = &self.units[i];
-        if u.data().weapons.is_empty() {
+        if u.close.engaged || u.data().weapons.is_empty() {
             return false;
         }
         let moved = u.pos != start;
@@ -634,13 +674,10 @@ impl State {
         let pos = mark.pos(self);
         let d = distance(u.pos, pos);
         let class = mark.class(self);
-        let map = self.map();
+        let map = &self.map().clone();
         // A teammate may be spotting a hidden target for the aircraft.
         let clear = match mark {
-            Mark::Unit(j) if self.units[j].airborne() => true,
-            Mark::Unit(j) if u.looks_up_at(&self.units[j]) => {
-                !smoke_blocks(&self.smoke, u.pos, pos)
-            }
+            Mark::Unit(j) => self.direct_sight(u, &self.units[j]),
             _ if u.airborne() => !smoke_blocks(&self.smoke, u.pos, pos),
             _ => self.clear_sight(u.pos, pos),
         };
@@ -839,38 +876,7 @@ impl State {
             if slot == 0 && u.is_battery() {
                 self.battery_fired(i);
             }
-            // A direct weapon still resolves immediately.
-            let impact = if let Mark::Ground(p) = mark {
-                self.units
-                    .iter()
-                    .enumerate()
-                    .filter(|(j, t)| {
-                        *j != i && t.present() && !t.airborne() && distance(t.pos, p) <= 6.
-                    })
-                    .min_by_key(|(_, t)| (distance(t.pos, p).to_bits(), t.id))
-                    .map(|(j, _)| Mark::Unit(j))
-                    .or_else(|| self.building_at(p).map(Mark::Structure))
-                    .unwrap_or(mark)
-            } else {
-                mark
-            };
-            let reports = self.combat_history.as_ref().map(|_| {
-                let target = match impact {
-                    Mark::Unit(j) => Some(j),
-                    Mark::Structure(_) | Mark::Ground(_) => None,
-                };
-                self.observe_discharge(i, slot, target, pos)
-            });
-            let mut outcome = Outcome::Unaffected;
-            for _ in 0..w.count {
-                outcome = outcome.max(self.resolve(i, impact, d, w, moving));
-                if outcome == Outcome::Destroyed {
-                    break;
-                }
-            }
-            if let Some(reports) = reports {
-                self.record_discharge(reports, outcome);
-            }
+            let outcome = self.fire_direct(i, slot, mark, moving);
             if outcome == Outcome::Destroyed && matches!(mark, Mark::Structure(_)) {
                 return true;
             }
@@ -885,9 +891,43 @@ impl State {
         !queued || pending
     }
 
+    pub(super) fn finish_damage(&mut self, j: usize, source: u32, team: usize) -> bool {
+        let t = &mut self.units[j];
+        t.supply = 0;
+        if !t.alive() {
+            self.bot_memory.record_loss(t, self.tick);
+            self.kills[1 - t.team] += 1;
+            // A carrier and its passengers each have their own price.
+            let value = t.data().cost;
+            if t.team != team
+                && let Some(i) = self.index(source)
+                && self.units[i].alive()
+            {
+                self.units[i].credit_kill(value);
+            }
+            return true;
+        }
+        if t.morale <= Unit::ROUT_MORALE && !t.routing && !t.evacuating() && !t.train() {
+            t.routing = true;
+            t.stop();
+        }
+        false
+    }
+
+    #[cfg(test)]
     fn resolve(&mut self, i: usize, mark: Mark, d: f32, w: &Weapon, moving: bool) -> Outcome {
         let gun = Gun::at_launch(&self.units[i], moving);
         self.resolve_impact(gun, mark, d, w, None)
+    }
+
+    fn strike_terrain(&mut self, weapon: &Weapon, p: Point, seen: [bool; 2]) {
+        if let Some(radius) = weapon.terrain_destruction
+            && self.map().ground(p)
+            && self.map().shore(p) >= 0.
+            && self.building_at(p).is_none()
+        {
+            self.terrain.dig(p, radius, seen);
+        }
     }
 
     fn resolve_impact(
@@ -914,16 +954,17 @@ impl State {
         // MANPADS use the card's rank values throughout their range. A hit
         // takes a fixed number of HP, without a second armour or critical roll.
         let fixed = aa == Some(AirDefence::Manpads);
-        let accuracy = if gun.moving {
+        let base = if gun.moving {
             w.moving_accuracy
                 .expect("moving mount checked before discharge")
         } else {
-            w.accuracy_at(gun.rank)
+            w.accuracy
         };
+        let accuracy = w.range_accuracy(base, ratio, gun.rank);
         let chance = if fixed {
             accuracy
         } else {
-            accuracy * matchup * (1. - 0.3 * ratio) * (1. - cover) * (0.5 + gun.morale / 200.)
+            accuracy * matchup * (1. - cover) * (0.5 + gun.morale / (2. * Unit::MAX_MORALE))
         };
         let hit = blast.map_or_else(|| draw(&mut self.rng), |r| r.accuracy) < chance.clamp(0., 1.);
         let scale = if fixed { 1. } else { 1. + 0.5 * (1. - ratio) };
@@ -962,10 +1003,11 @@ impl State {
                 if t.return_fire && t.team != gun.team {
                     t.retaliate = Some(gun.id);
                 }
-                if t.born != 0 && self.tick.saturating_sub(t.born) < 2 * HZ {
+                if t.spawn_protected(self.tick) {
                     return Outcome::Unaffected;
                 }
-                let armor = w.impact_armour(t, gun.origin, d, aa.is_some());
+                let armor =
+                    w.impact_armour(t, gun.origin, distance(gun.origin, t.pos), aa.is_some());
                 let strength = w.strength(d);
                 let penetrated = hit
                     && (fixed
@@ -998,23 +1040,8 @@ impl State {
                     };
                 t.hp = (t.hp - damage).max(0.);
                 t.morale = (t.morale - morale_loss - damage * 0.5).max(0.);
-                t.supply = 0;
-                if !t.alive() {
-                    self.bot_memory.record_loss(t, self.tick);
-                    self.kills[1 - t.team] += 1;
-                    // A carrier and its passengers each have their own price.
-                    let value = t.data().cost;
-                    if t.team != gun.team
-                        && let Some(i) = self.index(gun.id)
-                        && self.units[i].alive()
-                    {
-                        self.units[i].credit_kill(value);
-                    }
+                if self.finish_damage(j, gun.id, gun.team) {
                     return Outcome::Destroyed;
-                }
-                if t.morale <= 0. && !t.routing && !t.evacuating() && !t.train() {
-                    t.routing = true;
-                    t.stop();
                 }
                 if penetrated {
                     Outcome::Penetration
@@ -1441,6 +1468,447 @@ mod tests {
     }
 
     #[test]
+    fn terrain_destruction_requires_an_opted_in_ground_impact() {
+        let p = [-8600., -200.];
+        for (name, destructive) in [
+            ("vanguard_command_squad", false),
+            ("sdf_bastion_mbt", false),
+            ("vanguard_titan_bomber", true),
+        ] {
+            let mut s = ready_gunner(name);
+            s.units[0].pos = [-8700., -200.];
+            s.fire_direct(0, 0, Mark::Ground(p), false);
+            assert!(s.terrain.craters().is_empty());
+            s.tick = s.pending_shots[0].landing;
+            s.land_shots();
+            assert_eq!(s.map().cleared(p), destructive, "{name}");
+            assert_eq!(s.for_seat(0).map().cleared(p), destructive);
+            assert!(!s.for_seat(1).map().cleared(p));
+        }
+    }
+
+    #[test]
+    fn terrain_destruction_survives_the_loss_of_a_bomb_target() {
+        let mut s = ready_gunner("vanguard_titan_bomber");
+        let p = [-8600., -200.];
+        s.units[0].pos = [-8700., -200.];
+        s.units[1].pos = p;
+        s.units[1].kind = soft_target();
+        s.fire_direct(0, 0, Mark::Unit(1), false);
+        s.units[1].hp = 0.;
+        s.tick = s.pending_shots[0].landing;
+        s.land_shots();
+        assert!(s.map().cleared(p));
+        assert_eq!(s.kills, [0, 0]);
+    }
+
+    #[test]
+    fn terrain_destruction_cover_only_protects_foot_squads_inside_the_bowl() {
+        let (mut s, mut w) = armoured_pair();
+        let p = [-8600., -200.];
+        s.units[0].pos = p;
+        s.units[1].pos = p;
+        s.units[1].kind = soft_target();
+        w.terrain_destruction = Some(8.);
+        s.strike_terrain(&w, p, [true; 2]);
+        assert_eq!(s.units[0].cover(&s), 0.);
+        assert_eq!(s.units[1].cover(&s), 0.4);
+        assert_eq!(s.units[1].concealment_delay(&s), Some(0));
+        s.units[1].pos[0] += 9.;
+        assert_eq!(s.units[1].cover(&s), 0.);
+        s.strike_terrain(&w, p, [true; 2]);
+        s.strike_terrain(&w, p, [true; 2]);
+        assert_eq!(s.terrain.craters().len(), 1);
+        assert_eq!(s.units[1].cover(&s), 0.4);
+        s.units[1].close.flight_ticks = 1;
+        assert_eq!(s.units[1].cover(&s), 0.);
+        for _ in 0..20 {
+            s.strike_terrain(&w, p, [true; 2]);
+        }
+        assert_eq!(s.terrain.craters()[0].radius, maps::Crater::MAX_RADIUS);
+        assert!(!maps::get(s.map_id).cleared(p));
+    }
+
+    #[test]
+    fn terrain_destruction_is_independent_of_wall_damage_and_excludes_water() {
+        let (mut s, mut w) = armoured_pair();
+        w.accuracy = 1.;
+        w.terrain_destruction = None;
+        let before = s.buildings[0];
+        s.resolve(0, Mark::Structure(0), 0., &w, false);
+        assert!(s.buildings[0] < before);
+        assert!(s.terrain.craters().is_empty());
+        w.terrain_destruction = Some(8.);
+        s.strike_terrain(&w, [2200., -2600.], [true; 2]);
+        assert!(s.terrain.craters().is_empty());
+    }
+
+    #[test]
+    fn direct_rounds_and_bombs_wait_for_contact_even_without_a_client() {
+        for (name, ticks) in [
+            ("vanguard_command_squad", 8),
+            ("sdf_bastion_mbt", 8),
+            ("vanguard_titan_bomber", 21),
+        ] {
+            let mut s = ready_gunner(name);
+            s.combat_history = None;
+            s.units[1].kind = soft_target();
+            s.units[1].pos = [100., 0.];
+            let before = s.units[1].clone();
+            s.fire_direct(0, 0, Mark::Unit(1), false);
+            s.tick += ticks - 1;
+            s.land_shots();
+            assert_eq!(s.units[1], before, "{name}");
+            s.tick += 1;
+            s.land_shots();
+            assert!(s.units[1].morale < before.morale, "{name}");
+            assert!(s.pending_shots.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_sidestep_clear_of_a_cannon_round_avoids_the_hit() {
+        let mut s = ready_gunner("sdf_bastion_mbt");
+        let aim = [500., 0.];
+        s.units[1].pos = aim;
+        s.rng = 0;
+        s.fire_direct(0, 0, Mark::Unit(1), false);
+        s.units[1].pos[1] += 12.;
+        let before = s.units[1].clone();
+        s.tick = s.pending_shots[0].landing;
+        s.land_shots();
+        assert_eq!(s.units[1].hp, before.hp);
+        assert_eq!(s.units[1].morale, before.morale);
+        let miss = s.for_seat(0).combat.last().unwrap().impact.unwrap();
+        assert_eq!(miss.outcome, Outcome::Miss);
+        assert_eq!(miss.pos, aim);
+        assert_eq!(miss.unit, None);
+    }
+
+    #[test]
+    fn an_unguided_round_leads_visible_motion_and_cannot_correct_for_a_reversal() {
+        let mut s = ready_gunner("sdf_bastion_mbt");
+        s.units[1].pos = [500., 0.];
+        s.units[1].last_step = [0., 0.5];
+        s.rng = 0;
+        s.fire_direct(0, 0, Mark::Unit(1), false);
+        let view = s.for_seat(0);
+        assert!(view.guidance.is_empty());
+        let ShotStage::Flying { aim, landing, .. } = view.combat[0].source.unwrap().stage else {
+            panic!("expected a visible round")
+        };
+        assert_eq!(aim, [500., 0.5 * (landing - s.tick) as f32]);
+        for direction in [1., -1.] {
+            let mut pass = s.clone();
+            while pass.tick < landing {
+                pass.tick += 1;
+                pass.units[1].pos[1] += direction * 0.5;
+                pass.land_shots();
+            }
+            assert_eq!(pass.units[1].hp < s.units[1].hp, direction > 0.);
+        }
+    }
+
+    #[test]
+    fn pilots_only_evade_incoming_guided_fire_and_watch_for_a_second_missile() {
+        let mut s = ready_gunner("sdf_skysweeper");
+        let fighter = catalog()
+            .units
+            .iter()
+            .position(|u| u.id == "vanguard_star_fighter")
+            .unwrap();
+        s.units[1].kind = fighter;
+        s.units[1].pos = [1800., 0.];
+        s.units[1].veterancy = 2;
+        s.fire_direct(0, 0, Mark::Unit(1), false);
+        let warning = |s: &State, tick| s.units[1].missile_warning(&s.pending_shots, tick);
+        assert_eq!(warning(&s, s.tick + 6), None);
+        s.units[0].kind = catalog()
+            .units
+            .iter()
+            .position(|u| u.id == "sdf_horizon")
+            .unwrap();
+        s.fire_direct(0, 0, Mark::Unit(1), false);
+        let first = s.pending_shots.last().unwrap().landing;
+        assert!(warning(&s, s.tick + 6).is_some());
+        let mut wingman = s.units[1].clone();
+        wingman.id = 3;
+        assert_eq!(wingman.missile_warning(&s.pending_shots, first), None);
+        s.tick += 10;
+        s.fire_direct(0, 0, Mark::Unit(1), false);
+        s.tick = first;
+        s.land_shots();
+        assert!(warning(&s, first + 1).is_some());
+        assert_eq!(warning(&s, first + 11), None);
+    }
+
+    #[test]
+    fn atgm_response_follows_hull_launcher_equipment_across_the_catalogue() {
+        let mut s = ready_gunner("vanguard_missile_tank");
+        s.units[0].ammo.fill(0);
+        s.units[0].pos = [-5900., -300.];
+        s.units[1].pos = [-4900., -300.];
+        for (kind, data) in catalog().units.iter().enumerate() {
+            if data.can_fly() {
+                continue;
+            }
+            let mut run = s.clone();
+            run.units[1].kind = kind;
+            run.fire_direct(0, 0, Mark::Unit(1), false);
+            run.tick += HZ / 5;
+            let vehicle = &run.units[1];
+            assert_eq!(
+                vehicle
+                    .missile_warning(&run.pending_shots, run.tick)
+                    .is_some(),
+                vehicle.has_launcher(),
+                "{}",
+                data.id
+            );
+            if vehicle.has_launcher() {
+                run.advance_units();
+                assert!(run.units[1].smoke_spent, "{}", data.id);
+                assert_eq!(run.canisters.len(), 3, "{}", data.id);
+                assert!(run.units[1].last_step[0] > 0., "{}", data.id);
+            }
+        }
+    }
+
+    #[test]
+    fn auto_smoke_switch_controls_both_responses_without_spending_a_charge() {
+        let mut s = ready_gunner("vanguard_missile_tank");
+        s.units[0].ammo.fill(0);
+        s.units[1].pos = [100., 0.];
+        let mut squad = s.units[1].clone();
+        squad.kind = soft_target();
+        squad.id = 3;
+        squad.pos = [100., 40.];
+        s.units.push(squad);
+        assert_eq!(
+            s.command_count(2, &[2, 3], Action::AutoSmoke(false), true),
+            1
+        );
+        assert!(s.units[1].orders.is_empty());
+        assert!(s.units[1].auto_smoke_disabled);
+        assert!(!s.units[2].auto_smoke_disabled);
+        assert!(s.for_seat(2).units.iter().any(|u| u.auto_smoke_disabled));
+        assert!(s.for_seat(1).units.iter().all(|u| !u.auto_smoke_disabled));
+        s.fire_direct(0, 0, Mark::Unit(1), false);
+        s.tick += HZ / 5;
+        s.advance_units();
+        assert_eq!(s.units[1].pos, [100., 0.]);
+        assert!(!s.units[1].smoke_spent);
+        assert!(s.canisters.is_empty());
+        assert!(s.command(2, &[2], Action::AutoSmoke(true), false));
+        s.tick += 1;
+        s.advance_units();
+        assert!(s.units[1].pos[0] > 100.);
+        assert_eq!(s.canisters.len(), 3);
+        assert!(s.command(2, &[2], Action::AutoSmoke(false), false));
+        let pos = s.units[1].pos;
+        s.tick += 1;
+        s.advance_units();
+        assert_eq!(s.units[1].pos, pos);
+        assert!(s.units[1].smoke_spent);
+    }
+
+    #[test]
+    fn atgm_warning_uses_one_hull_salvo_and_reverses_until_impact() {
+        let mut s = ready_gunner("vanguard_missile_tank");
+        s.units[0].ammo.fill(0);
+        s.rng = 5; // Avoid a rout from this close-range shot.
+        s.units[0].pos = [-5000., 0.];
+        s.units[1].pos = [-4900., 0.];
+        s.units[1].heading = std::f32::consts::PI;
+        s.units[1].orders = vec![Action::Fast([-4920., 0.]), Action::Fast([-4940., 0.])];
+        let orders = s.units[1].orders.clone();
+        s.plan(1);
+        s.fire_direct(0, 0, Mark::Unit(1), false);
+        let landing = s.pending_shots[0].landing;
+        while s.tick < landing {
+            s.tick += 1;
+            s.advance_smoke();
+            s.advance_units();
+        }
+        assert!(s.units[1].smoke_spent);
+        assert_eq!(s.canisters.len(), 3);
+        assert!(
+            s.units[1].morale < 100.,
+            "nearby shot arrives before the screen"
+        );
+        assert!(s.units[1].last_step[0] > 0.);
+        assert_eq!(s.units[1].orders, orders);
+        s.tick += 1;
+        s.advance_units();
+        assert!(s.units[1].last_step[0] < 0.);
+    }
+
+    #[test]
+    fn atgm_reversal_still_works_when_empty_but_ignores_tank_shells() {
+        for (gun, guided) in [("vanguard_missile_tank", true), ("sdf_bastion_mbt", false)] {
+            let mut s = ready_gunner(gun);
+            s.units[0].ammo.fill(0);
+            s.units[1].pos = [1000., 0.];
+            s.units[1].smoke_spent = guided;
+            s.fire_direct(0, 0, Mark::Unit(1), false);
+            s.tick += HZ / 5;
+            s.advance_units();
+            assert_eq!(s.units[1].pos[0] > 1000., guided);
+            assert!(s.canisters.is_empty());
+        }
+    }
+
+    #[test]
+    fn atgm_cannot_resume_tracking_after_smoke_or_loss_of_the_launcher() {
+        let mut s = ready_gunner("vanguard_missile_tank");
+        s.units[1].pos = [100., 0.];
+        s.fire_direct(0, 0, Mark::Unit(1), false);
+        // The team still sees the tank from the original firing position.
+        let mut spotter = s.units[0].clone();
+        spotter.id = 3;
+        s.units.push(spotter);
+        for smoke in [true, false] {
+            let mut pass = s.clone();
+            if smoke {
+                pass.units[0].pos = [0., 60.];
+                pass.smoke.push(SmokeScreen {
+                    team: 1,
+                    pos: [50., 30.],
+                    radius: SmokeCanister::radius(false),
+                    start: s.tick,
+                    end: s.tick + CANISTER_SMOKE_TICKS,
+                });
+            } else {
+                pass.units[0].hp = 0.;
+            }
+            assert!(pass.visible(&pass.units[1]));
+            pass.tick += 1;
+            pass.land_shots();
+            let lost = pass.for_seat(1).guidance[0].1;
+            pass.smoke.clear();
+            pass.units[0].hp = 100.;
+            pass.units[1].pos[1] += 15.;
+            pass.tick += 1;
+            pass.land_shots();
+            assert_eq!(pass.for_seat(1).guidance[0].1, lost);
+        }
+    }
+
+    #[test]
+    fn atgm_smoke_break_makes_contact_rare_but_possible() {
+        let mut s = ready_gunner("vanguard_missile_tank");
+        s.units[0].ammo.fill(0);
+        s.units[0].pos = [-5900., -300.];
+        s.units[1].pos = [-4900., -300.];
+        assert!(s.clear_sight(s.units[0].pos, s.units[1].pos));
+        s.fire_direct(0, 0, Mark::Unit(1), false);
+        let screen = s.tick + HZ / 5 + SmokeCanister::flight_ticks(false);
+        let landing = s.pending_shots[0].landing;
+        assert!(screen < landing);
+        while s.tick + 1 < screen {
+            s.step();
+        }
+        assert!(s.clear_sight(s.units[0].pos, s.units[1].pos));
+        let mut contacts = 0;
+        let mut hits = 0;
+        for seed in 0..100 {
+            let mut pass = s.clone();
+            pass.rng = seed;
+            pass.step();
+            assert!(!pass.clear_sight(pass.units[0].pos, pass.units[1].pos));
+            while pass.tick < landing {
+                pass.step();
+            }
+            contacts += usize::from(pass.units[1].morale < s.units[1].morale);
+            hits += usize::from(pass.units[1].hp < s.units[1].hp);
+        }
+        assert!((1..30).contains(&contacts), "{contacts}");
+        assert!(hits > 0);
+    }
+
+    #[test]
+    fn guided_ground_missile_adjusts_only_visible_launch_reports() {
+        let mut s = ready_gunner("vanguard_missile_tank");
+        s.units[1].pos = [100., 0.];
+        s.fire_direct(0, 0, Mark::Unit(1), false);
+        let launch = s.for_seat(0);
+        assert_eq!(launch.guidance, [(launch.combat[0].id, [100., 0.])]);
+        s.units[1].pos[1] += 10.;
+        s.tick += 1;
+        s.land_shots();
+        let visible = s.for_seat(0);
+        assert!((0.2..0.25).contains(&visible.guidance[0].1[1]));
+        s.units.remove(0);
+        assert!(s.for_seat(0).guidance.is_empty());
+        assert_eq!(s.for_seat(1).guidance.len(), 1);
+    }
+
+    #[test]
+    fn a_departed_target_cannot_transfer_a_hit_to_its_replacement() {
+        let mut s = ready_gunner("sdf_bastion_mbt");
+        s.fire_direct(0, 0, Mark::Unit(1), false);
+        s.units[1].id = 3;
+        let replacement = s.units[1].clone();
+        s.tick = s.pending_shots[0].landing;
+        s.land_shots();
+        assert_eq!(s.units[1], replacement);
+        assert!(s.for_seat(0).combat.iter().all(|e| e.impact.is_none()));
+    }
+
+    #[test]
+    fn ground_fire_checks_the_aim_point_after_movement() {
+        let mut s = ready_gunner("sdf_bastion_mbt");
+        let aim = [80., 0.];
+        s.units[1].pos = aim;
+        s.fire_direct(0, 0, Mark::Ground(aim), false);
+        s.units.push(Unit {
+            id: 3,
+            ..s.units[1].clone()
+        });
+        s.units[1].pos = [88., 0.];
+        s.tick = s.pending_shots[0].landing;
+        s.land_shots();
+        assert_eq!(s.units[1].morale, 100.);
+        assert!(s.units[2].morale < 100.);
+        assert_eq!(
+            s.for_seat(1)
+                .combat
+                .last()
+                .unwrap()
+                .impact
+                .unwrap()
+                .unit
+                .unwrap()
+                .id,
+            3
+        );
+    }
+
+    #[test]
+    fn simultaneous_shots_credit_a_kill_only_once() {
+        let mut s = ready_gunner("sdf_bastion_mbt");
+        s.units[1].kind = soft_target();
+        s.units[1].hp = 0.01;
+        s.rng = 0;
+        for _ in 0..2 {
+            s.fire_direct(0, 0, Mark::Unit(1), false);
+        }
+        assert_eq!(s.kills, [0, 0]);
+        s.tick = s.pending_shots[0].landing;
+        s.land_shots();
+        assert_eq!(s.kills, [1, 0]);
+        assert_eq!(s.units[0].kills, 1);
+        assert_eq!(
+            s.for_seat(1)
+                .combat
+                .iter()
+                .filter(|e| e.impact.is_some())
+                .count(),
+            1
+        );
+    }
+
+    #[test]
     fn both_bastion_guns_survive_one_filtered_tick() {
         let mut s = ready_gunner("sdf_bastion_mbt");
         s.units[1].kind = soft_target();
@@ -1452,16 +1920,25 @@ mod tests {
             assert_eq!(reports[1].source.unwrap().slot, 1);
             assert!(reports[0].id < reports[1].id);
             assert_eq!(reports, s.for_seat(seat).combat);
-            let owner = reports[0].impact.unwrap().unit.unwrap().owner;
-            assert_eq!(owner, if seat == 2 { 1 } else { 2 });
+            assert!(reports.iter().all(|e| e.impact.is_none()));
+            let ShotStage::Flying {
+                target: Some(unit), ..
+            } = reports[0].source.unwrap().stage
+            else {
+                panic!("missing observed target");
+            };
+            assert_eq!(unit.owner, if seat == 2 { 1 } else { 2 });
         }
         assert!(s.for_seat(1).combat_history.is_none());
+        assert!(s.for_seat(1).pending_shots.is_empty());
+        assert_eq!(s.pending_shots.len(), 2);
         assert!(s.apply(0, Order::Forfeit));
         for seat in [0, 1, 2] {
             assert!(s.apply(seat, Order::Rematch));
         }
         assert!(s.combat_history.is_some());
         assert!(s.for_seat(1).combat.is_empty());
+        assert!(s.pending_shots.is_empty());
     }
 
     #[test]
@@ -1864,17 +2341,23 @@ mod tests {
         let mut s = ready_gunner("sdf_bastion_mbt");
         s.units[1].born = s.tick;
         assert!(s.engage(0, Some(Action::Attack(2))));
-        assert!(
-            s.for_seat(0)
-                .combat
-                .iter()
-                .all(|e| e.impact.unwrap().outcome == Outcome::Unaffected)
-        );
+        s.tick = s.pending_shots[0].landing;
+        s.land_shots();
+        let hits: Vec<_> = s
+            .for_seat(0)
+            .combat
+            .into_iter()
+            .filter_map(|e| e.impact)
+            .collect();
+        assert!(!hits.is_empty());
+        assert!(hits.iter().all(|hit| hit.outcome == Outcome::Unaffected));
         s.units[1].born = 0;
         s.units[1].hp = 0.01;
         for _ in 0..20 {
             s.units[0].timers.fill(0.);
             assert!(s.engage(0, Some(Action::Attack(2))));
+            s.tick += Projectile::Round.ticks(0.);
+            s.land_shots();
             if !s.units[1].alive() {
                 break;
             }
@@ -1886,10 +2369,53 @@ mod tests {
             assert_eq!(
                 view.combat
                     .iter()
-                    .filter(|e| e.impact.unwrap().outcome == Outcome::Destroyed)
+                    .filter(|e| e
+                        .impact
+                        .is_some_and(|hit| hit.outcome == Outcome::Destroyed))
                     .count(),
                 1
             );
+        }
+    }
+
+    #[test]
+    fn direct_fire_loses_accuracy_with_range_unless_guided() {
+        // An intact structure isolates the hit roll from cover and armour.
+        for (unit, slot, rank, moving, expected) in [
+            ("sdf_bastion_mbt", 0, 0, false, [0.90, 0.50, 0.35, 0.20]),
+            ("sdf_bastion_mbt", 0, 1, false, [0.95, 0.55, 0.40, 0.25]),
+            ("sdf_bastion_mbt", 0, 2, false, [1.00, 0.60, 0.45, 0.30]),
+            ("sdf_bastion_mbt", 0, 0, true, [0.36, 0.20, 0.14, 0.08]),
+            ("sdf_bastion_mbt", 0, 2, true, [0.46, 0.30, 0.24, 0.18]),
+            ("vanguard_missile_tank", 0, 0, false, [0.60; 4]),
+            ("vanguard_missile_tank", 0, 1, false, [0.65; 4]),
+            ("vanguard_talon_strike", 1, 0, true, [0.33; 4]),
+            ("vanguard_talon_strike", 1, 2, true, [0.43; 4]),
+        ] {
+            let mut s = ready_gunner(unit);
+            s.units[0].veterancy = rank;
+            let weapon = &s.units[0].data().weapons[slot];
+            for (fraction, chance) in [0.1, 0.5, 0.75, 1.].into_iter().zip(expected) {
+                let mut hits = 0;
+                for seed in 0..10000 {
+                    s.rng = seed;
+                    s.buildings[0] = 1000.;
+                    let result = s.resolve(
+                        0,
+                        Mark::Structure(0),
+                        fraction * weapon.range,
+                        weapon,
+                        moving,
+                    );
+                    hits += u32::from(result == Outcome::StructureHit);
+                }
+                let observed = hits as f32 / 10000.;
+                assert!(
+                    (observed - chance).abs() < 0.015,
+                    "{} at {fraction} range, rank={rank}, moving={moving}: expected {chance}, got {observed}",
+                    weapon.id
+                );
+            }
         }
     }
 
@@ -1905,6 +2431,35 @@ mod tests {
         assert!(s.units[1].morale < 100.);
         s.resolve(0, Mark::Unit(1), 0., &shot, false);
         assert!(s.units[1].hp < hp);
+    }
+
+    #[test]
+    fn promotion_uses_own_price_and_caps_each_kill_at_one_rank() {
+        let (mut s, _) = armoured_pair();
+        let u = &mut s.units[0];
+        let cost = u.data().cost;
+        u.credit_kill(cost * 4);
+        assert_eq!(u.veterancy, 1);
+        u.credit_kill(cost - 1);
+        assert_eq!(u.veterancy, 1);
+        u.credit_kill(1);
+        assert_eq!((u.veterancy, u.kills, u.points_destroyed), (2, 3, cost * 5));
+    }
+
+    #[test]
+    fn partial_kills_carry_over_and_a_purchased_veteran_can_reach_elite() {
+        let (mut s, _) = armoured_pair();
+        let cost = s.units[0].data().cost;
+        for (rank, u) in s.units.iter_mut().enumerate() {
+            u.veterancy = rank as u32;
+            u.credit_kill(cost - 1);
+            assert_eq!(u.veterancy, rank as u32);
+            u.credit_kill(2);
+            assert_eq!((u.veterancy, u.promotion_points), (rank as u32 + 1, 1));
+            u.credit_kill(cost - 1);
+            assert_eq!(u.veterancy, 2);
+            assert_eq!(u.promotion_cost(), None);
+        }
     }
 
     #[test]

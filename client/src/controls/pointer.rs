@@ -31,7 +31,6 @@ fn mixed_shoreline_preview_matches_delivery_in_both_directions() {
             } else {
                 vec![helicopter, tank]
             };
-            g.guidance_dismissed = true;
             g.zoom = g.zoom_for_width(38000.);
             g.focus_point(g.atlas_position(0., 1.5));
             let water = g.atlas_position(0., 7.);
@@ -395,7 +394,7 @@ impl Game {
                 .as_ref()
                 .is_some_and(|s| s.pressed_unit == Some(u.id))
         {
-            return ("Drag to turn in place", true);
+            return ("Turn in place", true);
         }
         let label = match self.held_intent() {
             Ok(Command::AttackGround(_)) => "Fire on ground",
@@ -403,6 +402,28 @@ impl Game {
             Ok(Command::SmokeGrenade(_)) => "Smoke grenade",
             Ok(Command::UnloadAt(_)) => "Fast move and unload",
             Ok(Command::Reposition(_)) => "Reposition",
+            Ok(Command::Attack(id))
+                if self.unit(id).is_some_and(|t| t.vehicle_target())
+                    && self.controlled_selection().any(|u| u.sticky_ammo() > 0) =>
+            {
+                "Plant sticky"
+            }
+            Ok(Command::Attack(id))
+                if self.unit(id).is_some_and(|t| t.building.is_some())
+                    && self
+                        .controlled_selection()
+                        .any(|u| catalog().units[u.kind].jump_pack()) =>
+            {
+                "Breach roof"
+            }
+            Ok(Command::Attack(id))
+                if self.unit(id).is_some_and(Unit::infantry_target)
+                    && self
+                        .controlled_selection()
+                        .any(|u| catalog().units[u.kind].melee()) =>
+            {
+                "Close assault"
+            }
             Ok(Command::Attack(_)) => "Attack",
             Ok(Command::AttackBuilding(_)) => "Attack building",
             Ok(Command::Mount(_))
@@ -416,10 +437,28 @@ impl Game {
             Ok(Command::Resupply(_)) if self.fire_queued() => "Queue resupply",
             Ok(Command::Resupply(_)) => "Resupply",
             Err("Out of supply") => return ("Out of supply", false),
+            Ok(Command::Garrison(_))
+                if self
+                    .controlled_selection()
+                    .any(|u| catalog().units[u.kind].jump_pack()) =>
+            {
+                "Jump into cover"
+            }
             Ok(Command::Garrison(_)) => "Occupy",
-            Ok(Command::Move(_)) if single.is_some() => "Move · drag to face",
-            Ok(Command::Fast(_)) if single.is_some() => "Fast move · drag to face",
-            Ok(Command::Reverse(_)) if single.is_some() => "Reverse · drag to face",
+            Ok(Command::Fast(_))
+                if self
+                    .controlled_selection()
+                    .any(|u| catalog().units[u.kind].jump_pack()) =>
+            {
+                "Fast move · auto jump"
+            }
+            Ok(Command::Fast(_))
+                if self
+                    .controlled_selection()
+                    .any(|u| catalog().units[u.kind].assault_bike()) =>
+            {
+                "Fast move · slash through"
+            }
             Ok(Command::Move(_)) => "Move",
             Ok(Command::Reverse(_)) => "Reverse",
             Ok(Command::Fast(_)) => "Fast move",
@@ -498,7 +537,7 @@ impl Game {
         if slots.is_empty() {
             self.order_feedback
                 .reject(self.cursor.map(|p| self.ground(p)));
-            self.message("Draw over clear ground for a formation.");
+            self.message("No clear ground for formation.");
             return;
         }
         let movement = self.mode.travel();
@@ -659,9 +698,14 @@ impl Game {
         let left = buttons.just_pressed(Left);
         if active && right && self.placing() {
             self.clear_task();
+            self.airwing = false;
             return None;
         }
         let field = active && !hud::panel_at(self, p);
+        if self.airwing && field && buttons.just_pressed(Left) {
+            self.target(self.ground(p), false, None);
+            return None;
+        }
         // Show is a camera shortcut, even when it appears or changes under a
         // held pointer. Never start or commit a terrain order on that button.
         if field && (right || buttons.just_released(Right)) && hud::show_at(self, p) {
@@ -872,7 +916,6 @@ fn overlay_match() -> Game {
             .unwrap()
             .id,
     ];
-    g.guidance_dismissed = true;
     g.zoom = g.zoom_for_width(4200.);
     g.focus_point([-11800., 0.]);
     g
@@ -1055,8 +1098,7 @@ fn right_click_transport_shows_both_sides_of_pickup_and_reports_boarding() {
     mouse.clear();
     mouse.release(MouseButton::Right);
     g.pointer(&mouse, false);
-    let shows =
-        |g: &Game, status: &str| hud::layout(g).iter().any(|item| item.caption().0 == status);
+    let shows = |g: &Game, status: &str| hud::layout(g).iter().any(|item| item.caption() == status);
     assert_eq!(g.unit(squad).unwrap().orders, [Command::Mount(truck)]);
     assert!(shows(&g, "Boarding transport"));
     g.perform(Action::Select(truck));
@@ -1271,7 +1313,7 @@ fn clicking_a_visible_enemy_shows_its_stats_until_contact_is_lost() {
     g.cursor = Some(point);
     mouse.press(MouseButton::Left);
     g.pointer(&mouse, false);
-    let shows = |g: &Game, part: &str| hud::layout(g).iter().any(|i| i.caption().0.contains(part));
+    let shows = |g: &Game, part: &str| hud::layout(g).iter().any(|i| i.caption().contains(part));
     assert!(shows(&g, "ENEMY"), "missing enemy stats");
     assert!(shows(&g, "7.0 /"));
     let items = hud::layout(&g);
@@ -1414,7 +1456,7 @@ fn artillery_preview_tracks_recon_coverage_of_ground_and_moving_targets() {
     assert!(
         hud::layout(&g)
             .iter()
-            .any(|item| item.caption().0 == "Spread 8 m · Recon guided")
+            .any(|item| item.caption() == "Spread 8 m · Recon guided")
     );
     g.view.state.units[1].pos = [0., 0.];
     g.mode = Mode::Move;

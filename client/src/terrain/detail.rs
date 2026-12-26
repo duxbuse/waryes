@@ -54,10 +54,11 @@ struct TileView {
 
 #[derive(Default)]
 pub(super) struct Tiles {
-    loaded: HashMap<IVec2, Vec<Entity>>,
+    loaded: HashMap<IVec2, (Vec<Entity>, bool)>,
     pending: HashMap<IVec2, Task<Geometry>>,
     complete: Option<TileView>,
     fine: bool,
+    close_detail: bool,
 }
 
 impl Tiles {
@@ -75,6 +76,9 @@ impl Tiles {
             f32::INFINITY
         };
         let fine = width <= 6_000.;
+        // Build individual boughs and full fence rails only at close zoom.
+        // Leave room on either side of the switch for small wheel movements.
+        let close_detail = width <= if self.close_detail { 560. } else { 440. };
         let enabled = width <= 20_000.;
         let view = TileView {
             center: g.center(),
@@ -103,8 +107,13 @@ impl Tiles {
                 .min(IVec2::splat(24));
         }
         let clear = changed || self.fine != fine || !enabled;
+        if self.close_detail != close_detail {
+            // Keep the current tile drawn until its replacement is ready.
+            self.pending.clear();
+        }
         self.fine = fine;
-        self.loaded.retain(|&key, ids| {
+        self.close_detail = close_detail;
+        self.loaded.retain(|&key, (ids, _)| {
             if clear || key.cmplt(lo - IVec2::ONE).any() || key.cmpgt(hi + IVec2::ONE).any() {
                 replace(std::mem::take(ids), Geometry::default());
                 return false;
@@ -119,7 +128,11 @@ impl Tiles {
         for y in lo.y..=hi.y {
             for x in lo.x..=hi.x {
                 let tile = ivec2(x, y);
-                if !self.loaded.contains_key(&tile) {
+                if self
+                    .loaded
+                    .get(&tile)
+                    .is_none_or(|(_, close)| *close != close_detail)
+                {
                     missing.push(tile);
                 }
             }
@@ -135,7 +148,9 @@ impl Tiles {
                 && let Some(geo) = self.pending.get_mut(&tile).and_then(check_ready)
             {
                 self.pending.remove(&tile);
-                self.loaded.insert(tile, replace(Vec::new(), geo));
+                let (previous, _) = self.loaded.remove(&tile).unwrap_or_default();
+                self.loaded
+                    .insert(tile, (replace(previous, geo), close_detail));
                 uploads += 1;
             } else if self.pending.len() < 2 * budget {
                 self.pending.entry(tile).or_insert_with(|| {
@@ -150,13 +165,14 @@ impl Tiles {
                     AsyncComputeTaskPool::get().spawn(async move {
                         let mut b = Board::new(map);
                         b.ruins = destroyed;
+                        b.close_detail = close_detail;
                         let mut geo = Geometry::default();
                         b.trees(&mut geo.land, tile, fine);
                         b.scrub(&mut geo.land, tile, fine);
                         if fine {
                             b.undergrowth(&mut geo.land, tile);
                             b.sleepers(&mut geo.land, tile);
-                            b.meadow_hedges(&mut geo.land, tile);
+                            b.meadow_fences(&mut geo.land, tile);
                             b.town_details(&mut geo, tile, |i| b.ruins[i]);
                         }
                         geo

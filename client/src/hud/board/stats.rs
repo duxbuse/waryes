@@ -1,4 +1,4 @@
-//! Shared by the selected unit and the read-only contact inspector.
+//! Shared by selected units, contacts and deployment previews.
 use super::*;
 use icons::Icon;
 use isle_rules::catalog::UnitType;
@@ -12,7 +12,7 @@ fn reach(d: &UnitType) -> [f32; 3] {
             ground = ground.max(w.range);
         }
         if w.air {
-            helicopter = helicopter.max(w.helicopter_range.unwrap_or(w.range));
+            helicopter = helicopter.max(w.helicopter_reach());
             plane = plane.max(w.range);
         }
     }
@@ -25,7 +25,11 @@ fn hint(icon: Icon, u: &Unit, allied: bool) -> (&'static str, String) {
     match icon {
         Icon::Health => ("Health", format!("{:.1} of {} hit points", u.hp, d.hp)),
         Icon::Morale => {
-            let mut text = format!("Current morale  {:.0} / 100", u.morale.ceil());
+            let mut text = format!(
+                "Current morale  {:.0} / {}",
+                u.morale.ceil(),
+                Unit::MAX_MORALE
+            );
             if !d.weapons.is_empty() {
                 text.push_str(&format!(
                     "\nSuppressed at {} or less.\nCannot fire while suppressed.",
@@ -33,7 +37,7 @@ fn hint(icon: Icon, u: &Unit, allied: bool) -> (&'static str, String) {
                 ));
             }
             if !u.train() && !u.evacuating() {
-                text.push_str("\nRetreats at 0 morale.");
+                text.push_str(&format!("\nRetreats at {} morale.", Unit::ROUT_MORALE));
             }
             ("Morale", text)
         }
@@ -56,9 +60,12 @@ fn hint(icon: Icon, u: &Unit, allied: bool) -> (&'static str, String) {
                 d.supply_capacity,
                 d.supply_radius(),
                 if d.mobile_supply() {
-                    "Stop at a FOB for 4s to refill."
+                    format!(
+                        "FOB refill time   {}s",
+                        tick_seconds(isle_rules::SUPPLY_SERVICE_TICKS)
+                    )
                 } else {
-                    "Refills trucks and helicopters."
+                    "Refills trucks and helicopters.".to_owned()
                 }
             ),
         ),
@@ -71,13 +78,19 @@ fn hint(icon: Icon, u: &Unit, allied: bool) -> (&'static str, String) {
                 d.weapons.iter().map(|w| w.ammo).sum::<u32>()
             ),
         ),
-        Icon::Kills => (
-            "Points destroyed",
-            format!(
-                "Enemy value   {} pts\nUnits destroyed   {}",
-                u.points_destroyed, u.kills
-            ),
-        ),
+        Icon::Kills => {
+            let progress = match u.promotion_cost() {
+                Some(cost) => format!("Next rank   {} / {cost} pts", u.promotion_points),
+                None => "Maximum rank".to_owned(),
+            };
+            (
+                "Points destroyed",
+                format!(
+                    "Enemy value   {} pts\nUnits destroyed   {}\n{progress}",
+                    u.points_destroyed, u.kills
+                ),
+            )
+        }
         Icon::Speed if d.can_fly() => ("Cruise speed", format!("{} km/h in flight", d.road)),
         Icon::Speed => (
             "Road / field speed",
@@ -102,7 +115,7 @@ fn hint(icon: Icon, u: &Unit, allied: bool) -> (&'static str, String) {
             if let Some((label, m)) = crate::sight::air_ring(d) {
                 text.push_str(&format!("\n{label} {m} m"));
             }
-            text.push_str("\nStealth and cover cut range\nHold {Sight} on the map to preview");
+            text.push_str("\nStealth and cover cut range");
             ("Sight range", text)
         }
         Icon::Range => {
@@ -196,6 +209,47 @@ impl Layout {
         hot
     }
 
+    pub(super) fn roster_preview(&mut self, g: &Game, x: f32, index: usize) {
+        let card = g.deck().cards[index];
+        let d = &catalog().units[card.unit];
+        let unit = Unit {
+            kind: card.unit,
+            team: g.team(),
+            owner: g.team(),
+            veterancy: card.veterancy,
+            hp: d.hp,
+            morale: Unit::MAX_MORALE,
+            supply_points: d.supply_capacity,
+            ammo: d.weapons.iter().map(|w| w.ammo).collect(),
+            ..default()
+        };
+        self.label(
+            [x + 11., 218., 194., 26.],
+            format!("PREVIEW   ·   {} cr", card.cost()),
+            13.,
+            GOLD,
+        );
+        self.unit_stats(g, x, &unit);
+        let (icon, role) = if let Some(transport) = card.transport {
+            (Icon::Capacity, format!("+ {}", card_title(transport)))
+        } else if unit.plane() {
+            (
+                Icon::Fuel,
+                format!("Fuel   {}s", tick_seconds(d.fuel_ticks())),
+            )
+        } else {
+            (Icon::Category, d.slot_category().to_owned())
+        };
+        self.metric([x + 11., 361., 194., 22.], icon, role, MUTED, IVORY);
+        self.metric(
+            [x + 11., 389., 194., 22.],
+            Icon::Deploys,
+            format!("Stock   {}", g.available(index)),
+            MUTED,
+            IVORY,
+        );
+    }
+
     pub(super) fn unit_stats(&mut self, g: &Game, x: f32, u: &Unit) {
         let d = &catalog().units[u.kind];
         let left = x + 11.;
@@ -209,7 +263,11 @@ impl Layout {
         };
         for (offset, fraction, color) in [
             (0., health, health_tint),
-            (102., (u.morale / 100.).clamp(0., 1.), morale_tint),
+            (
+                102.,
+                (u.morale / Unit::MAX_MORALE).clamp(0., 1.),
+                morale_tint,
+            ),
         ] {
             self.block([left + offset, 283., 92., 2.], RULE);
             if fraction > 0. {
@@ -218,7 +276,7 @@ impl Layout {
         }
 
         if !d.weapons.is_empty() {
-            let cutoff = left + 102. + 92. * Unit::SUPPRESSED_MORALE / 100.;
+            let cutoff = left + 102. + 92. * Unit::SUPPRESSED_MORALE / Unit::MAX_MORALE;
             self.block([cutoff - 1., 281., 2., 6.], GOLD);
         }
 
@@ -327,7 +385,6 @@ impl Layout {
 
         if let Some((icon, y)) = hover {
             let (title, description) = hint(icon, u, allied);
-            let description = g.key_hint(&description);
             self.stat_tooltip(g, x, y + 12., title, &description);
         }
     }
@@ -349,11 +406,80 @@ mod tests {
             kind,
             pos: g.map().entries[0][1],
             hp: d.hp,
-            morale: 100.,
+            morale: Unit::MAX_MORALE,
             ammo: d.weapons.iter().map(|w| w.ammo).collect(),
             ..default()
         }];
         g
+    }
+
+    #[test]
+    fn roster_hover_previews_the_squad_and_its_weapons_without_buying() {
+        let mut g = Game::default();
+        g.launch(Room::Practice);
+        g.roster_open = true;
+        g.perform(Action::Category(2));
+        let index = g
+            .card_indices()
+            .find(|&i| g.deck().cards[i].veterancy > 0)
+            .unwrap();
+        let card = g.deck().cards[index];
+        let squad = &catalog().units[card.unit];
+        let weapon = &squad.weapons[0];
+        for size in [vec2(1280., 720.), vec2(1265., 1545.)] {
+            g.size = size;
+            let button = layout(&g)
+                .into_iter()
+                .find(|i| i.action == Some(Action::Card(index)))
+                .unwrap();
+            g.cursor = Some(button.rect.center());
+            let items = layout(&g);
+            assert_eq!(
+                stat_value(&items, Icon::Health),
+                Some(format!("{:.1} / {} HP", squad.hp, squad.hp).as_str())
+            );
+            assert_eq!(
+                stat_value(&items, Icon::Rank),
+                Some((card.veterancy + 1).to_string().as_str())
+            );
+            assert!(items.iter().any(|i| i.content.contains(&weapon.name)));
+            assert!(
+                items
+                    .iter()
+                    .any(|i| i.content == format!("{0}/{0}", weapon.ammo))
+            );
+            assert!(hit(&g, button.rect.center()) == button.action);
+            assert!(g.buying.is_none() && g.selected.is_empty());
+            g.cursor = None;
+            assert_eq!(stat_value(&layout(&g), Icon::Health), None);
+        }
+    }
+
+    #[test]
+    fn roster_hover_yields_to_the_live_selection_and_entry_controls_on_exit() {
+        let mut g = selected("sdf_tremor_cannon");
+        g.roster_open = true;
+        g.perform(Action::Page(1));
+        let index = g.cards()[PAGE];
+        let button = layout(&g)
+            .into_iter()
+            .find(|i| i.action == Some(Action::Card(index)))
+            .unwrap();
+        let name = &catalog().units[g.deck().cards[index].unit].name;
+        let shows = |g: &Game, text: &str| layout(g).iter().any(|i| i.content.contains(text));
+        g.cursor = Some(button.rect.center());
+        assert!(shows(&g, name));
+        assert!(!shows(&g, "Earthshaker Cannon"));
+        g.cursor = Some(g.field_rect().center());
+        assert!(shows(&g, "Earthshaker Cannon"));
+        assert_eq!(g.selected, [1]);
+
+        g.perform(Action::Card(index));
+        g.cursor = Some(button.rect.center());
+        assert!(!weapons::area(&g).is_empty());
+        g.cursor = Some(g.field_rect().center());
+        assert!(shows(&g, "ENTRY POINT"));
+        assert_eq!(g.buying, Some(index));
     }
 
     #[test]
@@ -424,7 +550,7 @@ mod tests {
             "Heavy Kinetic Rifle (Hull)",
             "2 dmg",
             "5 pen",
-            "40%",
+            "45%",
             "1000 m",
             "10/10",
             "4s",
@@ -563,10 +689,21 @@ mod tests {
                     .any(|i| i.content == format!("Morale  {display}"))
             );
             let text = hint(Icon::Morale, &g.view.state.units[0], true).1;
-            assert!(text.starts_with(&format!("Current morale  {display} / 100")));
-            assert!(text.contains("Suppressed at 20 or less"));
-            assert!(text.contains("Retreats at 0 morale"));
+            assert!(text.starts_with(&format!("Current morale  {display} / {}", Unit::MAX_MORALE)));
+            assert!(text.contains(&format!(
+                "Suppressed at {} or less",
+                Unit::SUPPRESSED_MORALE
+            )));
+            assert!(text.contains(&format!("Retreats at {} morale", Unit::ROUT_MORALE)));
         }
+    }
+
+    #[test]
+    fn mobile_supply_tooltip_uses_the_service_clock() {
+        let g = selected("support_truck");
+        let tooltip = hint(Icon::Ammo, &g.view.state.units[0], true).1;
+        let seconds = tick_seconds(isle_rules::SUPPLY_SERVICE_TICKS);
+        assert!(tooltip.contains(&format!("FOB refill time   {seconds}s")));
     }
 
     #[test]
@@ -613,10 +750,34 @@ mod tests {
         let unit = &mut g.view.state.units[0];
         unit.kills = 2;
         unit.points_destroyed = 435;
+        unit.veterancy = 1;
+        unit.promotion_points = 5;
         let (title, text) = hint(Icon::Kills, unit, true);
         assert_eq!(title, "Points destroyed");
         assert!(text.contains("Units destroyed   2"));
+        assert!(text.contains(&format!(
+            "Next rank   5 / {} pts",
+            catalog().units[unit.kind].cost
+        )));
         assert_eq!(stat_value(&layout(&g), Icon::Kills), Some("435 pts"));
+    }
+
+    #[test]
+    fn aircraft_selection_shows_the_remaining_flare_burst() {
+        for aircraft in ["sdf_nova_aa", "vanguard_raven_hunter"] {
+            let mut g = selected(aircraft);
+            assert!(
+                layout(&g)
+                    .iter()
+                    .any(|item| item.content.contains("Flares 1/1"))
+            );
+            g.view.state.units[0].flares_spent = true;
+            assert!(
+                layout(&g)
+                    .iter()
+                    .any(|item| item.content.contains("Flares 0/1"))
+            );
+        }
     }
 
     #[test]
@@ -686,7 +847,7 @@ mod tests {
                     let title = expanded.iter().find(|i| i.content == label).unwrap();
                     assert!(title.rect.min.x >= 0. && title.rect.max.x < glyph.rect.min.x);
                     assert!(title.rect.min.y >= 0. && title.rect.max.y < size.y);
-                    assert!(expanded.iter().any(|i| i.action == Some(Action::All)));
+                    assert!(!expanded.iter().any(|i| i.action == Some(Action::All)));
                     g.cursor = None;
                     assert!(!layout(&g).iter().any(|i| i.content == label));
                 }
@@ -726,6 +887,45 @@ mod tests {
                 }
                 g.cursor = None;
                 assert!(!layout(&g).iter().any(|i| i.content == title));
+            }
+        }
+    }
+
+    #[test]
+    fn accuracy_hint_shows_the_range_curve_or_guided_accuracy() {
+        for (id, rank, lines) in [
+            (
+                "sdf_bastion_mbt",
+                0,
+                ["Stationary   90% / 50% / 20%", "Moving   36% / 20% / 8%"],
+            ),
+            (
+                "sdf_bastion_mbt",
+                2,
+                ["Stationary   100% / 60% / 30%", "Moving   46% / 30% / 18%"],
+            ),
+            (
+                "vanguard_missile_tank",
+                1,
+                ["Guided · All ranges", "Stationary   65%"],
+            ),
+        ] {
+            let mut g = selected(id);
+            g.view.state.units[0].veterancy = rank;
+            let panel = weapons::area(&g);
+            let items = layout(&g);
+            let icon = items
+                .iter()
+                .find(|i| i.icon == Some(Icon::Accuracy) && panel.contains(i.rect.center()))
+                .unwrap();
+            g.cursor = Some(icon.rect.center());
+            let hovered = layout(&g);
+            for line in lines {
+                assert!(hovered.iter().any(|i| i.content == line), "{id} {line}");
+            }
+            if rank > 0 {
+                let bonus = format!("Rank bonus included   +{} pts", 5 * rank);
+                assert!(hovered.iter().any(|i| i.content == bonus));
             }
         }
     }

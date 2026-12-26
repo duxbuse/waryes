@@ -1,7 +1,7 @@
 //! Command-line driver for Stellar Siege. Every job uses
 //! isle_rules, including local AI, card validation and filtered snapshots.
 use isle_rules::{
-    Action, HZ, Order, Phase, START_CREDITS, State,
+    Action, HZ, Order, Phase, Point, START_CREDITS, State,
     catalog::{Deck, catalog},
     maps,
 };
@@ -48,8 +48,8 @@ string is echoed on each matching line. Standalone jobs preserve open sessions.
 
 map selects a fixed board by zero-based index. Seed controls simulation draws.
 The default seed is map + 1. Decks accept zero-based starter indices, string
-IDs or validated Armoury deck objects with unique IDs. playerDeck defaults to
-0, enemyDeck to 4. Difficulty is Easy, Medium or Hard. A run_match without a
+IDs or validated Armoury deck objects with unique IDs. Defaults use the first
+starter of each faction. Difficulty options are {levels}. A run_match without a
 tick budget plays to completion. Set count for consecutive seeds.
 Benchmark reports median simulation and 128 sight-check times for five batches
 of 300 ticks. Set local false to also time filtering a remote player's view.
@@ -73,13 +73,18 @@ Type 14 takes cardIndex or unitType (first matching card in stock). Set gate
 or unitIds to a single zero-based entry index on your side. With targetX and
 targetZ the gate defaults to nearest. Without a target, the unit stays by the
 selected gate. With rail set to true, specify a destination and omit the gate.
-Book up to five units and use 18 to send them or 19 to refund the entire load.
+Book up to {capacity} units and use 18 to send them or 19 to refund the entire load.
 The moveType options are normal (default), fast and reverse. Legacy attack means normal.
 
 A tournament runs every ordered pairing at Medium difficulty on a fixed map.
-Omit decks for all eight starters. Save stdout and use resume with that file
+Omit decks for all starters. Save stdout and use resume with that file
 to continue an interrupted tournament. Exit 1 flags a win rate below 33% or
 map validation issues. Exit 2 indicates an invalid request or file error."#;
+
+fn help() -> String {
+    HELP.replace("{capacity}", &isle_rules::TRAIN_CAPACITY.to_string())
+        .replace("{levels}", &isle_rules::DIFFICULTIES.join(", "))
+}
 
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
@@ -121,26 +126,38 @@ fn deck(choice: &Value) -> Result<Deck, String> {
     selected.cloned().ok_or("Unknown starter deck".into())
 }
 
-fn map_info(i: usize) -> Value {
-    let map = maps::get(i);
-    let zones = map
-        .zones
+fn capture_zones(map: &maps::Map, center: impl Fn(Point) -> Point) -> Vec<Value> {
+    map.zones
         .iter()
         .enumerate()
         .map(|(id, z)| {
+            let [x, z_coord] = center(z.pos);
             json!({"id":id,"name":z.name,
-        "x":z.pos[0],"z":z.pos[1],"objectiveX":z.pos[0],"objectiveZ":z.pos[1],
+        "x":x,"z":z_coord,"objectiveX":z.objective[0],"objectiveZ":z.objective[1],
         "width":z.size[0],"height":z.size[1],"pointsPerTick":z.points})
         })
-        .collect::<Vec<_>>();
+        .collect()
+}
+
+fn map_info(i: usize) -> Value {
+    let map = maps::get(i);
+    let zones = capture_zones(map, |p| p);
     let buildings = map
         .buildings
         .iter()
         .enumerate()
         .map(|(id, b)| json!({"id":id,"pos":b.pos,"size":b.size}))
         .collect::<Vec<_>>();
+    // Keep integral JSON values for existing clients and retain fractional intervals.
+    let period = isle_rules::SCORE_TICKS;
+    let seconds = if period.is_multiple_of(HZ) {
+        json!(period / HZ)
+    } else {
+        json!(period as f64 / HZ as f64)
+    };
     json!({"id":i,"name":map.name,"description":map.description,"width":map.size,"height":map.size,
-        "regulationSeconds":isle_rules::REGULATION_MINUTES * 60,"captureZones":zones,"tickSeconds":isle_rules::SCORE_TICKS/HZ,"entries":map.entries,"buildings":buildings})
+        "regulationSeconds":isle_rules::REGULATION_MINUTES * 60,"victoryPoints":isle_rules::VICTORY_POINTS,
+        "captureZones":zones,"tickSeconds":seconds,"entries":map.entries,"buildings":buildings})
 }
 
 fn validate_map(id: usize) -> Value {
@@ -161,7 +178,7 @@ fn validate_map(id: usize) -> Value {
             issues.push(format!("No gates for team {team}"));
         }
         for (gate, &point) in gates.iter().enumerate() {
-            for zone in &map.zones {
+            for zone in map.zones.iter() {
                 for (mode, fast) in [("normal", false), ("fast", true)] {
                     routes += 1;
                     if map.route(point, zone.pos, fast).last() != Some(&zone.pos) {
@@ -213,7 +230,7 @@ fn dispatch(
     let fields = input.as_object_mut().ok_or("Expected a JSON object")?;
     let action = fields.remove("action").ok_or("Missing action")?;
     match action.as_str() {
-        Some("help") => Ok(json!({"type":"help","help":HELP})),
+        Some("help") => Ok(json!({"type":"help","help":help()})),
         Some("quit") => Ok(json!({"type":"session_ended"})),
         Some("catalog") => Ok(
             json!({"type":"catalog","maps":(0..maps::COUNT).map(map_info).collect::<Vec<_>>(),
@@ -299,7 +316,7 @@ fn run() -> io::Result<u8> {
     let mut record = match args.as_slice() {
         [] => None,
         [arg] if arg == "--help" || arg == "-h" => {
-            println!("{HELP}");
+            println!("{}", help());
             return Ok(0);
         }
         [flag, path] if flag == "--record" => Some(recording(path)?),

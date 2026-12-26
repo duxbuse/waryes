@@ -201,6 +201,10 @@ impl Painter<'_> {
         }
     }
 
+    pub(super) fn rocket_length(&self) -> f32 {
+        (10. * self.g.scale()).clamp(12. * self.pixel, 104. * self.pixel)
+    }
+
     pub(super) fn artillery_round(
         &mut self,
         kind: ShellKind,
@@ -241,7 +245,7 @@ impl Painter<'_> {
                 self.rocket_model(
                     position,
                     axis,
-                    (10. * self.g.scale()).clamp(12. * self.pixel, 104. * self.pixel),
+                    self.rocket_length(),
                     kind == ShellKind::Missile,
                     seconds,
                 );

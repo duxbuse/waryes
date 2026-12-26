@@ -206,7 +206,7 @@ fn sustained_ten_seat_battle_returns_each_groups_actual_count() {
         assert!(state.apply(seat, Order::Starter));
         assert!(state.apply(seat, Order::Ready));
     }
-    let map = state.map();
+    let map = &state.map().clone();
     let water = [-0.10, -0.15].map(|x| x * map.size);
     assert!(map.nearby_ground(water).is_none());
     let center = map.zones[5].pos;

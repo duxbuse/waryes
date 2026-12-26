@@ -139,10 +139,7 @@ impl State {
         });
         if self.combat_history.is_some() {
             let seen = self.visible(unit);
-            let source = Some(Launch {
-                unit: unit.into(),
-                slot,
-            });
+            let source = Some(Launch::new(unit.into(), slot));
             let reports = [0, 1].map(|team| CombatEvent {
                 id: 0,
                 tick: self.tick,
@@ -211,7 +208,7 @@ impl State {
                     team: shell.gun.team,
                     radius: effect.radius,
                     start: self.tick,
-                    end: self.tick + (effect.duration * HZ as f32) as u32,
+                    end: self.tick + effect.duration_ticks(),
                 });
             } else {
                 self.detonate(*shell);
@@ -321,6 +318,7 @@ impl State {
                 self.report_impact(seen, Impact { pos, unit, outcome });
             }
         }
+        self.strike_terrain(weapon, shell.aim, ground);
     }
 }
 
@@ -343,6 +341,57 @@ mod tests {
             ..Default::default()
         });
         s
+    }
+
+    #[test]
+    fn a_heavy_shell_removes_the_trunk_on_landing_and_deepens_the_same_hole() {
+        let mut s = battery();
+        let mut tree = None;
+        s.map().visit_trees(
+            glam::vec2(-4150., 170.),
+            glam::vec2(-4000., 260.),
+            true,
+            |p, _, _| tree = Some(p.to_array()),
+        );
+        let p = tree.unwrap();
+        assert!(!s.map().walkable(p));
+        let ground = s.map().height(p);
+        s.launch_shell(0, 0, ShellKind::Howitzer, p, false, false);
+        let mut shell = s.pending_shells[0];
+        shell.aim = p;
+        s.pending_shells[0] = shell;
+        s.tick = shell.landing - 1;
+        s.land_shells();
+        assert!(!s.map().walkable(p));
+        s.tick += 1;
+        s.land_shells();
+        assert!(s.map().walkable(p));
+        assert_eq!(s.terrain.craters().len(), 1);
+        let mut remaining = 0;
+        s.map().visit_trees(
+            glam::Vec2::from(p) - 1.,
+            glam::Vec2::from(p) + 1.,
+            true,
+            |_, _, _| remaining += 1,
+        );
+        assert_eq!(remaining, 0);
+        let [x, z] = p;
+        assert!(s.map().segment_open([x - 2., z], [x + 2., z]));
+        assert!(!s.map().route([x - 2., z], p, false).is_empty());
+        let bottom = s.map().height(p);
+        assert!(bottom < ground);
+        s.detonate(shell);
+        assert!(s.map().height(p) < bottom);
+    }
+
+    #[test]
+    fn terrain_destruction_does_not_apply_to_smoke_from_the_same_gun() {
+        let mut s = battery();
+        s.launch_shell(0, 0, ShellKind::Howitzer, [-8600., -200.], false, true);
+        s.tick = s.pending_shells[0].landing;
+        s.land_shells();
+        assert!(!s.smoke.is_empty());
+        assert!(s.terrain.craters().is_empty());
     }
 
     #[test]

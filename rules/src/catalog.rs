@@ -3,10 +3,16 @@
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::OnceLock};
 
+pub const DECK_NAME_LIMIT: usize = 40;
+pub const RANKS: [&str; 3] = ["Trained", "Veteran", "Elite"];
+pub const MAX_VETERANCY: u32 = RANKS.len() as u32 - 1;
 pub const MAX_POINTS: u32 = 50;
 pub const CARD_OUTSIDE_DIVISION: &str = "Card outside division";
 #[derive(Debug, Deserialize)]
 pub struct Catalog {
+    pub optics_tiers: Vec<(String, f32)>,
+    pub stealth_tiers: Vec<(String, f32)>,
+    pub cover_stealth_tiers: u32,
     pub units: Vec<UnitType>,
     pub divisions: Vec<Division>,
     pub starters: Vec<Deck>,
@@ -84,11 +90,23 @@ pub struct ArtilleryTiming {
     pub hitch: f32,
 }
 
+/// Optical range before terrain concealment. Full stealth applies to quiet targets.
+pub fn sight_after_stealth(sight: f32, stealth: f32, exposure: f32) -> f32 {
+    sight * (1. - exposure * stealth)
+}
+
+pub fn crew_ticks(seconds: f32, rank: u32) -> u32 {
+    (crew_time(seconds, rank) * crate::HZ as f32).round() as u32
+}
+
 pub fn crew_time(seconds: f32, rank: u32) -> f32 {
-    seconds * (10 - rank.min(2)) as f32 / 10.
+    seconds * (10 - rank.min(MAX_VETERANCY)) as f32 / 10.
 }
 
 impl UnitType {
+    /// Road-speed threshold for the deck strength breakdown, in km/h.
+    pub const FAST_ROAD_KMH: f32 = 75.;
+
     /// Turret rotation in radians per second. Fixed guns turn with the unit.
     pub fn turret_rate(&self) -> f32 {
         f32::from(self.turret_deg_per_sec.unwrap_or_default()).to_radians()
@@ -101,6 +119,10 @@ impl UnitType {
 
     pub fn field_mps(&self) -> f32 {
         metres_per_second(self.speed)
+    }
+
+    pub fn air_optical_range(&self) -> f32 {
+        self.air_optics.unwrap_or(self.sight)
     }
 
     /// Fixed-wing aircraft have a short ground observation radius.
@@ -116,15 +138,41 @@ impl UnitType {
         self.supply_capacity > 0 && self.speed > 0.
     }
 
+    /// Number of rounds in a full indirect-fire mission.
+    pub fn volley_size(&self) -> u32 {
+        self.weapons.first().map_or(0, |w| w.salvo_length.max(3))
+    }
+
+    pub const FOB_SUPPLY_RADIUS: f32 = 100.;
+    pub const MOBILE_SUPPLY_RADIUS: f32 = 30.;
+
     pub fn supply_radius(&self) -> f32 {
         if self.id == "support_fob" {
-            100.
+            Self::FOB_SUPPLY_RADIUS
         } else if self.mobile_supply() {
-            30.
+            Self::MOBILE_SUPPLY_RADIUS
         } else {
             0.
         }
     }
+    pub fn jump_pack(&self) -> bool {
+        self.tags.iter().any(|t| t == "jump_pack")
+    }
+
+    pub fn assault_bike(&self) -> bool {
+        self.tags.iter().any(|t| t == "assault_bike")
+    }
+
+    pub fn sticky_slot(&self) -> Option<usize> {
+        self.weapons
+            .iter()
+            .position(|w| w.tags.iter().any(|t| t == "sticky"))
+    }
+
+    pub fn melee(&self) -> bool {
+        self.weapons.iter().any(Weapon::melee)
+    }
+
     pub fn skimmer(&self) -> bool {
         self.id.contains("_skimmer")
     }
@@ -201,6 +249,9 @@ pub struct Weapon {
     pub accuracy: f32,
     /// A missing moving figure means the mount must stop before aiming.
     pub moving_accuracy: Option<f32>,
+    /// A direct projectile can adjust its intercept after launch.
+    #[serde(default)]
+    pub guided: bool,
     pub damage: f32,
     pub penetration: f32,
     /// Base morale loss before hit, armour and blast modifiers.
@@ -220,9 +271,19 @@ pub struct Weapon {
     pub ground: bool,
     pub smoke: Option<Smoke>,
     pub artillery: Option<Artillery>,
+    /// Initial radius in playable metres, independent of damage to structures.
+    pub terrain_destruction: Option<f32>,
 }
 
 impl Weapon {
+    fn melee(&self) -> bool {
+        self.tags.iter().any(|t| t == "melee")
+            || matches!(
+                self.id.as_str(),
+                "vanguard_shock_hammer" | "vanguard_walker_fist"
+            )
+    }
+
     /// Check the intended aim point, before shell dispersion.
     pub fn minimum_range(&self) -> f32 {
         if self.artillery.is_some() {
@@ -236,6 +297,14 @@ impl Weapon {
         distance >= self.minimum_range() && distance <= self.range
     }
 
+    pub fn helicopter_reach(&self) -> f32 {
+        self.helicopter_range.unwrap_or(self.range)
+    }
+
+    pub fn plane_aim_at(&self, rank: u32) -> f32 {
+        crew_time(self.plane_aim.unwrap_or(self.aim), rank)
+    }
+
     pub fn aim_at(&self, rank: u32) -> f32 {
         crew_time(self.aim, rank)
     }
@@ -243,7 +312,10 @@ impl Weapon {
     /// All artillery is supply-limited. Smoke and HE share one reserve.
     /// Other weapons on the same chassis keep their own reload policy.
     pub fn needs_supply(&self, carrier: &UnitType) -> bool {
-        self.artillery.is_some() || self.smoke.is_some() || carrier.limited_ammo()
+        self.artillery.is_some()
+            || self.smoke.is_some()
+            || self.tags.iter().any(|t| t == "sticky")
+            || carrier.limited_ammo()
     }
 
     /// Seconds between rounds. Some payloads specify only a reload time.
@@ -277,11 +349,61 @@ impl Weapon {
     }
 
     pub fn accuracy_at(&self, rank: u32) -> f32 {
-        self.accuracy + self.accuracy_per_rank * rank.min(2) as f32
+        self.ranked_accuracy(self.accuracy, rank)
+    }
+
+    pub fn moving_accuracy_at(&self, rank: u32) -> Option<f32> {
+        self.moving_accuracy
+            .map(|base| self.ranked_accuracy(base, rank))
+    }
+
+    pub fn accuracy_bonus(&self, rank: u32) -> f32 {
+        // Explicit progression (MANPADS) replaces the direct-fire bonus.
+        let bonus = if self.accuracy_per_rank != 0. {
+            self.accuracy_per_rank
+        } else if self.guided || self.uses_direct_falloff() {
+            0.05
+        } else {
+            0.
+        };
+        bonus * rank.min(MAX_VETERANCY) as f32
+    }
+
+    fn ranked_accuracy(&self, chance: f32, rank: u32) -> f32 {
+        (chance + self.accuracy_bonus(rank)).min(1.)
+    }
+
+    pub fn uses_direct_falloff(&self) -> bool {
+        !self.guided
+            && self.artillery.is_none()
+            && !self.melee()
+            && !self.tags.iter().any(|t| t == "sticky")
+    }
+
+    /// Range scales the unranked stat. Add training before morale, cover and AA modifiers.
+    pub fn range_accuracy(&self, base: f32, fraction: f32, rank: u32) -> f32 {
+        self.ranked_accuracy(base * self.range_factor(fraction), rank)
+    }
+
+    fn range_factor(&self, fraction: f32) -> f32 {
+        if self.guided {
+            return 1.;
+        }
+        if !self.uses_direct_falloff() {
+            return 1. - 0.3 * fraction;
+        }
+        // Direct fire reaches twice the listed chance at point blank,
+        // the listed chance at half range and 40% of it at maximum range.
+        let fraction = fraction.clamp(0., 1.);
+        if fraction <= 0.5 {
+            2. - 2. * fraction
+        } else {
+            1. - 1.2 * (fraction - 0.5)
+        }
     }
 
     pub fn damage_at(&self, rank: u32) -> f32 {
-        self.damage + self.damage_per_rank * rank.min(2) as f32
+        self.damage + self.damage_per_rank * rank.min(MAX_VETERANCY) as f32
     }
 }
 
@@ -290,6 +412,12 @@ pub struct Smoke {
     pub radius: f32,
     pub duration: f32,
     pub opacity: f32,
+}
+
+impl Smoke {
+    pub fn duration_ticks(self) -> u32 {
+        (self.duration * crate::HZ as f32) as u32
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -307,7 +435,7 @@ pub struct Division {
 pub struct Entry {
     pub unit: usize,
     pub max_cards: usize,
-    pub availability: [u32; 3],
+    pub availability: [u32; RANKS.len()],
     pub transports: Vec<usize>,
 }
 
@@ -336,6 +464,34 @@ pub fn catalog() -> &'static Catalog {
     })
 }
 
+impl Catalog {
+    /// Rotate extra seats through starters of the same faction as their lead.
+    pub fn starter_for_seat(&self, team: usize, seat: usize) -> usize {
+        let lead = if team == 0 {
+            0
+        } else {
+            self.opponent_of(&self.starters[0])
+        };
+        let faction = &self.divisions[self.starters[lead].division].faction;
+        self.starters
+            .iter()
+            .enumerate()
+            .filter(|(_, deck)| self.divisions[deck.division].faction == *faction)
+            .cycle()
+            .nth(seat)
+            .unwrap()
+            .0
+    }
+
+    fn opponent_of(&self, deck: &Deck) -> usize {
+        let faction = &self.divisions[deck.division].faction;
+        self.starters
+            .iter()
+            .position(|d| self.divisions[d.division].faction != *faction)
+            .unwrap_or(0)
+    }
+}
+
 impl Card {
     pub fn cost(&self) -> u32 {
         let all = &catalog().units;
@@ -362,23 +518,19 @@ impl Deck {
     }
 
     pub fn opponent(&self) -> usize {
-        if catalog().divisions[self.division].faction == "sdf" {
-            4
-        } else {
-            0
-        }
+        catalog().opponent_of(self)
     }
 
     pub fn points(&self) -> Result<u32, String> {
         if !valid_name(&self.id, 128)
-            || !valid_name(&self.name, 40)
+            || !valid_name(&self.name, DECK_NAME_LIMIT)
             || self.description.encode_utf16().count() > 180
             || self.emblem.encode_utf16().count() > 16
         {
             return Err("Invalid deck name, ID or description".into());
         }
         if !(1..=MAX_POINTS as usize).contains(&self.cards.len()) {
-            return Err("A deck needs 1–50 cards".into());
+            return Err(format!("A deck needs 1–{MAX_POINTS} cards"));
         }
         let c = catalog();
         let division = c.divisions.get(self.division).ok_or("Unknown division")?;
@@ -426,7 +578,7 @@ impl Deck {
             *index += 1;
         }
         if points > MAX_POINTS {
-            return Err("Deck exceeds 50 activation points".into());
+            return Err(format!("Deck exceeds {MAX_POINTS} activation points"));
         }
         Ok(points)
     }

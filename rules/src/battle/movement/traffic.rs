@@ -5,7 +5,7 @@ use glam::Vec2;
 
 // Hull widths in metres. The clearance belongs to gameplay, independent
 // of the camera zoom, selection circles or cosmetic barrel extensions.
-fn radius(u: &Unit) -> f32 {
+pub(in crate::battle) fn radius(u: &Unit) -> f32 {
     if u.on_foot() {
         2.1
     } else {
@@ -263,13 +263,11 @@ impl State {
 
 impl Traffic {
     pub(in crate::battle) fn new(units: &[Unit]) -> Self {
-        if units.len() < 2 {
-            return Self::default();
-        }
         let mut bodies = Vec::with_capacity(units.len());
         let mut by_x = Vec::with_capacity(units.len());
         for (i, u) in units.iter().enumerate() {
-            let grounded = u.present() && !u.airborne() && u.building.is_none();
+            let grounded =
+                u.present() && u.close.flight_ticks == 0 && !u.airborne() && u.building.is_none();
             if grounded {
                 by_x.push(i);
             }
@@ -294,6 +292,41 @@ impl Traffic {
                 .then(a.cmp(&b))
         });
         Self { bodies, by_x }
+    }
+
+    pub(in crate::battle) fn start(&self, i: usize) -> Vec2 {
+        self.bodies[i].start
+    }
+
+    pub(super) fn record_motion(&self, units: &mut [Unit]) {
+        for (u, body) in units.iter_mut().zip(&self.bodies) {
+            let step = Vec2::from(u.pos) - body.start;
+            // Boarding and entering a building can snap to a different point.
+            let limit = (u.data().road_mps().max(u.data().field_mps()) * 1.5 * STEP).max(1.);
+            u.last_step = if u.present() && step.length_squared() <= limit * limit {
+                step.into()
+            } else {
+                [0.; 2]
+            };
+        }
+    }
+
+    pub(in crate::battle) fn nearby_enemies(
+        &self,
+        i: usize,
+        range: f32,
+    ) -> impl Iterator<Item = usize> + '_ {
+        let b = &self.bodies[i];
+        let lo = self
+            .by_x
+            .partition_point(|&j| self.bodies[j].start.x < b.start.x - range);
+        self.by_x[lo..]
+            .iter()
+            .copied()
+            .take_while(move |&j| self.bodies[j].start.x <= b.start.x + range)
+            .filter(move |&j| {
+                self.bodies[j].team != b.team && (self.bodies[j].start.y - b.start.y).abs() <= range
+            })
     }
 
     pub(super) fn finish(&mut self, i: usize, u: &Unit) {

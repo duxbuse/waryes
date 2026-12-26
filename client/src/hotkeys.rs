@@ -136,7 +136,7 @@ catalogue! {
         Ground: "Fire at ground", LIVE, KeyT;
         Stop: "Stop / hold position", LIVE, Space;
         Fire: "Toggle hold fire", LIVE, KeyZ;
-        Smoke: "Smoke", BATTLE, KeyB;
+        Smoke: "Smoke / flares", BATTLE, KeyB;
         Dig: "Dig in", LIVE, KeyY;
         Unload: "Unload / exit", LIVE, KeyQ;
         UnloadAt: "Unload at location", LIVE, KeyE;
@@ -162,8 +162,8 @@ catalogue! {
         DownAlt: "Pan down · alternate", FIELD, ArrowDown;
         RightAlt: "Pan right · alternate", LIVE|RESULTS, ArrowRight;
         ReplayPause: "Replay · pause", REPLAY, Space;
-        Rewind: "Replay · back 10 seconds", REPLAY, ArrowLeft;
-        Forward: "Replay · forward 10 seconds", REPLAY, ArrowRight;
+        Rewind: "Replay · jump back", REPLAY, ArrowLeft;
+        Forward: "Replay · jump forward", REPLAY, ArrowRight;
     }
     General {
         Back: "Back / cancel", ALL, Escape;
@@ -380,33 +380,21 @@ impl Game {
     pub(crate) fn key_label(&self, h: Hotkey) -> String {
         self.settings.keys.label(h)
     }
-    /// Expand action names only in authored hints, never in player text.
-    pub(crate) fn key_hint(&self, mut template: &str) -> String {
-        let mut out = String::new();
-        while let Some((prefix, rest)) = template.split_once('{') {
-            let (name, tail) = rest
-                .split_once('}')
-                .expect("closing brace in keyboard hint");
-            out.push_str(prefix);
-            if name == "Pan" {
-                let labels = [Hotkey::Up, Hotkey::Left, Hotkey::Down, Hotkey::Right]
-                    .map(|h| self.key_label(h));
-                out.push_str(&labels.join(if labels.iter().all(|k| k.len() == 1) {
-                    ""
-                } else {
-                    " "
-                }));
+    pub(crate) fn named_key_label(&self, name: &str) -> String {
+        if name == "Pan" {
+            let labels =
+                [Hotkey::Up, Hotkey::Left, Hotkey::Down, Hotkey::Right].map(|h| self.key_label(h));
+            return labels.join(if labels.iter().all(|k| k.len() == 1) {
+                ""
             } else {
-                let h = Hotkey::ALL
-                    .iter()
-                    .find(|h| h.name() == name)
-                    .expect("known action in keyboard hint");
-                out.push_str(&self.key_label(*h));
-            }
-            template = tail;
+                " "
+            });
         }
-        out.push_str(template);
-        out
+        let h = Hotkey::ALL
+            .iter()
+            .find(|h| h.name() == name)
+            .unwrap_or_else(|| panic!("unknown hotkey {name}"));
+        self.key_label(*h)
     }
     pub(crate) fn key_scope(&self) -> u8 {
         if self.room == Room::Editor {

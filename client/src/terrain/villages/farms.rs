@@ -163,6 +163,7 @@ impl Board {
                 } else {
                     0x55553f
                 },
+                !ruined,
             );
             self.slab(
                 &mut geo.land,

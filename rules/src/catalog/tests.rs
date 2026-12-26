@@ -87,9 +87,9 @@ fn catalogue_is_complete_and_starter_costs_and_saved_decks_are_stable() {
     let c = catalog();
     assert_eq!(
         (c.starters.len(), c.units.len(), c.divisions.len()),
-        (8, 135, 8)
+        (8, 136, 8)
     );
-    let costs = [465, 795, 755, 410, 545, 470, 555, 400];
+    let costs = [465, 795, 755, 410, 545, 450, 555, 400];
     for (i, d) in c.starters.iter().enumerate() {
         assert_eq!(d.points(), Ok([50, 50, 50, 49, 49, 50, 49, 50][i]));
         assert_eq!(

@@ -66,7 +66,7 @@ impl Layout {
                         [left, y, COLUMN, 17.],
                         format!(
                             "CPU   /   {faction}   /   {}",
-                            ["Easy", "Medium", "Hard"][difficulty]
+                            isle_rules::DIFFICULTIES[difficulty]
                         ),
                         12.,
                         tint,
@@ -101,13 +101,13 @@ impl Layout {
                 }
             }
         }
-        if row < 5 && g.view.host_lobby {
+        if row < isle_rules::TEAM_LIMIT && g.view.host_lobby {
             self.small(
                 [left, top + 25. + 39. * row as f32, COLUMN, ROW],
                 format!(
                     "+ CPU   /   {}   /   {}",
                     short(&g.cpu_deck(g.opponent).name, 24),
-                    ["Easy", "Medium", "Hard"][g.difficulty]
+                    isle_rules::DIFFICULTIES[g.difficulty]
                 ),
                 Action::AddBot(team),
                 false,
@@ -128,24 +128,20 @@ impl Layout {
             GOLD,
             CLEAR,
         );
-        let hint = if !g.teams_filled() {
-            if g.room == Room::Guest {
-                "Switch teams or wait for the host to add a CPU."
-            } else {
-                "Each team needs a player or CPU before deployment."
-            }
+        let status = if !g.teams_filled() {
+            "Each team needs a player or CPU before deployment."
         } else if g.view.can_deploy {
-            "Both teams can deploy when you are ready."
+            "Ready for deployment"
         } else if g.view.host_lobby {
-            "Copy an invite for each friend. Add CPUs on either team while you wait."
+            "Waiting for guests"
         } else if g.room == Room::Guest {
-            "You can switch teams until the host opens deployment."
+            "Waiting for deployment"
         } else if g.with_friends() {
-            "Create invites for the friends you added."
+            "Invites pending"
         } else {
-            "Add a friend to your team for co-op, or invite one to the other team."
+            "Solo match"
         };
-        self.label([left, y + 32., COLUMN, 38.], hint, 13., MUTED);
+        self.label([left, y + 32., COLUMN, 38.], status, 13., MUTED);
         for (side, &color) in TEAM.iter().enumerate() {
             let team = side;
             let top = y + 74. + side as f32 * 224.;
@@ -206,7 +202,7 @@ impl Layout {
                     self.text([left + 164., y, 20., ROW], "▾", 14., IVORY, CLEAR);
                     self.small(
                         [left + 188., y, 70., ROW],
-                        ["Easy", "Medium", "Hard"][g.difficulty],
+                        isle_rules::DIFFICULTIES[g.difficulty],
                         Action::Difficulty,
                         false,
                     );
@@ -220,7 +216,7 @@ impl Layout {
             }
             // Keep occupied slots visible when the host returns to a team
             // with an opening before its last occupied row.
-            let mut openings = 5usize.saturating_sub(g.team_size(side));
+            let mut openings = isle_rules::TEAM_LIMIT.saturating_sub(g.team_size(side));
             for (i, seat) in g.extra[team].iter().enumerate() {
                 if seat.kind == SeatKind::Closed {
                     if openings == 0 {
@@ -282,7 +278,7 @@ impl Layout {
                 );
                 self.small(
                     [left + 240., y, 70., ROW],
-                    ["Easy", "Medium", "Hard"][seat.difficulty],
+                    isle_rules::DIFFICULTIES[seat.difficulty],
                     Action::CpuLevel(team, i),
                     false,
                 );

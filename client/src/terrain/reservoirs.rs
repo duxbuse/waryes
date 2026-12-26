@@ -262,17 +262,12 @@ impl Board {
         self.map.visit_bank_trees(lake, |p, height, variant| {
             let q = p * u;
             let h = height * u;
-            let base = point(q, self.surface(q));
-            let color = self.paint.pine[variant];
-            land.taper(base, 0.72 * u, 0.38 * u, h * 0.48, 4, 0x463c39);
-            land.taper(
-                base + Vec3::Y * h * 0.30,
-                h * 0.33,
-                h * 0.16,
-                h * 0.72,
-                5,
-                color,
-            );
+            let species = if variant == 0 {
+                Species::Poplar
+            } else {
+                Species::Birch
+            };
+            self.plant_tree(land, q, h, h * 0.33, self.paint.pine[variant], species);
         });
     }
 

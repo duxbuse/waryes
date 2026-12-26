@@ -16,7 +16,6 @@ pub(super) fn install(app: &mut App, folder: PathBuf) {
         ..default()
     };
     g.sim = None;
-    g.guidance_dismissed = true;
     g.opening_view = false;
     let mut s = State::default();
     assert!(s.apply(
@@ -180,7 +179,6 @@ pub(super) fn lines(app: &mut App, folder: PathBuf) {
         ..default()
     };
     g.sim = None;
-    g.guidance_dismissed = true;
     g.opening_view = false;
     app.insert_resource(Frame(0)).add_systems(
         Update,

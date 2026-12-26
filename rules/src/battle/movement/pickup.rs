@@ -1,8 +1,109 @@
 //! A single Mount request can put both units in motion. Each participant
 //! moves on its own turn, using the usual speed, terrain and traffic checks.
 use super::*;
+use std::collections::{HashMap, VecDeque};
+
+impl Unit {
+    // Measure the same fast route that Pickup will follow, even before the
+    // order is installed. An empty route is only valid at boarding range.
+    fn pickup_route(&self, map: &maps::Map, from: Point, to: Point) -> Option<(f32, Vec<Point>)> {
+        let gap = distance(from, to);
+        if gap < BOARDING_RANGE {
+            return Some((gap, Vec::new()));
+        }
+        let path = self.route_from(map, from, to, true);
+        if path.is_empty() {
+            return None;
+        }
+        let metres = std::iter::once(&from)
+            .chain(&path)
+            .zip(&path)
+            .map(|(&a, &b)| distance(a, b))
+            .sum();
+        Some((metres, path))
+    }
+}
 
 impl State {
+    pub(super) fn group_pickup(
+        &mut self,
+        owner: usize,
+        mut indices: Vec<usize>,
+        queue: bool,
+    ) -> usize {
+        // Unit IDs break distance ties independently of selection order.
+        indices.sort_unstable_by_key(|&i| self.units[i].id);
+        let carriers: Vec<_> = indices
+            .iter()
+            .copied()
+            .filter(|&i| self.units[i].data().capacity > 0)
+            .collect();
+        let mut squads = indices;
+        squads.retain(|&i| self.units[i].can_board());
+        let mut accepted = 0;
+        // Positions stay fixed during this command. Reuse route lengths
+        // across rounds, but never across clicks or simulation ticks.
+        let mut lengths = HashMap::new();
+        // Give each carrier one pickup per round. Recheck seats and drawbars
+        // after issuing the orders, since each Mount reserves its own place.
+        while !squads.is_empty() {
+            let costs: Vec<_> = carriers
+                .iter()
+                .map(|&j| self.pickup_distances(j, &squads, queue, &mut lengths))
+                .collect();
+            let pairs = nearest_pickups(&costs, squads.len());
+            let before = squads.len();
+            for (i, carrier) in pairs.into_iter().enumerate().rev() {
+                if let Some(j) = carrier {
+                    let action = Mount(self.units[carriers[j]].id);
+                    accepted += self.command_units(owner, vec![squads.remove(i)], action, queue);
+                }
+            }
+            if squads.len() == before {
+                break;
+            }
+        }
+        accepted
+    }
+
+    fn pickup_distances(
+        &self,
+        j: usize,
+        squads: &[usize],
+        queue: bool,
+        lengths: &mut HashMap<(usize, usize), Option<f32>>,
+    ) -> Vec<(usize, i64)> {
+        let carrier = &self.units[j];
+        let action = Mount(carrier.id);
+        let reserved = self
+            .units
+            .iter()
+            .filter(|u| u.mounted == Some(carrier.id) || u.orders.contains(&action))
+            .count();
+        let origin = carrier.firing_position(queue);
+        let mut distances = Vec::new();
+        for (i, &index) in squads.iter().enumerate() {
+            let squad = &self.units[index];
+            // Replacing a squad's own reservation doesn't take another seat.
+            let others = reserved - usize::from(squad.orders.contains(&action));
+            if others >= carrier.data().capacity as usize
+                || queue && !squad.can_append(action)
+                || !self.may_order(squad, action)
+            {
+                continue;
+            }
+            let length = lengths.entry((j, index)).or_insert_with(|| {
+                carrier
+                    .pickup_route(self.map(), origin, squad.firing_position(queue))
+                    .map(|(metres, _)| metres)
+            });
+            if let Some(metres) = *length {
+                distances.push((i, (metres * 1000.).round() as i64));
+            }
+        }
+        distances
+    }
+
     pub(super) fn request_pickup(&mut self, j: usize, owner: usize, queue: bool) {
         let carrier = &self.units[j];
         // Teammates may board, but cannot give this carrier orders. A direct
@@ -31,20 +132,20 @@ impl State {
             .filter(|(_, u)| {
                 u.owner == carrier.owner && u.orders.contains(&order) && self.may_order(u, order)
             })
-            .min_by_key(|(_, u)| {
-                (
-                    u.orders.first() != Some(&order),
-                    distance(u.pos, carrier.pos).to_bits(),
-                    u.id,
-                )
-            });
-        let Some((i, squad)) = next else {
+            .filter_map(|(i, u)| {
+                let waiting = u.orders.first() != Some(&order);
+                let (metres, path) =
+                    carrier.pickup_route(self.map(), carrier.pos, u.firing_position(waiting))?;
+                Some(((waiting, metres.to_bits(), u.id), i, path))
+            })
+            .min_by_key(|(priority, _, _)| *priority);
+        let Some(((waiting, _, id), i, path)) = next else {
             if replacing {
                 self.next_order(j);
             }
             return;
         };
-        let action = Pickup(squad.id);
+        let action = Pickup(id);
         let carrier = &mut self.units[j];
         if replacing {
             carrier.orders[0] = action;
@@ -53,20 +154,12 @@ impl State {
         }
         carrier.path.clear();
         carrier.movement_residual = [0.; 2];
-        self.plan_pickup(j, i);
-    }
-
-    fn plan_pickup(&mut self, j: usize, i: usize) {
-        let (carrier, squad) = (&self.units[j], &self.units[i]);
-        if squad.orders.first() != Some(&Mount(carrier.id))
-            || distance(squad.pos, carrier.pos) < BOARDING_RANGE
-        {
+        if waiting || path.is_empty() {
             return;
         }
         // Take the fast route from opposite ends. Actual road, field and
         // crew speeds determine the meeting point, even around obstacles.
-        let path = carrier.route_to(self.map(), squad.pos);
-        if !carrier.can_fly() && !path.is_empty() {
+        if !carrier.can_fly() {
             self.units[i].path = path
                 .iter()
                 .rev()
@@ -95,7 +188,7 @@ impl State {
         if gap < BOARDING_RANGE {
             return;
         }
-        let map = self.map();
+        let map = &self.map().clone();
         if carrier.path.is_empty() {
             // Leave the squad its normal retry window if routing failed.
             self.next_order(j);
@@ -111,5 +204,62 @@ impl State {
             self.units[j].path[0] = pos;
         }
         self.units[j].drive(map, false, traffic);
+    }
+}
+
+/// Match as many distinct carriers and squads as possible, then minimize the
+/// total distance along the carriers' planned pickup routes.
+fn nearest_pickups(costs: &[Vec<(usize, i64)>], squads: usize) -> Vec<Option<usize>> {
+    let mut assigned: Vec<Option<(usize, i64)>> = vec![None; squads];
+    let mut pickup = vec![None; costs.len()];
+    loop {
+        // Find the cheapest way to add one pickup. Start at any free carrier
+        // and allow an earlier pairing to be undone for its distance credit.
+        // Integer millimetres keep those reverse costs exact.
+        let mut pending = VecDeque::new();
+        let mut cost = vec![i64::MAX; costs.len()];
+        for (j, slot) in pickup.iter().enumerate() {
+            if slot.is_none() {
+                cost[j] = 0;
+                pending.push_back((j, 0));
+            }
+        }
+        let mut best = vec![i64::MAX; squads];
+        let mut from = vec![0; squads];
+        while let Some((j, start)) = pending.pop_front() {
+            if start > cost[j] {
+                continue;
+            }
+            for &(i, distance) in &costs[j] {
+                let candidate = start + distance;
+                if candidate >= best[i] {
+                    continue;
+                }
+                best[i] = candidate;
+                from[i] = j;
+                if let Some((previous, credit)) = assigned[i] {
+                    cost[previous] = candidate - credit;
+                    pending.push_back((previous, cost[previous]));
+                }
+            }
+        }
+        let Some(mut i) = (0..squads)
+            .filter(|&i| assigned[i].is_none() && best[i] != i64::MAX)
+            .min_by_key(|&i| best[i])
+        else {
+            return assigned
+                .into_iter()
+                .map(|pair| pair.map(|(j, _)| j))
+                .collect();
+        };
+        // Follow the alternating path back to its free carrier.
+        loop {
+            let j = from[i];
+            assigned[i] = Some((j, best[i] - cost[j]));
+            let Some(old) = pickup[j].replace(i) else {
+                break;
+            };
+            i = old;
+        }
     }
 }

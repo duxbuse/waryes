@@ -1089,9 +1089,9 @@
         "veterancy": 0
       },
       {
-        "unit": "vanguard_heavy_support_auto",
-        "quantity": 6,
-        "transport": "vanguard_storm_transport",
+        "unit": "vanguard_spur",
+        "quantity": 4,
+        "transport": null,
         "veterancy": 1
       },
       {

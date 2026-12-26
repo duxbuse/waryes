@@ -80,7 +80,9 @@ impl Board {
         height_metres: f32,
         color: u32,
     ) {
+        let start = land.points.len();
         self.drape_surface(corners, height_metres, |[a, b, c]| land.tri(a, b, c, color));
+        land.paving(start);
     }
 
     pub(super) fn drape_surface(

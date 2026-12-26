@@ -64,7 +64,9 @@ fn revision(map: usize, decks: &[Deck]) -> String {
         .collect();
     let bytes = serde_json::to_vec(&(
         env!("CARGO_PKG_VERSION"),
-        "mobile-supply-30m-v41",
+        "veterancy-accuracy-v52",
+        isle_rules::REGULATION_MINUTES,
+        isle_rules::VICTORY_POINTS,
         map,
         maps::get(map).size,
         speeds,

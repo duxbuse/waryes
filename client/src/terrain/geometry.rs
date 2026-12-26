@@ -5,6 +5,7 @@ pub(super) struct Batch {
     pub(super) points: Vec<[f32; 3]>,
     pub(super) uv: Vec<[f32; 2]>,
     pub(super) windy: bool,
+    roots: Vec<(std::ops::Range<usize>, Vec2)>,
     normals: Vec<[f32; 3]>,
     colors: Vec<[f32; 4]>,
 }
@@ -16,6 +17,17 @@ impl Batch {
         self.windy = true;
         for (p, colour) in self.points[start..].iter().zip(&mut self.colors[start..]) {
             colour[3] = 1. + (p[1] - ground).max(0.);
+        }
+    }
+
+    // Crown fans run from two outer leaves to a sheltered centre. Store
+    // the edge mask above the bend distance (always less than one unit).
+    pub(super) fn crown(&mut self, start: usize, ground: f32) {
+        self.tree(start, ground);
+        for [a, b, tip] in self.colors[start..].as_chunks_mut::<3>().0 {
+            a[3] += 1.;
+            b[3] += 1.;
+            tip[3] += 2.;
         }
     }
 
@@ -44,6 +56,17 @@ impl Batch {
         }
     }
 
+    // The board spans -50..50. The second UV stores a plant or prop
+    // anchor, 100 for an intact structure, or 101 for draped paving.
+    pub(super) fn paving(&mut self, start: usize) {
+        self.root(start, Vec2::splat(101.));
+    }
+
+    pub(super) fn root(&mut self, start: usize, root: Vec2) {
+        self.windy = true;
+        self.roots.push((start..self.points.len(), root));
+    }
+
     pub(super) fn mesh(self) -> Mesh {
         debug_assert!(self.uv.is_empty() || self.uv.len() == self.points.len());
         let mut mesh = Mesh::new(
@@ -53,6 +76,13 @@ impl Batch {
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.points)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals)
         .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.colors);
+        if !self.roots.is_empty() {
+            let mut roots = vec![[100.; 2]; mesh.count_vertices()];
+            for (range, root) in self.roots {
+                roots[range].fill(root.to_array());
+            }
+            mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, roots);
+        }
         if !self.uv.is_empty() {
             mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, self.uv);
         }

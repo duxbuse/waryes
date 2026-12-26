@@ -101,11 +101,10 @@ enum Action {
     Settings,
     Keys(hotkeys::Edit),
     Guide(Option<usize>),
-    DismissGuidance,
     Airwing,
     TrackPlane(u32),
     RefundPlane(u32),
-    Relaunch(u32),
+    TogglePlane(u32),
     Adjust(usize, i32),
     Track(i32),
     Exit,
@@ -199,7 +198,7 @@ struct Game {
     setup_team: usize,
     deck_menu: Option<usize>,
     deck_page: usize,
-    extra: [[Seat; 5]; 2],
+    extra: [[Seat; isle_rules::TEAM_LIMIT]; 2],
     armoury: Armoury,
     settings: Settings,
     playlist: audio::Playlist,
@@ -218,11 +217,10 @@ struct Game {
     groups: [Vec<u32>; 10],
     buying: Option<usize>,
     airwing: bool,
-    relaunch: Option<u32>,
+    selected_planes: Vec<u32>,
 
     entry: Entry,
     guide: Option<usize>,
-    guidance_dismissed: bool,
     mode: Mode,
     roster_open: bool,
     weapons_folded: bool,
@@ -263,8 +261,8 @@ impl Default for Game {
             editor_return: Room::Home,
             updater: update::Updater::default(),
             board: 0,
-            opponent: 4,
-            difficulty: 1,
+            opponent: catalog().starter_for_seat(1, 0),
+            difficulty: isle_rules::DEFAULT_DIFFICULTY,
             primary_friend: false,
             setup_team: 0,
             deck_menu: None,
@@ -272,8 +270,8 @@ impl Default for Game {
             extra: std::array::from_fn(|side| {
                 std::array::from_fn(|i| Seat {
                     kind: SeatKind::Closed,
-                    deck: side * 4 + (i + 1) % 4,
-                    difficulty: 1,
+                    deck: catalog().starter_for_seat(side, i + 1),
+                    difficulty: isle_rules::DEFAULT_DIFFICULTY,
                 })
             }),
             armoury: Armoury::default(),
@@ -292,11 +290,10 @@ impl Default for Game {
             groups: Default::default(),
             buying: None,
             airwing: false,
-            relaunch: None,
+            selected_planes: Vec::new(),
 
             entry: Entry::Auto,
             guide: None,
-            guidance_dismissed: false,
             mode: Mode::Move,
             roster_open: false,
             weapons_folded: false,
@@ -346,8 +343,10 @@ impl Game {
     fn update_arrival(&mut self) {
         let s = self.state();
         self.arrival = match self.selected.as_slice() {
-            [id] if s.phase == Phase::Playing && self.history.cursor.is_none() => {
-                self.unit(*id).filter(|u| !u.path.is_empty()).and_then(|u| {
+            [id] if s.phase == Phase::Playing && self.history.cursor.is_none() => self
+                .unit(*id)
+                .filter(|u| !u.path.is_empty() || u.close.flight_ticks > 0)
+                .and_then(|u| {
                     let order = *u.orders.first()?;
                     if !matches!(
                         order,
@@ -370,8 +369,7 @@ impl Game {
                             .remaining_travel_ticks(u)
                             .map(|dt| s.tick.saturating_add(dt)),
                     })
-                })
-            }
+                }),
             _ => None,
         };
     }
@@ -394,8 +392,12 @@ impl Game {
             self.board
         }
     }
-    fn map(&self) -> &'static maps::Map {
-        maps::get(self.map_id())
+    fn map(&self) -> &maps::Map {
+        if self.in_match() {
+            self.state().map()
+        } else {
+            maps::get(self.map_id())
+        }
     }
     fn destroyed(&self, id: usize) -> bool {
         self.in_match() && self.state().buildings.get(id).is_some_and(|&hp| hp <= 0.)
@@ -414,10 +416,12 @@ impl Game {
             && (self.paused || self.confirm || self.guide.is_some() || self.options)
     }
     fn can_order(&self) -> bool {
+        (!self.airwing || !self.selected_planes.is_empty()) && self.orders_available()
+    }
+    fn orders_available(&self) -> bool {
         self.in_match()
             && self.view.connected
             && !self.confirm
-            && !self.airwing
             && self.guide.is_none()
             && !self.options
             && self.history.cursor.is_none()
@@ -493,7 +497,7 @@ impl Game {
         if let Some(lobby) = &self.view.lobby {
             self.view.present.contains(&lobby.me) && lobby.switch_target().is_some()
         } else {
-            self.room == Room::Setup && self.team_size(1 - self.setup_team) < 5
+            self.room == Room::Setup && self.team_size(1 - self.setup_team) < isle_rules::TEAM_LIMIT
         }
     }
     fn teams_filled(&self) -> bool {
@@ -585,7 +589,10 @@ impl Game {
                 for slot in seats {
                     let added = match slot.kind {
                         SeatKind::Closed => continue,
-                        SeatKind::Friend => s.add_guest(team, catalog().starters[team * 4].clone()),
+                        SeatKind::Friend => s.add_guest(
+                            team,
+                            catalog().starters[catalog().starter_for_seat(team, 0)].clone(),
+                        ),
                         SeatKind::Cpu => {
                             s.add_cpu(team, self.cpu_deck(slot.deck).clone(), slot.difficulty)
                         }
@@ -683,6 +690,15 @@ impl Game {
     }
 
     fn sync_selection(&mut self) {
+        if !self.selected_planes.is_empty() {
+            let s = &self.view.state;
+            let team = self.team();
+            self.selected_planes.retain(|&id| {
+                s.hangar
+                    .iter()
+                    .any(|a| a.id == id && a.owner == team && a.ready <= s.tick)
+            });
+        }
         // Forget the ID as soon as sight is lost. Reacquiring the same unit
         // later must not reopen its panel or move the inspection camera.
         if self.inspected_unit().is_none() {

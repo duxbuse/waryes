@@ -80,6 +80,7 @@ fn refill_needs_four_continuous_seconds_and_cannot_overdraw_a_base() {
         s.units[0].supply_points = 317;
         advance(&mut s, 4 * HZ - 1);
         assert_eq!(s.units[0].supply_points, 317);
+        assert!(s.for_seat(0).units[1].refill_ticks > 0);
         s.units[1].pos[0] += 0.1;
         s.units[2].pos[0] -= 0.1;
         s.step();

@@ -1,7 +1,9 @@
 //! Vertex-coloured map art shared by the menu, deployment and battle scenes.
 //! The terrain and the surviving buildings have different lifetimes.
 mod estate;
-pub(crate) use estate::farm_counts;
+pub(crate) use estate::{farm_at, farm_counts};
+mod fences;
+use fences::Fence;
 mod geometry;
 mod grain;
 mod meadows;
@@ -11,6 +13,7 @@ pub(crate) use railways::{Route, railway};
 mod parks;
 mod reservoirs;
 pub(crate) use roads::{PAVEMENT as PAVEMENT_METRES, near_lane};
+mod damage;
 mod detail;
 mod ruin;
 mod water;
@@ -205,11 +208,14 @@ mod tests {
 mod frontier;
 mod villages;
 pub(crate) use villages::chart_streets;
+mod trees;
+use trees::Species;
 mod woods;
 
 #[derive(Default)]
 struct Geometry {
-    grain: Option<(grain::Grain, f32)>,
+    landscape: bool,
+    grain_scale: Option<f32>,
     land: Batch,
     fields: Batch,
     woodland: Batch,
@@ -227,6 +233,7 @@ pub(crate) struct Scene {
     towns: Vec<Entity>,
     facilities: Vec<Entity>,
     detail: detail::Tiles,
+    damage: damage::Ground,
     chart: Vec<Entity>,
     chart_key: Option<u8>,
     pending_chart: Option<Task<Geometry>>,
@@ -252,16 +259,34 @@ pub fn draw(
         pixel,
         game.yaw,
     );
+    let scene = &mut *scene;
+    let grain = scene
+        .grain
+        .get_or_insert_with(|| grain::Grain::load(&mut images));
+    if let Some(mask) = scene.damage.update(&game, changed, |ids, geo| {
+        for id in ids {
+            commands.entity(id).despawn();
+        }
+        geo.spawn(&mut commands, &mut meshes, &mut materials, grain)
+    }) {
+        // Same-size writes keep existing texture views. Only rebind the
+        // materials if the overflow list outgrows its reserved rows.
+        if images.get(&grain.damage).unwrap().size() == mask.size() {
+            *images.get_mut(&grain.damage).unwrap() = mask;
+        } else {
+            grain.damage = images.add(mask);
+            for (_, surface) in materials.vegetation.iter_mut() {
+                surface.extension.damage = grain.damage.clone();
+            }
+        }
+    }
     if changed {
         for id in scene.landscape.drain(..) {
             commands.entity(id).despawn();
         }
         scene.map = Some(index);
         let mut geo = board.landscape();
-        let grain = scene
-            .grain
-            .get_or_insert_with(|| grain::Grain::load(&mut images));
-        geo.grain = Some((grain.clone(), board.scale));
+        geo.grain_scale = Some(board.scale);
         let water = std::mem::take(&mut geo.water);
         let surface = board.water_surface(
             water,
@@ -270,7 +295,7 @@ pub fn draw(
             &mut materials.water,
             grain.waves.clone(),
         );
-        scene.landscape = geo.spawn(&mut commands, &mut meshes, &mut materials);
+        scene.landscape = geo.spawn(&mut commands, &mut meshes, &mut materials, grain);
         scene.landscape.push(surface);
     }
     let mut towns_changed = changed;
@@ -300,10 +325,8 @@ pub fn draw(
             commands.entity(id).despawn();
         }
         let mut towns = board.towns(|i| scene.destroyed[i]);
-        if let Some(grain) = &scene.grain {
-            towns.grain = Some((grain.clone(), board.scale * 3.));
-        }
-        scene.towns = towns.spawn(&mut commands, &mut meshes, &mut materials);
+        towns.grain_scale = Some(board.scale * 3.);
+        scene.towns = towns.spawn(&mut commands, &mut meshes, &mut materials, grain);
     }
     if facilities_changed {
         for id in scene.facilities.drain(..) {
@@ -311,10 +334,8 @@ pub fn draw(
         }
         let mut sites = Geometry::default();
         board.facilities(&mut sites);
-        if let Some(grain) = &scene.grain {
-            sites.grain = Some((grain.clone(), board.scale));
-        }
-        scene.facilities = sites.spawn(&mut commands, &mut meshes, &mut materials);
+        sites.grain_scale = Some(board.scale);
+        scene.facilities = sites.spawn(&mut commands, &mut meshes, &mut materials, grain);
     }
     // Keep the diagram of the road network legible at strategic zoom.
     let chart = pixel.and_then(|px| roads::chart_key(px * board.scale));
@@ -340,16 +361,15 @@ pub fn draw(
         for id in scene.chart.drain(..) {
             commands.entity(id).despawn();
         }
-        scene.chart = geo.spawn(&mut commands, &mut meshes, &mut materials);
+        scene.chart = geo.spawn(&mut commands, &mut meshes, &mut materials, grain);
     }
-    let scene = &mut *scene;
     scene
         .detail
         .update(&game, &board, towns_changed, |ids, geo| {
             for id in ids {
                 commands.entity(id).despawn();
             }
-            geo.spawn(&mut commands, &mut meshes, &mut materials)
+            geo.spawn(&mut commands, &mut meshes, &mut materials, grain)
         });
 }
 
@@ -359,6 +379,7 @@ impl Geometry {
         commands: &mut Commands,
         meshes: &mut Assets<Mesh>,
         materials: &mut Materials,
+        grain: &grain::Grain,
     ) -> Vec<Entity> {
         let mut ids = vec![];
         enum Layer {
@@ -376,13 +397,14 @@ impl Geometry {
             if mesh.points.is_empty() {
                 continue;
             }
-            let windy = mesh.windy;
+            let ground = self.landscape && !matches!(layer, Layer::Fire);
+            let windy = mesh.windy || ground;
             let mut mesh = mesh.mesh();
             let glow = matches!(layer, Layer::Fire);
             let woodland = matches!(layer, Layer::Woodland);
             let mut surface = Color::WHITE;
             let mut texture = None;
-            if let Some((grain, scale)) = &self.grain {
+            if let Some(scale) = self.grain_scale {
                 let (image, repeat) = match layer {
                     Layer::Soil => (Some(&grain.ground), Some(2300.)),
                     Layer::Woodland => (Some(&grain.woodland), Some(woods::REPEAT)),
@@ -422,6 +444,9 @@ impl Geometry {
                 },
                 ..default()
             };
+            if windy {
+                material.alpha_mode = AlphaMode::Mask(0.);
+            }
             if woodland {
                 material.alpha_mode = AlphaMode::Mask(woods::RIM_CUTOFF);
                 // Low reflected light through the canopy keeps the ground
@@ -430,10 +455,21 @@ impl Geometry {
                 material.emissive_exposure_weight = 1.;
                 material.emissive = LinearRgba::rgb(4., 8., 3.);
             }
+            // Wind carries the rest position of the leaves in the UVs.
+            if windy && !mesh.contains_attribute(Mesh::ATTRIBUTE_UV_0) {
+                mesh.insert_attribute(
+                    Mesh::ATTRIBUTE_UV_0,
+                    vec![[0_f32; 2]; mesh.count_vertices()],
+                );
+            }
             let mut node = commands.spawn(Mesh3d(meshes.add(mesh)));
             if windy {
                 node.insert((
-                    MeshMaterial3d(materials.vegetation.add(wind::surface(material))),
+                    MeshMaterial3d(
+                        materials
+                            .vegetation
+                            .add(wind::surface(material, grain, ground, woodland)),
+                    ),
                     MeshTag::default(),
                     SurfaceMotion::Wind,
                 ));
@@ -501,6 +537,7 @@ const PALETTES: [Colors; maps::COUNT] = [
     },
 ];
 struct Board {
+    close_detail: bool,
     ruins: Vec<bool>,
     map: &'static Map,
     id: usize,
@@ -536,6 +573,7 @@ impl Board {
             id,
             scale: map.size / 100.,
             paint: PALETTES[id],
+            close_detail: false,
             ruins: vec![],
         }
     }
@@ -559,7 +597,10 @@ impl Board {
         self.map.road_distance(self.pos(p)) / self.scale
     }
     fn landscape(&self) -> Geometry {
-        let mut geo = Geometry::default();
+        let mut geo = Geometry {
+            landscape: true,
+            ..default()
+        };
         self.ground(&mut geo);
         self.meadows(&mut geo.fields);
         self.terraces(&mut geo);
@@ -607,8 +648,11 @@ impl Board {
     }
     fn sea_color(&self, p: Vec2) -> u32 {
         let inland = blend(1. + self.shore(p) * 0.44);
-        let swell = 0.13 * (p.x * 0.32 + p.y * 0.91 + (p.y * 0.8).cos()).cos();
-        tint(self.paint.water, 0.9 + swell + 0.65 * inland)
+        // Keep the slow colour changes broader than the waves. Both
+        // noise layers wrap beyond the playable area, on different axes.
+        let q = vec2(0.8, 0.6).rotate(p) / 160.;
+        let variation = 0.24 * grain::pigment(q, 32, 32) + 0.11 * grain::pigment(p / 192., 64, 64);
+        tint(self.paint.water, 0.9 + variation + 0.65 * inland)
     }
     // Use the same world-space light on soil, crops and forest. The broad
     // samples catch folds even beyond the range of the shadow cascades.
@@ -848,6 +892,9 @@ impl Board {
                 colours[i] = self.ground_shading(dry[i]).0;
             }
         }
+        // Fine bank cells reach inland. Carry the ground detail across
+        // the join, keeping the vertical cliffs below the lip bare.
+        let start = geo.land.points.len();
         for n in 2..count {
             geo.land.colored_tri(
                 dry[0],
@@ -856,6 +903,7 @@ impl Board {
                 [colours[0], colours[n - 1], colours[n]],
             );
         }
+        geo.land.pasture(start);
         if outside && count > 0 {
             for i in 0..count {
                 let (a, b) = (dry[i], dry[(i + 1) % count]);
@@ -866,7 +914,7 @@ impl Board {
 }
 
 pub(crate) fn surface(g: &Game, p: Vec2) -> f32 {
-    Board::new(g.map_id()).surface(p)
+    g.map().height((p / g.scale()).into()) * g.scale()
 }
 
 #[test]

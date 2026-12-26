@@ -156,81 +156,109 @@ impl Board {
                 let centre =
                     (cell.as_vec2() + Vec2::splat(0.1) + vec2(byte(seed, 0), byte(seed, 1)) * 0.8)
                         * (2. / CELLS as f32);
+                // Let small growth collect in patches, with open ground
+                // between them. Keep the same landmarks at both zooms.
+                let group = pattern(cell + ivec2(37, -91));
+                if size < 0.75 && byte(group, 0) > 0.48 + grain::pigment(centre / 16., 64, 64) {
+                    continue;
+                }
                 if !self.open_scrub_site(centre) {
                     continue;
                 }
-                let shore = self.shore(centre) * self.scale;
-                let stony = shore < 145. || self.surface(centre) > 3. || byte(seed, 3) < 0.23;
-                let [shadow, sun] = if stony {
-                    let rock = mix(self.paint.cliff, self.paint.floor[2], byte(seed, 0) * 0.4);
-                    [tint(rock, 0.63), tint(rock, 1.32)]
-                } else {
-                    let lichen = mix(self.paint.pine[1], self.paint.floor[2], byte(seed, 0));
-                    [tint(lichen, 0.75), tint(lichen, 1.26)]
-                };
-                let angle = Vec2::from_angle(byte(seed, 1) * std::f32::consts::TAU);
-                let at = |x: f32, z: f32, h: f32| {
-                    let p = centre + angle.rotate(vec2(x, z)) * metre;
-                    point(p, self.surface(p) + h * metre)
-                };
-                // Low, wind-swept faces hug the slope even on steep banks.
-                // Preserve the larger stones when fine tufts fade from view.
-                let r = 1. + size * 2.6;
-                let crest = if stony { 0.8 * r } else { 0.55 * r };
-                let [a, b, c, d] = [
-                    at(-r, 0., 0.12),
-                    at(-r * 0.25, r * 0.7, 0.12),
-                    at(1.3 * r, 0., 0.12),
-                    at(0., -r * 0.82, 0.12),
-                ];
-                let peak = at(-0.22 * r, -0.15 * r, crest);
-                mesh.tri(a, b, peak, shadow);
-                mesh.tri(b, c, peak, tint(shadow, 1.18));
-                mesh.tri(c, d, peak, sun);
-                mesh.tri(d, a, peak, tint(sun, 0.86));
+                // A large tuft is still grass. Reserve stone for exposed
+                // banks and steep, rocky high ground above the fields.
+                let exposed = self.shore(centre) * self.scale < 145.
+                    || (self.surface(centre) > 3. && self.gradient(centre).length() > 0.38);
+                let has_outcrop = exposed && (size >= 0.75 || byte(group, 2) < 0.7);
+                let radius = 0.6 + size * size * 2.9;
+                if has_outcrop {
+                    let axis = Vec2::from_angle(byte(group, 1) * std::f32::consts::TAU);
+                    self.outcrop(mesh, centre, axis, radius, group);
+                }
                 if !detail {
                     continue;
                 }
-                for (dx, dz, k) in [(-1.35, 0.84, 0.57), (1.92, -0.39, 0.39)] {
-                    let (x, z, u) = (dx * r, dz * r, k * r);
-                    let top = at(x, z, crest * k);
-                    let a = at(x - u, z - 0.55 * u, 0.08);
-                    let b = at(x, z + u, 0.08);
-                    let c = at(x + 1.32 * u, z - 0.5 * u, 0.08);
-                    mesh.tri(a, b, top, shadow);
-                    mesh.tri(b, c, top, tint(sun, 0.76));
-                    mesh.tri(c, a, top, sun);
-                }
-                // Pale grass tufts and rusty sedge beside the darker masses.
-                let straw = match self.id {
-                    3 => 0xc0c6be,
-                    1 | 2 => 0xb58361,
-                    _ => 0xb3a16b,
+                // Some stones stand alone. Others trail loose fragments
+                // and tufts, with the occasional patch of pure sedge.
+                let fragments = if has_outcrop { (group >> 24) % 4 } else { 0 };
+                let tufts = if has_outcrop {
+                    (group >> 16) % 3
+                } else {
+                    1 + group % 3
                 };
-                for (dx, dz) in [(-0.9, -0.7), (1.03, 0.53), (0.24, 1.24)] {
-                    let q = centre + angle.rotate(vec2(dx, dz)) * r * metre;
-                    let blade = |x: f32, z: f32, h: f32| {
-                        let p = q + vec2(x, z) * metre;
-                        point(p, self.surface(p) + h * metre)
-                    };
-                    let base = blade(0., 0., 0.06);
-                    let start = mesh.points.len();
-                    mesh.tri(
-                        blade(-0.63, 0., 0.06),
-                        base,
-                        blade(0.22 * dx - 0.7, -0.3, 0.54 + size),
-                        tint(straw, 0.85),
-                    );
-                    mesh.tri(
-                        base,
-                        blade(0.71, 0., 0.06),
-                        blade(0.22 * dx + 0.32, -0.3, 0.54 + size),
-                        straw,
-                    );
-                    mesh.grass(start, (0.48 + size) * metre);
+                for i in 0..fragments + tufts {
+                    let key = pattern(ivec2(group as i32, i as i32 + 1));
+                    let angle = Vec2::from_angle(byte(key, 0) * std::f32::consts::TAU);
+                    let offset = radius * (0.83 + byte(key, 1) * 1.4);
+                    let p = centre + angle * (offset * metre);
+                    if i < fragments {
+                        let r = radius * (0.17 + byte(key, 2) * 0.38);
+                        self.outcrop(mesh, p, angle, r, key);
+                    } else {
+                        self.sedge(mesh, p, key);
+                    }
                 }
             }
         }
+    }
+
+    fn outcrop(&self, mesh: &mut Batch, centre: Vec2, axis: Vec2, r: f32, seed: u32) {
+        let shade = tint(self.paint.cliff, 0.87 + byte(seed, 0) * 0.3);
+        let height = 0.19 + 0.18 * byte(seed, 1);
+        let width = 0.42 + 0.56 * byte(seed, 3);
+        let at = |offset: Vec2, h: f32| {
+            let p = centre + axis.rotate(offset * vec2(1., width)) * (r / self.scale);
+            point(p, self.surface(p) + h / self.scale)
+        };
+        let peak = at(vec2(byte(seed, 2) - 0.5, 0.12), 0.13 + height * r);
+        let sides = 4 + (seed >> 8) % 3;
+        let rim = |i: u32| {
+            let dir = Vec2::from_angle(-std::f32::consts::TAU * i as f32 / sides as f32);
+            at(dir * (0.72 + 0.52 * byte(seed, i % 4)), 0.12)
+        };
+        let normal = |v: Vec3| {
+            let side = (v.xz() - centre) * (self.scale / r);
+            vec3(side.x, 1., side.y).normalize()
+        };
+        let base = tint(shade, 0.76);
+        let mut a = rim(0);
+        for i in 1..=sides {
+            let b = rim(i % sides);
+            mesh.shaded_tri(
+                [a, b, peak],
+                [base, base, shade],
+                [normal(a), normal(b), Vec3::Y],
+            );
+            a = b;
+        }
+    }
+
+    fn sedge(&self, mesh: &mut Batch, centre: Vec2, seed: u32) {
+        let straw = match self.id {
+            3 => 0xc0c6be,
+            1 | 2 => 0xb58361,
+            _ => 0xb3a16b,
+        };
+        let shade = mix(self.paint.floor[1], straw, 0.6 * byte(seed, 2));
+        let base = point(centre, self.surface(centre) + 0.13 / self.scale);
+        let lean = byte(seed, 3) - 0.5;
+        let tuft = mesh.points.len();
+        let count = 2 + seed % 4;
+        for j in 0..count {
+            let spread = j as f32 / (count - 1) as f32 - 0.5;
+            let height = (0.38 + byte(seed, j % 4) * 1.08) / self.scale;
+            let root = base + Vec3::X * spread * height * 0.44;
+            let width = Vec3::X * height * 0.16;
+            let tip = root + vec3(spread + lean, 1., -0.44) * height;
+            let start = mesh.points.len();
+            mesh.shaded_tri(
+                [root - width, root + width, tip],
+                [shade, shade, tint(shade, 1.35)],
+                [Vec3::Y; 3],
+            );
+            mesh.grass(start, height);
+        }
+        mesh.root(tuft, centre);
     }
 
     fn woodland(&self, p: Vec2) -> f32 {
@@ -347,23 +375,28 @@ impl Board {
             let leaf = tint(moss, 1.19);
             let edge = tint(self.paint.pine[0], 0.85);
             let centre = at(0.36, 0.12, 0.85);
-            let rim = [
-                at(-0.86, 0., 0.21),
-                at(-0.28, 0.45, 0.3),
-                at(0.92, 0.74, 0.24),
-                at(1.6, -0.21, 0.21),
-                at(0.12, -0.79, 0.27),
-            ];
-            for i in 0..rim.len() {
-                mesh.colored_tri(centre, rim[i], rim[(i + 1) % rim.len()], [leaf, edge, edge]);
+            // A broken, low rosette beneath the trunk. Vary frond lengths
+            // independently, so the ground cover has no straight polygon rim.
+            let start = mesh.points.len();
+            let sides = if self.close_detail { 16 } else { 8 };
+            let frond = |i| {
+                let key = pattern(ivec2(seed as i32, i));
+                let angle = -std::f32::consts::TAU * i as f32 / sides as f32;
+                let r = if i % 2 == 0 { 0.72 } else { 0.30 } + byte(key, 0) * 0.33;
+                at(
+                    0.36 + angle.cos() * r,
+                    0.12 + angle.sin() * r * 0.76,
+                    0.21 + byte(key, 1) * 0.42,
+                )
+            };
+            let mut last = frond(0);
+            for i in 1..=sides {
+                let next = frond(i % sides);
+                mesh.colored_tri(last, next, centre, [edge, moss, leaf]);
+                last = next;
             }
-            let tip = at(0.95, 0.17, 1.8);
-            let a = at(0.52, 0.19, 0.3);
-            let b = at(1.13, 0.51, 0.22);
-            let c = at(1.3, -0.02, 0.26);
-            mesh.tri(a, b, tip, moss);
-            mesh.tri(b, c, tip, leaf);
-            mesh.tri(c, a, tip, tint(moss, 0.76));
+            mesh.crown(start, centre.y - 0.85 / self.scale);
+            mesh.root(start, centre.xz());
         });
     }
 
@@ -401,6 +434,10 @@ impl Board {
                     },
                     byte(key, 1) * 0.87,
                 );
+                if self.close_detail {
+                    self.plant_tree(mesh, p, h, r, leaf, Species::Birch);
+                    return;
+                }
                 let start = mesh.points.len();
                 mesh.taper(base - Vec3::Y * u, 0.6 * u, 0.23 * u, h * 0.75, 3, 0x695449);
                 mesh.taper(
@@ -412,6 +449,7 @@ impl Board {
                     tint(leaf, 0.7),
                 );
                 mesh.taper(base + Vec3::Y * h * 0.69, r, 0., h * 0.31, 5, leaf);
+                mesh.root(start, p);
                 if detail {
                     mesh.tree(start, base.y);
                 }
@@ -445,6 +483,7 @@ impl Board {
         if !detail {
             // A single camera-facing triangle. The normals represent the
             // rounded crown so it still catches sunlight when seen from above.
+            let start = mesh.points.len();
             let stem = ground + up * skirt + Vec3::Z * radius;
             let across = Vec3::X * radius;
             mesh.shaded_tri(
@@ -452,6 +491,23 @@ impl Board {
                 [crown, tint(crown, 0.63), tip],
                 [vec3(-0.6, 0.8, 0.), vec3(0.6, 0.8, 0.), Vec3::Y],
             );
+            mesh.root(start, p);
+            return;
+        }
+        if self.close_detail {
+            let (model, width) = if broad {
+                (Species::ScotsPine, (8.15 + size * 1.25) / self.scale)
+            } else if byte(seed, 0) < 0.46 {
+                (Species::Fir, radius)
+            } else {
+                (Species::Spruce, radius)
+            };
+            let evergreen = if broad {
+                crown
+            } else {
+                mix(crown, 0x355c46, 0.26)
+            };
+            self.plant_tree(mesh, p, height, width, evergreen, model);
             return;
         }
         // Twelve triangles per tree. Sink the foot through the leaf litter.
@@ -502,12 +558,54 @@ impl Board {
             }
         }
         mesh.tree(start, ground.y);
+        mesh.root(start, p);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn grass_tips(batch: Batch) -> Vec<bool> {
+        use bevy::mesh::VertexAttributeValues;
+        let mesh = batch.mesh();
+        let Some(VertexAttributeValues::Float32x4(colours)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+        else {
+            panic!("missing scrub colours")
+        };
+        colours
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|tri| tri[2][3] < 1.)
+            .collect()
+    }
+
+    #[test]
+    fn open_pasture_has_grass_without_solid_outcrops() {
+        let board = Board::new(0);
+        let tile = ivec2(-22, -1);
+        let mut near = Batch::default();
+        let mut far = Batch::default();
+        board.scrub(&mut near, tile, true);
+        board.scrub(&mut far, tile, false);
+        assert!(far.points.is_empty());
+        assert!(!near.points.is_empty());
+        assert!(grass_tips(near).into_iter().all(|tip| tip));
+    }
+
+    #[test]
+    fn close_terrain_breaks_up_repeating_scrub_groups() {
+        let mut batch = Batch::default();
+        // Bank stones separate the runs of wind-bent sedge tips.
+        Board::new(0).scrub(&mut batch, ivec2(-8, -1), true);
+        let lengths = grass_tips(batch)
+            .split(|tip| !tip)
+            .filter(|s| !s.is_empty())
+            .map(<[_]>::len)
+            .collect::<std::collections::HashSet<_>>();
+        assert!(lengths.len() >= 4, "tuft sizes {lengths:?}");
+    }
 
     #[test]
     fn wind_flexes_tree_crowns_and_grass_tips_but_pins_their_roots() {
@@ -541,10 +639,15 @@ mod tests {
         let mut terrain = Geometry::default();
         board.ground(&mut terrain);
         let ground = terrain.land.points.len();
+        let bank = [Vec2::ZERO, Vec2::Y, Vec2::ONE, Vec2::X]
+            .map(|d| board.landform(vec2(-43., -1.) + d * 0.05));
+        board.shore_quad(&mut terrain, bank);
+        let end = terrain.land.points.len();
         board.roads(&mut terrain);
         let land = weights(terrain.land);
         assert!(land[..ground].iter().any(|&w| w < -1.));
-        assert!(land[ground..].iter().all(|&w| w >= -1.));
+        assert!(end > ground && land[ground..end].iter().all(|&w| w < -1.));
+        assert!(land[end..].iter().all(|&w| w >= -1.));
     }
 
     #[test]
@@ -655,6 +758,28 @@ mod tests {
     }
 
     #[test]
+    fn detailed_boughs_keep_the_surveyed_pine_top_and_footprint() {
+        for id in 0..maps::COUNT {
+            let mut board = Board::new(id);
+            for i in 0..64 {
+                let seed = pattern(ivec2(i, 3));
+                let p = vec2(i as f32 / 10., -2.);
+                let mut far = Batch::default();
+                let mut close = Batch::default();
+                board.pine(&mut far, p, seed, false);
+                board.close_detail = true;
+                board.pine(&mut close, p, seed, true);
+                assert!(close.points.contains(&far.points[2]));
+                assert!(close.points.len() / 3 <= 84);
+                for &[x, y, z] in &close.points {
+                    assert!(y <= far.points[2][1]);
+                    assert!(vec2(x, z).distance(p) * board.scale < 10.);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn overview_uses_a_low_canopy_instead_of_kilometre_high_trees() {
         let b = Board::new(0);
         let mut mesh = Batch::default();
@@ -723,14 +848,18 @@ mod tests {
         let board = Board::new(0);
         let mut near = Batch::default();
         let mut far = Batch::default();
-        // A road crosses the southern edge of this patch of heath.
-        let tile = ivec2(-22, -1);
+        let tile = ivec2(-8, -1);
         board.scrub(&mut near, tile, true);
         board.scrub(&mut far, tile, false);
         assert!(!far.points.is_empty());
         assert!(far.points.len() < near.points.len());
+        let mut close = near.points.iter();
+        assert!(far.points.iter().all(|point| close.any(|p| p == point)));
         assert!(far.points.len() / 3 < 1300 && near.points.len() / 3 < 16_000);
-        for &[x, h, z] in near.points.iter().chain(&far.points) {
+        // The central road also crosses the southern edge of this meadow.
+        let mut meadow = Batch::default();
+        board.scrub(&mut meadow, ivec2(-22, -1), true);
+        for &[x, h, z] in near.points.iter().chain(&far.points).chain(&meadow.points) {
             let p = vec2(x, z);
             let site = board.pos(p);
             let height = (h - board.surface(p)) * board.scale;

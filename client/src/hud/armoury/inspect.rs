@@ -35,7 +35,7 @@ impl Strength {
                 }
             }
             let mover = &units[card.transport.unwrap_or(card.unit)];
-            if mover.road * mover.speed_factor(card.veterancy) >= 75. {
+            if mover.road * mover.speed_factor(card.veterancy) >= UnitType::FAST_ROAD_KMH {
                 force.fast += quantity;
             }
             if matches!(unit.category.as_str(), "ART" | "AIR" | "HEL") {
@@ -256,12 +256,20 @@ pub(super) fn draw(l: &mut Layout, a: &Armoury, hover: &mut Hover) {
                 unit.supply_radius()
             ),
             "Supply points and radius",
-            "Stop for 4 seconds to rearm or repair. Trucks and helicopters refill at friendly FOBs.",
+            {
+                static SERVICE: LazyLock<String> = LazyLock::new(|| {
+                    format!(
+                        "Stationary service takes {} s. Trucks and helicopters refill at friendly FOBs.",
+                        tick_seconds(isle_rules::SUPPLY_SERVICE_TICKS)
+                    )
+                });
+                SERVICE.as_str()
+            },
         ))
     } else if unit.category == "AIR" {
         Some((
             Icon::Fuel,
-            format!("Fuel   {} s", unit.fuel_ticks() / isle_rules::HZ),
+            format!("Fuel   {} s", tick_seconds(unit.fuel_ticks())),
             "Fuel",
             "Flight time includes the reserve needed to return home.",
         ))
@@ -271,7 +279,7 @@ pub(super) fn draw(l: &mut Layout, a: &Armoury, hover: &mut Hover) {
                 Icon::Air,
                 format!("{label}   {range} m"),
                 "Air sight",
-                "The gold ring shows this range when you hold C on the battlefield.",
+                "Detection range against airborne targets.",
             )
         })
     };
@@ -285,7 +293,7 @@ pub(super) fn draw(l: &mut Layout, a: &Armoury, hover: &mut Hover) {
     };
     let label = match count {
         0 => "Unarmed".into(),
-        1 => "1 weapon ›".into(),
+        1 => format!("{count} weapon ›"),
         n => format!("{n} weapons ›"),
     };
     button(l, button_rect, label, Edit::Weapons, false);
@@ -343,11 +351,12 @@ fn analysis(l: &mut Layout, deck: &Deck) {
     let strength = Strength::new(&deck.cards);
     l.label([16., 130., 262., 26.], "FULL DECK STRENGTH", 15., GOLD);
     let forward = strength.forward.values().sum();
+    let fast = format!("Fast   /   {}+ km/h", UnitType::FAST_ROAD_KMH);
     for (i, (label, count)) in [
         ("Infantry squads", strength.squads),
         ("Personnel", strength.personnel),
         ("Armed carriers", strength.armed),
-        ("Fast   /   75+ km/h", strength.fast),
+        (fast.as_str(), strength.fast),
         ("Air or artillery", strength.support),
         ("Forward deployment", forward),
     ]

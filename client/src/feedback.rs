@@ -1,6 +1,8 @@
 use crate::audio::{self, Sound};
 use bevy::math::Vec2;
-use isle_rules::{CombatEvent, HZ, Outcome, Point, ShellKind, State, catalog::catalog};
+use isle_rules::{
+    CombatEvent, HZ, Outcome, Point, Projectile, ShellKind, ShotStage, State, catalog::catalog,
+};
 
 use std::collections::{HashMap, VecDeque};
 
@@ -103,7 +105,7 @@ impl Flight {
         }
         Some(match kind {
             Sound::Missile | Sound::Launcher => {
-                let pass = (0.39 + metres * 0.00035).min(0.9);
+                let pass = Projectile::Missile.ticks(metres) as f32 / HZ as f32;
                 if hit.outcome == Outcome::Miss
                     && let Some(target) = hit.unit.filter(|u| u.pos == hit.pos)
                 {
@@ -149,6 +151,18 @@ impl Flight {
         })
     }
 
+    // A confirmed hit starts at contact. A missed missile can still
+    // overshoot and crash after passing its target.
+    pub fn contact_time(self) -> f32 {
+        match self {
+            Self::Missile {
+                seconds,
+                flyby: Some(pass),
+            } => seconds * pass.pass,
+            _ => self.travel(),
+        }
+    }
+
     pub fn landing(self, mut hit: isle_rules::Impact) -> isle_rules::Impact {
         if let Self::Missile {
             flyby: Some(pass), ..
@@ -163,7 +177,7 @@ impl Flight {
     fn burst(tracers: u32, metres: f32) -> Self {
         Self::Burst {
             tracers,
-            seconds: (0.12 + metres * 0.00008).min(0.19),
+            seconds: Projectile::Round.ticks(metres) as f32 / HZ as f32,
         }
     }
 
@@ -174,7 +188,7 @@ impl Flight {
             Self::Missile { seconds, .. }
             | Self::Shell { seconds, .. }
             | Self::Burst { seconds, .. } => seconds,
-            Self::Bomb => 0.34,
+            Self::Bomb => Projectile::Bomb.ticks(0.) as f32 / HZ as f32,
             Self::Instant => 0.,
         }
     }
@@ -204,6 +218,13 @@ impl Effect {
     // Graze the target with the beam and sparks on a laser miss. Keep
     // the report intact for damage feedback, sound, and the replay tape.
     pub fn visual_impact(&self) -> Option<isle_rules::Impact> {
+        if let Some(ShotStage::Flying { aim, target, .. }) = self.event.source.map(|s| s.stage) {
+            return Some(isle_rules::Impact {
+                pos: aim,
+                unit: target,
+                outcome: Outcome::Unaffected,
+            });
+        }
         let mut hit = self.flight.landing(self.event.impact?);
         if hit.outcome == Outcome::Miss
             && hit.unit.is_some_and(|u| u.pos == hit.pos)
@@ -272,6 +293,10 @@ impl Feedback {
 
     fn age_effects(&mut self, dt: f32, live_tick: Option<u32>) {
         self.active.retain_mut(|fx| {
+            if let Some(ShotStage::Flying { .. }) = fx.event.source.map(|s| s.stage) {
+                // These launches expire on the battle clock, never on a render timer.
+                return true;
+            }
             let flying = fx.impact_age() < 0.;
             // A long flight must keep up with fast-forward and the crater
             // clock. Between live snapshots, continue animating smoothly.
@@ -307,46 +332,95 @@ impl Feedback {
         });
     }
 
+    pub(super) fn sync_shots(&mut self, state: &State) {
+        self.active.retain_mut(|fx| {
+            let Some(ShotStage::Flying { aim, landing, .. }) =
+                fx.event.source.as_mut().map(|s| &mut s.stage)
+            else {
+                return true;
+            };
+            if let Some((_, point)) = state.guidance.iter().find(|(id, _)| *id == fx.event.id) {
+                *aim = *point;
+            }
+            fx.age = state.tick.saturating_sub(fx.event.tick) as f32 / HZ as f32;
+            state.tick < *landing
+        });
+    }
+
+    fn tracers(&mut self, shot: isle_rules::Launch, tick: u32, count: u32) -> u32 {
+        if tick.saturating_sub(self.last_tracer_cleanup) >= 2 * HZ {
+            self.last_tracer_cleanup = tick;
+            self.tracer_phase
+                .retain(|_, (last, _)| tick.saturating_sub(*last) <= 2 * HZ);
+        }
+        let (last, phase) = self
+            .tracer_phase
+            .entry((shot.unit.id, shot.slot))
+            .or_insert((tick, 2));
+        if tick.saturating_sub(*last) > 2 * HZ {
+            *phase = 2;
+        }
+        *last = tick;
+        // Lead each new burst with a tracer, then one per three rounds.
+        // A squad can fire several weapons in one observed volley.
+        let rounds = *phase + count;
+        *phase = rounds % 3;
+        rounds / 3
+    }
+
     fn flight(&mut self, event: CombatEvent) -> Flight {
-        let (Some(shot), Some(hit)) = (event.source, event.impact) else {
+        let Some(shot) = event.source else {
             return Flight::Instant;
         };
         let weapon = &catalog().units[shot.unit.kind].weapons[shot.slot];
         let kind = audio::family(&weapon.id);
+        let burst = matches!(kind, Some(Sound::Hull | Sound::Rifle))
+            || kind == Some(Sound::Energy) && weapon.rate >= 120. && !laser(shot);
+        // The host already chose the landing tick. Never recompute the
+        // flight from the current position of a moving target.
+        if let ShotStage::Flying { landing, .. } = shot.stage {
+            let seconds = (landing - event.tick) as f32 / HZ as f32;
+            return match Projectile::direct(&weapon.id) {
+                Projectile::Missile | Projectile::Rocket => Flight::Missile {
+                    seconds,
+                    flyby: None,
+                },
+                Projectile::Bomb => Flight::Bomb,
+                Projectile::Round => Flight::Burst {
+                    tracers: if burst {
+                        self.tracers(shot, event.tick, weapon.count)
+                    } else {
+                        1
+                    },
+                    seconds,
+                },
+                Projectile::Instant => Flight::Instant,
+            };
+        }
+        let Some(hit) = event.impact else {
+            return Flight::Instant;
+        };
         if let Some(flight) = kind.and_then(|k| Flight::heavy(k, event)) {
             return flight;
         }
-        if matches!(kind, Some(Sound::Hull | Sound::Rifle))
-            || kind == Some(Sound::Energy) && weapon.rate >= 120. && !laser(shot)
-        {
-            if event.tick.saturating_sub(self.last_tracer_cleanup) >= 2 * HZ {
-                self.last_tracer_cleanup = event.tick;
-                self.tracer_phase
-                    .retain(|_, (last, _)| event.tick.saturating_sub(*last) <= 2 * HZ);
-            }
-            let (last, phase) = self
-                .tracer_phase
-                .entry((shot.unit.id, shot.slot))
-                .or_insert((event.tick, 2));
-            if event.tick.saturating_sub(*last) > 2 * HZ {
-                *phase = 2;
-            }
-            *last = event.tick;
-            // Lead each new burst with a tracer, then one per three rounds.
-            // A squad can fire several weapons in one observed volley.
-            let rounds = *phase + weapon.count;
-            *phase = rounds % 3;
+        if burst {
             let metres = Vec2::from(hit.pos).distance(shot.unit.pos.into());
-            return Flight::burst(rounds / 3, metres);
+            return Flight::burst(self.tracers(shot, event.tick, weapon.count), metres);
         }
         Flight::Instant
     }
 
     fn add_effect(&mut self, event: CombatEvent, audible: bool) {
         // A silent replay jump shows the selected contact immediately.
-        let flight = if audible {
+        let landed = event.source.is_some_and(|s| s.stage == ShotStage::Landed);
+        let flying = matches!(
+            event.source.map(|s| s.stage),
+            Some(ShotStage::Flying { .. })
+        );
+        let flight = if flying || audible && !landed {
             self.flight(event)
         } else {
+            // A landed shot must never launch again or count another tracer.
             // Recover a missed missile's actual landing point on a jump.
             // Leave tracer counters and the original report untouched.
             event
@@ -355,23 +429,33 @@ impl Feedback {
                     audio::family(&catalog().units[shot.unit.kind].weapons[shot.slot].id)
                 })
                 .and_then(|kind| Flight::heavy(kind, event))
-                .filter(|flight| matches!(flight, Flight::Missile { flyby: Some(_), .. }))
+                .filter(|flight| {
+                    matches!(flight, Flight::Missile { flyby: Some(_), .. })
+                        || audible && matches!(flight, Flight::Missile { .. })
+                })
                 .unwrap_or_default()
         };
         let fx = Effect {
             event,
-            age: if audible { 0. } else { flight.travel() },
+            age: if !audible && !flying {
+                flight.travel()
+            } else if landed {
+                flight.contact_time()
+            } else {
+                0.
+            },
             flight,
         };
         if audible {
-            self.new.push(if fx.impact_age() < 0. {
-                CombatEvent {
-                    impact: None,
+            let source = event.source.filter(|_| !landed);
+            let impact = event.impact.filter(|_| fx.impact_age() >= 0.);
+            if source.is_some() || impact.is_some() {
+                self.new.push(CombatEvent {
+                    source,
+                    impact,
                     ..event
-                }
-            } else {
-                event
-            });
+                });
+            }
         }
         // Only a confirmed, visible ground vehicle loss can leave soot.
         // Retain the observed strike position, never a live unit handle.
@@ -507,6 +591,7 @@ impl Feedback {
             self.warn(event, team);
             self.add_effect(event, true);
         }
+        self.sync_shots(s);
         // Resolve once per packet. The banner, map and mixer agree even if a
         // later hit on another commander follows a loss in the same batch.
         self.warnings
@@ -627,6 +712,7 @@ mod tests {
     fn armed(profile: &str, slot: usize, id: u32) -> CombatEvent {
         let mut event = strike(id, id, Outcome::Penetration);
         event.source = Some(isle_rules::Launch {
+            stage: Default::default(),
             unit: CombatUnit {
                 id: 27,
                 owner: 1,
@@ -641,6 +727,94 @@ mod tests {
             slot,
         });
         event
+    }
+
+    #[test]
+    fn only_an_observed_missile_correction_changes_a_flights_aim() {
+        let mut shot = armed("sdf_horizon", 0, 1);
+        let hit = shot.impact.take().unwrap();
+        let aim = [50., 80.];
+        shot.source.as_mut().unwrap().stage = ShotStage::Flying {
+            aim,
+            target: hit.unit,
+            landing: shot.tick + 54,
+        };
+        let mut s = State {
+            tick: shot.tick,
+            combat: vec![shot],
+            ..Default::default()
+        };
+        let mut f = Feedback::default();
+        f.update(&s, 0, 0.);
+        assert_eq!(f.active[0].visual_impact().unwrap().pos, aim);
+        s.combat.clear();
+        s.tick += 20;
+        let corrected = [60., 84.];
+        s.guidance.push((shot.id, corrected));
+        f.update(&s, 0, 0.);
+        assert_eq!(f.active[0].visual_impact().unwrap().pos, corrected);
+        s.guidance.clear();
+        s.tick += 5;
+        f.update(&s, 0, 0.);
+        assert_eq!(f.active[0].visual_impact().unwrap().pos, corrected);
+    }
+
+    #[test]
+    fn direct_projectiles_follow_game_ticks_and_do_not_relaunch_on_a_kill() {
+        for profile in [
+            "sdf_horizon",
+            "sdf_bastion_mbt",
+            "vanguard_command_squad",
+            "vanguard_titan_bomber",
+        ] {
+            let mut shot = armed(profile, 0, 1);
+            let mut hit = shot.impact.take().unwrap();
+            let gun = shot.source.as_mut().unwrap();
+            let weapon = &catalog().units[gun.unit.kind].weapons[gun.slot];
+            let ticks = Projectile::direct(&weapon.id).ticks(560.);
+            let landing = shot.tick + ticks;
+            gun.stage = ShotStage::Flying {
+                aim: hit.pos,
+                target: hit.unit,
+                landing,
+            };
+            let mut s = State {
+                tick: shot.tick + 2,
+                combat: vec![shot],
+                ..Default::default()
+            };
+            let mut f = Feedback::default();
+            f.update(&s, 0, 0.);
+            assert_eq!(f.new, [shot]);
+            assert!(f.alerts.is_empty() && f.burns.is_empty());
+            assert_eq!(f.active[0].age, 2. / HZ as f32);
+            assert_eq!(f.active[0].flight.travel(), ticks as f32 / HZ as f32);
+            s.combat.clear();
+            s.tick = landing - 1;
+            f.update(&s, 0, 2.);
+            assert!(f.active[0].impact_age() < 0.);
+            assert!(f.new.is_empty());
+            hit.outcome = Outcome::Destroyed;
+            s.tick = landing;
+            shot.tick = landing;
+            shot.id += 1;
+            shot.impact = Some(hit);
+            shot.source.as_mut().unwrap().stage = ShotStage::Landed;
+            s.combat.push(shot);
+            f.update(&s, 0, 0.);
+            assert_eq!(f.active.len(), 1);
+            assert_eq!(f.active[0].impact_age(), 0.);
+            assert_eq!(
+                f.new,
+                [CombatEvent {
+                    source: None,
+                    ..shot
+                }]
+            );
+            assert!(f.alerts[0].lost);
+            f.update(&s, 0, 0.1);
+            assert!(f.new.is_empty());
+        }
     }
 
     #[test]

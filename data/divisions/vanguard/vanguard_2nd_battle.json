@@ -663,6 +663,15 @@
         "elite": 1,
         "legend": 0
       }
+    },
+    {
+      "unitId": "vanguard_spur",
+      "maxCards": 2,
+      "availability": {
+        "trained": 6,
+        "veteran": 4,
+        "elite": 2
+      }
     }
   ]
 }

@@ -84,6 +84,22 @@ impl Marks {
                 .extend([center, center + 1 + i, center + 1 + (i + 1) % 8]);
         }
     }
+    /// Join centre samples with shared transparent edges, so bends have no seams.
+    pub fn ribbon(&mut self, tint: Vec3, samples: impl Iterator<Item = (Vec3, Vec3, f32)>) {
+        let edge = tint.extend(0.).to_array();
+        for (row, (p, offset, opacity)) in samples.enumerate() {
+            let i = self.pos.len() as u32;
+            self.pos
+                .extend([p - offset, p, p + offset].map(|v| v.to_array()));
+            self.color
+                .extend([edge, tint.extend(opacity).to_array(), edge]);
+            if row > 0 {
+                for j in [i, i + 1] {
+                    self.indices.extend([j - 3, j, j + 1, j + 1, j - 2, j - 3]);
+                }
+            }
+        }
+    }
     pub fn quad(&mut self, a: Vec3, b: Vec3, c: Vec3, d: Vec3, tint: Vec3) {
         let i = self.pos.len() as u32;
         self.indices.extend([i, i + 1, i + 2, i + 2, i + 3, i]);
@@ -360,17 +376,21 @@ impl Painter<'_> {
         // At tactical zoom even a whole mortar group can fit inside one pixel.
         // Keep a visible ring around the pointer and the exact metres in the HUD.
         let radius = (aim.radius * scale).max(4. * self.pixel);
-        let segments = (6. * (radius / self.pixel).sqrt()).clamp(32., 192.) as usize;
         let color = if aim.guided {
             vec3(0.21, 1.34, 0.74)
         } else {
             GOLD
         };
+        self.ground_ring(center, radius, |_| color);
+    }
+
+    fn ground_ring(&mut self, center: Vec2, radius: f32, tint_at: impl Fn(f32) -> Vec3) {
+        let segments = (6. * (radius / self.pixel).sqrt()).clamp(32., 192.) as usize;
         // Sample the terrain around the rim. Lifting along the camera ray
         // keeps the boundary visible over buildings without shifting it uphill.
         let edge = |painter: &Self, i: usize| {
             let angle = std::f32::consts::TAU * i as f32 / segments as f32;
-            let dir = Vec2::from_angle(angle);
+            let dir = -Vec2::from_angle(angle).perp();
             let p = painter.ground(center + dir * radius) + painter.eye * 1.2;
             let step = vec3(dir.x, 0., dir.y) * self.pixel;
             [p - 2.2 * step, p - step, p + step, p + 2.2 * step]
@@ -378,6 +398,7 @@ impl Painter<'_> {
         let mut last = edge(self, 0);
         for i in 1..=segments {
             let next = edge(self, i);
+            let color = tint_at((i as f32 - 0.5) / segments as f32);
             for (j, tint) in [INK, color, INK].into_iter().enumerate() {
                 self.ink
                     .quad(last[j], last[j + 1], next[j + 1], next[j], tint);
@@ -396,6 +417,31 @@ impl Painter<'_> {
             for end in [tail, wing + across * 8., wing - across * 8.] {
                 self.stripe(tip, end, self.pixel * width, ink);
             }
+        }
+    }
+
+    // The destination corners are fixed from the first frame of a pull. The
+    // coloured border and its leading chevrons travel with the standard.
+    fn zone_destination(&mut self, destination: Vec2, moving: Vec2, half: Vec2) {
+        let length = (half * 0.32).min(Vec2::splat(28. * self.pixel));
+        for sign in [vec2(-1., -1.), vec2(1., -1.), vec2(1., 1.), vec2(-1., 1.)] {
+            let corner = destination + sign * half;
+            for delta in [Vec2::X, Vec2::Y] {
+                self.stripe(
+                    corner,
+                    corner - delta * sign * length,
+                    4. * self.pixel,
+                    GOLD,
+                );
+            }
+        }
+        let direction = (destination.x - moving.x).signum();
+        let mut arrow = self.symbol(moving + Vec2::X * half.x * direction, self.pixel);
+        arrow.x *= direction;
+        for x in [14., 24.] {
+            arrow.chevron(&mut self.ink, x + 2., 10., INK);
+            arrow.p += self.eye * 0.01;
+            arrow.chevron(&mut self.ink, x, 7., GOLD);
         }
     }
 
@@ -437,9 +483,10 @@ impl Painter<'_> {
             } else {
                 c.owner.map_or(BONE, |team| TEAM[team])
             };
-            let p = Vec2::from(z.pos) * scale;
+            let destination = Vec2::from(z.pos) * scale;
+            let p = Vec2::from(s.zone_position(z.pos)) * scale;
             let r = Vec2::from(z.size) * scale * 0.5;
-            let zone = Rect::from_corners(p - r, p + r);
+            let zone = Rect::from_corners(p.min(destination) - r, p.max(destination) + r);
             if zone.intersect(self.visible).area() == 0. {
                 continue;
             }
@@ -454,6 +501,9 @@ impl Painter<'_> {
                 self.stripe(a, l, width * 1.83, color * 1.2);
                 self.stripe(l, h, width * 0.79, color * 0.73);
                 self.stripe(h, b, width * 1.83, color * 1.2);
+            }
+            if p != destination {
+                self.zone_destination(destination, p, r);
             }
             let phase = s.tick as f32 * 0.077 + i as f32;
             // At strategic scale the standard is a map icon. When near,
@@ -576,12 +626,103 @@ impl Painter<'_> {
         }
         if let Some(r) = &s.relay
             && s.tick < r.until
-            && r.recovered.is_none()
+            && !r.resolved
         {
-            let base = self.symbol(Vec2::from(r.pos) * scale, marker);
-            base.arc(&mut self.ink, 2.1, 0.21, 0.0..1., GOLD);
-            base.arc(&mut self.ink, 1.5, 0.26, 0.0..1., GOLD);
+            let p = Vec2::from(r.pos) * scale;
+            // At close range, show the exact square that counts for the hold.
+            let half = isle_rules::RELAY_SIZE * 0.5 * scale;
+            if half >= 12. * self.pixel {
+                let corners = [vec2(-1., -1.), vec2(1., -1.), vec2(1., 1.), vec2(-1., 1.)];
+                for i in 0..4 {
+                    self.stripe(
+                        p + corners[i] * half,
+                        p + corners[(i + 1) % 4] * half,
+                        width * 1.4,
+                        GOLD,
+                    );
+                }
+            }
+            // Keep the rim inscribed in the square at every zoom. Only the
+            // highlight pulses, so the marked distance never changes.
+            let pulse = if g.settings.reduced_flashes {
+                1.
+            } else {
+                1. + 0.22 * (s.tick as f32 * std::f32::consts::PI / HZ as f32).sin()
+            };
+            let held = r.held as f32 / isle_rules::RELAY_HOLD_TICKS as f32;
+            self.ground_ring(p, half, |phase| {
+                if let Some(team) = r.side
+                    && phase < held
+                {
+                    TEAM[team]
+                } else {
+                    GOLD * pulse
+                }
+            });
         }
+    }
+}
+
+#[test]
+fn moving_zone_standard_reaches_the_new_centre_in_thirty_seconds() {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    g.view.state.phase = Phase::Playing;
+    g.zoom = g.zoom_for_width(3600.);
+    let old = g.map().zones[5].pos;
+    g.focus_point(old);
+    g.view.state.zone_shift = -1;
+    let start = 615 * HZ;
+    g.view.state.relay = Some(isle_rules::Relay {
+        resolved: true,
+        side: Some(0),
+        until: start + isle_rules::RELAY_SLIDE_TICKS + isle_rules::RELAY_RESULT_TICKS,
+        ..default()
+    });
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all());
+    for (elapsed, metres) in [(0, 0.), (15 * HZ, 250.), (30 * HZ, 500.)] {
+        g.view.state.tick = start + elapsed;
+        let mut painter = Painter::begin(&g, &mut mesh);
+        painter.objectives();
+        let centre = (Vec2::from(old) - Vec2::X * metres) * g.scale();
+        let expected = painter.ground(centre) + painter.eye;
+        assert!(
+            painter
+                .ink
+                .pos
+                .iter()
+                .any(|v| { Vec3::from(*v).distance(expected) < 13. * painter.pixel })
+        );
+    }
+}
+
+#[test]
+fn relay_ring_spans_the_capture_width_at_tactical_and_close_zoom() {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    g.view.state.phase = Phase::Playing;
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all());
+    for width in [4200., 880.] {
+        g.zoom = g.zoom_for_width(width);
+        g.focus_point([0., 0.]);
+        g.view.state.relay = None;
+        let mut baseline = Painter::begin(&g, &mut mesh);
+        baseline.objectives();
+        let first = baseline.ink.pos.len();
+        g.view.state.relay = Some(isle_rules::Relay {
+            opens: 120 * HZ,
+            until: 420 * HZ,
+            ..default()
+        });
+        let mut painter = Painter::begin(&g, &mut mesh);
+        painter.objectives();
+        let radius = painter.ink.pos[first..]
+            .iter()
+            .zip(&painter.ink.color[first..])
+            .filter(|(_, c)| **c == INK.extend(1.).to_array())
+            .map(|(p, _)| p[0].abs())
+            .fold(0., f32::max);
+        assert!((radius - isle_rules::RELAY_SIZE * g.scale() / 2.).abs() <= 3. * painter.pixel);
     }
 }
 

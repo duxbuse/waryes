@@ -8,6 +8,7 @@ pub(super) enum PhasePlan {
     Opening,
     Expand,
     Consolidate,
+    Press,
     Defend,
     Attack,
     Counterattack,
@@ -76,15 +77,7 @@ impl State {
     // Project at the current scoring rates up to the first possible victory
     // or the last scoring boundary. A contested or changing flag pays nothing.
     fn projection(&self) -> [u32; 2] {
-        let mut rate = [0u32; 2];
-        for (z, c) in self.map().zones.iter().zip(&self.zones) {
-            if let Some(side) = c.owner
-                && !c.contested
-                && c.capturing.is_none()
-            {
-                rate[side] += z.points;
-            }
-        }
+        let rate = self.score_rates();
         let mut left = (self.duration() / SCORE_TICKS).saturating_sub(self.tick / SCORE_TICKS);
         for (team, &r) in rate.iter().enumerate() {
             if r > 0 {
@@ -125,6 +118,10 @@ impl Plan {
         )
     }
 
+    pub fn pressing(&self) -> bool {
+        self.report.phase == PhasePlan::Press
+    }
+
     fn stalled(&self, j: usize) -> bool {
         self.contests.get(j).is_some_and(|c| c.stalled)
     }
@@ -143,7 +140,7 @@ impl Plan {
             })
     }
 
-    // A short-handed dispute gets first call on a new reinforcement
+    // A short-handed dispute or push gets first call on a new reinforcement
     // without pulling mobile groups away from their assigned flags.
     pub fn reinforcement_target(
         &self,
@@ -152,9 +149,8 @@ impl Plan {
         flags: &[Objective],
     ) -> Option<usize> {
         self.focus.filter(|&j| {
-            let f = &flags[j];
             self.emergency(s, team)
-                || (s.zones[j].contested && f.local + f.approaching < f.support_needed())
+                || ((s.zones[j].contested || self.pressing()) && flags[j].needs_reinforcements())
         })
     }
 
@@ -212,7 +208,7 @@ impl Plan {
         for loss in &s.bot_memory.losses {
             if loss.owner == owner && s.tick.saturating_sub(loss.tick) < INCOME_TICKS {
                 for (j, z) in map.zones.iter().enumerate() {
-                    if inside(loss.pos, z.pos, z.size) {
+                    if inside(loss.pos, s.zone_position(z.pos), z.size) {
                         flags[j].losses += 1;
                     }
                 }
@@ -242,6 +238,12 @@ impl Plan {
         } else if margin > 0 && leading && (remaining <= 5 * INCOME_TICKS || margin >= 60) {
             if danger || remaining <= 5 * INCOME_TICKS {
                 Defend
+            } else if s.holds_majority(team)
+                && s.zones
+                    .iter()
+                    .any(|c| c.owner != Some(team) && !c.contested)
+            {
+                Press
             } else {
                 Consolidate
             }
@@ -310,9 +312,15 @@ impl Plan {
                 commitment * bonus * z.points as f32
                     / (travel * resistance * (1. + 0.15 * f.incoming as f32))
             };
-            let next = (0..flags.len())
-                .filter(|&j| eligible(j))
-                .max_by(|&i, &j| value(i).total_cmp(&value(j)));
+            // More escorts reduce demand for support, but should not start
+            // a second push while the first commander is still on the way.
+            let committed =
+                (0..flags.len()).find(|&j| phase == Press && flags[j].commander && eligible(j));
+            let next = committed.or_else(|| {
+                (0..flags.len())
+                    .filter(|&j| eligible(j))
+                    .max_by(|&i, &j| value(i).total_cmp(&value(j)))
+            });
             self.report.reassignments += u32::from(self.focus.is_some() && self.focus != next);
             if next != self.focus && next.is_some_and(|j| s.zones[j].contested) {
                 self.report.disputed_focus_changes += 1;
@@ -347,6 +355,62 @@ impl Plan {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn push_supports_one_crossing_until_capture_or_a_counterattack() {
+        let mut s = State {
+            tick: 8 * INCOME_TICKS,
+            scores: [100, 500],
+            ..Default::default()
+        };
+        for j in [1, 3, 4, 5, 6] {
+            s.zones[j].owner = Some(1);
+        }
+        let mut flags = s.objectives(1, &s.command_targets(1), &[]);
+        let mut plan = Plan::default();
+        flags[0].contacts = 2;
+        plan.update(&s, 1, &mut flags);
+        assert_eq!(plan.reinforcement_target(&s, 1, &flags), Some(2));
+
+        // The commander and escort are committed to Plough. A clear
+        // Coldwatch should not draw a second commander on the next review.
+        s.tick += INCOME_TICKS;
+        flags[0].contacts = 0;
+        flags[2].commander = true;
+        flags[2].local = 5;
+        plan.update(&s, 1, &mut flags);
+        assert_eq!(plan.focus, Some(2));
+        assert_eq!(plan.reinforcement_target(&s, 1, &flags), None);
+
+        s.zones[2].owner = Some(1);
+        plan.update(&s, 1, &mut flags);
+        assert_eq!(plan.focus, Some(0));
+        s.zones[5].capturing = Some(0);
+        plan.update(&s, 1, &mut flags);
+        assert!(plan.defending());
+        assert_eq!(plan.focus, Some(5));
+    }
+
+    #[test]
+    fn a_two_commander_opening_can_finish_taking_the_middle() {
+        let mut s = State {
+            tick: 5 * INCOME_TICKS,
+            scores: [0, 200],
+            ..Default::default()
+        };
+        for j in [1, 3, 4, 6] {
+            s.zones[j].owner = Some(1);
+        }
+        let mut flags = s.objectives(1, &s.command_targets(1), &[]);
+        let mut plan = Plan::default();
+        plan.update(&s, 1, &mut flags);
+        assert!(plan.pressing());
+        assert_eq!(plan.focus, Some(5));
+
+        s.tick = s.duration() - INCOME_TICKS;
+        plan.update(&s, 1, &mut flags);
+        assert!(plan.defending());
+    }
 
     #[test]
     fn defence_prefers_an_unsupported_neutral_contest_to_a_crowded_owned_one() {
