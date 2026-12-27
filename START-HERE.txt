@@ -22,6 +22,11 @@ The updater checks the archive size and SHA-256 checksum against GitHub’s
 release details. You keep your decks and settings. Update checks run
 only when you ask, so you can play solo offline.
 
+From 0.8.1, you can update with just the executable in a writable folder.
+Keep its original name. The update restores missing guides and notices.
+If an older copy says "Extract the full release", download the latest
+release once and run its executable.
+
 PLAY WITH A FRIEND
 1. Choose Play. Click + Friend on your team for co-op or beside the
    opposing CPU for a duel. Choose Create invites.

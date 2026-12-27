@@ -8,6 +8,8 @@ Get the [latest desktop release](https://github.com/duxbuse/waryes/releases/late
 
 Choose **Update** on the main menu to check GitHub for a newer release. If one is available, select **Install** beside the version number, then **Restart & update** when the download is ready. The updater verifies the archive size and SHA-256 checksum against GitHub’s release details. You keep your decks and settings. Checks run only when requested, so you can play solo offline. Everyone in a multiplayer match needs the same build.
 
+Starting with 0.8.1, the updater also works if you kept only `stellar-siege.exe` or `stellar-siege`. Keep its original name and use a writable folder. The next update restores missing guides and notices. If an older copy says **Extract the full release**, download the [latest release](https://github.com/duxbuse/waryes/releases/latest) once and run the new executable. Your settings and decks are stored separately.
+
 Choose **Play** to open the game lobby. Pick a map and deck, then choose **Deploy** for a CPU match. To play with a friend, select **+ Friend** in your roster for co-op or beside the opposing CPU for a duel. Choose **Create invites** and send each guest their own **Copy invite** code privately. It expires after five minutes. Guests can use **Paste invite & join** in the lobby or **Ctrl+V** from the main menu. When everyone has joined, the host chooses **Open deployment**.
 
 ## Play on Linux
