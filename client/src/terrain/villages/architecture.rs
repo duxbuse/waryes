@@ -158,7 +158,12 @@ impl Site {
     fn gables(&self, land: &mut Batch, front: f32, bays: usize, glazed: bool) {
         let pitch = self.w / bays as f32;
         let (offset, rise, roof, side) = if glazed {
-            (pitch * 0.64, 4., 0x787883, 0x39596a)
+            (
+                pitch * 0.64,
+                4.,
+                [0x727884, 0x7f7170, 0x61717c, 0x727269][self.variant % 4],
+                0x39596a,
+            )
         } else {
             (0., pitch * 0.40, self.roof, tint(self.roof, 0.78))
         };
@@ -391,15 +396,16 @@ impl Site {
         );
     }
 
-    // Pavement-sized scenery has no foundation. Build each layer up from
-    // the actual four contact points so the low end stays on the ground.
-    fn stack(&self, b: &Board, land: &mut Batch, centre: Vec2, half: Vec2, layers: &[(f32, u32)]) {
-        let [a, c, d, e] = [(-1., -1.), (-1., 1.), (1., 1.), (1., -1.)].map(|(dx, dz)| {
+    fn apron(&self, b: &Board, centre: Vec2, half: Vec2) -> [Vec3; 4] {
+        [(-1., -1.), (-1., 1.), (1., 1.), (1., -1.)].map(|(dx, dz)| {
             let p = self
                 .at(centre.x + dx * half.x, 0., centre.y + dz * half.y)
                 .xz();
             point(p, b.surface(p) + 0.7 * self.metre)
-        });
+        })
+    }
+
+    fn stack(&self, land: &mut Batch, [a, c, d, e]: [Vec3; 4], layers: &[(f32, u32)]) {
         let mut bottom = Vec3::ZERO;
         for &(height, paint) in layers {
             let top = bottom + Vec3::Y * (height * self.metre);
@@ -469,55 +475,581 @@ impl Site {
             if !(j + self.variant).is_multiple_of(3) {
                 let color = if j % 2 == 0 { 0xa35742 } else { 0xb39762 };
                 self.stack(
-                    b,
                     &mut g.land,
-                    vec2(x, d * 0.54),
-                    vec2(1.3, 5.5),
+                    self.apron(b, vec2(x, d * 0.54), vec2(1.3, 5.5)),
                     &[(1.5, color), (1.1, GLASS), (0.4, STONE)],
                 );
             }
         }
     }
 
-    // Freight sheds with glazed sawtooth roofs above dock doors and crates.
+    // Long-span shed with a barrel roof. Glazed strips and metal ribs
+    // meet the cladding at the same vertices, even on the curved sections.
+    fn vault(&self, land: &mut Batch, front: f32) {
+        let (w, d, h) = (self.w, self.d, self.h);
+        let edge = |x: f32, row: usize| {
+            let t = row as f32 / 8.;
+            self.at(
+                x * w,
+                h + 4. * t * (1. - t) * (d * 0.42).min(9.),
+                t * (d + front) - d,
+            )
+        };
+        let paint = [0x687e81, 0x7d574e, 0x77787e][(self.variant / 5) % 3];
+        for row in 0..8 {
+            let mut last = -1.;
+            for i in 0..4 {
+                let lo = i as f32 * 0.5 - 0.81;
+                let hi = lo + 0.12;
+                for (end, colour) in [
+                    (lo, paint),
+                    (hi, if (2..6).contains(&row) { GLASS } else { IRON }),
+                ] {
+                    land.quad(
+                        edge(last, row),
+                        edge(last, row + 1),
+                        edge(end, row + 1),
+                        edge(end, row),
+                        colour,
+                    );
+                    last = end;
+                }
+            }
+            land.quad(
+                edge(last, row),
+                edge(last, row + 1),
+                edge(1., row + 1),
+                edge(1., row),
+                paint,
+            );
+            for sign in [-1., 1.] {
+                let middle = self.at(sign * w, h, (front - d) * 0.5);
+                let (a, b) = if sign < 0. {
+                    (row + 1, row)
+                } else {
+                    (row, row + 1)
+                };
+                land.tri(middle, edge(sign, a), edge(sign, b), 0x8b7163);
+            }
+        }
+    }
+
+    // Each bay has its own loading sill. Step the doors down the slope
+    // while keeping the roofline and upper windows level.
+    fn loading_dock(&self, b: &Board, land: &mut Batch, x: f32, front: f32) -> f32 {
+        let base = self.apron(b, vec2(x, front + 1.6), vec2(5.5, 1.6));
+        let [a, c, d, e] = landing(land, base, self.metre, 0.65);
+        land.quad(a, c, d, e, 0x918a7a);
+        let sill = (a.y - self.origin.y) / self.metre;
+        self.pane(
+            land,
+            self.at(x, sill - 0.25, front + 3.29),
+            10.8,
+            0.44,
+            BRASS,
+        );
+        if sill < -6. {
+            let band = self.h - 3.3;
+            self.pane(land, self.at(x, band, front + 0.13), 11.5, 2.9, GLASS);
+            for dx in [-3., 0., 3.] {
+                self.pane(land, self.at(x + dx, band, front + 0.24), 0.46, 3., STONE);
+            }
+            // A downpipe ties the high eaves to the individual canopies.
+            self.block(
+                land,
+                [x - 5.5, sill, front],
+                [x - 4.9, self.h, front + 0.54],
+                IRON,
+            );
+        }
+        sill
+    }
+
+    // Tall side lights sit in the reveal below the overhanging roof.
+    // A continuous transom ties the panes together under a barrel vault.
+    fn depot_ends(&self, land: &mut Batch, front: f32) {
+        let span = self.d + front;
+        let centre = (front - self.d) * 0.5;
+        let vault = matches!(self.variant % 5, 0 | 3);
+        let count = if vault { 4 } else { 3 + self.variant % 2 };
+        let pitch = span * 0.84 / count as f32;
+        let h = self.h;
+        for side in [-1., 1.] {
+            let mut strip = |x: f32, y: f32, width: f32, height: f32, inset: f32, paint| {
+                let p = self.at(side * (self.w - inset), y, centre - side * x);
+                let dx = if self.rotated { -Vec3::X } else { -Vec3::Z }
+                    * (0.5 * side * width * self.metre);
+                let dy = Vec3::Y * (0.5 * height * self.metre);
+                land.quad(p - dx - dy, p + dx - dy, p + dx + dy, p - dx + dy, paint);
+            };
+            let band = if vault { h - 4.5 } else { h - 3.5 };
+            let sill = if vault { h - 7.5 } else { h - 5.5 };
+            for i in 0..count {
+                let x = (i as f32 + 0.5) * pitch - span * 0.42;
+                let glass = [0x415565, GLASS, 0x3f5157][(self.variant + i) % 3];
+                strip(x, band, pitch * 0.83, 2. * (band - sill), 0.19, glass);
+                strip(x, band, 0.43, 2. * (band - sill), 0.07, IRON);
+                let bottom = self.base;
+                strip(
+                    x - pitch * 0.5,
+                    (bottom + h) * 0.5,
+                    0.83,
+                    h - bottom,
+                    0.14,
+                    0x756960,
+                );
+                if (i + self.variant).is_multiple_of(2) {
+                    for j in 0..3 {
+                        strip(
+                            x,
+                            sill - 2. - j as f32 * 0.86,
+                            pitch * 0.58,
+                            0.55,
+                            0.16,
+                            IRON,
+                        );
+                    }
+                }
+            }
+            strip(
+                span * 0.42,
+                (self.base + h) * 0.5,
+                0.83,
+                h - self.base,
+                0.14,
+                0x756960,
+            );
+            strip(
+                0.,
+                sill,
+                span * 0.89,
+                0.56,
+                0.,
+                if vault { BRASS } else { STONE },
+            );
+            if vault {
+                strip(0., band + 0.8, span * 0.84, 0.45, 0., IRON);
+            }
+        }
+    }
+
+    // Freight sheds mix older north-light roofs with vaulted stores
+    // and low workshops with a glazed clerestory.
     fn depot(&self, b: &Board, g: &mut Geometry, detail: bool) {
         let (w, d, h) = (self.w, self.d, self.h);
         let front = 0.30 * d;
         let n = (w / 12.).ceil() as usize;
         let pitch = w / n as f32;
         if !detail {
-            self.block(&mut g.land, [-w, self.base, -d], [w, h, front], 0x89594c);
-            self.gables(&mut g.land, front, n, true);
-            return;
-        }
-        for i in 0..n {
-            let x = (2 * i + 1) as f32 * pitch - w;
-            self.pane(&mut g.land, self.at(x, 3.2, front + 0.1), 9., 6.4, IRON);
+            let wall = [0x8f654c, 0x89594c, 0x6a6866][self.variant % 3];
+            // Leave a shallow reveal inside the surveyed footprint.
             self.block(
                 &mut g.land,
-                [x - 5.5, 6.5, front],
-                [x + 5.5, 7., front + 2.],
+                [0.32 - w, self.base, -d],
+                [w - 0.32, h, front],
+                wall,
+            );
+            match self.variant % 5 {
+                0 | 3 => self.vault(&mut g.land, front),
+                2 => {
+                    self.block(&mut g.land, [-w, h, -d], [w, h + 1., front], IRON);
+                    self.block(
+                        &mut g.land,
+                        [-w * 0.85, h + 1., -d * 0.75],
+                        [w * 0.85, h + 4.7, d * 0.05],
+                        GLASS,
+                    );
+                    self.block(
+                        &mut g.land,
+                        [-w * 0.9, h + 4.7, -d * 0.8],
+                        [w * 0.9, h + 5.6, d * 0.1],
+                        COPPER,
+                    );
+                }
+                _ => self.gables(&mut g.land, front, n, true),
+            }
+            return;
+        }
+        self.depot_ends(&mut g.land, front);
+        for i in 0..n {
+            let x = (2 * i + 1) as f32 * pitch - w;
+            // Raised extractor hoods on alternate bays, with the
+            // flashing bedded into the shallow pitch.
+            let count = match self.variant % 5 {
+                1 | 4 => 1 + (self.variant + i) % 2,
+                2 => {
+                    self.block(
+                        &mut g.land,
+                        [x - 0.5, h + 1., -0.76 * d],
+                        [x + 0.5, h + 4.7, 0.06 * d],
+                        STONE,
+                    );
+                    0
+                }
+                _ => 0,
+            };
+            for vent in 0..count {
+                let z = d
+                    * (if count == 1 {
+                        -0.36
+                    } else {
+                        -0.68 + 0.64 * vent as f32
+                    });
+                let a = x + 0.14 * pitch;
+                let r = 0.21 * pitch;
+                self.block(
+                    &mut g.land,
+                    [a - r, h + 1.9, z - 1.65],
+                    [a + r, h + 4.1, z + 1.65],
+                    IRON,
+                );
+                self.block(
+                    &mut g.land,
+                    [a - r - 0.23, h + 4.1, z - 1.85],
+                    [a + r + 0.23, h + 4.46, z + 1.85],
+                    STONE,
+                );
+            }
+            for sign in [-1., 1.] {
+                let a = x + sign * pitch * 0.79;
+                let at = |dx, z| self.at(a + dx, 0., z).xz();
+                b.drape(
+                    &mut g.land,
+                    [at(-0.28, front), at(-0.28, d), at(0.28, d), at(0.28, front)],
+                    1.02,
+                    0xc1a161,
+                );
+            }
+            let sill = self.loading_dock(b, &mut g.land, x, front);
+            // Alternating ribbed doors and dark rolled-up bays.
+            if !(self.variant + i).is_multiple_of(3) {
+                for row in 0..6 {
+                    self.pane(
+                        &mut g.land,
+                        self.at(x, sill + row as f32 + 0.6, front + 0.19),
+                        8.5,
+                        0.84,
+                        0x626574,
+                    );
+                }
+            }
+            self.pane(
+                &mut g.land,
+                self.at(x, sill + 3.2, front + 0.1),
+                9.,
+                6.4,
+                IRON,
+            );
+            self.block(
+                &mut g.land,
+                [x - 5.5, sill + 6.5, front],
+                [x + 5.5, sill + 7., front + 3.5],
                 BRASS,
             );
-            self.window(g, x, 7.7, front + 0.1, i % 2 == 0);
+            self.window(g, x, sill + 7.8, front + 0.1, i % 2 == 0);
             let containers: [_; 3] = std::array::from_fn(|j| {
                 let color = [0x986652, 0x997d4e, 0x48616e][(i + j + self.variant) % 3];
                 (2.8, color)
             });
-            self.stack(
-                b,
-                &mut g.land,
-                vec2(x, d * 0.72),
-                vec2(5.7, 1.4),
-                &containers[..=i % 3],
-            );
+            let layers = (i + self.variant / 3) % 4;
+            if layers != 0 {
+                let z = d * 0.72;
+                let base = self.apron(b, vec2(x, z), vec2(5.7, 1.4));
+                let pad = landing(&mut g.land, base, self.metre, 0.18);
+                self.stack(&mut g.land, pad, &containers[..layers]);
+                // Corner posts and pressed ribs stop at each stacking seam.
+                let floor = (pad[0].y - self.origin.y) / self.metre;
+                for (j, &(_, paint)) in containers[..layers].iter().enumerate() {
+                    for rib in -3..=3 {
+                        let x = x + rib as f32 * 1.78;
+                        let y = floor + 1.4 + 2.8 * j as f32;
+                        self.pane(
+                            &mut g.land,
+                            self.at(x, y, z + 1.5),
+                            0.42,
+                            2.53,
+                            tint(paint, if rib == 3 || rib == -3 { 0.53 } else { 0.81 }),
+                        );
+                    }
+                }
+            }
         }
     }
+}
+
+// Cast a level pad on the apron. Bury its four vertical skirts into the
+// slope and let the caller choose between a visible or occupied top.
+pub(super) fn landing(land: &mut Batch, apron: [Vec3; 4], metre: f32, rise: f32) -> [Vec3; 4] {
+    let y = apron
+        .into_iter()
+        .map(|p| p.y)
+        .fold(f32::NEG_INFINITY, f32::max)
+        + rise * metre;
+    let top = apron.map(|p| p.with_y(y));
+    let foot = apron.map(|p| p - Vec3::Y * metre);
+    for i in 0..4 {
+        let j = (i + 1) % 4;
+        land.quad(foot[i], foot[j], top[j], top[i], 0x554e4b);
+    }
+    top
+}
+
+// The Crown's exchange. The drum, copper ribs and lantern sit on a
+// continuous parapet. All dimensions here are in landmark model units.
+pub(super) fn exchange(stone: &mut Batch, lights: &mut Batch, w: f32, d: f32, h: f32) {
+    const LIMESTONE: u32 = 0xc3af95;
+    let roof = Vec3::Y * h;
+    for sign in [-1., 1.] {
+        let z = sign * d * 0.5;
+        let x = sign * w * 0.5;
+        stone.block(vec3(0., h + 0.09, z), vec3(w, 0.11, 0.09), LIMESTONE);
+        stone.block(vec3(x, h + 0.09, 0.), vec3(0.09, 0.11, d), LIMESTONE);
+        for offset in [-0.44, -0.23, 0., 0.23, 0.44] {
+            stone.block(
+                vec3(x, 0.48 * h, d * offset),
+                vec3(0.08, 0.96 * h, 0.092),
+                STONE,
+            );
+            if offset < 0.44 {
+                for y in [0.22, 0.52, 0.81] {
+                    stone.block(
+                        vec3(x, y * h, d * (offset + 0.108)),
+                        vec3(0.04, 0.16, 0.18),
+                        GLASS,
+                    );
+                }
+            }
+        }
+        for side in [-1., 1.] {
+            let base = vec3(side * (w * 0.5 - 0.29), h + 0.05, z - sign * 0.29);
+            stone.block(base + Vec3::Y * 0.09, vec3(0.43, 0.18, 0.43), STONE);
+            stone.block(base + Vec3::Y * 0.18, vec3(0.49, 0.04, 0.49), IRON);
+            stone.taper(base + Vec3::Y * 0.2, 0.25, 0.11, 0.16, 8, COPPER);
+            stone.taper(base + Vec3::Y * 0.34, 0.047, 0.012, 0.13, 8, BRASS);
+            stone.block(
+                vec3(side * (w * 0.5 - 0.12), h * 0.5, z),
+                vec3(0.13, h, 0.096),
+                STONE,
+            );
+        }
+        // Paired porticos face the paths leading through the square.
+        let front = vec3(0., 0., z + sign * 0.12);
+        stone.block(front + Vec3::Y * 0.04, vec3(1.42, 0.12, 0.52), STONE);
+        stone.block(vec3(0., 0.27, z), vec3(0.34, 0.52, 0.07), IRON);
+        for n in 0..7 {
+            let step = n as f32;
+            stone.block(
+                front + vec3(0., -0.53 - step * 0.038, sign * (0.29 + step * 0.061)),
+                vec3(1.42, 1.17, 0.064),
+                LIMESTONE,
+            );
+        }
+        let lintel = h - 0.09;
+        for column in [-0.58, -0.24, 0.24, 0.58] {
+            let foot = front + vec3(column, 0.08, sign * 0.1);
+            stone.taper(foot, 0.076, 0.06, lintel - 0.08, 8, LIMESTONE);
+            for dy in [0.04, lintel - 0.12] {
+                stone.block(foot + Vec3::Y * dy, vec3(0.18, 0.08, 0.18), STONE);
+            }
+        }
+        stone.block(front + Vec3::Y * lintel, vec3(1.56, 0.14, 0.46), LIMESTONE);
+        let eave = front + vec3(0., lintel + 0.07, 0.24 * sign);
+        let outer = Vec3::X * 0.78 * sign;
+        let peak = eave + Vec3::Y * 0.33;
+        let back = Vec3::Z * 0.46 * sign;
+        stone.tri(eave - outer, eave + outer, peak, STONE);
+        for (a, b) in [(eave + outer, peak), (peak, eave - outer)] {
+            stone.quad(a, a - back, b - back, b, COPPER);
+        }
+    }
+    let r = w.min(d) * 0.34;
+    for (base, bottom, top, height, shade) in [
+        (0.06, 1.08, 1.08, 0.14, STONE),
+        (0.20, 0.94, 0.94, 0.31, GLASS),
+        (0.51, 1.04, 1.04, 0.08, LIMESTONE),
+        (0.59, 1.06, 0.94, 0.20, COPPER),
+        (0.79, 0.94, 0.66, 0.22, 0x52857a),
+        (1.01, 0.66, 0.24, 0.14, 0x6a9688),
+    ] {
+        stone.taper(
+            roof + Vec3::Y * base,
+            r * bottom,
+            r * top,
+            height,
+            16,
+            shade,
+        );
+    }
+    for i in 0..16 {
+        let angle = std::f32::consts::TAU * i as f32 / 16.;
+        let radial = vec3(angle.cos(), 0., -angle.sin());
+        let edge = radial.cross(Vec3::Y) * 0.022;
+        let rib = |y, width| roof + radial * (r * width + 0.01) + Vec3::Y * y;
+        stone.taper(rib(0.19, 0.94), 0.041, 0.041, 0.33, 6, LIMESTONE);
+        let path = [
+            rib(0.59, 1.06),
+            rib(0.79, 0.94),
+            rib(1.01, 0.66),
+            rib(1.15, 0.24),
+        ];
+        for [a, b] in path.array_windows() {
+            stone.quad(*a + edge, *a - edge, *b - edge, *b + edge, 0x355d5c);
+        }
+    }
+    lights.taper(roof + Vec3::Y * 1.15, r * 0.14, r * 0.14, 0.21, 8, 0xb68052);
+    stone.taper(roof + Vec3::Y * 1.36, r * 0.24, 0.04, 0.14, 8, COPPER);
+    stone.taper(roof + Vec3::Y * 1.5, 0.039, 0.001, 0.19, 6, BRASS);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn depot_door_thresholds_follow_the_grade_down_to_each_loading_bay() {
+        let b = Board::new(2);
+        let p = vec2(-9.2, -2.22);
+        for rotated in [false, true] {
+            let site = Site {
+                origin: point(p, b.surface(p) + 21. / b.scale),
+                rotated,
+                metre: b.scale.recip(),
+                base: -50.,
+                w: 36.,
+                d: 21.,
+                h: 13.,
+                variant: 2,
+                roof: IRON,
+            };
+            let mut g = Geometry::default();
+            site.depot(&b, &mut g, true);
+            // In the centre bay the pad absorbs the grade so the four
+            // corners of the container lid stay level.
+            let mut corners = vec![];
+            for x in [-5.7, 5.7] {
+                for z in [-1.4, 1.4] {
+                    let pos = site.at(x, 0., 0.72 * site.d + z).xz();
+                    let roof = g
+                        .land
+                        .points
+                        .iter()
+                        .copied()
+                        .map(Vec3::from)
+                        .filter(|v| v.xz().distance(pos) * b.scale < 0.05)
+                        .map(|v| v.y)
+                        .reduce(f32::max)
+                        .expect("missing cargo corner");
+                    corners.push(roof);
+                }
+            }
+            assert!(
+                corners
+                    .iter()
+                    .all(|v| (v - corners[0]).abs() * b.scale < 0.01),
+                "box distorted on the hill: {corners:?}"
+            );
+            for x in [-24., 0., 24.] {
+                let pos = site.at(x, 0., 0.3 * site.d + 0.1).xz();
+                let bottom = g
+                    .land
+                    .points
+                    .iter()
+                    .copied()
+                    .map(Vec3::from)
+                    .filter(|v| v.xz().distance(pos) * b.scale < 4.6)
+                    .map(|v| (v.y - b.surface(pos)) * b.scale)
+                    .reduce(f32::min);
+                assert!(
+                    bottom.is_some_and(|m| (0.6..2.8).contains(&m)),
+                    "{x}: {bottom:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn freight_sheds_have_windows_on_both_ends_within_the_eaves() {
+        let b = Board::new(2);
+        for variant in 0..5 {
+            let site = Site {
+                origin: Vec3::ZERO,
+                rotated: variant % 2 == 0,
+                metre: 1.,
+                base: -9.,
+                w: 42.,
+                d: 21.,
+                h: 14.,
+                variant,
+                roof: IRON,
+            };
+            let mut g = Geometry::default();
+            site.depot(&b, &mut g, true);
+            for sign in [-1., 1.] {
+                let out = site.at(sign, 0., 0.);
+                let end = g
+                    .land
+                    .points
+                    .iter()
+                    .copied()
+                    .map(Vec3::from)
+                    .filter(|p| p.dot(out) > site.w - 0.3)
+                    .collect::<Vec<_>>();
+                assert!(
+                    end.iter().any(|p| p.y > 7. && p.y < 13.),
+                    "blank depot end {variant}/{sign}"
+                );
+                assert!(end.iter().all(|p| p.dot(out) <= site.w));
+                assert!(end.len() <= 3 * 60);
+            }
+        }
+    }
+
+    #[test]
+    fn neighbouring_freight_sheds_vary_the_roof_profile() {
+        let board = Board::new(3);
+        let mut profiles = std::collections::HashSet::new();
+        for variant in 0..12 {
+            let site = Site {
+                origin: Vec3::ZERO,
+                rotated: false,
+                metre: 1.,
+                base: -1.,
+                w: 42.,
+                d: 21.,
+                h: 14.,
+                variant,
+                roof: IRON,
+            };
+            let mut g = Geometry::default();
+            site.depot(&board, &mut g, false);
+            let mut profile = [0u8; 8];
+            for [x, y, _] in g.land.points {
+                let i = ((x / site.w + 1.) * 4.).min(7.) as usize;
+                profile[i] = profile[i].max(y as u8);
+            }
+            profiles.insert(profile);
+        }
+        assert!(profiles.len() >= 3, "{profiles:?}");
+    }
+
+    #[test]
+    fn depot_roof_vents_stand_clear_of_the_sawtooth_glazing() {
+        let b = Board::new(2);
+        let site = Site {
+            origin: Vec3::ZERO,
+            rotated: false,
+            metre: 1.,
+            base: -2.,
+            w: 32.,
+            d: 17.,
+            h: 12.,
+            variant: 1,
+            roof: IRON,
+        };
+        let mut g = Geometry::default();
+        site.depot(&b, &mut g, true);
+        assert!(g.land.points.iter().filter(|p| p[1] > site.h + 4.).count() >= 12);
+    }
 
     #[test]
     fn public_buildings_fit_both_orientations_at_both_levels_of_detail() {

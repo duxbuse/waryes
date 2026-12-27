@@ -63,23 +63,24 @@ struct Canopy {
 }
 
 impl Canopy {
-    fn edge(self, other: Self) -> Self {
+    fn edge(self, other: Self, board: &Board) -> Self {
         let t = self.cover / (self.cover - other.cover);
+        let point = self.point.lerp(other.point, t);
         Self {
-            point: self.point.lerp(other.point, t),
+            point,
             normal: self.normal.lerp(other.normal, t).normalize(),
-            shade: mix(self.shade, other.shade, t),
+            shade: board.rim_colour(point.xz()),
             cover: 0.,
         }
     }
 
-    fn draw(mesh: &mut Batch, triangle: [Self; 3]) {
+    fn draw(board: &Board, mesh: &mut Batch, triangle: [Self; 3]) {
         let mut draw = |[a, b, c]: [Self; 3]| {
             mesh.shaded_tri_alpha(
                 [a.point, b.point, c.point],
                 [a.shade, b.shade, c.shade],
                 [a.normal, b.normal, c.normal],
-                [a, b, c].map(|v| if v.cover > 0. { 1. } else { 0. }),
+                [a, b, c].map(|v| blend(v.cover * 4.)),
             )
         };
         let inside = triangle.map(|p| p.cover > 0.);
@@ -97,7 +98,7 @@ impl Canopy {
             2
         };
         let [a, b, c] = [i, (i + 1) % 3, (i + 2) % 3].map(|k| triangle[k]);
-        let (p, q) = (a.edge(b), a.edge(c));
+        let (p, q) = (a.edge(b, board), a.edge(c, board));
         if inside[i] {
             draw([a, p, q]);
         } else {
@@ -108,6 +109,27 @@ impl Canopy {
 }
 
 impl Board {
+    // The soil below the rim interpolates along the NW–SE diagonal.
+    // Sample those same corners, including the finer grid at the banks.
+    fn rim_colour(&self, p: Vec2) -> u32 {
+        let step = if self.map.bank_cell(self.pos(p)) {
+            0.5 / maps::BANK_STEPS as f32
+        } else {
+            0.5
+        };
+        let cell = (p / step).floor();
+        let f = p / step - cell;
+        let corner = |d| self.ground_shading(self.landform((cell + d) * step)).0;
+        let side = if f.x > f.y { Vec2::X } else { Vec2::Y };
+        let t = f.max_element();
+        let diagonal = mix(
+            corner(side),
+            corner(Vec2::ONE),
+            f.min_element() / t.max(f32::EPSILON),
+        );
+        mix(corner(Vec2::ZERO), diagonal, t)
+    }
+
     pub(super) fn district_near(&self, position: Vec2, margin: f32) -> bool {
         self.map.buildings.iter().any(|site| {
             let delta = (Vec2::from(site.pos) - position).abs();
@@ -117,7 +139,7 @@ impl Board {
         })
     }
 
-    fn open_scrub_site(&self, p: Vec2) -> bool {
+    pub(super) fn open_scrub_site(&self, p: Vec2) -> bool {
         let pos = Vec2::from(self.pos(p));
         if self.map.cover(pos.to_array()) > 0.17
             || self.shore(p) * self.scale < 14.
@@ -203,7 +225,9 @@ impl Board {
     }
 
     fn outcrop(&self, mesh: &mut Batch, centre: Vec2, axis: Vec2, r: f32, seed: u32) {
-        let shade = tint(self.paint.cliff, 0.87 + byte(seed, 0) * 0.3);
+        let shore = blend(1. - self.shore(centre) * self.scale / 145.);
+        let mineral = mix(self.paint.cliff, 0x9e895f, 0.67 * shore);
+        let shade = tint(mineral, 0.83 + byte(seed, 0) * 0.29);
         let height = 0.19 + 0.18 * byte(seed, 1);
         let width = 0.42 + 0.56 * byte(seed, 3);
         let at = |offset: Vec2, h: f32| {
@@ -220,7 +244,7 @@ impl Board {
             let side = (v.xz() - centre) * (self.scale / r);
             vec3(side.x, 1., side.y).normalize()
         };
-        let base = tint(shade, 0.76);
+        let base = tint(shade, 0.66);
         let mut a = rim(0);
         for i in 1..=sides {
             let b = rim(i % sides);
@@ -233,7 +257,7 @@ impl Board {
         }
     }
 
-    fn sedge(&self, mesh: &mut Batch, centre: Vec2, seed: u32) {
+    pub(super) fn sedge(&self, mesh: &mut Batch, centre: Vec2, seed: u32) {
         let straw = match self.id {
             3 => 0xc0c6be,
             1 | 2 => 0xb58361,
@@ -315,12 +339,16 @@ impl Board {
         // Crowns lean towards the sky even on steep, shaded slopes.
         let gradient = self.gradient(p) * 0.55;
         let shade = self.park_shade(p, shade);
+        let mut shade = tint(mix(shade, self.hillshade(p, height, shade), 0.78), sun);
+        if (0. ..0.25).contains(&cover) {
+            shade = mix(self.rim_colour(p), shade, blend(cover * 4.));
+        }
         Canopy {
             // The wash of forest colour beneath the trees must also sit
             // beneath the paved roads where a lane crosses a clearing.
             point: point(p, height + 0.15 / self.scale),
             normal: vec3(-gradient.x, 1., -gradient.y).normalize(),
-            shade: tint(mix(shade, self.hillshade(p, height, shade), 0.78), sun),
+            shade,
             cover,
         }
     }
@@ -342,12 +370,53 @@ impl Board {
                     for col in 0..3 {
                         let k = row * 4 + col;
                         let [nw, sw, se, ne] = [k, k + 4, k + 5, k + 1].map(|idx| patch[idx]);
-                        Canopy::draw(mesh, [nw, sw, se]);
-                        Canopy::draw(mesh, [nw, se, ne]);
+                        Canopy::draw(self, mesh, [nw, sw, se]);
+                        Canopy::draw(self, mesh, [nw, se, ne]);
                     }
                 }
             }
         }
+    }
+
+    // Small overlapping sprays of leaves. Follow the ground across each
+    // fan, leaving a dark skirt in contact with the soil.
+    pub(super) fn brush(&self, mesh: &mut Batch, p: Vec2, seed: u32, radius: f32) {
+        let moss = mix(
+            self.paint.pine[0],
+            self.paint.floor[2],
+            0.26 + byte(seed, 2) * 0.48,
+        );
+        let top = tint(moss, 1.05 + byte(seed, 0) * 0.52);
+        let dark = tint(moss, 0.38);
+        let start = mesh.points.len();
+        for i in 0..=(1 + seed % 2) {
+            let k = pattern(ivec2(seed as i32, i as i32));
+            let turn = std::f32::consts::TAU * byte(k, 2);
+            let centre = p + Vec2::from_angle(turn) * (radius * i as f32 * 0.58);
+            let r = radius * (0.75 + 0.35 * byte(k, 0)) / (1. + 0.33 * i as f32);
+            let h = r * (0.24 + 0.32 * byte(k, 1));
+            let peak = point(centre, self.surface(centre) + h);
+            let rim = |j: i32| {
+                let angle = turn - std::f32::consts::TAU * j as f32 / 9.;
+                let key = pattern(ivec2(k as i32, j));
+                let ray = Vec2::from_angle(angle);
+                let q = centre + ray * r * (0.5 + 0.64 * byte(key, 1));
+                let foot = point(q, self.surface(q) + h * (0.035 + byte(key, 2) * 0.15));
+                (
+                    foot,
+                    point(ray, 0.74).normalize(),
+                    mix(dark, moss, byte(key, 0)),
+                )
+            };
+            let mut a = rim(0);
+            for j in 1..=9 {
+                let b = rim(j % 9);
+                mesh.shaded_tri([a.0, b.0, peak], [a.2, b.2, top], [a.1, b.1, Vec3::Y]);
+                a = b;
+            }
+        }
+        mesh.crown(start, self.surface(p));
+        mesh.root(start, p);
     }
 
     // Low ferns and fallen needles collect in the shelter of actual pines.
@@ -413,6 +482,9 @@ impl Board {
             detail,
             |pos, key, birch| {
                 let p = pos * u;
+                if self.close_detail && (birch || byte(key, 0) < 0.68) {
+                    self.brush(mesh, p, key, (1.9 + 2.8 * byte(key, 1)) * u);
+                }
                 if !birch {
                     self.pine(mesh, p, key, detail);
                     return;
@@ -481,10 +553,10 @@ impl Board {
         };
         let skirt = 0.2 + 0.18 * spread;
         if !detail {
-            // A single camera-facing triangle. The normals represent the
-            // rounded crown so it still catches sunlight when seen from above.
+            // The distant canopy already covers the trunk. Tilt the exposed
+            // tip skywards so turning the camera cannot backface-cull it.
             let start = mesh.points.len();
-            let stem = ground + up * skirt + Vec3::Z * radius;
+            let stem = ground + up + (Vec3::Z * 1.18 - Vec3::Y * 0.58) * radius;
             let across = Vec3::X * radius;
             mesh.shaded_tri(
                 [stem - across, stem + across, ground + up],
@@ -676,6 +748,7 @@ mod tests {
     #[test]
     fn forest_rim_thins_without_cutting_holes_in_the_interior() {
         use bevy::mesh::VertexAttributeValues;
+        let board = Board::new(0);
         let mut mesh = Batch::default();
         let vertex = |point, cover| Canopy {
             point,
@@ -684,6 +757,7 @@ mod tests {
             shade: 0x325941,
         };
         Canopy::draw(
+            &board,
             &mut mesh,
             [
                 vertex(Vec3::ZERO, 1.),
@@ -699,6 +773,12 @@ mod tests {
         assert_eq!(colors[0][3], 1.);
         assert_eq!(colors[1][3], 0.);
         assert_eq!(colors[2][3], 0.);
+        for (i, p) in [(1, Vec2::Y * 0.5), (2, Vec2::X * 0.5)] {
+            let ground = board.ground_shading(board.landform(p)).0;
+            let linear =
+                Color::srgb_u8((ground >> 16) as u8, (ground >> 8) as u8, ground as u8).to_linear();
+            assert_eq!(&colors[i][..3], &[linear.red, linear.green, linear.blue]);
+        }
         let texture = texture();
         let mut low = 255u8;
         let mut high = 0u8;
@@ -707,6 +787,22 @@ mod tests {
             high = high.max(rgba[3]);
         }
         assert!(low as f32 / 255. > RIM_CUTOFF && high - low > 64);
+    }
+
+    #[test]
+    fn distant_spruce_stay_visible_from_both_sides_of_the_sound() {
+        let board = Board::new(3);
+        let mut far = Batch::default();
+        for i in 0..32 {
+            board.pine(&mut far, Vec2::ZERO, pattern(ivec2(i, 3)), false);
+        }
+        for face in far.points.as_chunks::<3>().0 {
+            let [a, b, c] = face.map(Vec3::from);
+            let normal = (b - a).cross(c - a).normalize();
+            for side in [-1., 1.] {
+                assert!(normal.dot(vec3(0., 0.8, side * 0.6)) > 0.2, "{normal}");
+            }
+        }
     }
 
     #[test]

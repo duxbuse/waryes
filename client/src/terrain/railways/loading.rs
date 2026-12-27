@@ -246,11 +246,25 @@ impl Yard<'_> {
                             );
                         }
                     }
-                    for z in [-18., 18.] {
-                        g.land.block(at(-12., 9., z), vec3(5., 18., 4.) * u, OCHRE);
+                    // Two narrow rails leave the ropes clear of the bridge.
+                    // The small hoist transfers boxes over the centre row.
+                    for dx in [-7., 7.] {
+                        let x = -13. + dx;
+                        for z in [-18., 18.] {
+                            g.land.block(at(x, 9., z), vec3(2., 18., 3.) * u, OCHRE);
+                        }
+                        g.land.block(at(x, 18., 0.), vec3(2.5, 2., 44.) * u, OCHRE);
                     }
-                    g.land
-                        .block(at(-12., 18., 0.), vec3(7., 3., 44.) * u, OCHRE);
+                    for z in [-18., 18.] {
+                        g.land.block(at(-13., 17., z), vec3(14., 2., 2.) * u, IRON);
+                    }
+                    g.cranes.push(cranes::Crane {
+                        landings: [-5., 5.].map(|z| at(-13., 5.6, z)),
+                        rail: base.y + 19. * u,
+                        transit: base.y + 10. * u,
+                        cargo: vec3(12., 2.8, 4.) * u,
+                        trolley: vec3(22., 4., 5.) * u,
+                    });
                 }
             }
         }

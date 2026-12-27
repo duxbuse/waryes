@@ -55,14 +55,27 @@ impl Board {
         } else {
             0x544136
         };
-        mesh.taper(
-            base,
-            (height * 0.046).min(0.76 / self.scale),
-            0.,
-            height * 0.8,
-            3,
-            trunk,
-        );
+        let stem = (height * 0.046).min(0.76 / self.scale);
+        // Thousands of orchard trees can share a single tile.
+        let compact = !self.close_detail || matches!(species, Apple);
+        mesh.taper(base, stem, 0., height * 0.8, 3, trunk);
+        if !compact {
+            // Flare into four uneven roots. Each toe meets its own patch
+            // of ground, even when a tree grows across the slope.
+            let bark = mix(trunk, 0x31271f, 0.65);
+            let edge = |i| {
+                let dir = direction(TAU * (byte(seed, 0) - i as f32 / 8.));
+                let length = if i % 2 == 0 {
+                    1.46 + 0.53 * byte(seed, i / 2)
+                } else {
+                    1.04
+                };
+                let q = p + dir.xz() * stem * length;
+                let foot = point(q, self.surface(q));
+                (foot, (dir + Vec3::Y).normalize(), tint(bark, 0.78))
+            };
+            fan(mesh, 8, edge, base + Vec3::Y * stem * 1.55, bark);
+        }
         mesh.tree(start, base.y);
         let foliage = mesh.points.len();
         let size = byte(seed, 2);
@@ -74,13 +87,12 @@ impl Board {
         let crown = Crown {
             base,
             up: Vec3::Y * height,
-            width: radius * (0.92 + size * 0.08),
+            width: radius * (0.84 + size * 0.16),
             phase: TAU * byte(seed, 0),
             seed,
             shade,
             sun,
-            // Thousands of orchard trees can share a single tile.
-            compact: !self.close_detail || matches!(species, Apple),
+            compact,
         };
         match species {
             Fir | Spruce => crown.tiers(mesh, matches!(species, Fir)),
@@ -89,7 +101,7 @@ impl Board {
             Apple => crown.clusters(mesh, 0.55, 3, 0.68, 0.51),
             Birch => crown.clusters(mesh, 0.48, 4, 0.55, 0.49),
             Poplar => crown.clusters(mesh, 0.35, 5, 0.72, 0.50),
-            ScotsPine => crown.clusters(mesh, 0.69, 5, 0.56, 0.32),
+            ScotsPine => crown.clusters(mesh, 0.53 + size * 0.16, 5, 0.57, 0.37),
         }
         mesh.crown(foliage, base.y);
         mesh.root(start, p);
@@ -165,16 +177,17 @@ impl Crown {
             sun,
             compact,
         } = self;
-        let sides = if compact { 6 } else { 12 };
+        let sides = if compact { 6 } else { 11 };
         let branches = if compact { branches.min(3) } else { branches };
         // The shaded interior joins the outer leaf clusters to the trunk.
         if !compact {
             let edge = |i| {
-                let dir = direction(phase - TAU * i as f32 / 9.);
-                let rim = base + up * (fork - 0.15) + dir * width * 0.71;
+                let dir = direction(phase - TAU * i as f32 / 7.);
+                let lift = byte(pattern(ivec2(seed as i32, i as i32)), 0);
+                let rim = base + up * (fork - 0.19 + lift * 0.11) + dir * width * 0.66;
                 (rim, (dir + Vec3::Y * 0.4).normalize(), tint(shade, 0.58))
             };
-            fan(mesh, 9, edge, base + up * 0.94, shade);
+            fan(mesh, 7, edge, base + up * 0.94, shade);
         }
         for i in 0..=branches {
             let key = pattern(ivec2(seed as i32, i + 15));
@@ -209,7 +222,7 @@ impl Crown {
                 let k = pattern(ivec2(key as i32, j as i32));
                 let dir = direction(phase + 1.3 * i as f32 - TAU * j as f32 / sides as f32);
                 let reach = width * r * (0.85 + 0.15 * byte(k, 0));
-                let p = tip + dir * reach - up * drop * (0.71 + byte(k, 1) * 0.32);
+                let p = tip + dir * reach - up * drop * (0.72 + byte(k, 1) * 0.54);
                 let normal = (dir + Vec3::Y * (0.23 + byte(k, 2) * 0.48)).normalize();
                 (p, normal, mix(dark, light, byte(k, 3) * 0.36))
             };
@@ -220,6 +233,32 @@ impl Crown {
 
 fn direction(angle: f32) -> Vec3 {
     point(Vec2::from_angle(angle), 0.)
+}
+
+#[test]
+fn close_trunks_flare_into_roots_that_follow_the_ground() {
+    let mut board = Board::new(0);
+    board.close_detail = true;
+    let p = vec2(-20.42, 1.035);
+    let mut tree = Batch::default();
+    board.plant_tree(
+        &mut tree,
+        p,
+        20. / board.scale,
+        7. / board.scale,
+        0x3c6254,
+        Species::ScotsPine,
+    );
+    let mut roots = 0;
+    for [x, y, z] in tree.points {
+        let q = vec2(x, z);
+        let h = (y - board.surface(q)) * board.scale;
+        let r = q.distance(p) * board.scale;
+        if h.abs() < 0.01 && r > 1. {
+            roots += 1;
+        }
+    }
+    assert_eq!(roots, 8, "four exposed roots, each shared by two faces");
 }
 
 fn fan(

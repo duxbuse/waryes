@@ -21,6 +21,10 @@ pub(super) struct Wind {
     pub(super) damage: Handle<Image>,
     #[uniform(104)]
     layer: u32,
+    #[texture(105)]
+    shingle: Handle<Image>,
+    #[texture(106)]
+    soil: Handle<Image>,
 }
 
 impl MaterialExtension for Wind {
@@ -66,6 +70,8 @@ pub(super) fn surface(
             turf: grain.turf.clone(),
             damage: grain.damage.clone(),
             layer,
+            shingle: grain.shingle.clone(),
+            soil: grain.ground.clone(),
         },
     }
 }

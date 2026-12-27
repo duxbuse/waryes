@@ -1,5 +1,6 @@
 //! Dense office blocks and industrial plants. Each building has a level
 //! podium set into its own sloping parcel and independent health.
+mod production;
 use super::*;
 
 const BRONZE: u32 = 0xa47d52;
@@ -61,13 +62,35 @@ impl Board {
                 half,
                 variant,
             };
+            let start = geo.land.points.len();
             if block.kind == b'x' {
                 site.tower(geo, kind, height, detail.is_some());
-            } else if annex {
-                site.annex(geo, detail.is_some());
             } else {
-                site.industry(geo, kind, detail.is_some());
+                // Neighbouring lots have a fixed stride of 17, rows 34, and
+                // blocks 11. Seven keeps all three from repeating in lockstep.
+                match variant % 7 {
+                    _ if annex => site.annex(geo, detail.is_some()),
+                    0 | 1 => site.bulk_handling(geo, kind, detail.is_some()),
+                    3 | 5 => site.tank_farm(geo, detail.is_some()),
+                    6 if kind == Settlement::Steelworks => site.rolling_mill(geo, detail.is_some()),
+                    _ => site.industry(geo, kind, detail.is_some()),
+                }
+                if detail.is_some() {
+                    // Across a narrow alley, reserve two metres for the
+                    // opposite counterforts and 60 cm for the wheel guard.
+                    let width = block
+                        .metropolitan_lots(self.scale, seed, kind)
+                        .filter_map(|next| {
+                            let delta = (next.centre - centre) * self.scale;
+                            let span = next.half + half;
+                            (delta.y > 0. && delta.x.abs() < span.x)
+                                .then_some(delta.y - span.y - 2.6)
+                        })
+                        .fold(6., f32::min);
+                    site.access(self, &mut geo.land, if annex { 1. } else { 2. }, width);
+                }
             }
+            geo.land.architecture(start, self.id);
         }
     }
     // A collapsed lot loses the level podium. Keep both the ash and the
@@ -214,15 +237,35 @@ impl Parcel {
             }
             let spire = match kind {
                 Settlement::Exchange => {
-                    geo.land.taper(
-                        peak,
-                        roof.min(depth) * 0.85 * self.metre,
-                        1.8 * self.metre,
-                        16. * self.metre,
-                        4,
-                        cap,
-                    );
-                    28.
+                    // Alternate square copper pyramids with an octagonal
+                    // lantern or a low mechanical penthouse.
+                    match (v / 2) % 3 {
+                        0 => {
+                            self.solid(
+                                &mut geo.land,
+                                [shift, height + 10., 0.],
+                                [roof * 1.1, 8., depth * 1.14],
+                                wall,
+                            );
+                            17.
+                        }
+                        profile => {
+                            let octagon = profile == 2;
+                            geo.land.taper(
+                                peak,
+                                roof.min(depth) * 0.81 * self.metre,
+                                if octagon {
+                                    0.39 * roof.min(depth) * self.metre
+                                } else {
+                                    1.8 * self.metre
+                                },
+                                if octagon { 11. } else { 16. } * self.metre,
+                                if octagon { 8 } else { 4 },
+                                cap,
+                            );
+                            if octagon { 22. } else { 28. }
+                        }
+                    }
                 }
                 Settlement::Port => {
                     geo.land.taper(
@@ -262,6 +305,42 @@ impl Parcel {
         }
         self.panel(&mut geo.land, self.at(0., 7., d + 0.1), 1.7 * w, 7., GLASS);
         self.solid(&mut geo.land, [0., 8.8, d + 1.4], [0.66 * w, 1.3, 3.8], cap);
+        // Metal flashings and louvred service cabinets on the
+        // intermediate terrace, out from under the upper floors.
+        for side in [-1., 1.] {
+            self.solid(
+                &mut geo.land,
+                [shift, height + 0.85, side * depth],
+                [roof * 2.05, 1.45, 0.58],
+                cap,
+            );
+            self.solid(
+                &mut geo.land,
+                [shift + side * roof, height + 0.85, 0.],
+                [0.58, 1.45, 2. * depth],
+                cap,
+            );
+        }
+        let gap = w * 0.76 - roof + shift.abs();
+        if gap > 6. {
+            let x = -direction * (0.76 * w - gap * 0.5);
+            for z in [-0.37, 0.28] {
+                self.solid(
+                    &mut geo.land,
+                    [x, split + 1.4, z * d],
+                    [gap * 0.64, 2.8, 0.41 * d],
+                    IRON,
+                );
+                for vent in [-0.15, -0.05, 0.05, 0.15] {
+                    self.solid(
+                        &mut geo.land,
+                        [x, split + 2.97, (z + vent) * d],
+                        [gap * 0.55, 0.43, 0.063 * d],
+                        STONE,
+                    );
+                }
+            }
+        }
         // Windows light in groups of adjacent bays, with dark floors between.
         const BAYS: [u8; 11] = [0, 6, 14, 0, 0, 96, 0, 48, 3, 0, 64];
         for (x, lo, hi, r, s) in tiers {
@@ -269,12 +348,38 @@ impl Parcel {
             for floor in 0..floors {
                 let y = lo + 2.4 + floor as f32 * 4.;
                 let span = r * 1.62;
-                self.panel(&mut geo.land, self.at(x, y, s + 0.12), span, 2.5, GLASS);
-                let pattern = BAYS[(floor * (1 + v % 5) + v) % BAYS.len()];
-                for col in 0..7 {
-                    if pattern & (1 << col) != 0 {
-                        let p = self.at(x + span * 0.139 * (col as f32 - 3.), y, s + 0.23);
-                        self.panel(&mut geo.fire, p, 2., 1.65, LIGHT);
+                // Set the ribbon glazing back from the corner piers. Each
+                // aspect has its own pattern of occupied bays.
+                for (axis, extent, width, offset) in [
+                    (Vec3::Z, s, span, 0),
+                    (Vec3::NEG_Z, s, span, 3),
+                    (Vec3::X, r, s * 1.65, 6),
+                    (Vec3::NEG_X, r, s * 1.65, 9),
+                ] {
+                    let across = Vec3::Y.cross(axis);
+                    let centre = self.at(x, y, 0.) + axis * ((extent + 0.12) * self.metre);
+                    let strip = |mesh: &mut Batch, pos: Vec3, width, height, colour| {
+                        let half = across * (width * self.metre * 0.5);
+                        let rise = Vec3::Y * (height * self.metre * 0.5);
+                        mesh.quad(
+                            pos - half - rise,
+                            pos + half - rise,
+                            pos + half + rise,
+                            pos - half + rise,
+                            colour,
+                        );
+                    };
+                    strip(&mut geo.land, centre, width, 2.55, GLASS);
+                    let pattern = BAYS[(floor * (1 + v % 5) + v + offset) % BAYS.len()];
+                    for col in 0..7 {
+                        if pattern & (1 << col) != 0 {
+                            let p = centre
+                                + self.metre
+                                    * (across * (width * 0.139 * (col as f32 - 3.)) + axis * 0.11);
+                            let glass = [0x946342, 0x937860, 0x684f41, 0x8f6740]
+                                [(floor + col + offset + v) % 4];
+                            strip(&mut geo.fire, p, 2.4, 1.65, glass);
+                        }
                     }
                 }
             }
@@ -287,20 +392,19 @@ impl Parcel {
         let [w, d] = self.half.to_array();
         let metal = [0x657275, 0x714b47, 0x636474][self.variant % 3];
         if !detail {
-            let bottom = self.base;
-            self.solid(
-                &mut geo.land,
-                [0., (bottom + 1.) * 0.5, 0.],
-                [2. * w, 1. - bottom, 2. * d],
-                IRON,
-            );
+            self.plinth(&mut geo.land, 1., IRON);
             self.solid(
                 &mut geo.land,
                 [0., 9., d * 0.52],
                 [1.86 * w, 16., 0.75 * d],
                 MORTAR,
             );
-            for (n, h) in [17., 21., 17., 23.].into_iter().enumerate() {
+            let heights = match (self.variant / 2) % 3 {
+                0 => [17., 21., 17., 23.],
+                1 => [23., 18., 18., 18.],
+                _ => [17., 19., 22., 25.],
+            };
+            for (n, h) in heights.into_iter().enumerate() {
                 let x = (n as f32 - 1.5) * 0.46 * w;
                 self.solid(
                     &mut geo.land,
@@ -357,12 +461,166 @@ impl Parcel {
                 12.,
                 GLASS,
             );
-            self.panel(
-                &mut geo.fire,
-                self.at(x, 12., d * 0.895 + 0.2),
-                2.,
-                1.5,
-                LIGHT,
+            if !(self.variant + (col + 3) as usize).is_multiple_of(3) {
+                self.panel(
+                    &mut geo.fire,
+                    self.at(x, 12., d * 0.895 + 0.2),
+                    2.,
+                    1.5,
+                    LIGHT,
+                );
+            }
+        }
+    }
+
+    // Both ends seat inside other members. Keep the four visible faces.
+    fn girder(&self, mesh: &mut Batch, a: Vec3, b: Vec3, width: f32, colour: u32) {
+        let axis = (b - a).normalize();
+        let across = axis.cross(Vec3::Y).normalize() * (width * self.metre * 0.5);
+        let up = axis.cross(across);
+        let corners = [across + up, up - across, -across - up, across - up];
+        for i in 0..4 {
+            let (l, r) = (corners[i], corners[(i + 1) % 4]);
+            mesh.quad(a + l, a + r, b + r, b + l, colour);
+        }
+    }
+
+    fn frame_paint(&self) -> u32 {
+        [RUST, 0x38777e, 0xad673e][(self.variant / 3) % 3]
+    }
+
+    // The transfer platform, lock bars and carried boxes must all agree
+    // about the height and depth of the same four lanes.
+    fn stack(&self, lane: usize) -> (f32, f32, f32, u32) {
+        let index = self.variant + lane;
+        let x = (lane as f32 - 1.5) * 0.31 * self.half.x;
+        let rise = [6., 10., 14.][index % 3];
+        let depth = [0.59, 0.72, 0.64, 0.75][index % 4] * self.half.y;
+        let paint = [0x92513e, 0x426378, 0x91683b, 0x5b7370][index % 4];
+        (x, rise, depth, paint)
+    }
+
+    fn gantry(&self, geo: &mut Geometry, height: f32) {
+        let [w, d] = self.half.to_array();
+        let z = -d * 0.38;
+        let plant = &mut geo.land;
+        // Both ends are visible when orbiting the yard. Split the taller
+        // stacks into two tiers. Keep the entire landing surface clear.
+        for lane in 0..4 {
+            let (x, rise, depth, paint) = self.stack(lane);
+            let tiers = if rise > 8. { 2 } else { 1 };
+            let h = rise / tiers as f32;
+            for side in [-1., 1.] {
+                let face = z + side * depth * 0.5;
+                for level in 0..tiers {
+                    let y = 2. + (level as f32 + 0.5) * h;
+                    let jamb = self.at(x, y, face + side * 0.08);
+                    self.panel(plant, jamb, side * 0.235 * w, h - 0.4, tint(paint, 0.51));
+                    for leaf in [-1., 1.] {
+                        let door = self.at(x + leaf * 0.056 * w, y, face + side * 0.16);
+                        self.panel(plant, door, side * 0.104 * w, h - 0.92, tint(paint, 0.91));
+                        let bar = self.at(x + leaf * 0.042 * w, y, face + side * 0.24);
+                        self.panel(plant, bar, side * 0.36, h - 0.68, 0xafa698);
+                    }
+                }
+                // Shallow ribs on the long sides face out into the gaps.
+                for rib in -2..=2 {
+                    let p = self.at(
+                        x + side * (0.1275 * w + 0.08),
+                        2. + rise * 0.5,
+                        z + rib as f32 * depth * 0.18,
+                    );
+                    let a = Vec3::Z * (-side * 0.35 * self.metre);
+                    let b = Vec3::Y * ((rise - 1.) * 0.5 * self.metre);
+                    plant.quad(
+                        p - a - b,
+                        p + a - b,
+                        p + a + b,
+                        p - a + b,
+                        tint(paint, 0.71),
+                    );
+                }
+            }
+        }
+        // Cross-brace the two end frames, leaving the middle lanes open.
+        for end in [-1., 1.] {
+            let x = end * w * 0.76;
+            let foot = height * 0.36;
+            self.solid(plant, [x, foot, z], [3., 2.4, d * 0.55], IRON);
+            for side in [-1., 1.] {
+                let leg = z + side * d * 0.24;
+                let opposite = z - side * d * 0.24;
+                self.solid(plant, [x, 4., leg], [6., 4., d * 0.19], IRON);
+                self.girder(
+                    plant,
+                    self.at(x, foot, leg),
+                    self.at(x, height, opposite),
+                    1.6,
+                    self.frame_paint(),
+                );
+                self.girder(
+                    plant,
+                    self.at(x, height * 0.68, leg),
+                    self.at(x * 0.61, height + 1., z + side * d * 0.22),
+                    2.3,
+                    BRONZE,
+                );
+            }
+        }
+    }
+
+    fn furnace(&self, plant: &mut Batch, height: f32, receiving_bay: f32) {
+        let [w, d] = self.half.to_array();
+        let r = w.min(d) * self.metre;
+        let z = -0.32 * d;
+        let throat = self.at(-0.4 * w, height + 17., z);
+        // Inclined skip lift from the receiving hall to the charge bell.
+        let intake = self.at(receiving_bay, 19.6, 0.75 * d);
+        let rail = (throat - intake).cross(Vec3::Y).normalize() * (2.6 * self.metre);
+        self.girder(plant, intake, throat, 4.5, 0x403c3c);
+        for side in [-rail, rail] {
+            self.girder(plant, intake + side, throat + side, 1.8, 0xd58b3d);
+        }
+        // Triangulate the inclined belt from the side of the landing.
+        let joint = intake.lerp(throat, 0.44);
+        for side in [-1., 1.] {
+            self.girder(
+                plant,
+                self.at(receiving_bay + 0.14 * side * w, 18., 0.39 * d),
+                joint,
+                1.6,
+                BRONZE,
+            );
+        }
+        // A lattice gallery supports the gas main beneath the stacks.
+        let gallery = |i: usize, h| self.at(w * (-0.4 + 0.14 * i as f32), height + h, z);
+        self.girder(plant, gallery(0, 10.), gallery(8, 10.), 2.4, IRON);
+        self.girder(plant, gallery(5, 20.), gallery(8, 20.), 3.4, BRONZE);
+        for i in 0..8 {
+            let (lo, hi) = if i % 2 == 0 { (10., 20.) } else { (20., 10.) };
+            self.girder(plant, gallery(i, lo), gallery(i + 1, hi), 1.6, RUST);
+        }
+        let bell = |h| self.at(-0.4 * w, h, z);
+        for (level, radius) in [(height - 2., 0.49), (height + 24., 0.23)] {
+            plant.taper(
+                bell(level),
+                radius * r,
+                radius * r,
+                1.5 * self.metre,
+                8,
+                BRONZE,
+            );
+        }
+        for (x, h) in [(0.37, height + 39.), (0.72, height + 25.)] {
+            let lip = |dy| self.at(w * x, h + dy, z);
+            plant.taper(lip(-0.8), r * 0.098, r * 0.098, 1.2 * self.metre, 8, STONE);
+            plant.taper(
+                lip(0.4),
+                r * 0.069,
+                r * 0.069,
+                0.14 * self.metre,
+                8,
+                0x211e24,
             );
         }
     }
@@ -378,12 +636,7 @@ impl Parcel {
         let plant = &mut geo.land;
         let metal = [0x6e5c56, 0x6b6a6a, 0x83746b][v % 3];
         if !detail {
-            self.solid(
-                plant,
-                [0., (self.base + 2.) * 0.5, 0.],
-                [w * 2., 2. - self.base, d * 2.],
-                0x534c51,
-            );
+            self.plinth(plant, 2., 0x534c51);
             // Service hall beneath the loading cranes or in front of the flues.
             self.solid(plant, [0., 10., d * 0.61], [1.76 * w, 16., 0.62 * d], metal);
             self.solid(plant, [0., 18.4, d * 0.61], [1.8 * w, 1.1, 0.65 * d], IRON);
@@ -404,7 +657,7 @@ impl Parcel {
                             plant,
                             [side * w * 0.76, height * 0.5, z + a * d * 0.24],
                             [4., height, 4.],
-                            RUST,
+                            self.frame_paint(),
                         );
                     }
                     self.solid(
@@ -417,26 +670,37 @@ impl Parcel {
                         plant,
                         [0., height + 2., z + side * d * 0.22],
                         [w * 1.96, 4.7, 4.],
-                        RUST,
+                        self.frame_paint(),
+                    );
+                    self.solid(
+                        plant,
+                        [0., height + 4.8, z + side * d * 0.22],
+                        [w * 1.95, 1., 1.5],
+                        IRON,
                     );
                 }
-                self.solid(
-                    plant,
-                    [-w * 0.29, height + 4., z],
-                    [10., 6., d * 0.60],
-                    BRONZE,
-                );
-                self.solid(
-                    plant,
-                    [-w * 0.29, height - 3., z + 0.33 * d],
-                    [6., 6., 6.],
-                    STONE,
-                );
                 for i in 0..4 {
-                    let paint = [0x92513e, 0x426378, 0x91683b, 0x5b7370][(i + v) % 4];
-                    let x = (i as f32 - 1.5) * 0.31 * w;
-                    self.solid(plant, [x, 5., z], [0.27 * w, 6., 0.76 * d], paint);
+                    let (x, rise, depth, paint) = self.stack(i);
+                    self.solid(
+                        plant,
+                        [x, 2. + rise * 0.5, z],
+                        [0.255 * w, rise, depth],
+                        paint,
+                    );
                 }
+                // Pair a west lane with an east lane. Lift clear of the
+                // tallest stack before travelling over the intervening row.
+                let lanes = [[0, 2], [1, 3], [0, 3]][v % 3];
+                geo.cranes.push(cranes::Crane {
+                    landings: lanes.map(|i| {
+                        let (x, rise, ..) = self.stack(i);
+                        self.at(x, 2. + rise, z)
+                    }),
+                    rail: self.origin.y + (height + 5.3) * u,
+                    transit: self.origin.y + height * 0.56 * u,
+                    cargo: vec3(0.59 * d, 6., 0.24 * w) * u,
+                    trolley: vec3(0.75 * d, 6., 0.27 * w) * u,
+                });
             } else if kind == Settlement::Exchange {
                 // Flared cooling towers above the turbine hall.
                 let radius = r * 0.46;
@@ -497,12 +761,31 @@ impl Parcel {
                 for (x, h) in [(0.37, height + 39.), (0.72, height + 25.)] {
                     let flue = |y| self.at(w * x, y, -0.32 * d);
                     plant.taper(flue(2.), 0.15 * r * u, 0.079 * r * u, (h - 2.) * u, 8, dark);
-                    plant.taper(flue(h - 8.), 0.096 * r * u, 0.096 * r * u, 5. * u, 8, RUST);
-                    geo.fire.block(flue(h), Vec3::splat(1.75 * u), 0xff6d3b);
+                    let (band, paint) = if v.is_multiple_of(2) {
+                        (8., RUST)
+                    } else {
+                        (13., 0xd9ba8e)
+                    };
+                    plant.taper(
+                        flue(h - band),
+                        0.101 * r * u,
+                        0.096 * r * u,
+                        5. * u,
+                        8,
+                        paint,
+                    );
+                    geo.fire.block(
+                        flue(h + 0.6) + Vec3::X * (0.077 * r * u),
+                        Vec3::splat(1.75 * u),
+                        0xff6d3b,
+                    );
                 }
             }
-            geo.fire
-                .block(self.at(0., 16., 0.93 * d), Vec3::splat(1.35 * u), LIGHT);
+            geo.fire.block(
+                self.at(0., 14.6, 0.92 * d + 0.28),
+                Vec3::splat(1.35 * u),
+                LIGHT,
+            );
             return;
         }
         // Loading doors, transoms and exposed steam pipes.
@@ -511,9 +794,48 @@ impl Parcel {
             let z = d * 0.92;
             self.panel(plant, self.at(x, 6.8, z + 0.15), 0.16 * w, 9.6, dark);
             self.panel(plant, self.at(x, 14.6, z + 0.17), 0.18 * w, 2.8, GLASS);
-            if col % 2 == 0 {
+            if col == -2 || col == 2 {
                 self.panel(&mut geo.fire, self.at(x, 14.6, z + 0.24), 2.3, 2., LIGHT);
             }
+        }
+        // The lift occupies one roof bay. Glaze the remaining monitors.
+        for (bay, n) in [-1., 0., 1.].into_iter().enumerate() {
+            if kind == Settlement::Exchange {
+                break;
+            }
+            let x = n * w * 0.58;
+            if port && bay == v % 3 {
+                // A continuous rooftop motor room with two dark vent grilles.
+                self.solid(plant, [x, 22., d * 0.61], [w * 0.24, 2.8, d * 0.42], BRONZE);
+                for dz in [0.51, 0.71] {
+                    self.solid(plant, [x, 23.6, d * dz], [w * 0.17, 0.53, d * 0.15], IRON);
+                }
+                continue;
+            }
+            if kind == Settlement::Steelworks && bay == (v / 3) % 3 {
+                self.furnace(plant, height, x);
+                continue;
+            }
+            let glass = [0x456274, 0x496260, 0x2d414c][(v + bay) % 3];
+            for row in [-1., 0., 1.] {
+                let z = d * (0.61 + row * 0.146);
+                let ridge = |side| self.at(x, 24., z + side * d * 0.065);
+                let edge = |side, end| self.at(x + side * w * 0.123, 20.7, z + end * d * 0.065);
+                for side in [-1., 1.] {
+                    plant.quad(
+                        edge(side, -side),
+                        ridge(-side),
+                        ridge(side),
+                        edge(side, side),
+                        glass,
+                    );
+                    plant.tri(edge(-side, side), edge(side, side), ridge(side), IRON);
+                }
+            }
+        }
+        if port {
+            self.gantry(geo, height);
+            return;
         }
         for side in [-1., 1.] {
             self.solid(
@@ -522,36 +844,397 @@ impl Parcel {
                 [1.8 * w, 2., 2.],
                 BRONZE,
             );
-            for col in -2..=2 {
+            for col in [-2., 0., 2.] {
                 self.solid(
                     plant,
-                    [col as f32 * 0.4 * w, 5., d * (0.06 + 0.1 * side)],
+                    [col * 0.4 * w, 5., d * (0.06 + 0.1 * side)],
                     [1.8, 6., 1.8],
                     IRON,
                 );
             }
-        }
-        if port {
-            for dx in [-3., 3.] {
-                self.solid(
-                    plant,
-                    [-0.29 * w + dx, height - 11., -0.38 * d],
-                    [0.48, 25., 0.48],
-                    IRON,
-                );
-            }
-            self.solid(
-                plant,
-                [-0.29 * w, height - 23., -0.38 * d],
-                [11., 2.2, 3.],
-                BRONZE,
-            );
         }
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zooming_in_does_not_double_the_central_loading_light() {
+        let site = Parcel {
+            origin: Vec3::ZERO,
+            metre: 1.,
+            base: -3.,
+            half: Vec2::splat(50.),
+            variant: 2,
+        };
+        let mut detail = Geometry::default();
+        site.industry(&mut detail, Settlement::Steelworks, true);
+        // The lamp over the middle door already lives in the distant mesh.
+        assert!(
+            detail
+                .fire
+                .points
+                .iter()
+                .map(|&p| Vec3::from(p))
+                .all(|p| p.z < 45. || p.x.abs() > 5.)
+        );
+    }
+
+    #[test]
+    fn steep_mill_foundations_step_back_before_the_working_deck() {
+        let site = Parcel {
+            origin: Vec3::ZERO,
+            metre: 1.,
+            base: -30.,
+            half: vec2(52., 40.),
+            variant: 2,
+        };
+        for annex in [false, true] {
+            let mut g = Geometry::default();
+            if annex {
+                site.annex(&mut g, false);
+            } else {
+                site.industry(&mut g, Settlement::Steelworks, false);
+            }
+            // A level ledge between the foundation toe and the floor, on
+            // both long sides of the pad, survives at district scale.
+            for sign in [-1., 1.] {
+                let ledge = g.land.points.as_chunks::<3>().0.iter().any(|tri| {
+                    let [a, b, c] = tri.map(Vec3::from);
+                    (-26. ..-3.).contains(&a.y)
+                        && a.y == b.y
+                        && c.y == b.y
+                        && (b - a).cross(c - a).y > 1.
+                        && [a, b, c].iter().all(|p| sign * p.x > 0.9 * site.half.x)
+                });
+                assert!(ledge, "missing setback on side {sign}, annex {annex}");
+            }
+        }
+    }
+
+    #[test]
+    fn basement_services_follow_all_three_exposed_sides_of_the_pad() {
+        let b = Board::new(2);
+        let p = vec2(-8., -2.);
+        let site = Parcel {
+            origin: point(p, b.surface(p) + 30. / b.scale),
+            metre: b.scale.recip(),
+            base: -42.,
+            half: vec2(44., 53.),
+            variant: 2,
+        };
+        let mut land = Batch::default();
+        site.access(&b, &mut land, 2., 6.);
+        assert!(
+            land.points.iter().copied().map(Vec3::from).any(|vertex| {
+                let v = (vertex - site.origin) * b.scale;
+                v.y > 3. && (v.z - site.half.y).abs() < 0.8
+            }),
+            "unguarded edge beside the upper loading bays"
+        );
+        for face in [Vec2::X, -Vec2::X, -Vec2::Y] {
+            let outer = site.half.dot(face.abs());
+            let service = land.points.iter().copied().map(Vec3::from).any(|vertex| {
+                let v = (vertex - site.origin) * b.scale;
+                v.y < -3.
+                    && (v.xz().dot(face) - outer).abs() < 4.
+                    && v.xz().dot(face.perp()).abs() < 0.5 * site.half.dot(face.perp().abs())
+            });
+            assert!(service, "blank retaining wall facing {face:?}");
+        }
+    }
+
+    #[test]
+    fn service_ramp_stops_before_the_next_row_of_buttresses() {
+        let b = Board::new(2);
+        let block = Block {
+            kind: b'i',
+            centre: Vec2::ZERO,
+            edge: [Vec2::ZERO; 4],
+            size: Vec2::splat(198. / b.scale),
+        };
+        // Two rows can leave less than five metres between buildings.
+        // A tile boundary here isolates the first row in the detail mesh.
+        let next = block
+            .metropolitan_lots(b.scale, 0, Settlement::Steelworks)
+            .nth(2)
+            .unwrap();
+        let limit = next.centre.y * b.scale - next.half.y - 2.;
+        let mut g = Geometry::default();
+        b.metropolis(
+            &mut g,
+            &block,
+            Settlement::Steelworks,
+            0,
+            false,
+            Some(IVec2::splat(-1)),
+        );
+        let far = g
+            .land
+            .points
+            .iter()
+            .map(|v| v[2] * b.scale)
+            .reduce(f32::max)
+            .unwrap();
+        assert!(
+            far < limit,
+            "ramp extends to {far} m past the {limit} m limit"
+        );
+    }
+
+    #[test]
+    fn elevated_loading_bays_connect_to_the_sidewalk() {
+        let b = Board::new(2);
+        let centre = vec2(-8.1, -2.);
+        let block = Block {
+            centre,
+            kind: b'i',
+            edge: [centre; 4],
+            size: vec2(126., 130.) / b.scale,
+        };
+        let lot = block
+            .metropolitan_lots(b.scale, 2, Settlement::Steelworks)
+            .next()
+            .unwrap();
+        let mut g = Geometry::default();
+        b.metropolis(
+            &mut g,
+            &block,
+            Settlement::Steelworks,
+            2,
+            false,
+            Some((lot.centre * 0.5).floor().as_ivec2()),
+        );
+        let approach = g
+            .land
+            .points
+            .iter()
+            .copied()
+            .map(Vec3::from)
+            .filter(|v| (v.z - lot.centre.y) * b.scale > lot.half.y + 1.)
+            .map(|v| (v.y - b.surface(v.xz())) * b.scale)
+            .collect::<Vec<_>>();
+        assert!(approach.iter().any(|y| (0.5..1.2).contains(y)));
+        assert!(approach.iter().any(|&y| y > 2.));
+    }
+
+    #[test]
+    fn industrial_quarters_mix_distinct_rooflines_within_each_district() {
+        for map in [2, 3] {
+            let b = Board::new(map);
+            for (id, city) in b.map.buildings.iter().enumerate() {
+                if !city.settlement.is_city() {
+                    continue;
+                }
+                let mut profiles = std::collections::HashSet::new();
+                for (index, block) in b.layout(id).blocks.iter().enumerate() {
+                    if block.kind != b'i' {
+                        continue;
+                    }
+                    let seed = id * 41 + index;
+                    let mut g = Geometry::default();
+                    b.metropolis(&mut g, block, city.settlement, seed, false, None);
+                    for lot in block
+                        .metropolitan_lots(b.scale, seed, city.settlement)
+                        .filter(|l| !l.annex)
+                    {
+                        // Compare footprints of the upper structures, independent
+                        // of terrain elevation or the absolute stack height.
+                        let mut roof = [f32::NEG_INFINITY; 16];
+                        for &p in &g.land.points {
+                            let p = Vec3::from(p);
+                            let t = (p.xz() - lot.centre) * b.scale / lot.half;
+                            if t.abs().max_element() <= 1.01 {
+                                let bin = |x: f32| ((x + 1.) * 2.).clamp(0., 3.) as usize;
+                                let cell = &mut roof[bin(t.y) * 4 + bin(t.x)];
+                                *cell = cell.max(p.y);
+                            }
+                        }
+                        let peak = roof.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+                        profiles.insert(roof.map(|h| (peak - h) * b.scale <= 21.));
+                    }
+                }
+                assert!(
+                    profiles.len() >= 3,
+                    "map {map}, city {id} has only {profiles:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn alternating_mill_stacks_have_different_band_heights() {
+        let bands = |variant| {
+            let site = Parcel {
+                metre: 1.,
+                origin: Vec3::ZERO,
+                base: -1.,
+                half: vec2(55., 45.),
+                variant,
+            };
+            let mut g = Geometry::default();
+            site.industry(&mut g, Settlement::Steelworks, false);
+            let top = 42. + (variant % 4) as f32 * 5. + 39.;
+            g.land
+                .points
+                .iter()
+                .filter(|p| p[0] > 14. && p[0] < 26. && (top - p[1]) < 16.)
+                .map(|p| (top - p[1]).round() as i32)
+                .min_by_key(|dy| (dy - 11).abs())
+        };
+        assert_ne!(bands(0), bands(1));
+    }
+
+    #[test]
+    fn steelworks_have_an_inclined_lift_and_a_lip_on_each_stack() {
+        let site = Parcel {
+            metre: 1.,
+            origin: Vec3::ZERO,
+            base: -1.,
+            half: vec2(55., 45.),
+            variant: 0,
+        };
+        let mut geo = Geometry::default();
+        site.industry(&mut geo, Settlement::Steelworks, true);
+        let points = &geo.land.points;
+        for (x, height) in [(0.37, 81.), (0.72, 67.)] {
+            let centre = site.at(x * site.half.x, height, -0.32 * site.half.y);
+            assert!(
+                points.iter().any(|&p| {
+                    let offset = Vec3::from(p) - centre;
+                    offset.y > 0. && offset.xz().length() < 5.
+                }),
+                "bare flue at {x}"
+            );
+        }
+        assert!(
+            points.as_chunks::<3>().0.iter().any(|face| {
+                let [a, b, c] = face.map(Vec3::from);
+                [b, c]
+                    .iter()
+                    .any(|q| (q.y - a.y).abs() > 20. && q.xz().distance(a.xz()) > 12.)
+            }),
+            "no feed to the furnace"
+        );
+        assert!(points.len() / 3 <= 500);
+    }
+
+    #[test]
+    fn gantry_frame_does_not_keep_a_second_frozen_carriage() {
+        let site = Parcel {
+            metre: 1.,
+            origin: Vec3::ZERO,
+            base: -1.,
+            half: vec2(55., 45.),
+            variant: 0,
+        };
+        for detail in [false, true] {
+            let mut geo = Geometry::default();
+            site.industry(&mut geo, Settlement::Port, detail);
+            assert!(geo.land.points.iter().all(|p| p[1] < 48.));
+        }
+    }
+
+    #[test]
+    fn port_hoists_travel_between_container_lanes_with_their_trolleys() {
+        let mut lanes = std::collections::HashSet::new();
+        for variant in 0..8 {
+            let site = Parcel {
+                metre: 1.,
+                origin: Vec3::ZERO,
+                base: -1.,
+                half: vec2(55., 45.),
+                variant,
+            };
+            let mut yard = Geometry::default();
+            let mut rigging = Geometry::default();
+            site.industry(&mut yard, Settlement::Port, false);
+            site.industry(&mut rigging, Settlement::Port, true);
+            assert_eq!(yard.cranes.len(), 1);
+            assert!(rigging.cranes.is_empty());
+            let crane = yard.cranes[0];
+            assert!(crane.transit > 16. + 5.);
+            for p in crane.landings {
+                let lane = p.x / (site.half.x * 0.31) + 1.5;
+                assert!((lane - lane.round()).abs() < 0.01);
+                lanes.insert(lane.round() as i32);
+                assert!(
+                    yard.land.points.iter().any(|&[x, y, z]| {
+                        (x - p.x).abs() < 0.14 * site.half.x
+                            && (y - p.y).abs() < 0.01
+                            && (z - p.z).abs() >= crane.cargo.x * 0.5
+                    }),
+                    "no supporting stack at {p}"
+                );
+            }
+            // The lane doors must read from either side of the gantry,
+            // with no protrusions on the landing plane.
+            for i in 0..4 {
+                let (x, rise, depth, _) = site.stack(i);
+                let roof = 2. + rise;
+                for end in [-1., 1.] {
+                    let face = -0.38 * site.half.y + end * depth * 0.5;
+                    assert!(
+                        rigging.land.points.iter().any(|&[a, h, z]| {
+                            (x - a).abs() < 0.1 * site.half.x
+                                && h > 2.
+                                && h < roof
+                                && (0.05..0.35).contains(&((z - face) * end))
+                        }),
+                        "missing door on stack {i} facing {end}"
+                    );
+                }
+            }
+            assert!(
+                rigging.land.points.len() / 3 <= 500,
+                "{} triangles",
+                rigging.land.points.len() / 3
+            );
+        }
+        assert_eq!(lanes.len(), 4);
+    }
+
+    #[test]
+    fn bank_beacons_have_several_roof_profiles_at_the_same_height() {
+        let mut profiles = std::collections::HashSet::new();
+        for variant in 0..12 {
+            let site = Parcel {
+                metre: 1.,
+                origin: Vec3::ZERO,
+                base: -1.,
+                half: vec2(30., 24.),
+                variant,
+            };
+            let mut g = Geometry::default();
+            site.tower(&mut g, Settlement::Exchange, 156., false);
+            profiles.insert(g.land.points.iter().filter(|v| v[1] > 164.).count());
+        }
+        assert!(profiles.len() >= 3);
+    }
+
+    #[test]
+    fn office_glazing_wraps_around_to_the_opposite_player() {
+        let site = Parcel {
+            metre: 1.,
+            origin: Vec3::ZERO,
+            base: -1.,
+            half: vec2(30., 24.),
+            variant: 4,
+        };
+        let mut geo = Geometry::default();
+        site.tower(&mut geo, Settlement::Exchange, 156., true);
+        for side in [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y] {
+            let extent = (site.half * vec2(0.76, 0.75)).dot(side.abs());
+            let bays = geo
+                .land
+                .points
+                .iter()
+                .filter(|&&[x, y, z]| (16.0..88.).contains(&y) && vec2(x, z).dot(side) > extent)
+                .count();
+            assert!(bays > 24, "missing window bands facing {side}");
+        }
+    }
 
     #[test]
     fn skyline_and_industry_differ_in_height_and_stay_inside_the_paved_block() {

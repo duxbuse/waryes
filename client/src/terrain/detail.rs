@@ -8,6 +8,81 @@ mod tests {
     use super::*;
 
     #[test]
+    fn exposed_banks_have_stone_on_both_sides_of_the_waterline() {
+        let board = Board::new(0);
+        let mut mesh = Batch::default();
+        // West bank of Upper Weir. Use the same detail path as a streamed tile.
+        let tile = ivec2(1, -9);
+        board.foreshore(&mut mesh, tile);
+        let mut feet = 0;
+        let mut tops = 0;
+        for [x, y, z] in mesh.points {
+            let p = vec2(x, z);
+            if board.shore(p) >= 0. {
+                continue;
+            }
+            assert!(board.shore(p) * water::METRES > -22.);
+            if y < -7. / board.scale {
+                feet += 1;
+            } else {
+                tops += 1;
+            }
+        }
+        assert!(feet > 100 && tops > 100, "{feet} submerged, {tops} exposed");
+    }
+
+    #[test]
+    fn opposite_camera_angles_refresh_the_visible_tile_bounds() {
+        bevy::tasks::AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
+        let mut game = Game::default();
+        game.launch(crate::Room::Practice);
+        game.yaw = 0.52;
+        game.zoom = game.zoom_for_width(7000.);
+        game.focus = vec2(-13., -12.);
+        let board = Board::new(game.map_id());
+        let mut tiles = Tiles::default();
+        let initial = game.visible_world();
+        let start = std::time::Instant::now();
+        while tiles.complete.is_none() {
+            tiles.update(&game, &board, false, |_, _| vec![]);
+            assert!(start.elapsed().as_secs() < 5);
+            std::thread::yield_now();
+        }
+        // The projected centre, span and viewport match exactly. The
+        // terrain under the viewport has changed with the bearing.
+        game.yaw = -game.yaw;
+        assert_ne!(game.visible_world(), initial);
+        tiles.update(&game, &board, false, |_, _| vec![]);
+        assert!(!tiles.pending.is_empty());
+    }
+
+    #[test]
+    fn crossing_sector_zoom_keeps_visible_tiles_until_replaced() {
+        bevy::tasks::AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
+        let mut game = Game::default();
+        game.launch(crate::Room::Practice);
+        let board = Board::new(game.map_id());
+        let mut tiles = Tiles::default();
+        let start = std::time::Instant::now();
+        for width in [5900., 6100., 5900.] {
+            game.zoom = game.zoom_for_width(width);
+            tiles.update(&game, &board, false, |_, _| {
+                panic!("removed visible tile before its replacement at {width} m")
+            });
+            assert!(!tiles.pending.is_empty());
+            let mut uploaded = false;
+            while !uploaded {
+                tiles.update(&game, &board, false, |_, _| {
+                    uploaded = true;
+                    vec![]
+                });
+                assert!(start.elapsed().as_secs() < 5);
+                std::thread::yield_now();
+            }
+        }
+    }
+
+    #[test]
     fn a_jump_to_sector_zoom_never_uploads_every_tile_at_once() {
         bevy::tasks::AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
         let mut game = Game::default();
@@ -46,19 +121,27 @@ mod tests {
 #[derive(Clone, Copy, PartialEq)]
 struct TileView {
     center: Vec2,
+    yaw: f32,
     width: f32,
     field: Rect,
     size: Vec2,
     title: bool,
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Detail {
+    #[default]
+    Sector,
+    Fine,
+    Close,
+}
+
 #[derive(Default)]
 pub(super) struct Tiles {
-    loaded: HashMap<IVec2, (Vec<Entity>, bool)>,
+    loaded: HashMap<IVec2, (Vec<Entity>, Detail)>,
     pending: HashMap<IVec2, Task<Geometry>>,
     complete: Option<TileView>,
-    fine: bool,
-    close_detail: bool,
+    detail: Detail,
 }
 
 impl Tiles {
@@ -75,13 +158,25 @@ impl Tiles {
         } else {
             f32::INFINITY
         };
-        let fine = width <= 6_000.;
         // Build individual boughs and full fence rails only at close zoom.
         // Leave room on either side of the switch for small wheel movements.
-        let close_detail = width <= if self.close_detail { 560. } else { 440. };
+        let close_limit = if self.detail == Detail::Close {
+            560.
+        } else {
+            440.
+        };
+        let detail = if width <= close_limit {
+            Detail::Close
+        } else if width <= 6_000. {
+            Detail::Fine
+        } else {
+            Detail::Sector
+        };
+        let fine = detail != Detail::Sector;
         let enabled = width <= 20_000.;
         let view = TileView {
             center: g.center(),
+            yaw: g.yaw,
             width,
             field: g.field_rect(),
             size: g.size,
@@ -106,13 +201,12 @@ impl Tiles {
                 .as_ivec2()
                 .min(IVec2::splat(24));
         }
-        let clear = changed || self.fine != fine || !enabled;
-        if self.close_detail != close_detail {
-            // Keep the current tile drawn until its replacement is ready.
+        let clear = changed || !enabled;
+        if self.detail != detail {
+            // Cancel stale work, but keep each visible tile until its replacement arrives.
             self.pending.clear();
         }
-        self.fine = fine;
-        self.close_detail = close_detail;
+        self.detail = detail;
         self.loaded.retain(|&key, (ids, _)| {
             if clear || key.cmplt(lo - IVec2::ONE).any() || key.cmpgt(hi + IVec2::ONE).any() {
                 replace(std::mem::take(ids), Geometry::default());
@@ -131,7 +225,7 @@ impl Tiles {
                 if self
                     .loaded
                     .get(&tile)
-                    .is_none_or(|(_, close)| *close != close_detail)
+                    .is_none_or(|(_, loaded)| *loaded != detail)
                 {
                     missing.push(tile);
                 }
@@ -149,8 +243,7 @@ impl Tiles {
             {
                 self.pending.remove(&tile);
                 let (previous, _) = self.loaded.remove(&tile).unwrap_or_default();
-                self.loaded
-                    .insert(tile, (replace(previous, geo), close_detail));
+                self.loaded.insert(tile, (replace(previous, geo), detail));
                 uploads += 1;
             } else if self.pending.len() < 2 * budget {
                 self.pending.entry(tile).or_insert_with(|| {
@@ -165,12 +258,13 @@ impl Tiles {
                     AsyncComputeTaskPool::get().spawn(async move {
                         let mut b = Board::new(map);
                         b.ruins = destroyed;
-                        b.close_detail = close_detail;
+                        b.close_detail = detail == Detail::Close;
                         let mut geo = Geometry::default();
                         b.trees(&mut geo.land, tile, fine);
                         b.scrub(&mut geo.land, tile, fine);
                         if fine {
                             b.undergrowth(&mut geo.land, tile);
+                            b.foreshore(&mut geo.land, tile);
                             b.sleepers(&mut geo.land, tile);
                             b.meadow_fences(&mut geo.land, tile);
                             b.town_details(&mut geo, tile, |i| b.ruins[i]);

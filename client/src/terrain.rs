@@ -1,5 +1,6 @@
 //! Vertex-coloured map art shared by the menu, deployment and battle scenes.
 //! The terrain and the surviving buildings have different lifetimes.
+mod cranes;
 mod estate;
 pub(crate) use estate::{farm_at, farm_counts};
 mod fences;
@@ -16,6 +17,7 @@ pub(crate) use roads::{PAVEMENT as PAVEMENT_METRES, near_lane};
 mod damage;
 mod detail;
 mod ruin;
+mod shore;
 mod water;
 mod wind;
 
@@ -41,13 +43,16 @@ enum SurfaceMotion {
     Wind,
 }
 
-// Water, grain and tree crowns share the same scene clock. Streaming a
-// tile never restarts its gust, and replay seeks restore the same view.
+// Water and wind share the same ambient clock. Streaming a tile
+// never restarts its gust, and replay seeks restore the same view.
 fn advance(
     game: Res<Game>,
     time: Res<Time>,
     mut elapsed: Local<f64>,
+    mut deployment: Local<f64>,
     mut surfaces: Query<(&SurfaceMotion, &mut MeshTag)>,
+    machinery: Query<&cranes::Hoist>,
+    mut parts: Query<&mut Transform, With<cranes::Rigging>>,
 ) {
     let seconds = if game.history.cursor.is_some() {
         game.history.seconds()
@@ -57,6 +62,22 @@ fn advance(
         }
         *elapsed as f32
     };
+    // Keep the final deployment reading as the clock origin for both
+    // live play and local replay seeks, including late connections.
+    let shift = if !game.in_match() {
+        *deployment = 0.;
+        seconds
+    } else if game.history.cursor.is_none() && game.state().phase == isle_rules::Phase::Lobby {
+        if !game.solo_paused() {
+            *deployment += time.delta_secs_f64();
+        }
+        *deployment as f32
+    } else {
+        (*deployment + game.state().tick as f64 / isle_rules::HZ as f64) as f32
+    };
+    for hoist in &machinery {
+        hoist.advance(shift, &mut parts);
+    }
     let wind = wind::tag(&game, seconds);
     for (motion, mut tag) in &mut surfaces {
         let value = match motion {
@@ -118,6 +139,37 @@ mod tests {
         assert_eq!(parts.len(), 2);
         assert_ne!(parts[0].0, parts[1].0);
         assert_eq!(parts[0].1, parts[1].1);
+    }
+
+    #[test]
+    fn only_the_exposed_cut_of_a_bank_descends_to_the_water() {
+        let board = Board::new(0);
+        for sign in [-1., 1.] {
+            let mut geo = Geometry::default();
+            let triangle = [(Vec3::ZERO, sign), (Vec3::Z, -sign), (Vec3::X, -sign)];
+            board.coast(&mut geo, triangle, 0x5c6065, board.paint.water);
+            let foot: Vec<_> = geo.land.points.iter().filter(|p| p[1] < 0.).collect();
+            assert!(!foot.is_empty());
+            assert!(foot.iter().all(|p| (p[0] + p[2] - 0.5).abs() < 1e-5));
+        }
+    }
+
+    #[test]
+    fn the_dry_bank_and_wave_wash_share_a_waterline() {
+        use bevy::mesh::VertexAttributeValues;
+
+        let board = Board::new(0);
+        let mut geo = Geometry::default();
+        let triangle = [(Vec3::ZERO, 0.1), (Vec3::Z, -0.1), (Vec3::X, -0.2)];
+        board.coast(&mut geo, triangle, 0x5c6065, board.paint.water);
+        let land = geo.land.mesh();
+        let Some(VertexAttributeValues::Float32x4(colours)) = land.attribute(Mesh::ATTRIBUTE_COLOR)
+        else {
+            panic!("missing bank distance")
+        };
+        // The first dry vertex is 20 m inland, the two cuts meet the sea.
+        assert_eq!(colours[0][3], -3. + geo.water.uv[0][0]);
+        assert_eq!([colours[1][3], colours[2][3]], [-3.; 2]);
     }
 
     #[test]
@@ -261,6 +313,7 @@ struct Geometry {
     woodland: Batch,
     water: Batch,
     fire: Batch,
+    cranes: Vec<cranes::Crane>,
 }
 
 #[derive(Default)]
@@ -333,7 +386,7 @@ pub fn draw(
             &mut commands,
             &mut meshes,
             &mut materials.water,
-            grain.waves.clone(),
+            grain,
         );
         scene.landscape = geo.spawn(&mut commands, &mut meshes, &mut materials, grain);
         scene.landscape.push(surface);
@@ -422,6 +475,15 @@ impl Geometry {
         grain: &grain::Grain,
     ) -> Vec<Entity> {
         let mut ids = vec![];
+        if !self.cranes.is_empty() {
+            cranes::spawn(
+                self.cranes,
+                commands,
+                meshes,
+                &mut materials.plain,
+                &mut ids,
+            );
+        }
         enum Layer {
             Soil,
             Fire,
@@ -901,18 +963,28 @@ impl Board {
     fn coast(&self, geo: &mut Geometry, triangle: [(Vec3, f32); 3], land: u32, water: u32) {
         let sea = |v: Vec3| point(v.xz(), -7. / self.scale);
         let mut dry = [Vec3::ZERO; 4];
+        // Ground alpha -1 marks pasture and -2 marks paving. Below those
+        // codes carry distance inland, zero at both ends of the cut.
+        let mut bank = [-3.; 4];
         let mut count = 0;
         let mut outside = false;
+        let mut cut = None;
         for i in 0..3 {
             let (a, u) = triangle[i];
             let (b, v) = triangle[(i + 1) % 3];
             if u >= 0. {
                 dry[count] = a;
+                bank[count] -= u * water::METRES;
                 count += 1;
             } else {
                 outside = true;
             }
             if (u >= 0.) != (v >= 0.) {
+                // Leaving dry ground starts the only exposed edge. The
+                // next clipped vertex (possibly the first) finishes it.
+                if u >= 0. {
+                    cut = Some(count);
+                }
                 dry[count] = a.lerp(b, u / (u - v));
                 count += 1;
             }
@@ -941,23 +1013,23 @@ impl Board {
                 colours[i] = self.ground_shading(dry[i]).0;
             }
         }
-        // Fine bank cells reach inland. Carry the ground detail across
-        // the join, keeping the vertical cliffs below the lip bare.
-        let start = geo.land.points.len();
         for n in 2..count {
-            geo.land.colored_tri(
-                dry[0],
-                dry[n - 1],
-                dry[n],
-                [colours[0], colours[n - 1], colours[n]],
-            );
-        }
-        geo.land.pasture(start);
-        if outside && count > 0 {
-            for i in 0..count {
-                let (a, b) = (dry[i], dry[(i + 1) % count]);
-                geo.land.quad(a, sea(a), sea(b), b, self.paint.cliff);
+            let face = [0, n - 1, n];
+            let [a, b, c] = face.map(|i| dry[i]);
+            if let Some(normal) = (b - a).cross(c - a).try_normalize() {
+                geo.land.shaded_tri_alpha(
+                    [a, b, c],
+                    face.map(|i| colours[i]),
+                    [normal; 3],
+                    face.map(|i| bank[i]),
+                );
             }
+        }
+        if let Some(i) = cut {
+            let (a, b) = (dry[i], dry[(i + 1) % count]);
+            let start = geo.land.points.len();
+            geo.land.quad(a, sea(a), sea(b), b, self.paint.cliff);
+            geo.land.rock(start);
         }
     }
 }

@@ -10,6 +10,120 @@ const BRASS: u32 = 0xb89255;
 const GLASS: u32 = 0x29323d;
 const LAMP: u32 = 0xffad63;
 
+pub(super) fn half_width(lake: &maps::Reservoir) -> f32 {
+    if lake.metropolitan { 320. } else { 205. }
+}
+
+// Centre and half-spacing in scenery metres, shared with the water surface.
+pub(super) fn intake_axis(lake: &maps::Reservoir, scale: f32) -> (Vec2, f32) {
+    let dam = Vec2::from(lake.dam(scale));
+    let dir = (dam.y - lake.centre(scale)[1]).signum();
+    let (x, span) = if lake.metropolitan {
+        (0., 138.)
+    } else {
+        (-98., 0.)
+    };
+    (dam + vec2(x, -172. * dir), span)
+}
+
+// Walk out from the tower towards the dam, whichever bank it occupies.
+fn intake(land: &mut Batch, lights: &mut Batch, base: Vec3, dir: f32, u: f32) {
+    let walk = |x, z, h| base + vec3(x, h, z * dir) * u;
+    land.block(walk(0., 85., 12.5), vec3(9., 3., 170.) * u, STONE);
+    for z in [40., 83., 126.] {
+        land.taper(walk(0., z, -11.), 3.8 * u, 2.8 * u, 22.5 * u, 8, STONE);
+        land.block(walk(0., z, 10.5), vec3(9., 2., 5.) * u, METAL);
+        // Expansion plates over the pier bearings, between the stringers.
+        land.block(walk(0., z, 14.), vec3(7., 0.2, 0.45) * u, 0x514d49);
+    }
+    for x in [-4., 4.] {
+        land.block(walk(x, 85., 16.4), vec3(0.65, 0.65, 145.) * u, BRASS);
+        land.block(walk(x, 85., 12.6), vec3(1.1, 3., 145.) * u, METAL);
+        for i in 0..=10 {
+            let z = 12.5 + i as f32 * 14.5;
+            land.block(walk(x, z, 15.1), vec3(0.68, 2.4, 0.68) * u, METAL);
+        }
+    }
+    // Steps over the parapet connect the service walk to the dam crest.
+    land.block(walk(0., 163., 16.6), vec3(9., 0.7, 10.) * u, METAL);
+    for i in 0..3 {
+        let offset = 6. + 2. * i as f32;
+        let rise = 2.2 - 0.72 * i as f32;
+        for z in [163. - offset, 163. + offset] {
+            land.block(walk(0., z, 14. + rise * 0.5), vec3(8., rise, 2.) * u, STONE);
+        }
+    }
+    land.block(walk(0., 12., 18.), vec3(5., 8., 2.) * u, GLASS);
+    land.block(walk(0., 13., 22.), vec3(7., 0.8, 4.) * u, COPPER);
+
+    // A damp plinth at the waterline, corbelled gallery and copper eaves.
+    let tower = |h| base + Vec3::Y * h * u;
+    for (y, h, foot, top, colour) in [
+        (-12., 6.3, 15., 14.25, 0x2b3a38),
+        (-5.7, 1.7, 14.25, 14., 0x586058),
+        (12., 1.4, 12.6, 12.5, 0x5a554f),
+        (25., 4., 12., 17., METAL),
+        (29., 1., 17., 17., 0xa1947f),
+        (30., 9., 15., 15., 0x765846),
+        (39., 1., 18., 18., 0x30343a),
+        (40., 8., 18., 3., COPPER),
+        (48., 2., 3.5, 3.5, METAL),
+        (50., 1.4, 1.4, 1., BRASS),
+        (51.4, 0.6, 1., 1.5, METAL),
+        (54.2, 0.8, 1.5, 0.4, 0x375352),
+    ] {
+        land.taper(tower(y), foot * u, top * u, h * u, 12, colour);
+    }
+    lights.taper(tower(52.), 1.2 * u, 1.1 * u, 2.2 * u, 12, LAMP);
+    let angle = std::f32::consts::TAU / 12.;
+    let panel = |a, radius, half: f32, h| {
+        let face = Vec2::from_angle(a);
+        let mid = tower(h) + point(face, 0.) * (radius * u);
+        let side = point(face.perp(), 0.) * (half * u);
+        [mid - side, mid + side]
+    };
+    for i in 0..12 {
+        // Raised standing seams run up the ridges, windows sit on the flats.
+        let ridge = i as f32 * angle;
+        let [a, b] = panel(ridge, 18., 0.34, 40.15);
+        let [c, d] = panel(ridge, 3., 0.14, 48.15);
+        land.gradient(a, c, d, b, 0x315354, 0x71938a);
+        let face = ridge + angle * 0.5;
+        // Carry the stain of the waterline a different way up each bay.
+        let edge = |j: i32| point(Vec2::from_angle((j % 12) as f32 * angle), 0.) * u;
+        let [left, right] = [edge(i), edge(i + 1)];
+        let damp = tint(0x66645c, 0.9 + (i * 7 % 5) as f32 * 0.05);
+        land.gradient(
+            tower(-4.) + right * 13.5,
+            tower(-4.) + left * 13.5,
+            tower(25.) + left * 10.5,
+            tower(25.) + right * 10.5,
+            damp,
+            STONE,
+        );
+        // The lower intakes follow the batter of the shaft. Shade the
+        // heads under projecting lintels and the sills over the wet stone.
+        if i % 2 == 0 {
+            let [a, b] = panel(face, 13.2, 1.8, -4.);
+            let [c, d] = panel(face, 11.9, 1.5, 9.);
+            land.gradient(b, a, c, d, 0x364541, 0x21242a);
+            let [a, b] = panel(face, 12.4, 2.3, 9.);
+            let [c, d] = panel(face, 11.9, 2.3, 10.1);
+            land.quad(a, c, d, b, 0xa19785);
+        }
+        let window = |mesh: &mut Batch, r, w, lo, hi, colour| {
+            let [a, b] = panel(face, r, w, lo);
+            let [c, d] = panel(face, r, w, hi);
+            mesh.quad(a, c, d, b, colour);
+        };
+        window(land, 14.6, 2.8, 31., 38., 0xa49883);
+        window(land, 14.75, 2.2, 31.5, 37.5, GLASS);
+        if i % 4 != 0 {
+            window(lights, 14.9, 1.35, 33.3, 35.6, LAMP);
+        }
+    }
+}
+
 impl Board {
     pub(super) fn reservoirs(&self, geo: &mut Geometry) {
         let u = self.scale.recip();
@@ -36,7 +150,8 @@ impl Board {
             let pos = |x: f32, z: f32| (origin + vec2(x, z * dir)) * u;
             let at = |x, z, h| point(pos(x, z), h * u);
             let land = &mut geo.land;
-            let span = if r.metropolitan { 320. } else { 205. };
+            let span = half_width(r);
+            let first = land.points.len();
             let bays = if r.metropolitan { 7 } else { 4 };
             let width = 2. * span;
             // The stone abutments seat into the shore at either end.
@@ -88,35 +203,15 @@ impl Board {
             }
             // The metropolitan systems use twin draw-off towers. A narrow
             // service walk crosses on piers above the surface of the lake.
-            let towers: &[f32] = if r.metropolitan {
-                &[-138., 138.]
-            } else {
-                &[-98.]
-            };
-            for &x in towers {
-                land.block(at(x, -87., 12.5), vec3(9., 3., 170.) * u, STONE);
-                for side in [-1., 1.] {
-                    land.block(at(x + side * 4., -87., 15.), vec3(0.9, 2., 165.) * u, BRASS);
-                }
-                for z in [-46., -89., -132.] {
-                    land.taper(at(x, z, -11.), 3.8 * u, 2.8 * u, 24. * u, 8, STONE);
-                }
-                let tower = |h| at(x, -172., h);
-                land.taper(tower(-12.), 14. * u, 10. * u, 40. * u, 12, STONE);
-                land.taper(tower(25.), 12. * u, 17. * u, 4. * u, 12, METAL);
-                land.taper(tower(29.), 15. * u, 15. * u, 10. * u, 12, 0x705b52);
-                land.taper(tower(39.), 18. * u, 2. * u, 9. * u, 12, COPPER);
-                land.taper(tower(48.), 1.6 * u, 0.9 * u, 5. * u, 5, BRASS);
-                geo.fire.block(tower(54.), Vec3::splat(2. * u), LAMP);
-                for i in 0..12 {
-                    let offset = Vec2::from_angle(i as f32 * std::f32::consts::TAU / 12.) * 15.;
-                    geo.fire.block(
-                        at(x + offset.x, -172. + offset.y, 34.),
-                        vec3(1.5, 3., 1.5) * u,
-                        LAMP,
-                    );
-                }
+            let (centre, spacing) = intake_axis(r, self.scale);
+            for x in [-spacing, spacing]
+                .into_iter()
+                .take(if r.metropolitan { 2 } else { 1 })
+            {
+                let base = point((centre + Vec2::X * x) * u, 0.);
+                intake(land, &mut geo.fire, base, dir, u);
             }
+            land.weathered(first);
             // Filtration basins and a lit pumping hall on the landward side.
             let [low, high] = [-1., 1.].map(|s| s * span * 0.76);
             let height = [low, 0., high]
@@ -180,6 +275,31 @@ impl Board {
         }
     }
 }
+
+#[test]
+fn intake_walks_have_rail_posts_on_both_sides_of_each_span() {
+    let board = Board::new(0);
+    let mut geo = Geometry::default();
+    board.reservoirs(&mut geo);
+    // Cover the twin and single intakes facing opposite dam orientations.
+    for lake in board.map.reservoirs {
+        let dam = Vec2::from(lake.dam(board.scale));
+        let dir = (dam.y - lake.centre(board.scale)[1]).signum();
+        let x = if lake.metropolitan { -138. } else { -98. };
+        for side in [-1., 1.] {
+            for span in [46.0..89., 89.0..132.] {
+                let post = geo.land.points.iter().any(|&v| {
+                    let v = Vec3::from(v) * board.scale;
+                    ((v.x - dam.x - x) * side - 4.).abs() < 0.6
+                        && (15.5..17.).contains(&v.y)
+                        && span.contains(&((dam.y - v.z) * dir))
+                });
+                assert!(post, "missing rail at {}", lake.name);
+            }
+        }
+    }
+}
+
 #[test]
 fn municipal_dams_face_open_water_and_have_lit_pump_houses() {
     for index in 0..maps::COUNT {
@@ -267,7 +387,15 @@ impl Board {
             } else {
                 Species::Birch
             };
-            self.plant_tree(land, q, h, h * 0.33, self.paint.pine[variant], species);
+            let key = woods::pattern(p.round().as_ivec2());
+            let spread = 0.31 + woods::byte(key, 1) * 0.16;
+            let shade = mix(
+                self.paint.pine[variant],
+                self.paint.floor[2],
+                0.32 * woods::byte(key, 3),
+            );
+            self.brush(land, q, key, (h * 0.24).min(3.8 * u));
+            self.plant_tree(land, q, h, h * spread, shade, species);
         });
     }
 
@@ -389,6 +517,30 @@ fn treated_water_leaves_the_pump_hall_through_a_pipe() {
                     .any(|p| has_fitting(p.into(), 0.1)),
                 "missing meter at {}",
                 town.name
+            );
+        }
+    }
+}
+
+#[test]
+fn filtration_pads_span_the_outermost_tanks() {
+    let board = Board::new(0);
+    let mut geo = Geometry::default();
+    board.reservoirs(&mut geo);
+    for lake in board.map.reservoirs {
+        let dam = Vec2::from(lake.dam(board.scale));
+        let dir = (dam.y - lake.centre(board.scale)[1]).signum();
+        let outer = if lake.metropolitan { 228. } else { 120. };
+        for side in [-1., 1.] {
+            assert!(
+                geo.land.points.iter().any(|&[x, _, z]| {
+                    let offset = vec2(x, z) * board.scale - dam;
+                    (offset.y * dir - 154.).abs() < 0.01
+                        && offset.x * side > outer
+                        && offset.x.abs() < 250.
+                }),
+                "missing apron at {}",
+                lake.name
             );
         }
     }

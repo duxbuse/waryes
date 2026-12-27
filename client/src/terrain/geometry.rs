@@ -47,6 +47,13 @@ impl Batch {
         }
     }
 
+    // Exposed facets use the wet rock material on walls and loose slabs.
+    pub(super) fn rock(&mut self, start: usize) {
+        for colour in &mut self.colors[start..] {
+            colour[3] = -2.5;
+        }
+    }
+
     // Negative alpha marks the turf below the separate tufts. Soil, rock
     // and snow lack the grass pigment and are masked out in the shader.
     pub(super) fn pasture(&mut self, start: usize) {
@@ -57,9 +64,21 @@ impl Batch {
     }
 
     // The board spans -50..50. The second UV stores a plant or prop
-    // anchor, 100 for an intact structure, or 101 for draped paving.
-    pub(super) fn paving(&mut self, start: usize) {
-        self.root(start, Vec2::splat(101.));
+    // anchor, 100 for an intact structure, 101 for draped paving or 102
+    // for the waterworks. For paving and buildings the second component
+    // selects the local finish, including winter snow on Bleak Sound.
+    pub(super) fn weathered(&mut self, start: usize) {
+        self.root(start, Vec2::splat(102.));
+    }
+
+    pub(super) fn paving(&mut self, start: usize, board: usize) {
+        self.root(start, vec2(101., board as f32));
+    }
+
+    pub(super) fn architecture(&mut self, start: usize, board: usize) {
+        if board != 0 && start < self.points.len() {
+            self.root(start, vec2(103., board as f32));
+        }
     }
 
     pub(super) fn root(&mut self, start: usize, root: Vec2) {

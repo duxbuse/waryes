@@ -20,6 +20,8 @@ pub(crate) struct Water {
     waves: Handle<Image>,
     #[uniform(102)]
     metres: f32,
+    #[texture(103)]
+    shingle: Handle<Image>,
 }
 
 impl MaterialExtension for Water {
@@ -36,29 +38,66 @@ pub(crate) fn install(app: &mut App) {
 }
 
 impl Board {
+    // A still reservoir needs no flow vector. Reuse those two channels for
+    // position relative to the tower axis, with non-positive vertex alpha
+    // giving the half-spacing. Assign the whole face so the two meanings
+    // never interpolate into one another at a boundary.
+    fn surface_field(&self, water: &mut Batch) -> Vec<[f32; 2]> {
+        let intakes: Vec<_> = self
+            .map
+            .reservoirs
+            .iter()
+            .map(|lake| {
+                let (centre, span) = reservoirs::intake_axis(lake, self.scale);
+                (centre / self.scale, span * METRES / self.scale)
+            })
+            .collect();
+        let mut field = Vec::with_capacity(water.points.len());
+        for (face, colours) in water
+            .points
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .zip(water.colors.as_chunks_mut::<3>().0)
+        {
+            let corners = face.map(|[x, _, z]| vec2(x, z));
+            let mid = (corners[0] + corners[1] + corners[2]) / 3.;
+            // Covers a 100 m cell and the longest possible reflection.
+            if let Some(&(centre, span)) = intakes.iter().find(|&&(centre, span)| {
+                let d = (mid - centre).abs() * METRES;
+                d.y < 115. && d.x < 115. + span
+            }) {
+                for color in colours {
+                    color[3] = -span;
+                }
+                field.extend(corners.map(|p| ((p - centre) * METRES).to_array()));
+            } else {
+                field.extend(corners.map(|p| current(self.id, p).to_array()));
+            }
+        }
+        field
+    }
+
     pub(super) fn water_surface(
         &self,
-        water: Batch,
+        mut water: Batch,
         commands: &mut Commands,
         meshes: &mut Assets<Mesh>,
         materials: &mut Assets<Surface>,
-        waves: Handle<Image>,
+        grain: &grain::Grain,
     ) -> Entity {
-        let flow: Vec<_> = water
-            .points
-            .iter()
-            .map(|&[x, _, z]| current(self.id, vec2(x, z)).to_array())
-            .collect();
+        let flow = self.surface_field(&mut water);
         let mut mesh = water.mesh();
         mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, flow);
         let surface = Surface {
             base: StandardMaterial {
-                perceptual_roughness: 0.38,
+                perceptual_roughness: 0.46,
                 reflectance: 0.24,
                 ..default()
             },
             extension: Water {
-                waves,
+                waves: grain.waves.clone(),
+                shingle: grain.shingle.clone(),
                 metres: METRES,
             },
         };
@@ -149,4 +188,29 @@ fn deep_channel_colour_does_not_repeat_in_regular_bands() {
     }
     assert!(samples >= 12);
     assert!(distant > 0.5 * adjacent, "{distant} vs {adjacent}");
+}
+
+#[test]
+fn still_water_tracks_both_intakes_without_creating_a_current() {
+    let board = Board::new(0);
+    for r in &board.map.reservoirs[..3] {
+        let origin = Vec2::from(r.dam(board.scale));
+        let dir = (origin.y - r.centre(board.scale)[1]).signum();
+        let site = |x| (origin + vec2(x, -172. * dir)) / board.scale;
+        for x in if r.metropolitan {
+            vec![-138., 138.]
+        } else {
+            vec![-98.]
+        } {
+            let p = site(x);
+            let mut water = Batch::default();
+            let tri = [p, p + Vec2::Y * 0.05, p + Vec2::X * 0.05].map(|q| point(q, 0.));
+            water.tri(tri[0], tri[1], tri[2], board.paint.water);
+            let flow = board.surface_field(&mut water);
+            let [u, v] = flow[0];
+            let span = water.colors[0][3];
+            assert!(span <= 0. && (u.abs() + span).abs() < 0.001 && v.abs() < 0.001);
+            assert!((flow[1][1] - 10.).abs() < 0.001);
+        }
+    }
 }

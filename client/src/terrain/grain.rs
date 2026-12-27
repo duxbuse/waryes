@@ -12,6 +12,7 @@ pub(super) struct Grain {
     pub damage: Handle<Image>,
     pub turf: Handle<Image>,
     pub waves: Handle<Image>,
+    pub shingle: Handle<Image>,
     pub fields: Handle<Image>,
     pub woodland: Handle<Image>,
 }
@@ -22,10 +23,56 @@ impl Grain {
             damage: images.add(damage::mask(&[])),
             turf: images.add(turf()),
             waves: images.add(water::waves()),
+            shingle: images.add(shingle()),
             fields: images.add(meadows::texture()),
             woodland: images.add(woods::texture()),
         }
     }
+}
+
+// Rounded pieces of fractured bedrock. The nearest pair of cells
+// determine how deep a fissure runs. Keep the smaller chips on the
+// same surface so they weather the rock on both sides of the water.
+fn relief(p: Vec2) -> f32 {
+    let warp = vec2(pigment(p, 16, 16), pigment(p + 0.3, 16, 16));
+    let q = p * 32. + warp * 0.55 + pigment(p, 128, 128) * 0.13;
+    let cell = q.floor().as_ivec2();
+    let (mut near, mut second, mut height) = (4., 4., 0.);
+    for y in -1..=1 {
+        for x in -1..=1 {
+            let c = cell + ivec2(x, y);
+            let [i, j] = (c & IVec2::splat(31)).as_uvec2().to_array();
+            let centre = c.as_vec2() + 0.5 + vec2(grain(i, j), grain(i + 32, j)) * 0.9;
+            let d = q.distance_squared(centre);
+            if d < near {
+                second = near;
+                near = d;
+                height = grain(i, j + 32);
+            } else if d < second {
+                second = d;
+            }
+        }
+    }
+    0.21 + (0.42 + height * 0.33) * blend((second - near) * 2.6)
+        + 0.20 * pigment(p, 64, 64)
+        + 0.16 * pigment(p, 256, 256)
+}
+
+// RG stores the slope, B the relief and A the slower changes between
+// sand, weed and rock. Differentiate once, then filter all four together.
+fn shingle() -> Image {
+    const N: usize = 512;
+    let heights: Vec<_> = (0..N * N)
+        .map(|i| relief(vec2((i % N) as f32, (i / N) as f32) / N as f32))
+        .collect();
+    rgba::<N>(|p| {
+        let [x, y] = (p * N as f32).as_uvec2().to_array().map(|v| v as usize);
+        let h = |i: usize, j: usize| heights[(j % N) * N + i % N];
+        let slope = vec2(h(x + 1, y) - h(x + N - 1, y), h(x, y + 1) - h(x, y + N - 1));
+        let patch =
+            0.5 + 0.65 * pigment(p, 8, 8) + 0.34 * pigment(p, 32, 32) + 0.21 * pigment(p, 128, 128);
+        [0.5 + slope.x, 0.5 + slope.y, h(x, y), patch].map(|v| (v * 255.) as u8)
+    })
 }
 
 fn grain(x: u32, y: u32) -> f32 {

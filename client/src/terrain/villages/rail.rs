@@ -191,7 +191,12 @@ impl Yard<'_> {
         for (l, r) in [(a, b), (b, c), (c, d), (d, a)] {
             mesh.quad(l - down, r - down, r, l, shade);
         }
+        let roof = mesh.points.len();
         mesh.quad(a, b, c, d, shade);
+        // Keep rolling stock, rails and narrow steelwork clear of snow.
+        if w >= 6. && a.distance(b) >= 5. * u && top >= 10. {
+            mesh.architecture(roof, self.board.id);
+        }
     }
 
     fn strip(&self, mesh: &mut Batch, [x, z, y, q]: [f32; 4], width: f32, lift: f32, paint: u32) {
@@ -340,6 +345,13 @@ impl Yard<'_> {
 
     fn train(&self, land: &mut Batch, x: f32, z: f32, count: usize, passenger: bool) {
         let pitch = if passenger { 23. } else { 16. };
+        // Wagons arrive in small consignments. Key their liveries to the
+        // siding so neither the viewing tile nor a change of LOD shuffles them.
+        let siding = (self.pos(x, z) * self.board.scale).round().as_ivec2();
+        let lot = woods::pattern(siding) as usize;
+        let paint = [
+            0x80483b, 0x537078, 0x99513c, 0x966245, 0x516862, 0x635963, 0x834935,
+        ];
         for i in 0..=count {
             let x = x + i as f32 * pitch;
             if !self.owns(x, z) {
@@ -347,14 +359,24 @@ impl Yard<'_> {
             }
             let length = pitch - 1.;
             if self.tile.is_none() {
+                self.build(land, [x, z], [pitch, 2.6], [0.7, 1.9], IRON);
+                let batch = woods::pattern(siding + IVec2::X * (i as i32 / 3));
+                if i < count && !passenger && (lot + i).is_multiple_of(9) {
+                    self.build(land, [x, z], [length, 3.1], [1.9, 2.12], 0x64534b);
+                    continue;
+                }
                 let shade = if i == count {
                     GOLD
                 } else if passenger {
                     0xc4b499
                 } else {
-                    [0x874743, 0x616878, 0x966245, 0x537078][i % 4]
+                    let group = if i.is_multiple_of(3) {
+                        batch >> 12
+                    } else {
+                        batch
+                    };
+                    paint[group as usize % paint.len()]
                 };
-                self.build(land, [x, z], [pitch, 2.6], [0.7, 1.9], IRON);
                 self.build(land, [x, z], [length, 3.1], [1.9, 4.8], shade);
                 if i == count {
                     self.build(land, [x + length * 0.31, z], [4., 3.2], [4.7, 5.9], STEEL);
@@ -383,7 +405,6 @@ impl Yard<'_> {
         let port = kind == Settlement::Port;
         let steel = kind == Settlement::Steelworks;
         let x = 380.;
-        let y = 46.;
         self.train(land, 430., -40., 23, false);
         self.train(land, 331., 28., 25, false);
         if self.tile.is_some() {
@@ -411,39 +432,63 @@ impl Yard<'_> {
             let x = x + i as f32 * spacing;
             let top = if port { 42. } else { 31. };
             let paint = if steel { OXIDE } else { GOLD };
+            // Only the foundations follow the slope. Both running rails
+            // share one elevation, including across a break in the grade.
+            let u = self.board.scale.recip();
+            let mut low = self.board.surface(self.pos(x, 46.));
+            let mut high = low;
+            for dx in [-17., 0., 17.] {
+                for z in [14., 40., 67.] {
+                    let y = self.board.surface(self.pos(x + dx, z));
+                    low = low.min(y);
+                    high = high.max(y);
+                }
+            }
+            let at = |dx, y, z| point(self.pos(x + dx, z), high + y * u);
+            let bottom = (low - high) / u - 1.;
             for z in [16., 65.] {
-                self.build(land, [x, z], [33., 4.], [0., 4.], IRON);
+                land.block(
+                    at(0., (bottom + 4.) * 0.5, z),
+                    vec3(33., 4. - bottom, 4.) * u,
+                    IRON,
+                );
                 for side in [-11., 11.] {
-                    self.build(land, [x + side, z], [4., 4.], [4., top], paint);
-                    self.build(
-                        &mut g.fire,
-                        [x + side, z],
-                        [1.6, 1.6],
-                        [top + 4., top + 5.5],
-                        LIGHT,
+                    land.block(
+                        at(side, (top + 4.) * 0.5, z),
+                        vec3(4., top - 4., 4.) * u,
+                        paint,
                     );
                 }
             }
-            for side in [-11., 11.] {
-                self.build(land, [x + side, y], [5., 80.], [top - 1., top + 4.], paint);
-                self.build(
-                    land,
-                    [x + side, y],
-                    [1.6, 80.],
-                    [top + 4., top + 4.2],
-                    STEEL,
-                );
+            for dx in [-11., 11.] {
+                land.block(at(dx, top + 1.5, 46.), vec3(5., 5., 80.) * u, paint);
+                land.block(at(dx, top + 4.2, 46.), vec3(1.6, 0.4, 80.) * u, STEEL);
             }
             for z in [10., 83.] {
-                self.build(land, [x, z], [23., 3.], [top, top + 3.], paint);
+                land.block(at(0., top + 1.5, z), vec3(23., 3., 3.) * u, paint);
+                for dx in [-11., 11.] {
+                    g.fire
+                        .block(at(dx, top + 4.9, z), vec3(1.6, 1.5, 1.6) * u, LIGHT);
+                }
             }
-            let hook = if i % 2 == 0 { 28. } else { 52. };
-            self.build(land, [x, hook], [27., 10.], [top + 1., top + 5.], 0x536171);
-            self.build(land, [x, hook], [9., 9.], [top + 5., top + 10.], GOLD);
-            for side in [-3., 3.] {
-                self.build(land, [x + side, hook], [0.7, 0.7], [top - 13., top], IRON);
-            }
-            self.build(land, [x, hook], [14., 4.], [top - 14., top - 11.], paint);
+            // Exchange beds between the legs and the two sidings, clear of
+            // the turnout and the wagons waiting on the first track.
+            let landings = [22., 59.].map(|z| {
+                land.block(
+                    at(0., (bottom + 2.) * 0.5, z),
+                    vec3(14., 2. - bottom, 5.) * u,
+                    IRON,
+                );
+                land.block(at(0., 2.3, z), vec3(13., 0.6, 4.8) * u, STEEL);
+                at(0., 2.6, z)
+            });
+            g.cranes.push(cranes::Crane {
+                landings,
+                rail: high + (top + 4.4) * u,
+                transit: high + top * 0.54 * u,
+                cargo: vec3(12., 4., 4.) * u,
+                trolley: vec3(36., 5.8, 9.) * u,
+            });
         }
         for (i, x) in station::loading_bays(east) {
             if steel && i % 2 == 0 {
@@ -474,8 +519,8 @@ impl Yard<'_> {
             let rows = if port { 3 } else { 1 };
             for r in 0..rows {
                 for j in 0..7 {
-                    let seed = i * 7 + r * 3 + j;
-                    if seed % 8 == 0 {
+                    let seed = woods::pattern(ivec2((i * 7 + j) as i32, r)) as usize;
+                    if seed.is_multiple_of(8) {
                         continue;
                     }
                     let shade = [OXIDE, 0x537078, 0xc18b58, 0x73615c][seed % 4];
@@ -493,6 +538,28 @@ impl Yard<'_> {
 }
 
 #[test]
+fn freight_sidings_mix_laden_wagons_with_empty_flats() {
+    let board = Board::new(3);
+    let site = Yard {
+        board: &board,
+        crossing: Vec2::ZERO,
+        tile: None,
+    };
+    let mut cars = Batch::default();
+    site.train(&mut cars, 430., -40., 23, false);
+    let mut heights = [0f32; 23];
+    for vertex in &cars.points {
+        let p = Vec3::from(*vertex);
+        let i = ((p.x * board.scale - 430.) / 16.).round() as usize;
+        if i < heights.len() {
+            heights[i] = heights[i].max((p.y - board.surface(p.xz())) * board.scale);
+        }
+    }
+    let flats = heights.iter().filter(|&&h| h < 2.5).count();
+    assert!((1..=6).contains(&flats), "{heights:?}");
+}
+
+#[test]
 fn every_city_terminal_fits_its_strip_and_leaves_a_level_crossing() {
     for map in 0..maps::COUNT {
         let b = Board::new(map);
@@ -506,6 +573,7 @@ fn every_city_terminal_fits_its_strip_and_leaves_a_level_crossing() {
                 continue;
             }
             assert!(!yard.land.points.is_empty() && !yard.fire.points.is_empty());
+            assert!(!yard.cranes.is_empty());
             budget = budget.max((yard.land.points.len() + yard.fire.points.len()) / 3);
             let live = yard.land.points.len();
             for tri in yard.land.points.as_chunks::<3>().0 {
@@ -523,6 +591,7 @@ fn every_city_terminal_fits_its_strip_and_leaves_a_level_crossing() {
             }
             let mut rubble = Geometry::default();
             b.railyard(&mut rubble, id, true, None);
+            assert!(rubble.cranes.is_empty());
             assert!(rubble.fire.points.is_empty() && rubble.land.points.len() < live);
 
             let layout = b.layout(id);

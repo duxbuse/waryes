@@ -43,7 +43,9 @@ impl Board {
         for (id, district) in self.map.buildings.iter().enumerate() {
             let ruined = self.ruins.is_empty() && destroyed(id);
             self.district(&mut geo, id, ruined, None);
+            let start = geo.land.points.len();
             self.landmark(&mut geo, district, id, destroyed(id));
+            geo.land.architecture(start, self.id);
             if district.settlement.is_farm() {
                 self.field_yards(&mut geo, id, ruined, None);
             }
@@ -162,6 +164,7 @@ impl Board {
                         self.yard(geo, p, lot, plot);
                     }
                 }
+                let start = geo.land.points.len();
                 plot.outbuildings(p, lot, self.scale, |support| {
                     self.structure(geo, support, ruined, detail.is_some());
                 });
@@ -170,23 +173,27 @@ impl Board {
                 } else {
                     self.structure(geo, plot, ruined, detail.is_some());
                 }
+                geo.land.architecture(start, self.id);
             });
         }
     }
 
     fn avenue(&self, land: &mut Batch, a: Vec2, b: Vec2, across: Vec2, height: f32) {
-        let mut layer = |width, lift, shade| {
-            let offset = across * (width / (self.scale * 2.));
-            self.drape(
-                land,
-                [a - offset, a + offset, b + offset, b - offset],
-                height + lift,
-                shade,
-            );
-        };
-        layer(16., 0., 0x998875);
-        layer(maps::STREET_WIDTH, 0.01, 0x44424a);
-        layer(0.45, 0.02, 0xc5ab7b);
+        // Adjoining strips share vertices at each bend. A tiny vertical
+        // separation between stacked layers shimmers when seen edge-on.
+        let half = maps::STREET_WIDTH * 0.5;
+        let stripe = 0.225;
+        for (left, right, paint) in [
+            (-8., -half, 0x998875),
+            (-half, -stripe, 0x44424a),
+            (-stripe, stripe, 0xc5ab7b),
+            (stripe, half, 0x44424a),
+            (half, 8., 0x998875),
+        ] {
+            let l = across * (left / self.scale);
+            let r = across * (right / self.scale);
+            self.drape(land, [a + l, a + r, b + r, b + l], height, paint);
+        }
     }
 
     fn paving(&self, land: &mut Batch, edge: [Vec2; 4], paint: u32, lawn: bool) {
@@ -397,7 +404,7 @@ impl Board {
 
     // Service buildings, walks and forecourts follow the same local
     // orientation as the main building. Leave space for arriving buses.
-    fn forecourt(&self, geo: &mut Geometry, lot: Vec2, plot: Plot) {
+    fn forecourt(&self, geo: &mut Geometry, centre: Vec2, lot: Vec2, plot: Plot) {
         let u = self.scale.recip();
         let orient = |x, y| {
             if lot.y > lot.x {
@@ -420,6 +427,12 @@ impl Board {
             ];
             if lot.y > lot.x {
                 corners.swap(1, 3);
+            }
+            // The building may be set back to one side of the parcel.
+            // Clip both ends against the actual kerb, not the façade centre.
+            let limit = lot * 0.5 + Vec2::splat(4. * u);
+            for corner in &mut corners {
+                *corner = corner.clamp(centre - limit, centre + limit);
             }
             self.drape(&mut geo.land, corners, h, paint);
         };
@@ -554,7 +567,7 @@ impl Board {
                 tint(colour, 0.94 + (v % 3) as f32 * 0.06),
             );
             if matches!(plot.kind, b'h' | b's' | b'k') {
-                self.forecourt(geo, lot, plot);
+                self.forecourt(geo, p, lot, plot);
             } else if plot.kind == b'm' {
                 self.stalls(geo, p, lot, plot);
             }
@@ -904,11 +917,17 @@ impl Board {
                 Style::Block => {
                     let floors = if id.is_multiple_of(3) { 2 } else { 3 };
                     let h = floors as f32 * 0.67;
+                    let exchange = self.id == 4 && building.settlement.is_city();
+                    let bays = if exchange {
+                        [-1.33, -0.96, 0.96, 1.33]
+                    } else {
+                        [-0.8, -0.27, 0.27, 0.8]
+                    };
                     stone.block(at(0., h * 0.5, 0.), vec3(w, h, d), MORTAR);
                     for i in 0..floors {
                         let y = i as f32 * 0.67 + 0.39;
                         stone.block(at(0., y + 0.22, 0.), vec3(w + 0.08, 0.09, d + 0.08), STONE);
-                        for x in [-0.8, -0.27, 0.27, 0.8] {
+                        for x in bays {
                             let glass = if (x > 0.) == (i % 2 == 0) {
                                 &mut *lights
                             } else {
@@ -918,7 +937,7 @@ impl Board {
                                 at(x, y, d * 0.5),
                                 vec3(0.15, 0.18, 0.05),
                                 if (x > 0.) == (i % 2 == 0) {
-                                    LIGHT
+                                    if exchange { 0x936047 } else { LIGHT }
                                 } else {
                                     IRON
                                 },
@@ -926,8 +945,12 @@ impl Board {
                         }
                     }
                     stone.block(at(0., h, 0.), vec3(w + 0.12, 0.17, d + 0.08), IRON);
-                    stone.block(at(0., h + 0.09, 0.), vec3(w - 0.14, 0.08, d - 0.18), roof);
-                    stone.block(at(-0.51, h + 0.22, -0.31), vec3(0.65, 0.32, 0.55), STONE);
+                    if exchange {
+                        architecture::exchange(stone, lights, w, d, h);
+                    } else {
+                        stone.block(at(0., h + 0.09, 0.), vec3(w - 0.14, 0.08, d - 0.18), roof);
+                        stone.block(at(-0.51, h + 0.22, -0.31), vec3(0.65, 0.32, 0.55), STONE);
+                    }
                 }
                 Style::Hamlet | Style::Shrine => {
                     let church = building.style == Style::Shrine;
@@ -1012,6 +1035,73 @@ mod tests {
     use super::*;
 
     #[test]
+    fn winter_freight_halls_receive_the_same_snow_as_the_port() {
+        let board = Board::new(3);
+        let id = board
+            .map
+            .buildings
+            .iter()
+            .position(|b| b.settlement.is_city())
+            .unwrap();
+        let mut geo = Geometry::default();
+        board.railyard(&mut geo, id, false, None);
+        let mesh = geo.land.mesh();
+        let Some(bevy::mesh::VertexAttributeValues::Float32x2(tags)) =
+            mesh.attribute(Mesh::ATTRIBUTE_UV_1)
+        else {
+            panic!("missing winter surface tags")
+        };
+        assert!(tags.contains(&[103., 3.]));
+    }
+
+    #[test]
+    fn crown_civic_roof_has_a_lantern_that_collapses_with_the_hall() {
+        let board = Board::new(4);
+        let (id, hall) = board
+            .map
+            .buildings
+            .iter()
+            .enumerate()
+            .find(|(_, b)| b.style == Style::Block && b.settlement.is_city())
+            .unwrap();
+        let top = |ruined| {
+            let mut g = Geometry::default();
+            board.landmark(&mut g, hall, id, ruined);
+            let roof = g
+                .land
+                .points
+                .iter()
+                .map(|p| p[1])
+                .fold(f32::NEG_INFINITY, f32::max);
+            let lantern = g
+                .fire
+                .points
+                .iter()
+                .map(|p| p[1])
+                .fold(f32::NEG_INFINITY, f32::max);
+            (roof - lantern) * board.scale / hall.landmark_scale()
+        };
+        assert!(top(false) < 0.5);
+        assert!(top(true).is_infinite());
+    }
+
+    #[test]
+    fn winter_buildings_and_their_yards_keep_separate_surface_tags() {
+        use bevy::mesh::VertexAttributeValues;
+        let board = Board::new(3);
+        let mesh = board.towns(|_| false).land.mesh();
+        let Some(VertexAttributeValues::Float32x2(tags)) = mesh.attribute(Mesh::ATTRIBUTE_UV_1)
+        else {
+            panic!("missing surface information")
+        };
+        assert!(tags.contains(&[103., 3.]), "roofs");
+        assert!(tags.contains(&[101., 3.]), "paving");
+        for [a, b, c] in tags.as_chunks::<3>().0 {
+            assert!(a == b && b == c, "surface changes inside a face");
+        }
+    }
+
+    #[test]
     fn street_trees_vary_their_crowns_at_the_same_height() {
         let mut b = Board::new(0);
         b.close_detail = true;
@@ -1035,6 +1125,26 @@ mod tests {
             "only {} crown profiles",
             profiles.len()
         );
+    }
+
+    #[test]
+    fn civic_paving_ends_before_the_avenue_even_with_setbacks() {
+        let b = Board::new(2);
+        for id in 0..b.map.buildings.len() {
+            for block in b.layout(id).blocks {
+                block.plots(b.scale, id, |p, lot, plot| {
+                    if !matches!(plot.kind, b'h' | b's' | b'k') {
+                        return;
+                    }
+                    let mut g = Geometry::default();
+                    b.yard(&mut g, p, lot, plot);
+                    for &v in &g.land.points {
+                        let overhang = ((Vec3::from(v).xz() - p).abs() - lot * 0.5) * b.scale;
+                        assert!(overhang.max_element() < 5., "{overhang}");
+                    }
+                });
+            }
+        }
     }
 
     #[test]
@@ -1196,6 +1306,28 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn street_stripes_and_verges_partition_the_pavement_without_depth_overlap() {
+        let board = Board::new(4);
+        let mut road = Batch::default();
+        board.avenue(&mut road, Vec2::ZERO, Vec2::X, Vec2::Y, 0.5);
+        let area: f32 = road
+            .points
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|tri| {
+                let [a, b, c] = tri.map(|p| Vec3::from(p).xz());
+                (b - a).perp_dot(c - a).abs() * 0.5
+            })
+            .sum();
+        assert!(
+            (area * board.scale - 16.).abs() < 0.001,
+            "width {}",
+            area * board.scale
+        );
     }
 
     #[test]
