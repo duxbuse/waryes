@@ -63,6 +63,85 @@ fn jet_bank(turn_rate: f32) -> f32 {
     turn_rate.clamp(-PI / 4., PI / 4.)
 }
 
+/// Travel since this sighting began. Replay stores it at each sample so
+/// seeking, reversing and stopping use the same pose as continuous motion.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Drive {
+    distance: f64,
+    turn: f64,
+    stride: f32,
+    walk_weight: f32,
+    feet: [Vec3; 2],
+}
+
+impl Drive {
+    fn walk(&mut self, delta: Vec2, turn: f32, dt: f32, fraction: f32) {
+        let (phase, target) = models::Walker::step(
+            &mut self.feet,
+            self.stride,
+            delta,
+            turn,
+            self.walk_weight,
+            fraction,
+        );
+        let target = if phase.abs() > 0.01 * dt { target } else { 0. };
+        let rate = 6. * dt;
+        self.walk_weight += (target - self.walk_weight).clamp(-rate, rate);
+        self.stride = (self.stride + phase).rem_euclid(TAU);
+    }
+
+    fn advance(&mut self, kind: Kind, travel: f32, turn: f32, dt: f32, delta: Vec2, heading: f32) {
+        self.distance += f64::from(travel);
+        self.turn += f64::from(turn);
+        if kind == Kind::Walker {
+            self.walk(Vec2::from_angle(-heading).rotate(delta), turn, dt, 1.);
+        } else if kind.squad() {
+            // Infantry use a finite set of sampled poses. Limit their cadence.
+            let phase = (travel / 1.34).clamp(-2.45 * dt, 2.45 * dt) * TAU;
+            self.stride = (self.stride + phase).rem_euclid(TAU);
+        }
+    }
+
+    pub(crate) fn recorded(
+        mut self,
+        kind: usize,
+        delta: Vec2,
+        forward: f32,
+        turn: f32,
+        dt: f32,
+        heading: f32,
+    ) -> Self {
+        let kind = models::classify(&catalog().units[kind]);
+        if kind == Kind::Walker {
+            // Replay steps through each recorded arc in two-tick intervals.
+            // Interpolate within a transfer so seeks and slow playback agree
+            // on where the boot landed, even when the chassis is turning.
+            const RATE: f32 = HZ as f32 / 2.;
+            let ticks = dt * RATE;
+            for tick in 0..ticks.ceil() as usize {
+                let step = (ticks - tick as f32).min(1.);
+                let facing = heading + turn * ((tick as f32 + 1.) / ticks - 1.);
+                self.walk(
+                    Vec2::from_angle(-facing).rotate(delta / ticks),
+                    turn / ticks,
+                    step / RATE,
+                    step,
+                );
+            }
+            return self;
+        }
+        // Recorded infantry face their route, even when the squad's
+        // simulation heading is perpendicular to it.
+        let travel = if kind.squad() {
+            delta.length().copysign(forward)
+        } else {
+            forward
+        };
+        self.advance(kind, travel, turn, dt, delta, heading);
+        self
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 pub(super) struct Pose {
     pos: Vec2,
@@ -72,7 +151,7 @@ pub(super) struct Pose {
     bank: f32,
     pitch: f32,
     impact: f32,
-    stride: f32,
+    drive: Drive,
     crouch: f32,
     rotor: f32,
     turret: f32,
@@ -90,12 +169,12 @@ impl Pose {
         let seconds = g.history.seconds();
         pose.age = seconds;
         pose.rotor = (seconds * rotor_rate(kind, u)).rem_euclid(TAU);
-        if let Some((stride, speed, turn_rate)) = g.history.model_motion(u.id) {
+        if let Some((drive, speed, turn_rate)) = g.history.model_motion(u.id) {
             if kind == Kind::Jet {
                 pose.bank = jet_bank(turn_rate);
             }
             pose.speed = speed;
-            pose.stride = stride;
+            pose.drive = drive;
         }
         pose
     }
@@ -127,7 +206,6 @@ impl Pose {
             return;
         }
         self.age += dt;
-        let walking = matches!(kind, Kind::Squad | Kind::JumpSquad | Kind::Walker);
         let facing_target = u.aim > 0
             && !u.plane()
             && unit
@@ -135,7 +213,7 @@ impl Pose {
                 .iter()
                 .zip(&u.weapons)
                 .any(|(w, lock)| !w.turret && lock.aim > 0);
-        let facing = if walking
+        let facing = if kind.squad()
             && !facing_target
             && delta.length_squared() > 0.0001
             && !matches!(u.orders.first(), Some(Command::Reverse(_)))
@@ -182,9 +260,8 @@ impl Pose {
             };
             self.crouch += (cover - self.crouch) * (1. - (-12. * dt).exp());
         }
-        if walking {
-            self.stride = (self.stride + dt * cadence(kind, travel / dt) * TAU).rem_euclid(TAU);
-        }
+        self.drive
+            .advance(kind, travel, turning, dt, delta, self.heading);
         self.rotor = (self.rotor + dt * rotor_rate(kind, u)).rem_euclid(TAU);
     }
 
@@ -277,6 +354,11 @@ impl Pose {
         self.turret += (error * (1. - (-14. * dt).exp())).clamp(-limit, limit);
     }
 
+    /// Signed metres and accumulated yaw in radians for the two tracks.
+    pub(super) fn odometry(&self) -> (f32, f32) {
+        (self.drive.distance as f32, self.drive.turn as f32)
+    }
+
     /// Signed velocity and hull direction are already smoothed for the
     /// suspension. The dust follows the same response, including reverse.
     pub(super) fn travel(&self) -> (f32, f32) {
@@ -309,8 +391,6 @@ impl Pose {
                 body.translation.y += body.scale.y * idle * (clearance + 0.09 * (2.56 * t).sin());
                 (0.021 * (2.56 * t).cos(), 0.026 * (1.83 * t).sin())
             }
-            // Pivot about the feet as weight transfers from leg to leg.
-            Kind::Walker => (0.011 * (1.71 * t).cos(), 0.022 * (1.22 * t).sin()),
             Kind::Towed | Kind::FieldGun | Kind::Base | Kind::JumpSquad | Kind::Squad => return,
             Kind::Battery if dismounted_gun(u) => return,
             // Low amplitude, two engine frequencies so the suspension beats
@@ -318,6 +398,26 @@ impl Pose {
             _ => (0.003 * (36.7 * t).sin(), 0.004 * (41.2 * t).cos()),
         };
         body.rotation *= Quat::from_rotation_z(pitch * idle) * Quat::from_rotation_x(roll * idle);
+    }
+
+    pub(super) fn walker<'a>(
+        &self,
+        u: &Unit,
+        mut root: Transform,
+        rig: &'a models::Walker,
+    ) -> impl Iterator<Item = (usize, Transform)> + 'a {
+        root.rotation *= Quat::from_rotation_y(u.heading - self.heading);
+        let (time, idle) = self.idle(u);
+        let tilt = Quat::from_rotation_z(self.pitch + 0.011 * idle * (1.71 * time).cos())
+            * Quat::from_rotation_x(self.impact + 0.022 * idle * (1.22 * time).sin());
+        let w = self.drive.walk_weight;
+        rig.pose(
+            root,
+            self.drive.stride,
+            w * w * (3. - 2. * w),
+            tilt,
+            self.drive.feet,
+        )
     }
 
     pub(super) fn infantry(
@@ -330,7 +430,7 @@ impl Pose {
         crouch: f32,
     ) -> (usize, Transform) {
         let mut soldier = *self;
-        soldier.stride = (soldier.stride + phase).rem_euclid(TAU);
+        soldier.drive.stride = (soldier.drive.stride + phase).rem_euclid(TAU);
         if soldier.speed.abs() <= 0.08 && u.aim == 0 {
             soldier.heading += watch;
         }
@@ -343,7 +443,7 @@ impl Pose {
         if let Some(first) = rig.strides {
             if self.speed.abs() > 0.08 {
                 return (
-                    first + (self.stride / TAU * STEPS as f32) as usize % STEPS,
+                    first + (self.drive.stride / TAU * STEPS as f32) as usize % STEPS,
                     body,
                 );
             }
@@ -390,26 +490,6 @@ pub(super) fn dismounted_gun(u: &Unit) -> bool {
     // the self-propelled battery mesh but have no engine to idle.
     let gun = &catalog().units[u.kind];
     gun.can_be_transported || gun.road <= 10.
-}
-
-// Bound cadence in accelerated games independently of travel distance.
-fn cadence(kind: Kind, speed: f32) -> f32 {
-    if kind == Kind::Walker {
-        (speed / 7.6).clamp(-1.25, 1.25)
-    } else {
-        (speed / 1.34).clamp(-2.45, 2.45)
-    }
-}
-
-pub(crate) fn replay_stride(kind: usize, heading: f32, velocity: Vec2) -> f32 {
-    let kind = models::classify(&catalog().units[kind]);
-    if !matches!(kind, Kind::Squad | Kind::JumpSquad | Kind::Walker) {
-        return 0.;
-    }
-    let speed = velocity
-        .length()
-        .copysign(velocity.dot(Vec2::from_angle(heading)));
-    cadence(kind, speed) * TAU
 }
 
 fn rotor_rate(kind: Kind, u: &Unit) -> f32 {
@@ -495,6 +575,7 @@ mod tests {
             .iter()
             .position(|k| k.id == "sdf_trooper")
             .unwrap();
+        soldier.heading = PI / 2.;
         for (tick, x) in [(0, -8050.), (HZ, -8048.), (2 * HZ, -8047.)] {
             soldier.pos = [x, 0.];
             g.view.state.tick = tick;
@@ -506,16 +587,242 @@ mod tests {
         g.speed = 1;
         let sample = |g: &Game| {
             let unit = &g.state().units[0];
-            Pose::replay(g, unit, unit.pos.into()).stride
+            Pose::replay(g, unit, unit.pos.into()).drive.stride
         };
         g.history(0.999);
         let before = sample(&g);
+        assert!(gap(0., before).abs() > 0.1, "frozen side step");
         g.history(0.002);
         let after = sample(&g);
         assert!(gap(before, after).abs() < 0.03);
         g.perform(Action::Seek(-10));
         g.history(1.001);
         assert!(gap(sample(&g), after).abs() < 0.001);
+    }
+
+    #[test]
+    fn walker_keeps_the_stance_foot_planted_between_gait_samples() {
+        let u = Unit {
+            kind: catalog()
+                .units
+                .iter()
+                .position(|u| u.id == "sdf_scout_walker")
+                .unwrap(),
+            ..default()
+        };
+        let mut meshes = Vec::new();
+        let rig = models::Walker::new(0, &mut |part| {
+            meshes.push(part);
+            meshes.len() - 1
+        });
+        let road = catalog().units[u.kind].road_mps();
+        for speed in [7.6, road, -0.5 * road, 4. * road] {
+            let mut pose = Pose::at(&u, Vec2::ZERO);
+            let mut planted = [None; 2];
+            for frame in 0..60 {
+                let x = speed * frame.min(45) as f32 / 60.;
+                pose.advance(&u, Vec2::X * x, 1. / 60.);
+                if frame == 16 {
+                    assert_eq!(pose.drive.walk_weight, 1.);
+                }
+                let root =
+                    Transform::from_xyz(x, 0., 0.).with_scale(Vec3::splat(Kind::Walker.metres()));
+                let mut toes = [f32::NEG_INFINITY; 2];
+                for (part, t) in pose.walker(&u, root, &rig) {
+                    let points = meshes[part]
+                        .attribute(Mesh::ATTRIBUTE_POSITION)
+                        .unwrap()
+                        .as_float3()
+                        .unwrap();
+                    for &point in points {
+                        let p = t.transform_point(point.into());
+                        if p.y.abs() < 1e-6 {
+                            let toe = &mut toes[usize::from(p.z > 0.)];
+                            *toe = toe.max(p.x);
+                        }
+                    }
+                }
+                assert!(toes.iter().any(|toe| toe.is_finite()));
+                for (contact, toe) in planted.iter_mut().zip(toes) {
+                    if toe.is_finite() {
+                        let start = *contact.get_or_insert(toe);
+                        assert!(
+                            (toe - start).abs() < 0.0001,
+                            "toe moved from {start} to {toe} at {speed} m/s on frame {frame}"
+                        );
+                    } else {
+                        *contact = None;
+                    }
+                }
+            }
+            assert_eq!(pose.drive.walk_weight, 0.);
+        }
+    }
+
+    fn check_plant(pose: Pose, unit: &Unit, rig: &models::Walker, planted: &mut [Option<Vec3>; 2]) {
+        let root = Transform::from_xyz(pose.pos.x, 0., pose.pos.y)
+            .with_scale(Vec3::splat(Kind::Walker.metres()))
+            .with_rotation(Quat::from_rotation_y(-unit.heading));
+        for (i, (_, part)) in pose.walker(unit, root, rig).enumerate() {
+            assert!(part.rotation.is_finite() && part.translation.is_finite());
+            if i != 1 && i != 6 {
+                continue;
+            }
+            let contact = &mut planted[usize::from(i == 6)];
+            if part.translation.y < 1e-6 {
+                let toe = part.transform_point(Vec3::X * 0.6);
+                let start = *contact.get_or_insert(toe);
+                assert!(
+                    toe.distance(start) < 0.001,
+                    "toe moved {start:?} to {toe:?} at {:?}",
+                    pose.pos
+                );
+            } else {
+                *contact = None;
+            }
+        }
+        assert!(planted.iter().any(Option::is_some));
+    }
+
+    #[test]
+    fn walker_pivots_and_side_steps_without_dragging_the_planted_toe() {
+        let mut u = tank();
+        u.kind = catalog()
+            .units
+            .iter()
+            .position(|u| u.id == "sdf_scout_walker")
+            .unwrap();
+        let rig = models::Walker::new(0, &mut |_| 0);
+        for (turn, delta) in [
+            (0.025, Vec2::ZERO),
+            (-0.025, Vec2::ZERO),
+            (0., vec2(0., 0.08)),
+            (0.012, vec2(0.09, 0.04)),
+        ] {
+            u.heading = 0.;
+            let mut pose = Pose::at(&u, Vec2::ZERO);
+            let mut planted = [None; 2];
+            for _ in 0..120 {
+                pose.impact = 0.085;
+                check_plant(pose, &u, &rig, &mut planted);
+                u.heading += turn;
+                pose.advance(&u, pose.pos + delta, 1. / 60.);
+            }
+        }
+
+        let mut g = match_view();
+        for (tick, heading, z) in [(0, 0., 0.), (HZ, 1.2, 2.)] {
+            u.heading = heading;
+            u.pos = [-8050., z];
+            g.view.state.tick = tick;
+            g.view.state.units = vec![u.clone()];
+            g.history(0.);
+        }
+        g.view.connected = false;
+        g.perform(Action::Replay);
+        g.speed = 1;
+        let near_toe = |g: &Game| {
+            let u = &g.state().units[0];
+            let pose = Pose::replay(g, u, u.pos.into());
+            let root = Transform::from_xyz(0., 0., u.pos[1])
+                .with_scale(Vec3::splat(Kind::Walker.metres()))
+                .with_rotation(Quat::from_rotation_y(-u.heading));
+            let (_, sole) = pose.walker(u, root, &rig).nth(6).unwrap();
+            sole.transform_point(Vec3::X * 0.6)
+        };
+        let start = near_toe(&g);
+        g.history(0.12);
+        let during = near_toe(&g);
+        assert!(start.distance(during) < 0.001);
+        g.perform(Action::Seek(-10));
+        g.history(0.12);
+        assert_eq!(during, near_toe(&g));
+        // Partial frames on both sides of each transfer must use the
+        // same world anchor, including after a seek through the turn.
+        g.perform(Action::Seek(-10));
+        let mut planted = [None; 2];
+        for _ in 0..144 {
+            g.history(1. / 144.);
+            let u = &g.state().units[0];
+            let pose = Pose::replay(&g, u, vec2(0., u.pos[1]));
+            check_plant(pose, u, &rig, &mut planted);
+        }
+    }
+
+    #[test]
+    fn walker_replants_before_the_ankle_runs_out_of_travel() {
+        let mut u = tank();
+        u.kind = catalog()
+            .units
+            .iter()
+            .position(|k| k.id == "sdf_scout_walker")
+            .unwrap();
+        let rig = models::Walker::new(0, &mut |_| 0);
+        let road = catalog().units[u.kind].road_mps();
+        for (fps, speed) in [(30., road), (60., 10.8), (120., road), (144., road)] {
+            // Enter the same corner at many different points in the gait.
+            for corner in 20..52 {
+                u.heading = 0.;
+                let mut pose = Pose::at(&u, Vec2::ZERO);
+                let mut planted = [None; 2];
+                for frame in 0..corner + 90 {
+                    let dt = [0.95, 1.2, 0.9, 0.81, 1.14][frame % 5] / fps;
+                    let direction = if frame < corner {
+                        Vec2::X
+                    } else if frame < corner + 30 {
+                        Vec2::Y
+                    } else if frame < corner + 55 {
+                        -Vec2::Y
+                    } else if frame < corner + 70 {
+                        Vec2::ZERO
+                    } else {
+                        -Vec2::X
+                    };
+                    if direction != Vec2::ZERO {
+                        let limit = catalog().units[u.kind].rotation * dt;
+                        u.heading += gap(u.heading, direction.to_angle()).clamp(-limit, limit);
+                    }
+                    pose.advance(&u, pose.pos + direction * speed * dt, dt);
+                    pose.impact = 0.085;
+                    check_plant(pose, &u, &rig, &mut planted);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn walker_replay_preserves_the_step_through_stops_and_reverse() {
+        let mut g = match_view();
+        let mut walker = tank();
+        walker.kind = catalog()
+            .units
+            .iter()
+            .position(|u| u.id == "sdf_scout_walker")
+            .unwrap();
+        for (second, x) in [(0, -8050.), (1, -8027.), (2, -8027.), (3, -8038.)] {
+            walker.pos = [x, 0.];
+            g.view.state.tick = second * HZ;
+            g.view.state.units = vec![walker.clone()];
+            g.history(0.);
+        }
+        g.view.connected = false;
+        g.perform(Action::Replay);
+        g.speed = 1;
+        let sample = |g: &Game| {
+            let u = &g.state().units[0];
+            Pose::replay(g, u, u.pos.into()).drive.stride
+        };
+        g.history(12. / 23.);
+        let forward = sample(&g);
+        g.history(11. / 23.);
+        let at_stop = sample(&g);
+        assert_ne!(at_stop, 0.);
+        g.history(1.);
+        assert_eq!(sample(&g), at_stop);
+        g.history(1.);
+        assert!(gap(forward, sample(&g)).abs() < 1e-4);
+        g.perform(Action::Seek(-2));
+        assert_eq!(sample(&g), at_stop);
     }
 
     #[test]
@@ -552,7 +859,7 @@ mod tests {
             std::array::from_fn::<_, 4, _>(|i| {
                 let u = &g.state().units[i];
                 let p = poses.update(g, u, u.pos.into(), dt);
-                if i < 2 { p.stride } else { p.rotor }
+                if i < 2 { p.drive.stride } else { p.rotor }
             })
         };
         let start = sample(&g);
@@ -593,7 +900,7 @@ mod tests {
             p.y += 0.06;
             pose.advance(&u, p, dt);
         }
-        assert!(pose.stride > 0. && pose.heading > 1.2);
+        assert!(pose.drive.stride > 0. && pose.heading > 1.2);
         u.morale = 10.;
         for _ in 0..28 {
             pose.advance(&u, p, dt);
@@ -715,6 +1022,48 @@ mod tests {
         assert!(gap(pose.heading, fine.heading).abs() < 0.00001);
         assert!(gap(pose.heading, u.heading).abs() < 0.001);
         assert!(pose.speed.abs() < coarse.speed.abs());
+        let (distance, turn) = pose.odometry();
+        assert!((distance + 1.).abs() < 0.001);
+        assert!((turn - 0.1).abs() < 0.001);
+        pose.advance(&u, Vec2::ZERO, 0.);
+        assert_eq!(pose.odometry(), (distance, turn));
+        pose.advance(&u, Vec2::X * 100., 1. / 60.);
+        assert_eq!(pose.odometry(), (0., 0.));
+    }
+
+    #[test]
+    fn replay_tracks_the_signed_path_and_short_turn_until_contact_breaks() {
+        let mut g = match_view();
+        let mut u = tank();
+        for (second, x, heading) in [
+            (0, -8050., PI - 0.1),
+            (1, -8040., -PI + 0.1),
+            (2, -8040., -PI + 0.1),
+            (3, -8040., -PI + 0.7),
+            (4, -8940., 0.),
+        ] {
+            u.pos = [x, 0.];
+            u.heading = heading;
+            g.view.state.tick = second * HZ;
+            g.view.state.units = vec![u.clone()];
+            g.history(0.);
+        }
+        g.view.connected = false;
+        g.perform(Action::Replay);
+        g.speed = 1;
+        for (dt, metres, yaw) in [
+            (0.5, -5., 0.1),
+            (1., -10., 0.2),
+            (1., -10., 0.5),
+            (1., -10., 0.8),
+            (0.5, 0., 0.),
+        ] {
+            g.history(dt);
+            let u = &g.state().units[0];
+            let (distance, turn) = Pose::replay(&g, u, u.pos.into()).odometry();
+            assert!((distance - metres).abs() < 1e-4);
+            assert!((turn - yaw).abs() < 1e-4);
+        }
     }
 
     #[test]
@@ -907,6 +1256,7 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<Assets<Mesh>>()
             .init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<Assets<Image>>()
             .insert_resource(g)
             .add_systems(Startup, setup)
             .add_systems(Update, animate);

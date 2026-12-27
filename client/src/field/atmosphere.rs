@@ -499,6 +499,7 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<Assets<Mesh>>()
             .init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<Assets<Image>>()
             .insert_resource(clock)
             .insert_resource(g)
             .add_systems(Startup, setup)
@@ -693,6 +694,7 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<Assets<Mesh>>()
             .init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<Assets<Image>>()
             .insert_resource(g)
             .add_systems(Startup, setup)
             .add_systems(Update, animate);

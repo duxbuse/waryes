@@ -45,7 +45,7 @@ struct Model {
     landing: u32,
     flares_spent: bool,
     visible_until: u32,
-    stride: f32,
+    drive: field::Drive,
 }
 
 // Share the live badge rule with replay. Keep only the visible carrier IDs,
@@ -100,7 +100,7 @@ impl Frame {
                 landing: u.landing_ticks,
                 flares_spent: u.flares_spent,
                 visible_until: u32::MAX,
-                stride: 0.,
+                drive: default(),
             })
             .collect();
         Self {
@@ -164,10 +164,10 @@ impl Frame {
             return;
         }
         let map = state.map();
-        let mut right = next.models.iter().peekable();
+        let mut right = next.models.iter().enumerate().peekable();
         for a in &self.models {
-            while right.next_if(|m| m.id < a.id).is_some() {}
-            let Some(b) = right.peek().filter(|m| {
+            while right.next_if(|(_, m)| m.id < a.id).is_some() {}
+            let Some(&(index, b)) = right.peek().filter(|(_, m)| {
                 m.id == a.id
                     && m.kind == a.kind
                     && m.owner == a.owner
@@ -193,18 +193,16 @@ impl Frame {
                 continue;
             }
             use std::f32::consts::{PI, TAU};
+            let turn = (b.heading - a.heading + PI).rem_euclid(TAU) - PI;
             out.push(Motion {
+                next: Some(index),
                 delta,
-                turn: (b.heading - a.heading + PI).rem_euclid(TAU) - PI,
+                travel: delta.dot(Vec2::from_angle(a.heading + turn * 0.5)),
+                turn,
                 turret_turn: (b.turret.unwrap_or(b.heading) - a.turret.unwrap_or(a.heading) + PI)
                     .rem_euclid(TAU)
                     - PI,
                 landing: b.landing as f32 - a.landing as f32,
-                stride_rate: field::replay_stride(
-                    a.kind as usize,
-                    a.heading,
-                    delta * (HZ as f32 / span as f32),
-                ),
             });
         }
     }
@@ -253,11 +251,25 @@ impl Frame {
 
 #[derive(Default, Clone, Copy)]
 struct Motion {
+    next: Option<usize>,
     delta: Vec2,
+    travel: f32,
     turn: f32,
     turret_turn: f32,
     landing: f32,
-    stride_rate: f32,
+}
+
+impl Motion {
+    fn drive(&self, from: &Model, seconds: f32, fraction: f32) -> field::Drive {
+        from.drive.recorded(
+            from.kind as usize,
+            self.delta * fraction,
+            self.travel * fraction,
+            self.turn * fraction,
+            seconds * fraction,
+            from.heading + self.turn * fraction,
+        )
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -380,17 +392,12 @@ impl History {
         }
         let mut frame = Frame::record(state, owner);
         if let Some(last) = self.frames.last() {
-            // Keep the phase at each sample so speed changes continue a step.
-            // Reuse the interval buffer while recording. An interrupted
-            // sighting never contributes travel to a later one.
+            // Carry the pose through valid stops, never across a lost contact.
             last.motion(Some(&frame), state, &mut self.motion);
             let span = frame.tick.saturating_sub(last.tick) as f32 / HZ as f32;
             for (model, step) in last.models.iter().zip(&self.motion) {
-                if step.stride_rate != 0.
-                    && let Ok(i) = frame.models.binary_search_by_key(&model.id, |m| m.id)
-                {
-                    frame.models[i].stride =
-                        (model.stride + step.stride_rate * span).rem_euclid(std::f32::consts::TAU);
+                if let Some(i) = step.next {
+                    frame.models[i].drive = step.drive(model, span, 1.);
                 }
             }
         }
@@ -418,20 +425,21 @@ impl History {
         Some(self.motion.get(index)?.delta)
     }
     /// The same visible, traversable segment used for the displayed model.
-    /// Returns stride phase, speed fraction and yaw in radians per second.
-    pub(super) fn model_motion(&self, id: u32) -> Option<(f32, f32, f32)> {
+    /// Returns the drive pose, speed fraction and yaw in radians per second.
+    pub(super) fn model_motion(&self, id: u32) -> Option<(field::Drive, f32, f32)> {
         let i = self.cursor?;
         let frame = &self.frames[i];
         let j = frame.models.binary_search_by_key(&id, |m| m.id).ok()?;
-        let step = self.motion.get(j)?;
         let model = &frame.models[j];
-        let elapsed = (self.playhead - frame.tick as f64) as f32 / HZ as f32;
-        let stride = (model.stride + step.stride_rate * elapsed).rem_euclid(std::f32::consts::TAU);
+        let Some(step) = self.motion.get(j) else {
+            return Some((model.drive, 0., 0.));
+        };
         let ticks = self.frames[i + 1].tick - frame.tick;
+        let fraction = ((self.playhead - frame.tick as f64) / ticks as f64) as f32;
         let seconds = ticks as f32 / HZ as f32;
-        let speed = step.delta.length() / seconds;
+        let speed = step.delta.length().copysign(step.travel) / seconds;
         Some((
-            stride,
+            step.drive(model, seconds, fraction),
             speed / catalog().units[model.kind as usize].field_mps().max(1.),
             step.turn / seconds,
         ))

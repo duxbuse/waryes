@@ -26,12 +26,14 @@ use bevy::{
 };
 use marks::*;
 pub(crate) use models::deployed;
-pub(super) use motion::replay_stride;
+pub(super) use motion::Drive;
 
 #[derive(Resource)]
 pub(super) struct Art {
     chassis: Vec<Handle<Mesh>>,
     rigs: Vec<Rig>,
+    walkers: [models::Walker; 2],
+    tracks: models::Tracks,
     riflemen: [Rig; 2],
     jumpers: [Rig; 2],
     previews: preview::Gallery,
@@ -44,7 +46,7 @@ pub(super) struct Art {
     haze_entity: Entity,
     overlay: Entity,
 }
-const STEPS: usize = 12;
+const STEPS: usize = 32;
 const CROUCH_STEPS: usize = 5;
 
 struct Rig {
@@ -90,6 +92,7 @@ pub(super) fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
 ) {
     let sky = daylight::MENU;
     commands.spawn((
@@ -156,23 +159,17 @@ pub(super) fn setup(
             let body = store(parts.body);
             let mount = parts.mount.map(&mut store);
             let barrel = parts.barrel.map(&mut store);
-            let strides = (kind == models::Kind::Walker).then(|| {
-                let mut last = 0;
-                for i in 0..STEPS {
-                    let phase = std::f32::consts::TAU * i as f32 / STEPS as f32;
-                    last = store(models::parts(team, kind, Some(phase)).body);
-                }
-                last + 1 - STEPS
-            });
             rigs.push(Rig {
                 body,
                 mount,
                 barrel,
-                strides,
+                strides: None,
                 crouches: None,
             });
         }
     }
+    let tracks = models::Tracks::new(&mut store);
+    let walkers = std::array::from_fn(|team| models::Walker::new(team, &mut store));
     let riflemen = std::array::from_fn(|team| Rig::infantry(team, false, false, &mut store));
     let jumpers = std::array::from_fn(|team| Rig::infantry(team, false, true, &mut store));
     let previews = preview::Gallery::new(&mut store);
@@ -224,6 +221,8 @@ pub(super) fn setup(
     commands.insert_resource(Art {
         chassis,
         rigs,
+        walkers,
+        tracks,
         riflemen,
         jumpers,
         previews,
@@ -231,6 +230,8 @@ pub(super) fn setup(
         relay,
         earthworks,
         paint: mats.add(StandardMaterial {
+            base_color_texture: Some(images.add(models::finish())),
+            base_color: Color::linear_rgb(1.25, 1.25, 1.25),
             perceptual_roughness: 0.61,
             ..default()
         }),
@@ -822,6 +823,11 @@ pub(super) fn animate(
             .looking_to(rotation * -OVERLAY, Vec3::Y);
     }
     if let Projection::Orthographic(ref mut projection) = **projection {
+        // Reversed Z loses precision when the default far plane lies 900
+        // scene units beyond a model. Budget for the lower edge of the tilted
+        // view plus relief. The board is 100 units wide and the eye 100 away.
+        let height = g.span() * g.size.y / g.size.x;
+        projection.far = 116. + height;
         projection.scaling_mode = ScalingMode::FixedHorizontal {
             viewport_width: g.span(),
         };
@@ -942,12 +948,29 @@ pub(super) fn animate(
             let rig = &art.rigs[kind];
             let motion = pool.poses.update(&g, u, p / scale, dt);
             pool.air.vehicle(u, t, motion);
+            if class == models::Kind::Walker {
+                for (part, pose) in motion.walker(u, t, &art.walkers[u.team]) {
+                    pool.place(&mut commands, &art, count, part, pose);
+                    count += 1;
+                }
+                continue;
+            }
             let (body, t) = motion.body(u, t, rig);
             if class == models::Kind::Jet {
                 pool.air.jet(&g, u, t);
             }
             pool.place(&mut commands, &art, count, body, t);
             count += 1;
+            art.tracks.draw(
+                class,
+                painter.metres_per_pixel,
+                motion.odometry(),
+                t,
+                |part, pose| {
+                    pool.place(&mut commands, &art, count, part, pose);
+                    count += 1;
+                },
+            );
             if let Some(mount) = rig.mount {
                 let (turret, barrel, muzzle) = motion.attachments(class, t);
                 pool.place(&mut commands, &art, count, mount, turret);
@@ -1058,6 +1081,7 @@ fn cycling_quality_updates_the_existing_camera_and_shadow_maps() {
     let mut app = App::new();
     app.init_resource::<Assets<Mesh>>()
         .init_resource::<Assets<StandardMaterial>>()
+        .init_resource::<Assets<Image>>()
         .init_resource::<Game>()
         .add_systems(Startup, setup)
         .add_systems(Update, animate);
@@ -1163,11 +1187,23 @@ fn street_level_shadows_fit_the_ground_under_the_camera() {
     g.focus_point([0., 0.]);
     app.init_resource::<Assets<Mesh>>()
         .init_resource::<Assets<StandardMaterial>>()
+        .init_resource::<Assets<Image>>()
         .insert_resource(g)
         .add_systems(Startup, setup)
         .add_systems(Update, animate);
     app.update();
     let world = app.world_mut();
+    let camera = world
+        .query_filtered::<&Projection, With<Camera3d>>()
+        .single(world)
+        .unwrap();
+    let Projection::Orthographic(projection) = camera else {
+        panic!()
+    };
+    // Reversed floating-point depth must resolve millimetres of trim at
+    // the 100-unit focus plane, including at the closest inspection angle.
+    let separation = (projection.far - 100.) * f32::EPSILON / world.resource::<Game>().scale();
+    assert!(separation < 0.001, "{separation} m lost at the hull");
     let (light, range) = world
         .query::<(&DirectionalLight, &bevy::light::CascadeShadowConfig)>()
         .single(world)

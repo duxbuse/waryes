@@ -4,10 +4,15 @@ use bevy::prelude::*;
 use isle_rules::catalog::{AirDefence, UnitType};
 use std::f32::consts::FRAC_PI_2;
 
+mod aircraft;
 mod assault;
 mod relay;
 pub(super) use relay::relay;
 mod tanks;
+mod tracks;
+pub(super) use tracks::Tracks;
+mod walker;
+pub(super) use walker::Walker;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -181,6 +186,7 @@ pub(crate) fn deployed(unit: &UnitType) -> String {
     }
 }
 
+const LIVERY: [u32; 2] = [0x3085bf, 0xcd5436];
 const DARK: u32 = 0x1c222d;
 const GUNMETAL: u32 = 0x364454;
 const AZURE: u32 = 0x65eaff;
@@ -188,6 +194,19 @@ const EMBER: u32 = 0xff9937;
 const STEEL: u32 = 0x647587;
 const GLASS: u32 = 0x10334c;
 const BONE: u32 = 0xfff6ca;
+
+// The same finish is baked once for the armoury and both teams. Narrow
+// scuffs and small specks average out into a flat albedo at tactical zoom.
+pub(super) fn finish() -> Image {
+    use crate::terrain::grain::{pigment, tile};
+    tile::<512>(|p| {
+        let grime = pigment(p, 8, 8) + pigment(p, 32, 32) * 0.66;
+        let scuffs = pigment(p + 0.27, 16, 256);
+        let flecks = pigment(p, 512, 512);
+        0.8 + 0.31 * grime + 0.13 * flecks + 0.16 * scuffs
+            - 0.29 * (grime + flecks * 0.5 - 0.28).max(0.)
+    })
+}
 
 #[derive(Default)]
 struct Hull(Option<Mesh>);
@@ -198,8 +217,15 @@ fn step(phase: Option<f32>, side: f32) -> (f32, f32) {
     let Some(t) = phase else {
         return (side * 0.48, 0.);
     };
-    let (sin, cos) = t.sin_cos();
-    (side * cos, (-side * sin).max(0.))
+    // A sinusoid makes a planted boot slip at the ends of the stride.
+    // Match the distance driven by cadence() during the stance half.
+    let cycle = (t / std::f32::consts::TAU + if side < 0. { 0.5 } else { 0. }).rem_euclid(1.);
+    if cycle < 0.5 {
+        (1. - 4. * cycle, 0.)
+    } else {
+        let u = 2. * cycle - 1.;
+        (2. * u * u * (3. - 2. * u) - 1., 4. * u * (1. - u))
+    }
 }
 
 impl Hull {
@@ -221,19 +247,37 @@ impl Hull {
         } else {
             1.
         };
-        mesh.insert_attribute(
-            Mesh::ATTRIBUTE_COLOR,
-            vec![
-                [
-                    color.red * power,
-                    color.green * power,
-                    color.blue * power,
-                    1.
-                ];
-                mesh.count_vertices()
-            ],
-        );
         mesh.transform_by(pose);
+        let positions = mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap();
+        let normals = mesh
+            .attribute(Mesh::ATTRIBUTE_NORMAL)
+            .unwrap()
+            .as_float3()
+            .unwrap();
+        let mut uvs = Vec::with_capacity(positions.len());
+        let mut colors = Vec::with_capacity(positions.len());
+        for (&[x, y, z], &[_, up, _]) in positions.iter().zip(normals) {
+            // Project in part space so marks stay put through aim and recoil.
+            uvs.push([(x + 0.61 * y) * 0.7, (z - 0.79 * y) * 0.7]);
+            let shade = if power > 1. {
+                power
+            } else {
+                let lift = (0.64 + 0.25 * y).min(1.);
+                lift * (0.86 + 0.17 * up)
+            };
+            colors.push([
+                color.red * shade,
+                color.green * shade,
+                color.blue * shade,
+                1.,
+            ]);
+        }
+        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
         if let Some(body) = &mut self.0 {
             body.merge(&mesh).expect("compatible primitive meshes");
         } else {
@@ -242,14 +286,60 @@ impl Hull {
     }
 
     fn panel(&mut self, pos: [f32; 3], size: [f32; 3], rgb: u32) {
-        self.add(
-            Cuboid::default().into(),
-            Transform::from_translation(pos.into()).with_scale(size.into()),
-            rgb,
-        );
+        self.plate(pos.into(), size.into(), Quat::IDENTITY, rgb);
     }
 
     fn plate(&mut self, p: Vec3, size: Vec3, rotation: Quat, color: u32) {
+        if size.min_element() >= 0.15 && size.max_element() >= 0.55 {
+            // Cut back the perimeter of each face without changing the
+            // outside dimensions. The thin edge catches a moving highlight.
+            let bevel = (size.min_element() * 0.16).min(0.055);
+            let half = size * 0.5;
+            let core = half - bevel;
+            let mut faces = Vec::with_capacity(44);
+            let mut face = |a: Vec3, b: Vec3, c: Vec3, normal: Vec3| {
+                let tri = if (b - a).cross(c - a).dot(normal) > 0. {
+                    [a, b, c]
+                } else {
+                    [a, c, b]
+                };
+                faces.push(tri.map(|v| p + rotation * v));
+            };
+            for [x, y, z] in [
+                [Vec3::X, Vec3::Y, Vec3::Z],
+                [Vec3::Y, Vec3::Z, Vec3::X],
+                [Vec3::Z, Vec3::X, Vec3::Y],
+            ] {
+                for side in [-1., 1.] {
+                    let n = x * side;
+                    let mid = n * half;
+                    let u = y * core;
+                    let v = z * core;
+                    face(mid - u - v, mid + u - v, mid + u + v, n);
+                    face(mid + u + v, mid - u + v, mid - u - v, n);
+                    for sign in [-1., 1.] {
+                        let next = y * sign;
+                        let a = mid + u * sign;
+                        let b = n * core + next * half;
+                        face(a - v, a + v, b + v, n + next);
+                        face(b + v, b - v, a - v, n + next);
+                    }
+                }
+            }
+            for x in [-1., 1.] {
+                for y in [-1., 1.] {
+                    for z in [-1., 1.] {
+                        let normal = vec3(x, y, z);
+                        let corner = normal * core;
+                        let [a, b, c] =
+                            [Vec3::X, Vec3::Y, Vec3::Z].map(|axis| corner + axis * normal * bevel);
+                        face(a, b, c, normal);
+                    }
+                }
+            }
+            self.facets(faces, color);
+            return;
+        }
         self.add(
             Cuboid::default().into(),
             Transform::from_translation(p)
@@ -257,6 +347,23 @@ impl Hull {
                 .with_scale(size),
             color,
         );
+    }
+
+    // Custom faces follow the same indexed layout as the stock primitives.
+    // Keep each triangle's vertices separate for crisp armour folds.
+    fn facets(&mut self, triangles: impl IntoIterator<Item = [Vec3; 3]>, rgb: u32) {
+        use bevy::mesh::{Indices, PrimitiveTopology};
+        let points: Vec<_> = triangles
+            .into_iter()
+            .flatten()
+            .map(|p| p.to_array())
+            .collect();
+        let n = points.len();
+        let mesh = Mesh::new(PrimitiveTopology::TriangleList, default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, points)
+            .with_computed_flat_normals()
+            .with_inserted_indices(Indices::U32((0..n as u32).collect()));
+        self.add(mesh, Transform::IDENTITY, rgb);
     }
 
     fn collar(&mut self, p: Vec3, radius: f32, height: f32, color: u32) {
@@ -284,8 +391,22 @@ impl Hull {
             let bend = crouch.clamp(0., 1.);
             let bob = stride.map_or(0., |t| t.sin().abs() * 0.045) - 0.36 * bend;
             let origin = vec3(x, bob, z);
+            let grip = origin + vec3(0.29, 0.97, 0.30);
+            let aim = Quat::from_rotation_y(0.63) * Quat::from_rotation_z(-0.14 + 0.19 * bend);
             if jump {
                 self.pack(origin, paint, light);
+            } else {
+                let mut rifle = |x, y, size, finish| {
+                    self.plate(grip + aim * vec3(x, y, 0.), size, aim, finish);
+                };
+                rifle(-0.118, 0., vec3(0.23, 0.13, 0.115), DARK);
+                rifle(0.225, 0., vec3(0.51, 0.16, 0.14), GUNMETAL);
+                rifle(0.19, -0.11, vec3(0.12, 0.19, 0.086), DARK);
+                rifle(0.16, 0.11, vec3(0.19, 0.083, 0.084), DARK);
+                rifle(0.259, 0.11, vec3(0.02, 0.061, 0.065), light);
+                rifle(0.46, 0., vec3(0.21, 0.12, 0.15), paint);
+                rifle(0.68, 0., vec3(0.29, 0.061, 0.065), STEEL);
+                rifle(0.82, 0., vec3(0.11, 0.098, 0.098), DARK);
             }
             for side in [-1., 1.] {
                 let (forward, lift) = step(stride, -side);
@@ -313,12 +434,20 @@ impl Hull {
                     [0.09, 0.055, 0.24],
                     if leader { BONE } else { STEEL },
                 );
-                self.plate(
-                    arm + vec3(0.17, -0.25, 0.),
-                    vec3(0.54, 0.21, 0.20),
-                    Quat::from_rotation_z(0.15),
-                    GUNMETAL,
-                );
+                if jump {
+                    self.plate(
+                        arm + vec3(0.17, -0.25, 0.),
+                        vec3(0.54, 0.21, 0.20),
+                        Quat::from_rotation_z(0.15),
+                        GUNMETAL,
+                    );
+                } else {
+                    let hand = grip + aim * vec3(if side > 0. { 0.05 } else { 0.44 }, -0.1, 0.);
+                    let elbow = arm + vec3(if side > 0. { -0.04 } else { 0.16 }, -0.24, 0.);
+                    self.limb(arm, elbow, 0.2, 0.19, STEEL);
+                    self.limb(elbow, hand, 0.17, 0.18, GUNMETAL);
+                    self.plate(hand, Vec3::splat(0.167), aim, DARK);
+                }
             }
             self.collar(origin + Vec3::Y * 0.67, 0.27, 0.17, DARK);
             self.panel([x, bob + 0.94, z], [0.48, 0.51, 0.59], paint);
@@ -341,42 +470,6 @@ impl Hull {
                 [0.32, 0.044, 0.09],
                 GUNMETAL,
             );
-        }
-    }
-
-    fn walker(&mut self, paint: u32, light: u32, stride: Option<f32>) {
-        for side in [-1., 1.] {
-            let (forward, lift) = step(stride, side);
-            let foot = vec3(forward * 0.73, lift * 0.35, side * 0.84);
-            self.panel((foot + Vec3::Y * 0.17).into(), [1.25, 0.34, 0.75], DARK);
-            self.panel(
-                (foot + vec3(0.13, 0.34, 0.)).into(),
-                [0.91, 0.23, 0.77],
-                STEEL,
-            );
-            let ankle = foot + Vec3::Y * 0.34;
-            let hip = vec3(0., 1.78, side * 0.79);
-            let knee = (hip + ankle) * 0.5 + Vec3::X * (0.38 + lift * 0.25);
-            self.limb(ankle, knee, 0.49, 0.56, GUNMETAL);
-            self.limb(knee, hip, 0.52, 0.47, DARK);
-            self.panel(knee.into(), [0.65, 0.43, 0.77], paint);
-            self.plate(
-                vec3(0., 2.29, side * 1.07),
-                vec3(1.54, 0.87, 0.84),
-                Quat::from_rotation_x(-side * 0.26),
-                paint,
-            );
-            self.panel([0.31, 2.75, side * 0.99], [0.25, 0.08, 0.73], BONE);
-            self.panel([0.15, 1.75, side * 1.15], [1.46, 0.42, 0.62], GUNMETAL);
-            self.panel([0.88, 1.75, side * 1.15], [0.071, 0.13, 0.31], light);
-        }
-        self.collar(vec3(0., 1.78, 0.), 0.95, 0.57, DARK);
-        self.panel([0., 2.26, 0.], [1.86, 1.34, 1.29], STEEL);
-        self.collar(vec3(0.39, 2.68, 0.), 0.66, 0.81, paint);
-        self.panel([0.96, 2.67, 0.], [0.34, 0.47, 0.9], DARK);
-        self.panel([1.16, 2.72, 0.], [0.08, 0.16, 0.64], light);
-        for x in [-0.78, -0.57, -0.36] {
-            self.panel([x, 2.95, 0.], [0.09, 0.061, 1.09], DARK);
         }
     }
 
@@ -409,67 +502,134 @@ impl Hull {
     fn carrier(&mut self, paint: u32, light: u32) {
         self.panel([0., 0.52, 0.], [3.58, 0.72, 1.98], DARK);
         self.panel([-0.21, 1.04, 0.], [2.93, 0.84, 1.84], paint);
-        self.plate(
-            vec3(1.45, 1., 0.),
-            vec3(1.03, 0.44, 1.76),
-            Quat::from_rotation_z(-0.64),
-            GUNMETAL,
-        );
-        self.plate(
-            vec3(1.51, 1.23, 0.),
-            vec3(0.31, 0.14, 1.41),
-            Quat::from_rotation_z(-0.64),
-            GLASS,
-        );
-        self.panel([0.06, 1.49, 0.], [0.36, 0.08, 1.82], BONE);
+        let bow = vec3(1.45, 1., 0.);
+        let rake = Quat::from_rotation_z(-0.64);
+        self.plate(bow, vec3(1.03, 0.44, 1.76), rake, GUNMETAL);
+        self.panel([0.06, 1.48, 0.], [0.25, 0.06, 1.82], BONE);
+        self.panel([-1.68, 0.92, 0.], [0.12, 0.92, 1.44], GUNMETAL);
         for side in [-1., 1.] {
+            self.plate(
+                bow + rake * vec3(-0.12, 0.23, 0.38 * side),
+                vec3(0.34, 0.066, 0.66),
+                rake,
+                GLASS,
+            );
+            self.plate(
+                bow + rake * vec3(0.29, 0.26, 0.64 * side),
+                vec3(0.19, 0.13, 0.1),
+                rake,
+                STEEL,
+            );
+            self.panel([-1.74, 0.94, 0.34 * side], [0.06, 0.76, 0.64], paint);
             let track = side * 1.1;
-            self.panel([0., 0.49, track], [3.72, 0.91, 0.56], DARK);
-            self.panel([0., 0.96, track], [3.66, 0.19, 0.62], STEEL);
-            self.panel([1.87, 0.82, track], [0.1, 0.16, 0.36], light);
+            self.panel([0., 0.93, track], [3.66, 0.19, 0.62], STEEL);
+            self.panel([1.825, 0.92, track], [0.15, 0.21, 0.49], DARK);
+            self.panel([1.9, 0.92, track], [0.06, 0.105, 0.36], light);
             for n in 0..6 {
                 let x = n as f32 * 0.6 - 1.5;
-                self.panel([x, 0.54, side * 1.4], [0.27, 0.5, 0.09], GUNMETAL);
-                self.panel(
-                    [x, 1.08, track],
-                    [0.53, 0.16, 0.54],
-                    if n == 4 { BONE } else { paint },
-                );
+                self.panel([x, 0.79, side * 1.4], [0.55, 0.27, 0.09], GUNMETAL);
             }
-            self.collar(vec3(-0.62, 1.53, side * 0.47), 0.36, 0.18, GUNMETAL);
-            self.collar(vec3(-0.62, 1.65, side * 0.47), 0.23, 0.08, STEEL);
-            for n in 0..3 {
-                self.panel(
-                    [-1.53 + 0.151 * n as f32, 1.51, side * 0.41],
-                    [0.093, 0.12, 0.56],
-                    DARK,
-                );
+            // A continuous fender with a narrow tread plate, a stowage lid
+            // at the rear and a painted recognition band by the headlight.
+            let step = side * 1.159;
+            self.panel([0., 1.04, step], [3.54, 0.07, 0.444], paint);
+            self.panel([-0.07, 1.077, step], [1.47, 0.03, 0.26], GUNMETAL);
+            self.panel([-1.32, 1.094, step], [0.79, 0.084, 0.404], GUNMETAL);
+            self.panel([-1.32, 1.138, step], [0.707, 0.046, 0.346], paint);
+            for x in [-1.58, -1.06] {
+                self.panel([x, 1.151, step], [0.055, 0.056, 0.36], STEEL);
             }
+            self.panel([0.91, 1.077, step], [0.235, 0.027, 0.428], BONE);
+            // Hinged roof hatches sit below the traversing AA mount.
+            let hatch = vec3(-0.62, 1.51, side * 0.47);
+            self.collar(hatch, 0.36, 0.13, GUNMETAL);
+            self.collar(hatch + Vec3::Y * 0.08, 0.284, 0.074, paint);
+            self.panel([-0.85, 1.62, side * 0.47], [0.097, 0.095, 0.33], STEEL);
+            self.panel([-0.49, 1.64, side * 0.47], [0.055, 0.065, 0.21], DARK);
+            self.radiator(vec3(-1.33, 1.46, side * 0.41), 0.292);
         }
-        self.panel([0.75, 1.54, 0.], [0.81, 0.34, 1.32], GUNMETAL);
-        self.panel([1.16, 1.57, 0.], [0.08, 0.12, 0.92], light);
-        self.panel([0.75, 1.76, 0.], [0.71, 0.11, 1.19], paint);
+        self.armour(
+            vec3(0.75, 1.54, 0.),
+            vec3(0.94, 0.34, 1.46),
+            Quat::IDENTITY,
+            0.11,
+            GUNMETAL,
+        );
+        self.panel([1.153, 1.56, 0.], [0.09, 0.084, 0.91], light);
+        self.armour(
+            vec3(0.75, 1.735, 0.),
+            vec3(0.77, 0.09, 1.22),
+            Quat::IDENTITY,
+            0.03,
+            paint,
+        );
+        for side in [-1., 1.] {
+            self.panel([0.78, 1.793, 0.32 * side], [0.31, 0.055, 0.37], GLASS);
+            self.panel([0.89, 1.82, 0.32 * side], [0.088, 0.036, 0.41], STEEL);
+        }
     }
 
     // The original six-wheeled Black Isle rover, with a roof stripe.
     fn guard(&mut self, paint: u32) {
         self.panel([0., 0.52, 0.], [3.35, 0.39, 1.44], DARK);
         self.panel([0., 0.8, 0.], [3.22, 0.45, 1.75], paint);
-        self.panel([0.30, 1.16, 0.], [1.95, 0.51, 1.49], GLASS);
-        self.panel([0.18, 1.47, 0.], [1.82, 0.15, 1.6], paint);
-        self.panel([0.18, 1.56, 0.], [0.39, 0.04, 1.56], BONE);
+        self.panel([1.6, 0.82, 0.], [0.102, 0.25, 0.72], GUNMETAL);
+        for z in [-0.23, -0.08, 0.08, 0.23] {
+            self.panel([1.66, 0.82, z], [0.055, 0.204, 0.07], DARK);
+        }
+        self.armour(
+            vec3(0.3, 1.21, 0.),
+            vec3(1.98, 0.45, 1.58),
+            Quat::IDENTITY,
+            0.125,
+            GLASS,
+        );
+        self.plate(
+            vec3(1.23, 1.21, 0.),
+            vec3(0.105, 0.46, 0.08),
+            Quat::from_rotation_z(0.27),
+            GUNMETAL,
+        );
+        self.armour(
+            vec3(0.22, 1.47, 0.),
+            vec3(1.98, 0.15, 1.6),
+            Quat::IDENTITY,
+            0.048,
+            paint,
+        );
+        self.panel([0.18, 1.56, 0.], [0.32, 0.04, 1.48], BONE);
+        self.collar(vec3(0.69, 1.57, -0.27), 0.265, 0.092, GUNMETAL);
+        self.collar(vec3(0.69, 1.62, -0.27), 0.204, 0.058, paint);
+        self.panel([0.57, 1.65, -0.27], [0.075, 0.065, 0.22], STEEL);
+        for x in [0.52, 0.66, 0.8, 0.94] {
+            self.panel([x, 1.56, 0.26], [0.075, 0.063, 0.38], GUNMETAL);
+        }
         for side in [-1., 1.] {
             self.panel([1.625, 0.84, 0.57 * side], [0.06, 0.16, 0.38], BONE);
             self.panel([-1.62, 0.84, 0.57 * side], [0.06, 0.18, 0.26], 0xff5539);
-            self.panel([-1.14, 1.14, 0.39 * side], [0.67, 0.27, 0.62], STEEL);
-            self.panel([0.66, 1.18, 0.75 * side], [0.14, 0.56, 0.06], paint);
+            // The equipment rack also carries the field support module.
+            self.panel([-1.14, 1.27, 0.39 * side], [0.81, 0.54, 0.69], GUNMETAL);
+            self.panel([-1.14, 1.548, 0.39 * side], [0.85, 0.077, 0.72], paint);
+            self.panel([-1.14, 1.29, 0.39 * side], [0.11, 0.61, 0.76], STEEL);
+            for x in [-0.32, 0.37, 0.79] {
+                self.plate(
+                    vec3(x, 1.21, 0.73 * side),
+                    vec3(0.088, 0.46, 0.088),
+                    Quat::from_rotation_x(-side * 0.27),
+                    paint,
+                );
+            }
+            self.panel([0., 0.89, side * 0.92], [3.08, 0.094, 0.37], GUNMETAL);
             for x in [-1.09, -0.1, 1.02] {
-                for (z, scale, color) in
-                    [(0.88, 1., DARK), (1.02, 0.61, STEEL), (1.09, 0.32, paint)]
-                {
+                for (z, scale, color) in [
+                    (0.88, 1., DARK),
+                    (0.94, 0.93, 0x2c333b),
+                    (1.02, 0.61, STEEL),
+                    (1.09, 0.32, paint),
+                ] {
                     self.add(
                         Cylinder::new(0.415, 0.38).mesh().resolution(12).build(),
-                        Transform::from_xyz(x, 0.46, side * z)
+                        Transform::from_xyz(x, 0.415, side * z)
                             .with_rotation(Quat::from_rotation_x(FRAC_PI_2))
                             .with_scale(Vec3::splat(scale)),
                         color,
@@ -483,28 +643,75 @@ impl Hull {
     fn supply_truck(&mut self, paint: u32, light: u32) {
         const TIMBER: u32 = 0xb48954;
         const LID: u32 = 0xd8af74;
+        const BATTEN: u32 = 0x956d45;
         self.panel([0., 0.63, 0.], [4.78, 0.38, 1.42], DARK);
         self.panel([-0.79, 0.99, 0.], [3.31, 0.2, 2.04], GUNMETAL);
         self.panel([1.64, 1.16, 0.], [1.49, 0.62, 1.94], paint);
-        self.panel([1.58, 1.73, 0.], [1.36, 0.56, 1.85], GLASS);
-        self.panel([1.55, 2.06, 0.], [1.52, 0.16, 2.], paint);
-        self.panel([2.27, 1.74, 0.], [0.06, 0.56, 0.08], GUNMETAL);
+        self.armour(
+            vec3(1.6, 1.72, 0.),
+            vec3(1.46, 0.59, 1.92),
+            Quat::IDENTITY,
+            0.114,
+            GLASS,
+        );
+        self.armour(
+            vec3(1.6, 2.06, 0.),
+            vec3(1.49, 0.18, 2.),
+            Quat::IDENTITY,
+            0.065,
+            paint,
+        );
+        let rake = Quat::from_rotation_z(0.19);
+        self.plate(
+            vec3(2.29, 1.73, 0.),
+            vec3(0.074, 0.59, 0.084),
+            rake,
+            GUNMETAL,
+        );
+        self.panel([2.249, 2.084, 0.], [0.29, 0.09, 1.39], GUNMETAL);
+        // Roof escape hatch and the pressed ribs either side of it.
+        self.collar(vec3(1.572, 2.17, 0.), 0.362, 0.089, GUNMETAL);
+        self.collar(vec3(1.572, 2.22, 0.), 0.295, 0.052, paint);
+        self.panel([1.36, 2.24, 0.], [0.084, 0.085, 0.34], STEEL);
         self.panel([2.41, 0.78, 0.], [0.19, 0.23, 2.05], STEEL);
         for y in [1.01, 1.17, 1.33] {
             self.panel([2.39, y, 0.], [0.06, 0.09, 1.12], DARK);
         }
         for side in [-1., 1.] {
+            for z in [0.493, 0.682] {
+                self.panel([1.572, 2.17, z * side], [0.84, 0.06, 0.066], STEEL);
+            }
             self.panel([2.39, 1.12, side * 0.77], [0.09, 0.19, 0.29], light);
-            self.panel([1.07, 1.7, side * 0.92], [0.32, 0.67, 0.08], paint);
-            self.panel([1.7, 0.92, side * 0.92], [1.22, 0.13, 0.4], GUNMETAL);
+            self.plate(
+                vec3(2.275, 1.73, 0.559 * side),
+                vec3(0.092, 0.59, 0.1),
+                rake,
+                paint,
+            );
+            self.plate(
+                vec3(1.963, 1.73, 0.9 * side),
+                vec3(0.087, 0.59, 0.1),
+                Quat::from_rotation_x(-side * 0.19),
+                paint,
+            );
+            self.panel([1.11, 1.7, side * 0.861], [0.22, 0.68, 0.17], paint);
+            self.panel([1.99, 1.66, side * 1.04], [0.056, 0.068, 0.4], STEEL);
+            self.panel([2., 1.75, side * 1.21], [0.103, 0.27, 0.13], GUNMETAL);
+            self.panel([1.7, 0.98, side * 0.92], [1.22, 0.13, 0.4], GUNMETAL);
+            self.panel([1.27, 1.32, side * 0.976], [0.22, 0.054, 0.055], DARK);
+            self.panel([0.19, 0.68, side * 0.86], [1.01, 0.46, 0.39], STEEL);
+            for x in [-0.1, 0.48] {
+                self.panel([x, 0.68, side * 0.86], [0.093, 0.48, 0.42], GUNMETAL);
+            }
             for x in [-1.91, -0.9, 1.7] {
-                for (radius, z, color) in [
-                    (0.46, 0.89, DARK),
-                    (0.23, 0.94, STEEL),
-                    (0.12, 0.97, GUNMETAL),
+                for (radius, z, width, color) in [
+                    (0.46, 0.89, 0.43, DARK),
+                    (0.39, 1.107, 0.055, 0x2c333b),
+                    (0.242, 1.137, 0.061, STEEL),
+                    (0.122, 1.171, 0.048, GUNMETAL),
                 ] {
                     self.add(
-                        Cylinder::new(radius, 0.43).mesh().resolution(12).build(),
+                        Cylinder::new(radius, width).mesh().resolution(12).build(),
                         Transform::from_xyz(x, 0.46, side * z)
                             .with_rotation(Quat::from_rotation_x(FRAC_PI_2)),
                         color,
@@ -512,16 +719,29 @@ impl Hull {
                 }
             }
             self.panel([-0.79, 1.27, side * 0.97], [3.31, 0.38, 0.1], paint);
+            self.panel([-0.79, 1.46, side * 0.97], [3.31, 0.069, 0.13], STEEL);
             self.panel([-2.46, 1.11, side * 0.79], [0.06, 0.14, 0.25], 0xff5539);
         }
         for x in [-2.39, 0.8] {
             self.panel([x, 1.29, 0.], [0.1, 0.41, 1.87], paint);
         }
         // Three pallet rows with two cases each, cinched to the bed.
-        for (x, height) in [(-1.82, 0.72), (-0.79, 0.57), (0.24, 0.85)] {
+        for (x, height, lid) in [
+            (-1.82, 0.72, LID),
+            (-0.79, 0.57, 0xbf975e),
+            (0.24, 0.85, LID),
+        ] {
             for z in [-0.45, 0.45] {
                 self.panel([x, 1.09 + height * 0.5, z], [0.93, height, 0.82], TIMBER);
-                self.panel([x, 1.13 + height, z], [0.96, 0.1, 0.85], LID);
+                self.panel([x, 1.13 + height, z], [0.96, 0.1, 0.85], lid);
+                for dx in [-0.355, 0.355] {
+                    self.panel([x + dx, 1.19 + height, z], [0.083, 0.066, 0.84], BATTEN);
+                }
+                self.panel(
+                    [x + 0.19, 1.181 + height, z - 0.2],
+                    [0.146, 0.025, 0.215],
+                    0xe9d5af,
+                );
             }
             self.panel([x, 1.2 + height, 0.], [0.14, 0.06, 2.08], DARK);
             for side in [-1., 1.] {
@@ -537,38 +757,68 @@ impl Hull {
 
     // Heavy crawler with four articulated pods and a hexagonal power core.
     fn titan(&mut self, paint: u32, light: u32) {
-        self.panel([0., 0.66, 0.], [3.6, 0.72, 2.32], DARK);
-        self.panel([-0.1, 1.15, 0.], [3.44, 0.55, 1.96], paint);
-        self.panel([1.55, 1.13, 0.], [0.44, 0.34, 1.46], GLASS);
-        self.plate(
-            vec3(1.4, 1.34, 0.),
-            vec3(0.69, 0.19, 1.42),
-            Quat::from_rotation_z(-0.34),
-            GUNMETAL,
+        self.armour(
+            vec3(0., 0.66, 0.),
+            vec3(3.6, 0.72, 2.32),
+            Quat::IDENTITY,
+            0.,
+            DARK,
         );
-        self.panel([1.79, 1.18, 0.], [0.09, 0.13, 0.81], light);
-        for x in [-1.61, -1.39, -1.17] {
-            self.panel([x, 1.46, 0.], [0.105, 0.08, 1.43], DARK);
-        }
+        self.armour(
+            vec3(-0.04, 1.14, 0.),
+            vec3(3.63, 0.55, 2.16),
+            Quat::IDENTITY,
+            0.17,
+            paint,
+        );
+        let rake = Quat::from_rotation_z(-0.36);
+        let bow = vec3(1.39, 1.44, 0.);
+        self.plate(bow, vec3(0.78, 0.21, 1.39), rake, GUNMETAL);
+        self.plate(
+            bow + rake * vec3(0.39, 0., 0.),
+            vec3(0.09, 0.18, 0.97),
+            rake,
+            GLASS,
+        );
+        self.plate(
+            bow + rake * vec3(0.44, 0., 0.),
+            vec3(0.04, 0.09, 0.81),
+            rake,
+            light,
+        );
         for side in [-1., 1.] {
-            self.plate(
-                vec3(0.45, 1.89, side * 0.28),
-                vec3(0.95, 0.22, 0.33),
-                Quat::from_rotation_y(side * 0.41),
-                GUNMETAL,
-            );
-            self.panel([-0.69, 1.82, 0.62 * side], [0.34, 0.21, 0.31], BONE);
-        }
-        for side in [-1., 1.] {
+            self.radiator(vec3(-1.36, 1.42, 0.33 * side), 0.264);
+            self.panel([1.75, 0.86, side * 0.5], [0.2, 0.32, 0.23], STEEL);
+            self.panel([1.85, 0.86, side * 0.5], [0.04, 0.15, 0.11], DARK);
+            self.panel([-1.78, 0.8, 0.41 * side], [0.16, 0.34, 0.52], GUNMETAL);
+            self.panel([-1.87, 0.8, 0.41 * side], [0.034, 0.19, 0.36], DARK);
+            let z = side * 1.19;
             for x in [-0.98, 0.98] {
-                self.panel([x, 0.53, side * 1.19], [1.78, 0.95, 0.79], DARK);
-                self.panel([x, 1., side * 1.19], [1.53, 0.44, 0.72], paint);
-                self.panel([x, 1.24, side * 1.2], [0.31, 0.05, 0.7], BONE);
-                for dx in [-0.47, 0., 0.47] {
-                    self.panel([x + dx, 0.48, side * 1.59], [0.21, 0.61, 0.06], STEEL);
+                self.armour(
+                    vec3(x, 0.82, z),
+                    vec3(1.79, 0.35, 0.85),
+                    Quat::IDENTITY,
+                    0.06,
+                    GUNMETAL,
+                );
+                self.armour(
+                    vec3(x, 1.07, z),
+                    vec3(1.72, 0.32, 0.78),
+                    Quat::IDENTITY,
+                    0.12,
+                    paint,
+                );
+                self.panel([x, 1.235, z], [0.24, 0.045, 0.58], BONE);
+                self.panel([x - 0.36, 1.235, z], [0.33, 0.055, 0.36], GUNMETAL);
+                for dx in [-0.46, -0.36, -0.26] {
+                    self.panel([x + dx, 1.27, z], [0.046, 0.03, 0.32], DARK);
+                }
+                for dx in [-0.48, 0., 0.48] {
+                    self.panel([x + dx, 0.75, side * 1.59], [0.44, 0.32, 0.09], paint);
                 }
             }
-            self.panel([1.83, 1., side * 1.16], [0.07, 0.21, 0.42], BONE);
+            self.panel([1.82, 0.94, z], [0.11, 0.23, 0.44], DARK);
+            self.panel([1.88, 0.94, z], [0.04, 0.107, 0.31], BONE);
         }
         for (radius, y, color) in [
             (1.07, 1.45, DARK),
@@ -600,7 +850,7 @@ pub(super) fn soldier(
 ) -> Mesh {
     let mut hull = Hull::default();
     hull.soldiers(
-        [0x269fff, 0xfa481d][team],
+        LIVERY[team],
         [AZURE, EMBER][team],
         stride,
         crouch,
@@ -611,12 +861,7 @@ pub(super) fn soldier(
 }
 
 pub(super) fn parts(team: usize, kind: Kind, stride: Option<f32>) -> Parts {
-    painted_parts(
-        kind,
-        stride,
-        [0x269fff, 0xfa481d][team],
-        [AZURE, EMBER][team],
-    )
+    painted_parts(kind, stride, LIVERY[team], [AZURE, EMBER][team])
 }
 
 /// Preview colours identify a faction before the player picks a team.
@@ -636,7 +881,9 @@ pub(super) fn preview(faction: usize, kind: Kind, troops: u32) -> Mesh {
         hull.soldiers(paint, light, None, 0., kind == Kind::JumpSquad, positions);
         hull.0.unwrap()
     } else {
-        painted_parts(kind, None, paint, light).assembled()
+        let mut model = painted_parts(kind, None, paint, light).assembled();
+        tracks::parked(&mut model, kind);
+        model
     }
 }
 
@@ -644,6 +891,7 @@ fn painted_parts(kind: Kind, stride: Option<f32>, paint: u32, light: u32) -> Par
     let mut hull = Hull::default();
     let mut mount = Hull::default();
     let mut barrel = Hull::default();
+    tracks::housings(&mut hull, kind);
     match kind {
         Kind::Scout => hull.scout(paint, light),
         Kind::Guard => hull.guard(paint),
@@ -659,7 +907,7 @@ fn painted_parts(kind: Kind, stride: Option<f32>, paint: u32, light: u32) -> Par
         | Kind::HunterCommand
         | Kind::HunterLaser
         | Kind::MissileTank => {
-            return tanks::build(kind, paint, light);
+            return tanks::build(kind, paint, light, hull);
         }
         Kind::Bike => hull.bike(paint, light),
         Kind::Squad | Kind::JumpSquad => hull.soldiers(
@@ -670,7 +918,7 @@ fn painted_parts(kind: Kind, stride: Option<f32>, paint: u32, light: u32) -> Par
             kind == Kind::JumpSquad,
             [(0., 0., true)],
         ),
-        Kind::Walker => hull.walker(paint, light, stride),
+        Kind::Walker => hull.0 = Some(walker::assembled(paint, light, stride)),
         Kind::Towed | Kind::TrackedAA | Kind::FieldGun => {
             let base = if kind != Kind::TrackedAA {
                 hull.panel([0., 0.54, 0.], [1.92, 0.42, 1.3], paint);
@@ -779,39 +1027,7 @@ fn painted_parts(kind: Kind, stride: Option<f32>, paint: u32, light: u32) -> Par
                 }
             }
         }
-        Kind::Lift | Kind::Jet => {
-            hull.scout(paint, light);
-            hull.panel([-1.85, 0.94, 0.], [2.2, 0.22, 0.35], STEEL);
-            hull.panel([-2.78, 1.14, 0.], [0.38, 0.65, 1.5], paint);
-            if matches!(kind, Kind::Lift) {
-                hull.panel([0., 1.64, 0.], [0.2, 0.74, 0.2], DARK);
-                for size in [[0.14, 0.06, 5.0], [4.5, 0.06, 0.14]] {
-                    mount.panel([0., 1.98, 0.], size, DARK);
-                }
-            } else {
-                for side in [-1., 1.] {
-                    hull.add(
-                        Cuboid::new(1.1, 0.17, 2.76).into(),
-                        Transform::from_xyz(-0.58, 0.81, side * 1.7)
-                            .with_rotation(Quat::from_rotation_y(-side * 0.52)),
-                        paint,
-                    );
-                    hull.plate(
-                        vec3(-0.78, 0.93, side * 2.02),
-                        vec3(0.41, 0.14, 1.98),
-                        Quat::from_rotation_y(-side * 0.52),
-                        BONE,
-                    );
-                    hull.plate(
-                        vec3(-1.19, 1.1, side * 0.88),
-                        vec3(1.27, 0.53, 0.51),
-                        Quat::from_rotation_y(0.),
-                        GUNMETAL,
-                    );
-                    hull.panel([-1.86, 1.1, side * 0.88], [0.18, 0.4, 0.39], light);
-                }
-            }
-        }
+        Kind::Lift | Kind::Jet => return aircraft::build(kind, paint, light),
         Kind::Base => {
             hull.panel([0., 0.12, 0.], [5.6, 0.24, 4.6], DARK);
             hull.panel([-0.8, 0.96, 0.], [3.2, 1.5, 3.6], STEEL);
@@ -828,9 +1044,40 @@ fn painted_parts(kind: Kind, stride: Option<f32>, paint: u32, light: u32) -> Par
         }
         Kind::Support => {
             hull.guard(paint);
-            hull.panel([-0.82, 1.87, 0.], [1.54, 0.61, 1.57], STEEL);
-            for x in [-1.16, -0.48] {
-                hull.panel([x, 2.19, 0.], [0.24, 0.1, 1.32], light);
+            // The light banks sit below the steel rails. The split frame
+            // leaves a dark cooling channel between them at tactical zoom.
+            hull.armour(
+                vec3(-0.82, 1.815, 0.),
+                vec3(1.58, 0.54, 1.65),
+                Quat::IDENTITY,
+                0.068,
+                GUNMETAL,
+            );
+            hull.panel([-0.82, 2.094, 0.], [0.29, 0.059, 1.1], DARK);
+            for rib in -3..=3 {
+                hull.panel(
+                    [-0.82, 2.128, rib as f32 * 0.145],
+                    [0.254, 0.069, 0.06],
+                    STEEL,
+                );
+            }
+            for side in [-1., 1.] {
+                let x = -0.82 + 0.34 * side;
+                hull.panel([x, 2.112, 0.], [0.34, 0.092, 1.2], DARK);
+                for dx in [-0.121, 0.121] {
+                    hull.panel([x + dx, 2.16, 0.], [0.063, 0.15, 1.14], STEEL);
+                }
+                for z in [-0.345, 0., 0.345] {
+                    hull.panel([x, 2.163, z], [0.118, 0.052, 0.222], light);
+                }
+                for z in [-0.534, -0.173, 0.173, 0.534] {
+                    hull.panel([x, 2.177, z], [0.208, 0.094, 0.081], paint);
+                }
+                let end = -0.82 + 0.72 * side;
+                for z in [-0.235, 0., 0.235] {
+                    hull.panel([end, 1.887, z], [0.142, 0.44, 0.131], paint);
+                }
+                hull.panel([-0.82, 1.838, 0.792 * side], [0.88, 0.24, 0.104], paint);
             }
         }
     }
@@ -962,6 +1209,33 @@ fn tracked_wheeled_and_dismounted_infantry_do_not_share_models() {
 }
 
 #[test]
+fn both_sides_of_transport_running_gear_rest_on_the_ground() {
+    for (kind, contact) in [
+        (Kind::Guard, &[-1.09, -0.1, 1.02][..]),
+        (Kind::SupplyTruck, &[-1.91, -0.9, 1.7][..]),
+        (Kind::Carrier, &[-1.65, 1.65][..]),
+    ] {
+        let body = parts(0, kind, None).body;
+        let points = body
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap();
+        assert!(points.iter().all(|p| p[1] >= -0.001));
+        for side in [-1., 1.] {
+            for x in contact {
+                assert!(
+                    points
+                        .iter()
+                        .any(|p| { (p[0] - x).abs() < 0.08 && p[1] < 0.001 && p[2] * side > 0.8 }),
+                    "{kind:?} floats at {x} on side {side}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn resupply_truck_has_a_distinct_long_cargo_bed() {
     let units = &isle_rules::catalog::catalog().units;
     let truck = classify(units.iter().find(|d| d.id == "support_truck").unwrap());
@@ -981,6 +1255,50 @@ fn resupply_truck_has_a_distinct_long_cargo_bed() {
 }
 
 #[test]
+fn support_lights_sit_below_their_protective_rims() {
+    let roof = model(0, Kind::Support);
+    let points = roof
+        .attribute(Mesh::ATTRIBUTE_POSITION)
+        .unwrap()
+        .as_float3()
+        .unwrap();
+    let bevy::mesh::VertexAttributeValues::Float32x4(colours) =
+        roof.attribute(Mesh::ATTRIBUTE_COLOR).unwrap()
+    else {
+        panic!("missing paint")
+    };
+    for x in [-1.16, -0.48] {
+        let mut lens = 0_f32;
+        let mut guard = 0_f32;
+        for (p, c) in points.iter().zip(colours) {
+            if (p[0] - x).abs() < 0.24 {
+                if c[2] > 1. {
+                    lens = lens.max(p[1]);
+                } else {
+                    guard = guard.max(p[1]);
+                }
+            }
+        }
+        assert!(lens > 2. && guard > lens, "lens at {lens}, rim at {guard}");
+    }
+}
+
+#[test]
+fn carrier_provides_a_clear_walking_strip_above_each_track() {
+    let body = parts(0, Kind::Carrier, None).body;
+    for side in [-1., 1.] {
+        assert!(
+            body.triangles().unwrap().any(|face| {
+                let [a, b, c] = face.vertices;
+                [a, b, c].iter().all(|p| p.y > 1. && p.z * side > 0.92)
+                    && (b - a).cross(c - a).y > 0.4
+            }),
+            "no continuous step over track on side {side}"
+        );
+    }
+}
+
+#[test]
 fn logistics_roof_stripes_leave_a_gap_in_the_middle() {
     for (kind, centre, roof) in [(Kind::Support, -0.82, 2.175), (Kind::Base, -0.8, 1.84)] {
         let mesh = model(0, kind);
@@ -994,6 +1312,52 @@ fn logistics_roof_stripes_leave_a_gap_in_the_middle() {
             }
         }
     }
+}
+
+#[test]
+fn planted_feet_compensate_for_body_travel_at_constant_speed() {
+    use std::f32::consts::TAU;
+    for side in [1., -1.] {
+        let phase = if side > 0. { 0. } else { 0.5 };
+        for i in 0..=8 {
+            let t = i as f32 / 16.;
+            let (x, lift) = step(Some((phase + t) * TAU), side);
+            assert!((x + 4. * t - 1.).abs() < 1e-5 && lift < 1e-5);
+        }
+    }
+}
+
+#[test]
+fn rifle_stays_in_front_of_the_armour_in_every_stride_pose() {
+    for i in 0..super::STEPS {
+        let phase = i as f32 * std::f32::consts::TAU / super::STEPS as f32;
+        let mesh = soldier(0, false, false, Some(phase), 0.);
+        let tip = mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap()
+            .iter()
+            .map(|p| p[0])
+            .fold(0., f32::max);
+        assert!((0.85..1.15).contains(&tip), "reach {tip}");
+    }
+}
+
+#[test]
+fn armour_panels_catch_light_on_their_edges_without_growing() {
+    let mut hull = Hull::default();
+    hull.panel([0.; 3], [2., 1., 1.], STEEL);
+    let mesh = hull.0.unwrap();
+    let mut volume = 0.;
+    for triangle in mesh.triangles().unwrap() {
+        let [a, b, c] = triangle.vertices;
+        assert!(a.abs().cmple(vec3(1., 0.5, 0.5)).all());
+        let weight = a.dot(b.cross(c));
+        assert!(weight > 0., "panel face is inside out");
+        volume += weight / 6.;
+    }
+    assert!((1.9..1.9999).contains(&volume), "{volume}");
 }
 
 #[test]

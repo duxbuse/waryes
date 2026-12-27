@@ -98,6 +98,7 @@ impl Gallery {
             })
             .collect::<Vec<[f32; 4]>>();
         panel.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+        panel.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.; 2]; panel.count_vertices()]);
         Self {
             backdrop: store(panel),
             displays,
