@@ -528,10 +528,14 @@ impl State {
         if d >= limit {
             return None;
         }
-        if !u.can_engage(target, d, slot, moved) || !self.visible(target) {
+        if !u.can_engage(target, d, slot, moved) {
             return None;
         }
-        ((u.indirect() && slot.is_none_or(|s| s == 0)) || self.direct_sight(u, target)).then_some(d)
+        // A blocked firing lane disqualifies a direct weapon even if a
+        // teammate spotted the target. Check that one ray before asking
+        // the whole team to search for a contact behind the obstruction.
+        let indirect = u.indirect() && slot.is_none_or(|s| s == 0);
+        ((indirect || self.direct_sight(u, target)) && self.visible(target)).then_some(d)
     }
 
     // A mount already tracking a second contact can finish its burst when
