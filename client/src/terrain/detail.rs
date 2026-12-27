@@ -53,7 +53,7 @@ mod tests {
         game.yaw = -game.yaw;
         assert_ne!(game.visible_world(), initial);
         tiles.update(&game, &board, false, |_, _| vec![]);
-        assert!(!tiles.pending.is_empty());
+        assert!(!tiles.scenery.pending.is_empty());
     }
 
     #[test]
@@ -69,7 +69,7 @@ mod tests {
             tiles.update(&game, &board, false, |_, _| {
                 panic!("removed visible tile before its replacement at {width} m")
             });
-            assert!(!tiles.pending.is_empty());
+            assert!(!tiles.scenery.pending.is_empty());
             let mut uploaded = false;
             while !uploaded {
                 tiles.update(&game, &board, false, |_, _| {
@@ -99,7 +99,7 @@ mod tests {
                 vec![]
             });
             assert!(uploaded <= 8, "uploaded {uploaded} tiles in one update");
-            assert!(tiles.pending.len() <= 16);
+            assert!(tiles.scenery.pending.len() <= 16);
             changed = false;
             assert!(
                 start.elapsed().as_secs() < 5,
@@ -107,14 +107,14 @@ mod tests {
             );
             std::thread::yield_now();
         }
-        assert!(tiles.loaded.len() > 8 && tiles.pending.is_empty());
+        assert!(tiles.scenery.loaded.len() > 8 && tiles.scenery.pending.is_empty());
         tiles.update(&game, &board, false, |_, _| panic!("rebuilt a static view"));
         game.zoom = game.zoom_for_width(1050.);
         tiles.update(&game, &board, false, |_, _| vec![]);
-        assert!(!tiles.pending.is_empty());
+        assert!(!tiles.scenery.pending.is_empty());
         game.zoom = 1.;
         tiles.update(&game, &board, false, |_, _| vec![]);
-        assert!(tiles.pending.is_empty() && tiles.loaded.is_empty());
+        assert!(tiles.scenery.pending.is_empty() && tiles.scenery.loaded.is_empty());
     }
 }
 
@@ -138,9 +138,14 @@ enum Detail {
 
 #[derive(Default)]
 pub(super) struct Tiles {
+    complete: Option<TileView>,
+    scenery: TileCache,
+}
+
+#[derive(Default)]
+struct TileCache {
     loaded: HashMap<IVec2, (Vec<Entity>, Detail)>,
     pending: HashMap<IVec2, Task<Geometry>>,
-    complete: Option<TileView>,
     detail: Detail,
 }
 
@@ -160,7 +165,7 @@ impl Tiles {
         };
         // Build individual boughs and full fence rails only at close zoom.
         // Leave room on either side of the switch for small wheel movements.
-        let close_limit = if self.detail == Detail::Close {
+        let close_limit = if self.scenery.detail == Detail::Close {
             560.
         } else {
             440.
@@ -201,7 +206,54 @@ impl Tiles {
                 .as_ivec2()
                 .min(IVec2::splat(24));
         }
-        let clear = changed || !enabled;
+        let budget = if fine { 2 } else { 8 };
+        let scenery = self.scenery.update(
+            [lo, hi],
+            detail,
+            changed || !enabled,
+            budget,
+            &mut replace,
+            |tile| {
+                let map = b.id;
+                let destroyed = if fine {
+                    (0..b.map.site_count())
+                        .map(|i| g.destroyed(i))
+                        .collect::<Vec<_>>()
+                } else {
+                    vec![]
+                };
+                AsyncComputeTaskPool::get().spawn(async move {
+                    let mut b = Board::new(map);
+                    b.ruins = destroyed;
+                    b.close_detail = detail == Detail::Close;
+                    let mut geo = Geometry::default();
+                    b.trees(&mut geo.land, tile, fine);
+                    b.scrub(&mut geo.land, tile, fine);
+                    if fine {
+                        b.undergrowth(&mut geo.land, tile);
+                        b.foreshore(&mut geo.land, tile);
+                        b.sleepers(&mut geo.land, tile);
+                        b.meadow_fences(&mut geo.land, tile);
+                        b.town_details(&mut geo, tile, |i| b.ruins[i]);
+                    }
+                    geo
+                })
+            },
+        );
+        self.complete = scenery.then_some(view);
+    }
+}
+
+impl TileCache {
+    fn update(
+        &mut self,
+        [lo, hi]: [IVec2; 2],
+        detail: Detail,
+        clear: bool,
+        budget: usize,
+        replace: &mut impl FnMut(Vec<Entity>, Geometry) -> Vec<Entity>,
+        mut build: impl FnMut(IVec2) -> Task<Geometry>,
+    ) -> bool {
         if self.detail != detail {
             // Cancel stale work, but keep each visible tile until its replacement arrives.
             self.pending.clear();
@@ -231,11 +283,12 @@ impl Tiles {
                 }
             }
         }
-        self.complete = missing.is_empty().then_some(view);
+        if missing.is_empty() {
+            return true;
+        }
         missing.sort_unstable_by_key(|&p| (2 * p - lo - hi).length_squared());
         // Build detail away from the input and drawing thread. Limit pending
         // meshes as well as uploads, with the nearest tiles taking precedence.
-        let budget = if fine { 2 } else { 8 };
         let mut uploads = 0;
         for tile in missing {
             if uploads < budget
@@ -246,33 +299,9 @@ impl Tiles {
                 self.loaded.insert(tile, (replace(previous, geo), detail));
                 uploads += 1;
             } else if self.pending.len() < 2 * budget {
-                self.pending.entry(tile).or_insert_with(|| {
-                    let map = b.id;
-                    let destroyed = if fine {
-                        (0..b.map.site_count())
-                            .map(|i| g.destroyed(i))
-                            .collect::<Vec<_>>()
-                    } else {
-                        vec![]
-                    };
-                    AsyncComputeTaskPool::get().spawn(async move {
-                        let mut b = Board::new(map);
-                        b.ruins = destroyed;
-                        b.close_detail = detail == Detail::Close;
-                        let mut geo = Geometry::default();
-                        b.trees(&mut geo.land, tile, fine);
-                        b.scrub(&mut geo.land, tile, fine);
-                        if fine {
-                            b.undergrowth(&mut geo.land, tile);
-                            b.foreshore(&mut geo.land, tile);
-                            b.sleepers(&mut geo.land, tile);
-                            b.meadow_fences(&mut geo.land, tile);
-                            b.town_details(&mut geo, tile, |i| b.ruins[i]);
-                        }
-                        geo
-                    })
-                });
+                self.pending.entry(tile).or_insert_with(|| build(tile));
             }
         }
+        false
     }
 }
