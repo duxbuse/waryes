@@ -5,7 +5,7 @@ pub(crate) use estate::{farm_at, farm_counts};
 mod fences;
 use fences::Fence;
 mod geometry;
-mod grain;
+pub(crate) mod grain;
 mod meadows;
 mod railways;
 mod roads;
@@ -70,7 +70,8 @@ fn advance(
 }
 
 #[derive(SystemParam)]
-pub(crate) struct Materials<'w> {
+pub(crate) struct Materials<'w, 's> {
+    detail: Local<'s, Option<Handle<wind::Surface>>>,
     plain: ResMut<'w, Assets<StandardMaterial>>,
     vegetation: ResMut<'w, Assets<wind::Surface>>,
     water: ResMut<'w, Assets<water::Surface>>,
@@ -79,6 +80,45 @@ pub(crate) struct Materials<'w> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn streamed_groves_keep_separate_meshes_and_share_one_material() {
+        let mut world = World::new();
+        world.init_resource::<Assets<Mesh>>();
+        world.init_resource::<Assets<StandardMaterial>>();
+        world.init_resource::<Assets<water::Surface>>();
+        world.init_resource::<Assets<wind::Surface>>();
+        let mut schedule = Schedule::default();
+        schedule.add_systems(
+            |mut commands: Commands,
+             mut meshes: ResMut<Assets<Mesh>>,
+             mut materials: Materials,
+             mut n: Local<usize>| {
+                // Separate frames exercise the same path as asynchronous tile uploads.
+                let mut detail = Geometry::default();
+                let p = Vec3::X * *n as f32;
+                detail.land.tri(p, p + Vec3::Y, p + Vec3::Z, 0x517a40);
+                detail.land.root(0, p.xz());
+                detail.spawn(
+                    &mut commands,
+                    &mut meshes,
+                    &mut materials,
+                    &grain::Grain::default(),
+                );
+                *n += 1;
+            },
+        );
+        schedule.run(&mut world);
+        schedule.run(&mut world);
+        let parts = world
+            .query::<(&Mesh3d, &MeshMaterial3d<wind::Surface>)>()
+            .iter(&world)
+            .map(|(m, s)| (m.id(), s.id()))
+            .collect::<Vec<_>>();
+        assert_eq!(parts.len(), 2);
+        assert_ne!(parts[0].0, parts[1].0);
+        assert_eq!(parts[0].1, parts[1].1);
+    }
 
     #[test]
     fn approaches_and_gate_lights_stop_at_the_playable_edge() {
@@ -464,12 +504,21 @@ impl Geometry {
             }
             let mut node = commands.spawn(Mesh3d(meshes.add(mesh)));
             if windy {
+                // Root positions, colour, wind and damage are in vertex data,
+                // mesh tags and the shared crater mask. Reuse one binding across
+                // streamed groves instead of preparing hundreds of copies when
+                // the mask changes. Textured layers and lamps have distinct finishes.
+                let make_surface = || wind::surface(material, grain, ground, woodland);
+                let surface = if self.grain_scale.is_none() && !glow && !ground && !woodland {
+                    materials
+                        .detail
+                        .get_or_insert_with(|| materials.vegetation.add(make_surface()))
+                        .clone()
+                } else {
+                    materials.vegetation.add(make_surface())
+                };
                 node.insert((
-                    MeshMaterial3d(
-                        materials
-                            .vegetation
-                            .add(wind::surface(material, grain, ground, woodland)),
-                    ),
+                    MeshMaterial3d(surface),
                     MeshTag::default(),
                     SurfaceMotion::Wind,
                 ));

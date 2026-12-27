@@ -34,7 +34,7 @@ fn grain(x: u32, y: u32) -> f32 {
     (h ^ (h >> 16)) as f32 / (u32::MAX as f32) - 0.5
 }
 /// Periodic value noise. Lattice frequencies are powers of two.
-pub(super) fn pigment(p: Vec2, nu: u32, nv: u32) -> f32 {
+pub(crate) fn pigment(p: Vec2, nu: u32, nv: u32) -> f32 {
     let t = p * vec2(nu as f32, nv as f32);
     let [i, j] = t.floor().as_ivec2().to_array().map(|v| v as u32);
     let [u, v] = (t - t.floor()).to_array().map(blend);
@@ -98,7 +98,7 @@ fn turf() -> Image {
 
 /// Bake a periodic greyscale albedo in linear space and filter the entire
 /// mip chain so subpixel features stay stable at tactical and overview zoom.
-pub(super) fn tile<const N: usize>(mut albedo: impl FnMut(Vec2) -> f32) -> Image {
+pub(crate) fn tile<const N: usize>(mut albedo: impl FnMut(Vec2) -> f32) -> Image {
     rgba::<N>(|p| {
         let level = (albedo(p) * 255.).clamp(20., 255.) as u8;
         [level, level, level, 255]

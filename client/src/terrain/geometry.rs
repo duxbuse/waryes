@@ -7,7 +7,7 @@ pub(super) struct Batch {
     pub(super) windy: bool,
     roots: Vec<(std::ops::Range<usize>, Vec2)>,
     normals: Vec<[f32; 3]>,
-    colors: Vec<[f32; 4]>,
+    pub(super) colors: Vec<[f32; 4]>,
 }
 impl Batch {
     // Opaque batches have a spare f32 in vertex colour. Store the bend
