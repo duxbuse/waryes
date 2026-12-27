@@ -17,8 +17,8 @@ use super::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use std::{fs, io::Write, path::PathBuf, time::Instant};
 
-// Keep staged scenes on Black Isle’s straight highway. Offsets are metres.
-const ROAD_X: f32 = -0.11 * maps::PLAYABLE_SIZE as f32;
+// Stage wide formations on the straight western approach, clear of the bridge.
+const ROAD_X: f32 = -0.42 * maps::PLAYABLE_SIZE as f32;
 
 #[derive(Resource)]
 struct Script {

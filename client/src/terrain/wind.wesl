@@ -10,6 +10,7 @@ import bevy_pbr::prepass::io::{Vertex, VertexOutput, decompress_vertex};
 @else
 import bevy_pbr::render::{
     forward_io::{Vertex, VertexOutput, FragmentOutput, decompress_vertex},
+    mesh_view_bindings::lights,
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
 };
@@ -22,6 +23,7 @@ import bevy_pbr::render::{
 @group(constants::MATERIAL_BIND_GROUP) @binding(104) var<uniform> layer: u32; // 0 props, 1 ground and crops, 2 woodland floor, 3 lamps
 @group(constants::MATERIAL_BIND_GROUP) @binding(105) var shingle: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(106) var soil_grain: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(107) var crowns: texture_2d<f32>;
 
 fn excavated(p: vec2<f32>) -> bool {
     let side = textureDimensions(damage).x;
@@ -56,14 +58,23 @@ fn vertex(input: Vertex) -> VertexOutput {
     let transform = mesh_functions::get_world_from_local(id);
     let rest = mesh_functions::mesh_position_local_to_world(transform, vec4<f32>(v.position, 1.0));
     let tag = mesh_functions::get_tag(id);
-    let field = v.color.a <= 0.0 && layer != 2u;
-    let foliage = v.color.a >= 2.0;
-    let height = select(v.color.a - 1.0, fract(v.color.a), foliage);
+    // Stand geometry adds four to the usual bend and leaf masks. Fence
+    // rails use nine and disappear once their verge fills less than a pixel.
+    let fence = v.color.a == 9.0;
+    let treetop = v.color.a >= 10.0;
+    let stand = v.color.a >= 4.0 && v.color.a < 9.0;
+    let bend_mask = select(v.color.a, v.color.a - 4.0, stand);
+    let alpha = select(bend_mask, 1.0, fence || treetop);
+    let level = f32((tag >> 20u) & 63u);
+    let crown = max(0.0, (level - 32.0) / 31.0);
+    let field = alpha <= 0.0 && layer != 2u;
+    let foliage = alpha >= 2.0;
+    let height = select(alpha - 1.0, fract(alpha), foliage);
     var position = rest;
     var light = 1.0;
-    if tag != 0u && layer != 2u && !field && height != 0.0 {
-        let strength = f32(tag >> 24u) / 255.0;
-        let t = f32(tag & 0x00ffffffu) / 256.0;
+    if (tag >> 26u) != 0u && layer != 2u && !field && height != 0.0 {
+        let strength = f32(tag >> 26u) / 63.0;
+        let t = f32(tag & 0x000fffffu) / 256.0;
         let p = rest.xz * metres;
         let grass = height < 0.0;
         let flutter = sin(dot(p, vec2<f32>(0.67, 0.39)) - t * select(2.6, 5.3, grass));
@@ -75,6 +86,33 @@ fn vertex(input: Vertex) -> VertexOutput {
         position += abs(height) * vec4<f32>(bend.x, -0.5 * dot(bend, bend), bend.y, 0.0);
         light += drag * select(0.72, 0.48, grass);
     }
+    // Move between the filtered, resident canopy and individual trees in
+    // both passes. Vary the transition by trunk, independent of tile edges.
+    if (stand || fence) && crown == 0.0 {
+        position = vec4<f32>(0.0, -100.0, 0.0, 1.0);
+    }
+    @if(VERTEX_UVS_B) {
+        if treetop {
+            // Keep the branches broad until there is another crown to
+            // replace them. Both colour and shadows use the same pivot.
+            let root = vec3<f32>(v.uv_b.x, rest.y - (v.color.a - 10.0), v.uv_b.y);
+            let amount = min(level / 32.0, 1.0 - smoothstep(0.0, 0.6, crown));
+            let spread = smoothstep(0.0, 0.24, amount) * (1.0 - 0.52 * smoothstep(0.0, 0.36, crown));
+            position = vec4<f32>(mix(root, rest.xyz, vec3<f32>(spread, amount, spread)), 1.0);
+        }
+        if stand && crown > 0.0 && crown < 1.0 {
+            let root = v.uv_b;
+            // Adjacent crowns rise in small groups. Keep a broad silhouette
+            // at the transition so the shadow cannot read as a black pin.
+            let delay = 0.15 + 0.10 * sin(dot(root, vec2<f32>(11.73, 7.51)))
+                + 0.05 * sin(dot(root, vec2<f32>(-5.37, 20.71)));
+            let weight = mix(crown, sqrt(crown), 0.62);
+            let growth = smoothstep(delay * 0.5, delay + 0.65, weight);
+            let base = vec3<f32>(root.x, rest.y - height, root.y);
+            let spread = smoothstep(delay * 0.15, 0.22 + delay * 0.44, weight);
+            position = vec4<f32>(mix(base, position.xyz, vec3<f32>(spread, growth, spread)), 1.0);
+        }
+    }
     // A whole tree shares a root. Collapse it in both passes so a felled
     // tree casts no shadow, including on tiles streamed after the strike.
     @if(VERTEX_UVS_B) {
@@ -84,8 +122,9 @@ fn vertex(input: Vertex) -> VertexOutput {
     }
     out.world_position = position;
     out.position = position_world_to_clip(position.xyz);
-    out.color = vec4<f32>(v.color.rgb * light, select(1.0, v.color.a, field));
-    if layer == 2u { out.color.a = v.color.a; }
+    out.color = vec4<f32>(v.color.rgb * light, select(1.0, alpha, field));
+    if layer == 2u { out.color.a = alpha; }
+    if treetop { out.color.a = 4.0; }
     @if(VERTEX_UVS_B) {
         @if(!PREPASS_PIPELINE) {
             out.uv_b = v.uv_b;
@@ -100,7 +139,7 @@ fn vertex(input: Vertex) -> VertexOutput {
         if foliage {
             // Attach the pattern to the unbent branch, including sloped sides.
             out.uv = rest.xz + rest.y * vec2<f32>(0.37, -0.26);
-            out.color.a = floor(v.color.a);
+            out.color.a = floor(alpha);
         }
     }
     @if(!PREPASS_PIPELINE || NORMAL_PREPASS_OR_DEFERRED_PREPASS)
@@ -163,7 +202,11 @@ fn fragment(v: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOutp
     var surface = pbr_input_from_standard_material(v, front);
     if layer == 3u {
         var lamp: FragmentOutput;
-        lamp.color = main_pass_post_lighting_processing(surface, surface.material.base_color);
+        // Blend tiny lit windows into their facades through sector zoom.
+        let footprint = max(length(dpdx(v.world_position.xyz)), length(dpdy(v.world_position.xyz))) * metres;
+        let exposure = 1.0 - 0.56 * smoothstep(0.28, 1.65, footprint);
+        let lamp_rgb = surface.material.base_color.rgb * exposure;
+        lamp.color = main_pass_post_lighting_processing(surface, vec4<f32>(lamp_rgb, 1.0));
         return lamp;
     }
     var colour = surface.material.base_color.rgb;
@@ -256,7 +299,22 @@ fn fragment(v: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOutp
         let du = dx_uv * (metres / 21.0);
         let dv = dy_uv * (metres / 21.0);
         let footprint = 21.0 * max(length(du), length(dv));
-        if v.color.a >= 2.0 && footprint < 0.85 {
+        if v.color.a > 3.5 {
+            // Light catches small overlapping boughs on the outer tiers.
+            let p = v.world_position.xyz * metres;
+            let branch = textureSampleGrad(crowns, turf_sampler,
+                (p.xz + vec2<f32>(0.34, -0.38) * p.y) / 204.0, dx / 280.0, dy / 280.0);
+            let n = branch.rg - 0.5;
+            let raised = min(1.0, f32((tag >> 20u) & 63u) / 32.0);
+            var light = 1.0;
+            if lights.n_directional_lights > 0u {
+                light = smoothstep(0.36, 0.88, lights.directional_lights[0].direction_to_light.y);
+            }
+            let slope = surface.N + vec3<f32>(n.x, 0.0, n.y) * 1.14;
+            surface.N = normalize(mix(vec3<f32>(0.0, 1.0, 0.0), slope, raised * (0.12 + 0.88 * light)));
+            let leaves = (branch.b - 0.52) * 0.77 + (branch.a - 0.5) * 0.15;
+            colour *= 1.0 + leaves * raised;
+        } else if v.color.a >= 2.0 && footprint < 0.85 {
             let detail = 1.0 - smoothstep(0.18, 0.85, footprint);
             let q = uv * 0.29;
             let u = du * 0.29;
@@ -278,12 +336,12 @@ fn fragment(v: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOutp
         }
     }
     let bank = v.color.a < -2.75;
-    if tag != 0u && layer != 2u && v.color.a <= 0.0 && (v.color.a > -1.5 || bank) {
+    if (tag >> 26u) != 0u && layer != 2u && v.color.a <= 0.0 && (v.color.a > -1.5 || bank) {
         // On continuous pasture, let the grass turn in patches. Leave
         // plough lines, the field boundary and the ground itself in place.
         let p = v.world_position.xz * metres;
-        let t = f32(tag & 0x00ffffffu) / 256.0;
-        let strength = f32(tag >> 24u) / 255.0;
+        let t = f32(tag & 0x000fffffu) / 256.0;
+        let strength = f32(tag >> 26u) / 63.0;
         let ripple = sin(dot(p, along) * 0.89 - t * 4.4 + 1.5 * sin(dot(p, across) * 0.48));
         let tilt = gust(p, t) + 0.12 * ripple;
         let pasture = v.color.a < 0.0;
@@ -294,6 +352,27 @@ fn fragment(v: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOutp
             colour *= 1.0 + detail * ground_detail(p, dx, dy, select(0.85, green, pasture), strength * tilt);
         }
         colour *= 1.0 + strength * turning;
+    }
+    // Bedrock follows the fold of the hill. Break the contour into short
+    // ledges with washes of scree below them. The relief texture carries
+    // filtered normals as well as height, so fissures average out on zoom.
+    if layer == 1u && abs(v.color.a + 1.0) < 0.1 {
+        let p = v.world_position.xz * metres;
+        let altitude = v.world_position.y * metres;
+        let slope = length(v.world_normal.xz);
+        let high = smoothstep(160.0, 560.0, altitude);
+        let exposure = max(smoothstep(0.09, 0.42, slope), high * 0.77);
+        if exposure > 0.0 {
+            let wash = textureSampleGrad(shingle, turf_sampler, p / 2140.0, dx / 2140.0, dy / 2140.0).a - 0.5;
+            let drift = vec2<f32>(0.42, 0.91) * (altitude + wash * 97.0);
+            let beds = textureSampleGrad(shingle, turf_sampler, (p + drift) / 1470.0, dx / 1470.0, dy / 1470.0) - 0.5;
+            let seam = sin(altitude * 0.096 + wash * 7.0 + beds.a * 2.3 + dot(p, vec2<f32>(0.007, -0.004)));
+            let ledge = smoothstep(0.21, 0.87, seam) * (1.0 - smoothstep(6.0, 18.0, pixel));
+            let stone = exposure * smoothstep(-0.15, 0.36, wash + beds.a * 0.68 + ledge * 0.23 + slope * 0.37);
+            let flint = mix(colour, vec3<f32>(0.145, 0.154, 0.166), 0.49);
+            colour = mix(colour, flint * (0.9 + 0.48 * beds.b + 0.21 * ledge), stone);
+            surface.N = normalize(surface.N - vec3<f32>(beds.r, 0.0, beds.g) * (0.52 * stone));
+        }
     }
     // Project across the tops and down the sides of the dark, wet slabs.
     let rock_uv = (v.world_position.xz + v.world_position.y * vec2<f32>(0.47, 0.72)) * metres;
@@ -357,6 +436,47 @@ fn fragment(v: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOutp
             litter = ground_detail(p, dx, dy, 1.0, 0.0);
             let moss = mottle.b * vec3<f32>(0.45, 0.26, -0.14) + 0.58 * mottle.g;
             colour *= max(vec3<f32>(0.24), 1.0 + detail * (litter + moss));
+        }
+        // At sector scale a single tree covers just two or three pixels.
+        // Group their silhouettes while retaining creases and sunlit faces.
+        // These repeats are in playable metres and stay fixed on the slope.
+        let groups = smoothstep(0.56, 0.98, pixel);
+        if groups > 0.0 {
+            // Always sample the sector canopy. On approach, add smaller
+            // crowns. Far out, switch that second sample to entire stands.
+            // Both weights go to zero at the changeover.
+            let scale = 1.0 / 844.0;
+            let cluster = textureSampleGrad(crowns, turf_sampler, p * scale, dx * scale * 0.78, dy * scale * 0.78);
+            let turn = mat2x2<f32>(0.8, -0.6, 0.6, 0.8);
+            let near = pixel < 2.4;
+            let k = select(1.0 / 2390.0, 1.0 / 435.0, near);
+            let other = textureSampleGrad(crowns, turf_sampler, turn * p * k, turn * dx * k * 0.78, turn * dy * k * 0.78);
+            let weight = select(smoothstep(2.4, 10.0, pixel), 0.72 * (1.0 - smoothstep(1.25, 2.4, pixel)), near);
+            let n = mix(cluster.rg - 0.5, transpose(turn) * (other.rg - 0.5), weight);
+            let h = mix(cluster.ba, other.ba, weight);
+            let vista = smoothstep(3.1, 6.5, length(dx));
+            let shade = clamp(1.0 + (h.x - 0.51) * (1.0 + 0.34 * vista) + (h.y - 0.5) * 0.23, 0.37, 1.66);
+            let amount = groups * smoothstep(0.03, 0.48, v.color.a);
+            // Expose a broken, sunlit silhouette beside clearings. Fade the
+            // shadows toward the edge so they never blacken the open ground.
+            cover *= 1.0 + groups * (h.x - 0.5) * (1.0 - smoothstep(0.3, 0.9, v.color.a));
+            colour *= mix(1.0, shade, amount);
+            // At grazing angles a full slope would turn each crown into
+            // alternating strips of shadow and orange glare across the trails.
+            var relief = 1.65;
+            if lights.n_directional_lights > 0u {
+                let sun = lights.directional_lights[0].direction_to_light;
+                relief = mix(0.26, 1.65 + 0.48 * vista, smoothstep(0.40, 0.82, sun.y));
+                if vista > 0.0 {
+                    // Compare the height of neighbouring stands towards the sun.
+                    let ray = sun.xz * 0.022;
+                    let a = textureSampleGrad(crowns, turf_sampler, p * scale + ray, dx * scale, dy * scale).b;
+                    let b = textureSampleGrad(crowns, turf_sampler, turn * (p * k + ray), turn * dx * k, turn * dy * k).b;
+                    let shade = smoothstep(0.0, 0.32, mix(a, b, weight) - h.x);
+                    colour *= 1.0 - 0.40 * shade * vista * amount;
+                }
+            }
+            surface.N = normalize(surface.N + vec3<f32>(n.x, 0.0, n.y) * (relief * amount));
         }
         // Fade to the actual pasture grain and tint along the rim.
         // The floor stays opaque so fog and smoke can sort above it.

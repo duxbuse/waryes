@@ -33,16 +33,12 @@ const SIDE: usize = 100 * STEP + 1;
 const MID: f32 = (SIDE / 2) as f32;
 pub const ROAD_RADIUS: f32 = 0.95;
 pub const HIGHWAY_WIDTH: f32 = 22.;
+/// Physical deck including a three-metre shoulder on each side, in playable metres.
+pub const BRIDGE_WIDTH: f32 = HIGHWAY_WIDTH + 6.;
 pub const LOCAL_WIDTH: f32 = 11.;
 pub const STREET_WIDTH: f32 = 13.;
-// Metre offsets and widths of the sheds behind each reinforcement gate.
-pub const GATE_SHEDS: [(f32, f32); 5] = [
-    (99., 56.),
-    (229., 64.),
-    (365., 42.),
-    (512., 52.),
-    (675., 60.),
-];
+/// Offset from the road centre in scenery metres, outside the widened verge.
+pub const GATEHOUSE_OFFSET: f32 = 39.;
 pub const WOODLAND_THRESHOLD: f32 = 0.1;
 /// Maximum horizontal spotting distance under a canopy or intact roof.
 pub const OVERHEAD_COVER_RANGE: f32 = 100.;
@@ -578,9 +574,33 @@ impl Map {
     pub fn road_distance(&self, p: Point) -> f32 {
         self.value(p, |s| s.road)
     }
-    /// Broad terrain corridor supporting the causeway and its shoulders.
+    /// Keep the broad clearance for land cover. Over water only the
+    /// built deck supports movement, even when it crosses a cell diagonally.
     pub fn road(&self, p: Point) -> bool {
         self.road_distance(p) <= self.size / 100. * ROAD_RADIUS
+            && (self.shore(p) >= 0. || self.on_deck(p))
+    }
+
+    pub fn bridge_radius(&self) -> f32 {
+        self.size * (BRIDGE_WIDTH * 0.5 / PLAYABLE_SIZE as f32)
+    }
+
+    fn nearest_highway(&self, p: Point) -> Option<[Point; 2]> {
+        self.roads
+            .iter()
+            .copied()
+            .min_by_key(|&edge| offset(p, edge).to_bits())
+    }
+
+    fn on_deck(&self, p: Point) -> bool {
+        // Interpolating unsigned distances on a 100 m lattice can miss
+        // a narrow bridge entirely. Use that lattice only to reject distant
+        // points, then project onto the actual centre line.
+        self.road_distance(p) <= self.size * 0.00354 + self.bridge_radius()
+            && self
+                .roads
+                .iter()
+                .any(|&edge| offset(p, edge) <= self.bridge_radius())
     }
     /// Interpolated metres to a secondary road or through-street.
     pub fn secondary_distance(&self, p: Point) -> f32 {
@@ -596,6 +616,6 @@ impl Map {
     /// The supporting terrain only. Use walkable for unit placement, or
     /// segment_open to test a move against the structures on top of it.
     pub fn ground(&self, p: Point) -> bool {
-        p.iter().all(|v| v.abs() <= self.size * 0.5) && (self.shore(p) >= 0. || self.road(p))
+        p.iter().all(|v| v.abs() <= self.size * 0.5) && (self.shore(p) >= 0. || self.on_deck(p))
     }
 }

@@ -80,12 +80,18 @@ impl Map {
     pub fn field_crosses_route(&self, lo: Vec2, hi: Vec2) -> bool {
         let centre = lo.midpoint(hi);
         let half = (hi - lo) * 0.5;
+        // On the scenery atlas the road and its shoulders occupy more
+        // design metres. Keep the same verge around the wider ribbon.
+        let extra = Vec2::splat((self.bridge_radius() - 19.).max(0.));
         self.water_lane_intersects(centre, half)
             || self.railway().intersects(centre, half, 22.)
             || self
                 .roads
                 .iter()
-                .chain(&self.secondary_roads)
+                .any(|&[a, b]| crosses(lo - extra, hi + extra, a.into(), b.into()))
+            || self
+                .secondary_roads
+                .iter()
                 .any(|&[a, b]| crosses(lo, hi, a.into(), b.into()))
     }
 }

@@ -15,6 +15,7 @@ pub(super) struct Grain {
     pub shingle: Handle<Image>,
     pub fields: Handle<Image>,
     pub woodland: Handle<Image>,
+    pub crowns: Handle<Image>,
 }
 impl Grain {
     pub fn load(images: &mut Assets<Image>) -> Self {
@@ -26,6 +27,7 @@ impl Grain {
             shingle: images.add(shingle()),
             fields: images.add(meadows::texture()),
             woodland: images.add(woods::texture()),
+            crowns: images.add(woods::canopy_relief()),
         }
     }
 }
@@ -100,8 +102,8 @@ fn ground() -> Image {
         0.76 + 0.34 * wind
             + 0.29 * drift
             + 0.27 * pigment(q, 64, 128)
-            + 0.22 * pigment(q, 256, 256)
-            + grit * 0.25
+            + 0.15 * pigment(q, 256, 256)
+            + grit * 0.09
     })
 }
 
@@ -211,4 +213,25 @@ fn material_wraps_and_has_every_mipmap() {
         .map(|k| (1024 >> k as usize) * (1024 >> k as usize))
         .sum();
     assert_eq!(image.data.unwrap().len(), pixels * 4);
+}
+
+#[test]
+fn soil_grain_stays_quieter_than_broad_changes_in_the_pasture() {
+    let image = ground();
+    let data = image.data.as_ref().unwrap();
+    let difference = |step: usize| {
+        let (mut sum, mut count) = (0u64, 0u64);
+        for row in data.as_chunks::<{ 4 * 1024 }>().0.iter().take(1024) {
+            for x in (0..1024 - step).step_by(4) {
+                sum += u64::from(row[x * 4].abs_diff(row[(x + step) * 4]));
+                count += 1;
+            }
+        }
+        sum as f32 / count as f32
+    };
+    let (grain, wash) = (difference(1), difference(48));
+    assert!(
+        grain * 2.5 < wash,
+        "single texel {grain}, broad spacing {wash}"
+    );
 }

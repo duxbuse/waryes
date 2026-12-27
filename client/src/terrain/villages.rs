@@ -2,7 +2,9 @@
 //! Yard lights and streets use metre dimensions within the district.
 use super::*;
 mod architecture;
+mod district;
 mod farms;
+use district::{City, Finish};
 mod metropolis;
 mod plan;
 mod rail;
@@ -78,6 +80,7 @@ impl Board {
         let site = &self.map.buildings[id];
         let settlement = site.settlement;
         let layout = self.layout(id);
+        let city = City::new(site, &layout.blocks, self.scale, id);
         if settlement.is_city() {
             self.railyard(geo, id, ruined, detail);
         }
@@ -129,6 +132,19 @@ impl Board {
                     b'o' => 0x5f636c,
                     _ => 0x514d56,
                 };
+                let paint = if !ruined
+                    && city.finish != Finish::Inland
+                    && !matches!(kind, b'p' | b'+' | b'r' | b'b' | b'c')
+                {
+                    let strength = if matches!(kind, b'i' | b'x') {
+                        0.76
+                    } else {
+                        0.52
+                    };
+                    mix(paint, city.finish.palette()[2], strength)
+                } else {
+                    paint
+                };
                 self.paving(
                     &mut geo.land,
                     block.edge,
@@ -137,7 +153,10 @@ impl Board {
                 );
             }
             if matches!(kind, b'x' | b'i') {
-                self.metropolis(geo, block, settlement, seed, ruined, detail);
+                if detail.is_none() && !ruined && seed % 4 != 1 {
+                    self.service_bay(&mut geo.land, block, seed, city.finish);
+                }
+                self.metropolis(geo, block, city, seed, ruined, detail);
                 continue;
             }
             if kind == b'+' || kind == b'p' {
@@ -145,7 +164,7 @@ impl Board {
                     if kind == b'+' {
                         self.courtyard(geo, centre, size, site.style);
                     } else {
-                        self.park(geo, centre, size, seed);
+                        self.park(geo, centre, size, seed, city.finish);
                     }
                 }
                 continue;
@@ -215,13 +234,23 @@ impl Board {
         }
     }
 
-    fn park(&self, geo: &mut Geometry, p: Vec2, size: Vec2, seed: usize) {
+    fn park(&self, geo: &mut Geometry, p: Vec2, size: Vec2, seed: usize, finish: Finish) {
         let u = self.scale.recip();
         let h = size * 0.5 - Vec2::splat(13. * u);
         if !seed.is_multiple_of(3) {
             let ring = |n: usize, radius: f32| {
                 let angle = std::f32::consts::TAU * n as f32 / 20.;
-                p + vec2(angle.cos(), -angle.sin()) * h * radius
+                let d = vec2(angle.cos(), -angle.sin());
+                // Formal parterres in the exchange and walled gardens.
+                // Retain the existing shade trees and approaches.
+                let contour = match (finish, seed % 5) {
+                    (Finish::Slate | Finish::Harbour, _) | (_, 1) => d / d.abs().max_element(),
+                    (Finish::Brick | Finish::Copper, _) | (_, 2) => {
+                        d / (d.abs().element_sum() * 0.80)
+                    }
+                    _ => d,
+                };
+                p + contour * h * radius
             };
             // A promenade encircles an ornamental pool or wooded garden.
             let pool = seed % 3 == 1;
@@ -286,9 +315,13 @@ impl Board {
         geo.land.root(start, p);
     }
     fn slab(&self, land: &mut Batch, centre: Vec2, size: Vec2, shade: u32) {
+        self.slab_at(land, centre, size, 0.70, shade);
+    }
+
+    fn slab_at(&self, land: &mut Batch, centre: Vec2, size: Vec2, lift: f32, shade: u32) {
         let corners = [vec2(-1., -1.), vec2(-1., 1.), vec2(1., 1.), vec2(1., -1.)]
             .map(|v| centre + v * size * 0.5);
-        self.drape(land, corners, 0.70, shade);
+        self.drape(land, corners, lift, shade);
     }
 
     fn lamp(&self, geo: &mut Geometry, at: Vec2) {
@@ -354,14 +387,70 @@ impl Board {
         let u = self.scale.recip();
         let half = cell * 0.5 - Vec2::splat(7. * u);
         let stone = &mut geo.land;
-        let paving = |stone: &mut Batch, size: Vec2, shade| {
-            let corners = [vec2(-1., -1.), vec2(-1., 1.), vec2(1., 1.), vec2(1., -1.)]
-                .map(|v| centre + v * size * 0.5);
-            self.drape(stone, corners, 0.76, shade);
+        let seed = woods::pattern((centre * self.scale).round().as_ivec2()) as usize;
+        let hamlet = style == Style::Hamlet;
+        let stonework = if hamlet {
+            mix(
+                [0x947464, 0x7e7468, 0xa19478, 0x75685d][seed % 4],
+                self.paint.road,
+                0.22,
+            )
+        } else {
+            0x968374
         };
-        paving(stone, vec2(17. * u, half.y * 2.), 0x968374);
-        paving(stone, vec2(half.x * 2., 16. * u), 0x968374);
-        paving(stone, half.min(Vec2::splat(110. * u)), 0x968374);
+        // Four open approaches stay aligned with the gates. The paving
+        // between them varies from a small clipped square to a long green.
+        let path = if hamlet {
+            8. + (seed % 3) as f32 * 2.
+        } else {
+            16.
+        };
+        self.slab_at(stone, centre, vec2(path * u, half.y * 2.), 0.56, stonework);
+        self.slab_at(stone, centre, vec2(half.x * 2., path * u), 0.65, stonework);
+        if hamlet {
+            let (extent, bevel) = [
+                (vec2(0.38, 0.60), 0.88),
+                (vec2(0.53, 0.62), 0.40),
+                (vec2(0.70, 0.44), 0.77),
+                (vec2(0.62, 0.73), 0.23),
+            ][(seed / 5) % 4];
+            let span = (half * extent).min(Vec2::splat(60. * u));
+            let edge = [
+                vec2(-1., -bevel),
+                vec2(-1., bevel),
+                vec2(-bevel, 1.),
+                vec2(bevel, 1.),
+                vec2(1., bevel),
+                vec2(1., -bevel),
+                vec2(bevel, -1.),
+                vec2(-bevel, -1.),
+            ]
+            .map(|v| v * span);
+            for i in 0..8 {
+                let a = edge[i];
+                let b = edge[(i + 1) % 8];
+                self.drape(
+                    stone,
+                    [centre, centre + a, centre + b, centre],
+                    0.76,
+                    stonework,
+                );
+                self.drape(
+                    stone,
+                    [a, 1.07 * a, 1.07 * b, b].map(|v| centre + v),
+                    0.76,
+                    tint(stonework, 1.18),
+                );
+            }
+        } else {
+            self.slab_at(
+                stone,
+                centre,
+                half.min(Vec2::splat(110. * u)),
+                0.76,
+                stonework,
+            );
+        }
         for sign in [-1., 1.] {
             let at = |x, z| centre + vec2(x * sign, z);
             let x = half.x * 0.94;
@@ -530,23 +619,44 @@ impl Board {
         if far - near < 9. * u || right - left < 14. * u {
             return;
         }
-        let n = 3 + plot.variant % 3;
-        let width = (right - left) / n as f32;
+        let seed = woods::pattern((p * self.scale).round().as_ivec2()) as usize;
+        let across = seed.is_multiple_of(3) && far - near > 22. * u;
+        let split = seed % 3 == 1 && right - left > 30. * u && far - near > 18. * u;
+        let n = if split { 2 } else { 3 + (seed / 5) % 2 };
+        let bed = |x: f32, z: f32| {
+            let (x, z) = if across { (z, x) } else { (x, z) };
+            at(left + (right - left) * x, near + (far - near) * z)
+        };
+        // Alternate kitchen gardens, transverse strips and two paired
+        // allotments with a central footpath. Match neighbouring crops.
+        let palette = [
+            [0x53673f, 0x856548, 0x747841, 0x97834d],
+            [0x516240, 0x697b48, 0x4a5833, 0x83784d],
+            [0x987643, 0x9c884d, 0x766342, 0x59633b],
+        ][(seed / 17) % 3];
         for i in 0..n {
-            let a = left + width * i as f32;
-            let b = a + width * 0.88;
-            let tone = (plot.variant + i) % 4;
-            let color = if self.id == 3 {
-                tint(0x798b90, 0.83 + 0.09 * tone as f32)
-            } else {
-                [0x567041, 0x856548, 0x414e32, 0x97834d][tone]
-            };
-            self.drape(
-                land,
-                [at(a, near), at(a, far), at(b, far), at(b, near)],
-                0.82,
-                color,
-            );
+            let a = i as f32 / n as f32;
+            let b = (i as f32 + 0.91) / n as f32;
+            for j in 0..=usize::from(split) {
+                let tone = (seed + i + j * 2) % 4;
+                let color = if self.id == 3 {
+                    tint(0x798b90, 0.83 + 0.09 * tone as f32)
+                } else {
+                    palette[tone]
+                };
+                let z = j as f32 * 0.55;
+                let end = if split {
+                    z + 0.45
+                } else {
+                    1. - 0.085 * (tone % 3) as f32
+                };
+                self.drape(
+                    land,
+                    [bed(a, z), bed(a, end), bed(b, end), bed(b, z)],
+                    0.82,
+                    color,
+                );
+            }
         }
     }
 
@@ -568,8 +678,11 @@ impl Board {
             );
             if matches!(plot.kind, b'h' | b's' | b'k') {
                 self.forecourt(geo, p, lot, plot);
-            } else if plot.kind == b'm' {
-                self.stalls(geo, p, lot, plot);
+            } else {
+                self.frontage(&mut geo.land, p, lot, plot);
+                if plot.kind == b'm' {
+                    self.stalls(geo, p, lot, plot);
+                }
             }
             let rotated = lot.y > lot.x;
             let orient = |x, y| if rotated { vec2(y, x) } else { vec2(x, y) };
@@ -592,16 +705,18 @@ impl Board {
         if !industrial {
             geo.land.pasture(start);
             self.back_garden(&mut geo.land, p, lot, plot);
+            let gate = vec2(plot.centre.x, p.y + h.y - 2. * u);
+            let apron = plot.centre + Vec2::Y * plot.footprint.y * 0.5;
+            let dx = Vec2::X * 2.1 * u;
+            self.drape(
+                &mut geo.land,
+                [apron - dx, gate - dx, gate + dx, apron + dx],
+                0.94,
+                0x968979,
+            );
+        } else {
+            self.frontage(&mut geo.land, p, lot, plot);
         }
-        let gate = vec2(plot.centre.x, p.y + h.y - 2. * u);
-        let apron = plot.centre + Vec2::Y * plot.footprint.y * 0.5;
-        let dx = Vec2::X * (if industrial { 7. } else { 2.1 } * u);
-        self.drape(
-            &mut geo.land,
-            [apron - dx, gate - dx, gate + dx, apron + dx],
-            0.94,
-            0x968979,
-        );
         if !v.is_multiple_of(4) {
             let a = p - h + Vec2::splat(3.5 * u);
             self.wall(&mut geo.land, a, a + Vec2::X * (lot.x - 7. * u));
@@ -858,7 +973,10 @@ impl Board {
                 IRON,
             );
         } else {
-            let roof = if self.id == 3 && id % 3 == 1 {
+            let finish = Finish::new(building.name);
+            let roof = if finish != Finish::Inland {
+                finish.palette()[1]
+            } else if self.id == 3 && id % 3 == 1 {
                 0xd0d0d4
             } else if id % 4 == 1 {
                 0x524b58
@@ -866,7 +984,13 @@ impl Board {
                 self.paint.roof
             };
             match building.style {
-                Style::Keep => ruin::tower(stone, lights, origin, 0.44),
+                Style::Keep => ruin::tower(
+                    stone,
+                    lights,
+                    origin,
+                    0.44,
+                    belfries::Belfry::new(building.name, id),
+                ),
                 Style::Tank => {
                     for (height, offset, radius, paint) in [
                         (1.42, 0., 0.95, 0x786768),
@@ -959,22 +1083,37 @@ impl Board {
                     let r = w * 0.57;
                     let l = d * 0.57;
                     let ridge = if church { h + 1.02 } else { h + 0.62 };
+                    // Slate hips and clay gables alternate between hamlets.
+                    // Their eaves, surveyed footprint and ridge height agree.
+                    let seed = woods::pattern(Vec2::from(building.pos).round().as_ivec2()) as usize;
+                    let hip = building.settlement.is_farm() && seed.is_multiple_of(2);
+                    let crest = if hip { l * 0.52 } else { l };
+                    let roof = if building.settlement.is_farm() && self.id != 3 {
+                        mix(
+                            [0x44535b, 0xa05839, 0x54736e, 0x986448][seed % 4],
+                            roof,
+                            0.26,
+                        )
+                    } else {
+                        roof
+                    };
+                    let end = if hip { tint(roof, 0.78) } else { MORTAR };
                     for sign in [-1., 1.] {
                         let a = at(-r, h, sign * l);
                         let b = at(r, h, sign * l);
-                        let c = at(0., ridge, sign * l);
+                        let c = at(0., ridge, sign * crest);
                         if sign > 0. {
-                            stone.tri(a, b, c, MORTAR)
+                            stone.tri(a, b, c, end)
                         } else {
-                            stone.tri(a, c, b, MORTAR)
+                            stone.tri(a, c, b, end)
                         }
                         let outer = at(sign * r, h, sign * l);
                         let inner = at(sign * r, h, -sign * l);
                         stone.quad(
                             outer,
                             inner,
-                            at(0., ridge, -sign * l),
-                            at(0., ridge, sign * l),
+                            at(0., ridge, -sign * crest),
+                            at(0., ridge, sign * crest),
                             roof,
                         );
                         lights.block(
@@ -999,7 +1138,7 @@ impl Board {
                             MORTAR,
                         );
                     }
-                    stone.block(at(0., ridge, 0.), vec3(0.13, 0.11, l * 2.11), IRON);
+                    stone.block(at(0., ridge, 0.), vec3(0.13, 0.11, crest * 2.11), IRON);
                     for x in [-1., 1.] {
                         stone.block(
                             at(x * w * 0.49, h * 0.52, d * 0.48),
@@ -1011,8 +1150,13 @@ impl Board {
                         let belfry = at(0., ridge - 0.52, -0.57);
                         stone.block(belfry + Vec3::Y * 0.5, vec3(0.78, 1.1, 0.78), MORTAR);
                         stone.block(belfry + Vec3::Y * 1.02, vec3(0.94, 0.12, 0.94), STONE);
-                        stone.taper(belfry + Vec3::Y * 1.08, 0.69, 0.21, 0.83, 8, IRON);
-                        stone.taper(belfry + Vec3::Y * 1.91, 0.23, 0., 0.86, 8, roof);
+                        belfries::Belfry::new(building.name, id).install(
+                            stone,
+                            lights,
+                            belfry + Vec3::Y * 1.08,
+                            0.69,
+                            1.69,
+                        );
                         lights.block(belfry + vec3(0., 0.7, 0.41), vec3(0.13, 0.19, 0.04), LIGHT);
                     } else {
                         stone.block(at(-0.46, h + 0.36, -0.31), vec3(0.29, 0.78, 0.29), MORTAR);
@@ -1743,5 +1887,32 @@ fn street_trees_in_every_courtyard_are_solid() {
                 "walkable courtyard tree at {p}"
             );
         }
+    }
+}
+
+#[test]
+fn paired_fortresses_have_distinct_skylines_and_still_collapse() {
+    for (id, pair) in [
+        (0, ["Lockfast", "South Bastion"]),
+        (4, ["Lantern Hold", "The Ramparts"]),
+    ] {
+        let board = Board::new(id);
+        let counts = pair.map(|name| {
+            let (i, fort) = board
+                .map
+                .buildings
+                .iter()
+                .enumerate()
+                .find(|(_, b)| b.name == name)
+                .unwrap();
+            let roof = |destroyed| {
+                let mut geo = Geometry::default();
+                board.landmark(&mut geo, fort, i, destroyed);
+                geo.land.points.len()
+            };
+            assert!(roof(true) < roof(false));
+            roof(false)
+        });
+        assert_ne!(counts[0], counts[1]);
     }
 }

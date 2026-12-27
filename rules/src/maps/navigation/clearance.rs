@@ -23,6 +23,22 @@ impl Clearance {
             c: nw + x * east + z * south + cross * x * z,
         }
     }
+    // Squared clearance to a straight deck. The closest points at the
+    // two ends of the step define a line on the roadway, so the full step
+    // stays supported wherever this polynomial is nonnegative.
+    fn deck(radius: f64, from: Point, to: Point, edge: [Point; 2]) -> Self {
+        let [a, b] = [from, to].map(|p| {
+            let [x, z] = project(p, edge);
+            [f64::from(p[0] - x), f64::from(p[1] - z)]
+        });
+        let [u, v] = [b[0] - a[0], b[1] - a[1]];
+        Self {
+            a: -u * u - v * v,
+            b: -2. * (a[0] * u + a[1] * v),
+            c: radius * radius - a[0] * a[0] - a[1] * a[1],
+        }
+    }
+
     fn at(self, t: f64) -> f64 {
         (self.a * t + self.b) * t + self.c
     }
@@ -140,26 +156,40 @@ impl Map {
         };
         let [x, z] = grid(from);
         let [u, v] = grid(to);
-        let radius = f64::from(self.size / 100. * ROAD_RADIUS);
+        let radius = self.bridge_radius();
         across_cells(
             [x, z],
             [u - x, v - z],
             SIDE - 1,
-            |i, j, start, delta, _, _| {
+            |i, j, start, delta, t, dt| {
                 let k = j * SIDE + i;
                 let cell = [k, k + 1, k + SIDE, k + SIDE + 1].map(|id| &self.samples[id]);
-                if cell.iter().all(|s| f64::from(s.road) <= radius) {
+                let bank = self.banks[k].as_ref().filter(|bank| bank.mixed);
+                if bank.is_none() && cell.iter().all(|s| s.shore >= 0.) {
                     return true;
                 }
-                let road = Clearance::along(cell.map(|s| radius - f64::from(s.road)), start, delta);
-                if let Some(bank) = &self.banks[k]
-                    && bank.mixed
+                // Each wet atlas cell meets at most one highway. Far
+                // from it, use land clearance alone.
+                let mut road = Clearance {
+                    a: 0.,
+                    b: 0.,
+                    c: -1.,
+                };
+                if cell.iter().any(|s| s.road <= radius + self.size * 0.00354)
+                    && let Some(edge) =
+                        self.nearest_highway(interpolate(from, to, (t + dt * 0.5) as f32))
                 {
+                    road = Clearance::deck(
+                        f64::from(radius),
+                        interpolate(from, to, t as f32),
+                        interpolate(from, to, (t + dt) as f32),
+                        edge,
+                    );
+                }
+                if let Some(bank) = bank {
                     return bank.passable(start, delta, road, f64::from(self.size / 100.));
                 }
-                cell.iter().all(|s| s.shore >= 0.)
-                    || Clearance::along(cell.map(|s| f64::from(s.shore)), start, delta)
-                        .covered(road)
+                Clearance::along(cell.map(|s| f64::from(s.shore)), start, delta).covered(road)
             },
         )
     }

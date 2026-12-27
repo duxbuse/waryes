@@ -1654,6 +1654,7 @@ fn queued_formation_loads_two_guns_then_drives_unloads_and_fires() {
     }
     g.perform(Action::Vote);
     let sim = g.sim.as_mut().unwrap();
+    // The 120 m line needs dry ground on both sides of the highway.
     let mut trucks = Vec::new();
     for (u, z) in sim
         .units
@@ -1661,7 +1662,7 @@ fn queued_formation_loads_two_guns_then_drives_unloads_and_fires() {
         .filter(|u| u.owner == 0 && u.present())
         .zip([-60., 60.])
     {
-        u.pos = [-2200., z];
+        u.pos = [-8900., z];
         trucks.push(u.id);
     }
     assert_eq!(trucks.len(), 2);
@@ -1677,13 +1678,13 @@ fn queued_formation_loads_two_guns_then_drives_unloads_and_fires() {
         assert_eq!(g.unit(gun).unwrap().orders, [Command::Mount(truck)]);
     }
     g.zoom = g.zoom_for_width(700.);
-    g.focus_point([-1800., 0.]);
+    g.focus_point([-8500., 0.]);
     let mut mouse = ButtonInput::default();
-    g.cursor = Some(g.project([-1800., -60.]));
+    g.cursor = Some(g.project([-8500., -60.]));
     mouse.press(MouseButton::Right);
     g.pointer(&mouse, true);
     mouse.clear();
-    g.cursor = Some(g.project([-1800., 60.]));
+    g.cursor = Some(g.project([-8500., 60.]));
     g.pointer(&mouse, true);
     let slots = g.formation_preview();
     assert_eq!(slots.len(), 2);
@@ -1702,7 +1703,7 @@ fn queued_formation_loads_two_guns_then_drives_unloads_and_fires() {
     }
     tap(&mut g, &[ShiftLeft, KeyQ]);
     tap(&mut g, &[KeyT]);
-    let aim = [-600., 0.];
+    let aim = [-7300., 0.];
     g.target(aim, true, None);
     let mut paired = false;
     for _ in 0..90 * HZ {

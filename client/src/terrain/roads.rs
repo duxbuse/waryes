@@ -1,7 +1,15 @@
 //! Dimensions are metres. Only the distant route overlay uses a wider stroke.
 use super::*;
+mod crossings;
+mod embankment;
 
 pub(crate) use maps::{HIGHWAY_WIDTH as PAVEMENT, LOCAL_WIDTH as LOCAL_PAVEMENT};
+
+// The scenery atlas is larger than the match. The highway and its
+// bridge use the same playable width on both sides of that conversion.
+fn highway_width(map: &Map) -> f32 {
+    PAVEMENT * (map.size / maps::PLAYABLE_SIZE as f32)
+}
 
 // Quantise the map key to half-octaves so a scroll gesture needn't rebuild
 // the markings at every frame. Street and neighbourhood views use real widths.
@@ -26,7 +34,7 @@ pub(crate) fn near_lane(map: &Map, p: Vec2, local: bool, margin: f32) -> bool {
             LOCAL_PAVEMENT,
         )
     } else {
-        (&map.roads, map.road_distance(p.into()), PAVEMENT)
+        (&map.roads, map.road_distance(p.into()), highway_width(map))
     };
     let radius = width * 0.5 + margin;
     distance <= map.size * 0.00354 + radius
@@ -157,7 +165,13 @@ impl Board {
             let [a, b] = road.map(|p| Vec2::from(p) / self.scale);
             self.road_run(geo, a, b);
             for p in [a, b] {
-                self.road_cap(&mut geo.land, p, PAVEMENT * 0.5, 0.47, 0x57595c);
+                self.road_cap(
+                    &mut geo.land,
+                    p,
+                    highway_width(self.map) * 0.5,
+                    0.47,
+                    0x57595c,
+                );
             }
         }
         for &road in &self.map.secondary_roads {
@@ -165,7 +179,6 @@ impl Board {
             for (width, height, paint) in [
                 (LOCAL_PAVEMENT + 4., 0.23, 0x887565),
                 (LOCAL_PAVEMENT, 0.37, 0x504c4b),
-                (0.35, 0.50, 0xc5ab77),
             ] {
                 self.drape(
                     &mut geo.land,
@@ -174,6 +187,7 @@ impl Board {
                     paint,
                 );
             }
+            self.lane_paint(&mut geo.land, lane, LOCAL_PAVEMENT);
             for [start, end] in [road, [road[1], road[0]]] {
                 if let Some(site) = self
                     .map
@@ -259,7 +273,12 @@ impl Board {
                 (pixel * 1.44).max(LOCAL_PAVEMENT),
                 1.1,
             ),
-            (&self.map.roads, 0xf7cb84, (pixel * 2.02).max(PAVEMENT), 1.8),
+            (
+                &self.map.roads,
+                0xf7cb84,
+                (pixel * 2.02).max(highway_width(self.map)),
+                1.8,
+            ),
         ] {
             for &road in segments {
                 let lane = road.map(|p| Vec2::from(p) * metre);
@@ -281,39 +300,26 @@ impl Board {
     }
 
     pub(super) fn road_run(&self, geo: &mut Geometry, a: Vec2, b: Vec2) {
-        let u = self.scale.recip();
-        let across = (b - a).normalize().perp() * u;
+        self.lane_paint(&mut geo.land, [a, b], highway_width(self.map));
+        let across = (b - a).normalize().perp() / water::METRES;
         let n = (a.distance(b) / 0.48).ceil() as usize;
         for i in 0..n {
             let p = a.lerp(b, i as f32 / n as f32);
             let q = a.lerp(b, (i + 1) as f32 / n as f32);
             let bridge = self.shore((p + q) * 0.5) < 0.05;
+            self.embankment(&mut geo.land, p, q);
             let mut stripe = |offset: f32, width: f32, h, paint| {
                 let l = across * (offset - width * 0.5);
                 let r = across * (offset + width * 0.5);
                 self.drape(&mut geo.land, [p + l, p + r, q + r, q + l], h, paint);
             };
-            if bridge {
-                // Retaining walls and parallel service strips break up the
-                // broad crossing. The whole causeway remains passable.
-                for side in [-1., 1.] {
-                    for d in [65., 340., 715.] {
-                        stripe(d * side, 11., 0.2, 0x414954);
-                        stripe((d + 14.) * side, 3., 0.21, 0x998367);
-                    }
-                }
-            }
-            stripe(0., PAVEMENT + 5., 0.24, 0x917f6b);
+            stripe(0., PAVEMENT + 3., 0.24, 0x917f6b);
             stripe(0., PAVEMENT, 0.4, if bridge { 0x555561 } else { 0x49494c });
-            stripe(0., 0.65, 0.57, 0xc9a96b);
-            for side in [-1., 1.] {
-                stripe(side * 9.4, 0.45, 0.58, 0xbbb7aa);
-            }
             // A pair of small lamps every few hundred metres, not a single
             // beacon on the scale of a whole interchange.
             if bridge || i % 3 == 0 {
                 for side in [-1., 1.] {
-                    self.road_light(geo, p + across * (side * 14.));
+                    self.road_light(geo, p + across * (side * 12.6));
                 }
             }
         }
@@ -418,4 +424,75 @@ fn arriving_at_a_district_has_lit_verges_and_clear_pavement() {
             );
         }
     }
+}
+
+#[test]
+fn causeway_paving_always_has_ground_beneath_it() {
+    for id in 0..maps::COUNT {
+        let board = Board::new(id);
+        let mut geo = Geometry::default();
+        for &road in &board.map.roads {
+            let [a, b] = road.map(|p| Vec2::from(p) / board.scale);
+            board.road_run(&mut geo, a, b);
+        }
+        for &[x, _, z] in &geo.land.points {
+            let p = vec2(x, z);
+            assert!(
+                board.map.ground(board.pos(p)),
+                "{} has a floating road detail at {p}",
+                board.map.name
+            );
+        }
+    }
+}
+
+#[test]
+fn paint_stops_before_the_iron_basin_junction() {
+    let b = Board::new(2);
+    let mut geo = Geometry::default();
+    b.roads(&mut geo);
+    // The diagonal leaves both depots from their offset street portals.
+    // Their midpoint is not the atlas origin.
+    let gate = |name: &str, side: usize| {
+        let town = b
+            .map
+            .buildings
+            .iter()
+            .find(|town| town.name == name)
+            .unwrap();
+        Vec2::from(town.portals()[side]) / b.scale
+    };
+    let west = gate("Low Siding", 1);
+    let east = gate("Fuel Point", 0);
+    let junction = west.lerp(east, west.y / (west.y - east.y));
+    let mut paved = false;
+    for tri in geo.land.points.as_chunks::<3>().0 {
+        let [a, c, d] = tri.map(|p| Vec3::from(p).xz());
+        if [(a, c), (c, d), (d, a)]
+            .iter()
+            .all(|&(p, q)| (q - p).perp_dot(junction - p) <= 0.)
+        {
+            let lift = (tri[0][1] - b.surface(a)) * b.scale;
+            assert!(lift < 0.49, "paint passes through the junction at {lift} m");
+            paved |= lift >= 0.39;
+        }
+    }
+    assert!(paved);
+}
+
+#[test]
+fn crossing_deck_stays_close_to_the_highway_width() {
+    let board = Board::new(0);
+    let mut geo = Geometry::default();
+    board.road_run(&mut geo, vec2(-15., 0.), vec2(-6., 0.));
+    let max_half = geo
+        .land
+        .points
+        .iter()
+        .map(|p| p[2].abs() * water::METRES)
+        .fold(0., f32::max);
+    assert!(
+        (13.9..=14.01).contains(&max_half),
+        "deck half-width {max_half} m"
+    );
 }

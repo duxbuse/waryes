@@ -63,8 +63,28 @@ impl Board {
     pub(super) fn yard_at_gate(&self, geo: &mut Geometry, origin: Vec2, side: f32) {
         let u = self.scale.recip();
         let at = |x: f32, z: f32| origin + vec2(x * side, z) * u;
+        let gate = woods::pattern((origin * 10.).round().as_ivec2() + ivec2(self.id as i32, 47));
+        // Cold storage, goods depots and farm sheds borrow their finish
+        // from the adjacent district. Retain a few older roofs per yard.
+        let row = if origin.y < -10. {
+            0
+        } else if origin.y > 10. {
+            2
+        } else {
+            1
+        };
+        let rack = match self.id {
+            0 => [0x75826b, 0x606c7a, 0x9e593e],
+            1 => [0x8d4632, 0x436668, 0x69555b],
+            2 => [0x874327, 0x464656, 0x8e805f],
+            3 => [0x8596a5, 0x435361, 0x784236],
+            _ => [0x956447, 0x485873, 0x697259],
+        }[row];
+        let concrete = mix(0x807b71, self.paint.floor[1], 0.32);
+        let asphalt = mix(0x494951, self.paint.floor[0], 0.28);
         for dir in [-1., 1.] {
-            let slab = |mesh: &mut Batch, x: f32, y: f32, w: f32, d: f32, paint| {
+            let wing = woods::pattern(ivec2(gate as i32, dir as i32));
+            let slab = |mesh: &mut Batch, [x, y, w, d]: [f32; 4], lift, paint| {
                 self.drape(
                     mesh,
                     [
@@ -73,42 +93,131 @@ impl Board {
                         at(x + w, (y + d) * dir),
                         at(x + w, y * dir),
                     ],
-                    0.16,
+                    lift,
                     paint,
                 );
             };
-            slab(&mut geo.land, 160., 14., 20., 100., 0x62616a);
-            slab(&mut geo.land, 630., 14., 20., 100., 0x62616a);
-            slab(&mut geo.land, 32., 114., 755., 441., 0x514e51);
+            let apron = mix(asphalt, concrete, 0.19 + 0.32 * woods::byte(wing, 0));
+            // Two through lanes connect the loading platforms. Keep the
+            // shoulders broken up with soil showing between the end bays.
+            for x in [170., 590.] {
+                slab(&mut geo.land, [x - 16., 12., 32., 491.], 0.14, apron);
+                for offset in [-8., 3.] {
+                    slab(&mut geo.land, [x + offset, 16., 5., 482.], 0.23, asphalt);
+                }
+            }
+            // One open staging strip per wing, striped parking pockets
+            // or a pair of worn machinery tracks on the inside approach.
+            let x = if woods::byte(wing, 1) > 0.5 {
+                210.
+            } else {
+                354.
+            };
+            slab(&mut geo.land, [x, 42., 330., 61.], 0.16, apron);
+            if row == 1 || (row == 0 && side > 0.) {
+                for i in 0..=8 {
+                    slab(
+                        &mut geo.land,
+                        [x + 29. + i as f32 * 34., 48., 2.5, 45.],
+                        0.23,
+                        0xaf9763,
+                    );
+                }
+            } else {
+                for offset in [0., 11.] {
+                    slab(
+                        &mut geo.land,
+                        [x + 13., 64. + offset, 289., 5.],
+                        0.23,
+                        tint(asphalt, 0.82),
+                    );
+                }
+            }
             for row in 0..3 {
                 let z = row as f32 * 124. + 159.;
-                for (x, w) in maps::GATE_SHEDS {
+                slab(&mut geo.land, [43., z + 32., 701., 50.], 0.16, apron);
+                let bays = self.map.gate_sheds(self.pos(origin), dir, row);
+                for (col, &(x, w)) in bays.iter().enumerate() {
+                    let key = woods::pattern(ivec2(wing as i32, row * 6 + col as i32));
+                    let pad = mix(apron, concrete, 0.31 + 0.49 * woods::byte(key, 1));
+                    let width = w + 16. + 9. * woods::byte(key, 0);
+                    slab(
+                        &mut geo.land,
+                        [x - width * 0.5, z - 38., width, 90.],
+                        0.18,
+                        pad,
+                    );
                     let p = at(x, z * dir);
                     if self.draw_ruin(&mut geo.land, p) {
                         continue;
                     }
+                    let start = geo.land.points.len();
                     let base = point(p, self.surface(p));
                     let roof = Vec3::Y * (18. * u);
-                    geo.land.block(base, vec3(w, 35., 54.) * u, 0x43434a);
+                    let finish = [0x875742, 0x515d64, 0x938d7f, 0x616754][(key as usize >> 6) % 4];
+                    let local = mix(rack, self.paint.roof, if side > 0. { 0.23 } else { 0.06 });
+                    let metal = mix(local, finish, 0.14 + 0.45 * woods::byte(key, 3));
+                    geo.land
+                        .block(base, vec3(w, 35., 54.) * u, mix(asphalt, pad, 0.4));
                     geo.land.block(
                         base + roof,
                         vec3(w + 2., 1.7, 56.) * u,
-                        tint(self.paint.roof, 1. + 0.1 * row as f32),
+                        tint(metal, 0.86 + 0.31 * woods::byte(key, 2)),
                     );
+                    // Vary the ridge vents and roof lights on the existing
+                    // sheds. Their footprints still match the simulation.
+                    if w > 87. {
+                        // Repeating roof monitors on the high-bay stores.
+                        let n = (w / 19.).floor() as i32;
+                        for i in 0..n {
+                            let x = (i as f32 - (n - 1) as f32 * 0.5) * 18.;
+                            let ridge = base + vec3(x, 19.3, 0.) * u;
+                            geo.land
+                                .block(ridge, vec3(12., 2.2, 42.) * u, tint(metal, 1.2));
+                            geo.land.block(
+                                ridge + vec3(-4., 1.3, 0.) * u,
+                                vec3(3., 1.2, 36.) * u,
+                                mix(metal, 0x89acac, 0.62),
+                            );
+                        }
+                    }
+                    let lights = if w > 87. { 0 } else { key % 4 };
+                    let fixtures: &[f32] = match lights {
+                        0 => &[],
+                        1 => &[0.],
+                        2 => &[-13., 13.],
+                        _ => &[-14., 0., 14.],
+                    };
+                    for &dz in fixtures {
+                        geo.land.block(
+                            base + vec3(0., 19.3, dz) * u,
+                            vec3(w * 0.66, 1.8, 4.) * u,
+                            mix(metal, 0xabc2bf, 0.51),
+                        );
+                    }
+                    geo.land.architecture(start, self.id);
                     for i in [-1., 1.] {
-                        let p = at(x + w * i * 0.58, z * dir + 28.);
+                        slab(
+                            &mut geo.land,
+                            [x + i * w * 0.45, z + 30., 1.6, 18.],
+                            0.26,
+                            mix(pad, 0xd9b979, 0.68),
+                        );
+                        let p = at(x + w * i * 0.58, (z + 28.) * dir);
                         let post = point(p, self.surface(p));
                         geo.land
                             .taper(post, 0.64 * u, 0.28 * u, 16. * u, 4, 0x393840);
                         geo.fire
                             .block(post + Vec3::Y * 16. * u, vec3(2.4, 1.6, 2.4) * u, 0xffb36d);
                     }
-                }
-                for i in 0..20 {
-                    let p = at(90. + i as f32 * 32., (z + 63.) * dir);
-                    let c = [0x884b32, 0x66716e, 0x524b41, 0x393942][(i + row) % 4];
-                    geo.land
-                        .block(point(p, self.surface(p) + u), vec3(12., 6., 4.) * u, c);
+                    let count = (key >> 15) % 5;
+                    for i in 0..count {
+                        let p = at(x + 16. * (i as f32 - 1.5), (z + 40.) * dir);
+                        let c = [0x884b32, 0x66716e, 0x524b41, 0x393942]
+                            [((key >> 21) + i / 2) as usize % 4];
+                        geo.land
+                            .block(point(p, self.surface(p) + u), vec3(12., 6., 5.) * u, c);
+                    }
                 }
             }
         }
@@ -134,7 +243,12 @@ impl Board {
                 _ if self.id == 3 => ground[ordinal % 4],
                 _ => [0x658045, 0x706b3f, 0x7d884c, 0x526438][ordinal % 4],
             };
-            let paint = tint(paint, plot.shade);
+            let family = match plot.crop {
+                Settlement::Grain => ground[1],
+                _ if self.id == 3 => ground[3],
+                _ => 0x667744,
+            };
+            let paint = tint(mix(paint, family, 0.33), plot.shade);
             let land = &mut geo.land;
             self.crop(land, plot.bounds, 0.10, paint);
             if let Some([a, b]) = plot.track {
@@ -142,7 +256,7 @@ impl Board {
                 self.drape(
                     land,
                     [a - side, a + side, b + side, b - side],
-                    0.12,
+                    0.19,
                     0x86755d,
                 );
             }
@@ -151,7 +265,8 @@ impl Board {
                 self.crop(land, plot.strip(along - half, along + half), h, colour);
             };
             let verge = verge_width(plot);
-            row(verge * 0.5, plot.width * verge, 0.11, tint(paint, 0.94));
+            let grass = mix(paint, self.paint.pine[0], 0.34);
+            row(verge * 0.5, plot.width * verge, 0.14, grass);
             if plot.crop != Settlement::Dairy {
                 for k in 1..plot.rows {
                     let u = k as f32 / plot.rows as f32;
@@ -161,6 +276,23 @@ impl Board {
                         (4.2, tint(paint, 0.81))
                     };
                     row(u, width, 0.17, ink);
+                }
+            } else {
+                // A continuous grass margin remains when distant posts retire.
+                let fraction =
+                    (3.5 / (plot.bounds[0].distance(plot.bounds[1]) * self.scale)).min(0.07);
+                for (a, b) in [(0., fraction), (1. - fraction, 1.)] {
+                    self.crop(
+                        land,
+                        [
+                            plot.at(verge, a),
+                            plot.at(verge, b),
+                            plot.at(1., b),
+                            plot.at(1., a),
+                        ],
+                        0.15,
+                        grass,
+                    );
                 }
             }
             plot.windbreaks(self.scale, |p, height, shade| {
@@ -329,20 +461,25 @@ impl Board {
                 if spoil { 0x775948 } else { 0x666064 },
             );
             if spoil {
-                for n in 0..4 {
-                    let p = at(0.18 + n as f32 * 0.2, 0.35 + 0.09 * (n % 2) as f32);
-                    let h = (10. + ((seed + n) % 6) as f32) * u;
+                let count = 2 + seed % 4;
+                for n in 0..count {
+                    let k = woods::pattern(ivec2(seed as i32, n as i32));
+                    let p = at(
+                        0.17 + n as f32 * 0.66 / (count - 1) as f32,
+                        0.26 + 0.25 * woods::byte(k, 1),
+                    );
+                    let h = (8. + 9. * woods::byte(k, 0)) * u;
                     land.taper(
                         point(p, self.surface(p) - h * 0.6),
-                        h * 1.45,
+                        h * (1.12 + 0.48 * woods::byte(k, 2)),
                         h * 0.31,
                         h * 1.29,
                         7,
-                        [0x483d39, 0x604639, 0x39363a][n % 3],
+                        [0x483d39, 0x604639, 0x39363a][k as usize % 3],
                     );
                 }
             } else {
-                for n in 0..10 {
+                for n in 0..(5 + seed % 6) {
                     let p = at(0.18 + (n % 5) as f32 * 0.155, 0.25 + 0.22 * (n / 5) as f32);
                     let size = if (d - a).x.abs() > (d - a).y.abs() {
                         vec3(12., 5., 4.)
@@ -1075,6 +1212,46 @@ fn orchard_trunks_and_windbreaks_obstruct_movement() {
                 let p = field.at(1. / field.rows as f32, 1. / n as f32);
                 assert!(!board.map.walkable(board.pos(p)), "walkable orchard at {p}");
             }
+        }
+    }
+}
+
+#[test]
+fn the_six_yards_use_distinct_shed_plans_and_roof_finishes() {
+    for id in 0..maps::COUNT {
+        let b = Board::new(id);
+        let mut palettes = std::collections::HashSet::new();
+        let mut plans = std::collections::HashSet::new();
+        for &gate in b.map.entries.iter().flatten() {
+            let mut geo = Geometry::default();
+            b.yard_at_gate(&mut geo, Vec2::from(gate) / b.scale, gate[0].signum());
+            let mut roofs = std::collections::BTreeSet::new();
+            let mut plan = vec![];
+            for (triangle, colours) in geo
+                .land
+                .points
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .zip(geo.land.colors.as_chunks::<3>().0)
+            {
+                let [a, b1, c] = triangle.map(Vec3::from);
+                if (b1 - a).cross(c - a).y * b.scale * b.scale > 1800.
+                    && (a.y - b.surface((a + c).xz() * 0.5)) * b.scale > 17.
+                {
+                    roofs.insert(colours[0].map(f32::to_bits));
+                    let relative = (a + b1 + c).xz() * (b.scale / 3.) - Vec2::from(gate);
+                    plan.push(relative.abs().round().as_ivec2());
+                }
+            }
+            assert!(
+                roofs.len() >= 5,
+                "{} has only {} roof colours",
+                b.map.name,
+                roofs.len()
+            );
+            assert!(palettes.insert(roofs));
+            assert!(plans.insert(plan), "duplicate loading yard at {gate:?}");
         }
     }
 }

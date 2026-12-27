@@ -30,7 +30,47 @@ impl Board {
                     (_, 3) => 0x81929b,
                     _ => [0x575138, 0x585338, 0x625941, 0x536044][yard.variant % 4],
                 };
-                self.slab(&mut geo.land, p, vec2(117., 90.) * m, ground);
+                // Give the yard, garden and crossing paths separate depths
+                // below the driveway. All follow the same terrain triangles.
+                let start = geo.land.points.len();
+                self.slab_at(&mut geo.land, p, vec2(117., 90.) * m, 0.4, ground);
+                if !ruined {
+                    geo.land.pasture(start);
+                    let yard_floor = mix(self.paint.road, ground, 0.46);
+                    // The milk collection area runs out to the drafting pen.
+                    let apron = if yard.crop == Settlement::Dairy {
+                        47.
+                    } else {
+                        39.
+                    };
+                    self.slab_at(
+                        &mut geo.land,
+                        at(32., -23.),
+                        vec2(apron, 36.) * m,
+                        0.50,
+                        yard_floor,
+                    );
+                    self.slab_at(
+                        &mut geo.land,
+                        at(-26., -23.),
+                        vec2(53., 34.) * m,
+                        0.50,
+                        yard_floor,
+                    );
+                }
+                self.slab_at(
+                    &mut geo.land,
+                    at(-32., 23.),
+                    vec2(42., 36.) * m,
+                    0.5,
+                    if ruined {
+                        0x403737
+                    } else {
+                        self.lawn(yard.variant)
+                    },
+                );
+                self.slab_at(&mut geo.land, at(2., -4.), vec2(9., 50.) * m, 0.6, 0x92795c);
+                self.slab_at(&mut geo.land, at(7., 0.), vec2(74., 13.) * m, 0.8, 0x967e62);
                 // Keep the driveway between the sheds. The hook at its
                 // end follows one of the original field boundaries.
                 let d = yard.gate - yard.centre;
@@ -59,14 +99,6 @@ impl Board {
                         0x937d5f,
                     );
                 }
-                self.slab(&mut geo.land, at(7., 0.), vec2(74., 13.) * m, 0x967e62);
-                self.slab(&mut geo.land, at(2., -4.), vec2(9., 50.) * m, 0x92795c);
-                self.slab(
-                    &mut geo.land,
-                    at(-32., 23.),
-                    vec2(42., 36.) * m,
-                    if ruined { 0x403737 } else { 0x4f593e },
-                );
             }
             for plot in yard.buildings() {
                 self.structure(
@@ -151,6 +183,7 @@ impl Board {
         let at = |x, z| p + vec2(x, z) * u;
         let base = |pos| point(pos, self.surface(pos));
         let half = block.size * self.scale * 0.5;
+        let seed = woods::pattern((p * self.scale).round().as_ivec2()) as usize;
         if detail.is_none() {
             // A gravel collection yard and narrow lanes to the town street.
             self.paving(
@@ -161,7 +194,7 @@ impl Board {
                 } else if self.id == 3 {
                     0x818e96
                 } else {
-                    0x55553f
+                    self.lawn(seed)
                 },
                 !ruined,
             );
@@ -169,8 +202,36 @@ impl Board {
                 &mut geo.land,
                 p,
                 vec2(148., 118.) * u,
-                if ruined { 0x433d3c } else { 0x7c6956 },
+                if ruined {
+                    0x433d3c
+                } else {
+                    mix(0x73614e, self.paint.road, 0.18)
+                },
             );
+            if !ruined {
+                // Main haul route between the scale house and the silos.
+                let lane = mix(self.paint.road, 0x85735d, 0.32);
+                self.slab_at(&mut geo.land, p, vec2(148., 11.) * u, 0.79, lane);
+                self.slab_at(&mut geo.land, at(5., -30.), vec2(8., 59.) * u, 0.86, lane);
+                self.slab_at(
+                    &mut geo.land,
+                    at(-33., 34.),
+                    vec2(47., 32.) * u,
+                    0.79,
+                    self.lawn(seed),
+                );
+                self.slab_at(
+                    &mut geo.land,
+                    at(35., 31.),
+                    vec2(59., 43.) * u,
+                    0.79,
+                    if kind == Settlement::Dairy {
+                        0x68634e
+                    } else {
+                        0x645957
+                    },
+                );
+            }
             for sign in [-1., 1.] {
                 for (dir, edge, start) in [(Vec2::X, half.x, 74.), (Vec2::Y, half.y, 59.)] {
                     let reach = edge - start;
@@ -201,7 +262,7 @@ impl Board {
             );
         };
         // Store office at the weighbridge and a long gabled barn.
-        shed(geo, -33., 34., 33., 22., 7., 1);
+        shed(geo, -33., 34., 33., 22., 7., seed % 12);
         shed(
             geo,
             -31.,
@@ -209,7 +270,11 @@ impl Board {
             if kind == Settlement::Dairy { 66. } else { 53. },
             35.,
             11.,
-            if kind == Settlement::Orchard { 2 } else { 0 },
+            if kind == Settlement::Orchard {
+                2
+            } else {
+                seed / 7 % 12
+            },
         );
         if ruined || self.ruined_at(at(36., -30.)) {
             // Unlike the individual field bins, co-op storage occupies one
@@ -266,8 +331,11 @@ impl Board {
                 0xaa844d
             };
             for row in 0..3 {
-                for col in 0..7 {
-                    let pos = at(14. + col as f32 * 7., 19. + row as f32 * 10.);
+                // Partial stacks leave a clear handling lane between batches.
+                let count = 3 + (seed >> (row * 3)) % 5;
+                let first = if seed & 1 == 0 { 0 } else { 7 - count };
+                for col in first..first + count {
+                    let pos = at(14. + col as f32 * 7., 19. + row as f32 * 11.);
                     geo.land.block(
                         base(pos) + Vec3::Y * 1.7 * u,
                         vec3(4., 3., 5.) * u,
@@ -376,6 +444,61 @@ impl Board {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn neighbouring_villages_have_different_court_plans() {
+        let board = Board::new(0);
+        let mut plans = std::collections::HashSet::new();
+        for site in &board.map.buildings {
+            if site.settlement.is_farm() {
+                let mut g = Geometry::default();
+                let p = Vec2::from(site.pos) / board.scale;
+                board.courtyard(&mut g, p, vec2(180., 140.) / board.scale, site.style);
+                let mut width = 0.0_f32;
+                for &[x, y, z] in &g.land.points {
+                    let v = vec2(x, z);
+                    let d = ((v - p) * board.scale).abs();
+                    if ((y - board.surface(v)) * board.scale - 0.76).abs() < 0.01
+                        && d.min_element() > 10.
+                        && d.x < 75.
+                        && d.y < 60.
+                    {
+                        width = width.max(d.x);
+                    }
+                }
+                plans.insert((width / 4.).round() as i32);
+            }
+        }
+        assert!(plans.len() >= 3, "only {} village court plans", plans.len());
+    }
+
+    #[test]
+    fn farm_tracks_clear_the_ground_and_each_other_at_crossings() {
+        let b = Board::new(0);
+        let yard = &b.farmyards(1)[0];
+        let mut geo = Geometry::default();
+        b.field_yards(&mut geo, 1, false, None);
+        // The main track crosses the short path and one edge of the garden.
+        for sample in [yard.at(4.2, -4.2), yard.at(-21., 5.8)] {
+            let p = sample / b.scale;
+            let mut heights = vec![];
+            for tri in geo.land.points.as_chunks::<3>().0 {
+                let [a, c, d] = tri.map(|v| Vec3::from(v).xz());
+                if [(a, c), (c, d), (d, a)]
+                    .iter()
+                    .all(|&(u, v)| (v - u).perp_dot(p - u) < 0.)
+                {
+                    heights.push((tri[0][1] - b.surface(a)) * b.scale);
+                }
+            }
+            heights.sort_by(f32::total_cmp);
+            assert_eq!(heights.len(), 3, "{sample}: {heights:?}");
+            assert!(
+                heights.windows(2).all(|h| h[1] - h[0] > 0.04),
+                "{heights:?}"
+            );
+        }
+    }
 
     #[test]
     fn ruined_field_yards_keep_garden_trees_and_rubble_at_each_silo() {

@@ -1,5 +1,6 @@
 //! Vertex-coloured map art shared by the menu, deployment and battle scenes.
 //! The terrain and the surviving buildings have different lifetimes.
+mod belfries;
 mod cranes;
 mod estate;
 pub(crate) use estate::{farm_at, farm_counts};
@@ -9,6 +10,7 @@ mod geometry;
 pub(crate) mod grain;
 mod meadows;
 mod railways;
+mod regions;
 mod roads;
 pub(crate) use railways::{Route, railway};
 mod parks;
@@ -142,12 +144,26 @@ mod tests {
     }
 
     #[test]
+    fn bridges_leave_continuous_water_under_the_deck() {
+        let b = Board::new(0);
+        let mut geo = Geometry::default();
+        let start = vec2(-11., 0.);
+        b.shore_quad(
+            &mut geo,
+            [Vec2::ZERO, Vec2::Y, Vec2::ONE, Vec2::X].map(|p| b.landform(start + p * 0.5)),
+        );
+        assert!(geo.land.points.is_empty());
+        assert_eq!(geo.water.points.len(), 6);
+        assert!(geo.water.uv.iter().all(|uv| uv[0] > 100.));
+    }
+
+    #[test]
     fn only_the_exposed_cut_of_a_bank_descends_to_the_water() {
         let board = Board::new(0);
         for sign in [-1., 1.] {
             let mut geo = Geometry::default();
             let triangle = [(Vec3::ZERO, sign), (Vec3::Z, -sign), (Vec3::X, -sign)];
-            board.coast(&mut geo, triangle, 0x5c6065, board.paint.water);
+            board.coast(&mut geo, triangle, board.paint.water);
             let foot: Vec<_> = geo.land.points.iter().filter(|p| p[1] < 0.).collect();
             assert!(!foot.is_empty());
             assert!(foot.iter().all(|p| (p[0] + p[2] - 0.5).abs() < 1e-5));
@@ -161,7 +177,7 @@ mod tests {
         let board = Board::new(0);
         let mut geo = Geometry::default();
         let triangle = [(Vec3::ZERO, 0.1), (Vec3::Z, -0.1), (Vec3::X, -0.2)];
-        board.coast(&mut geo, triangle, 0x5c6065, board.paint.water);
+        board.coast(&mut geo, triangle, board.paint.water);
         let land = geo.land.mesh();
         let Some(VertexAttributeValues::Float32x4(colours)) = land.attribute(Mesh::ATTRIBUTE_COLOR)
         else {
@@ -247,23 +263,21 @@ mod tests {
     }
 
     #[test]
-    fn waterline_tracks_the_causeway_across_deep_water() {
+    fn crossing_edges_align_with_movement_on_both_banks() {
         let board = Board::new(0);
         let mut geo = Geometry::default();
-        board.ground(&mut geo);
-        let distance = |z: f32| {
-            let i = geo
-                .water
+        board.road_run(&mut geo, vec2(-14., 0.), vec2(-7., 0.));
+        for side in [-1., 1.] {
+            let edge = geo
+                .land
                 .points
                 .iter()
-                .position(|&[x, _, y]| x == -10. && y == z)
-                .unwrap();
-            geo.water.uv.get(i).expect("missing waterline distance")[0]
-        };
-        // Black Isle's central road crosses the channel at z = 0.
-        // Its south bank runs 190 playable metres from the centre line.
-        assert!((distance(0.5) + 90.).abs() < 0.01);
-        assert!((distance(1.) - 10.).abs() < 0.01);
+                .map(|v| v[2] * side * water::METRES)
+                .fold(0., f32::max);
+            let map = maps::get(0);
+            assert!(map.ground([-2200., side * edge]));
+            assert!(!map.ground([-2200., side * (edge + 0.05)]));
+        }
     }
 
     #[test]
@@ -715,6 +729,7 @@ impl Board {
         self.ground(&mut geo);
         self.meadows(&mut geo.fields);
         self.terraces(&mut geo);
+        regions::draw(self, &mut geo.land);
         self.roads(&mut geo);
         self.freight(&mut geo);
         self.woods(&mut geo.woodland);
@@ -780,14 +795,17 @@ impl Board {
         let sun = 0.44 * aspect / (0.55 + aspect.abs());
         let light = (sun + rise * 0.82).clamp(-0.36, 0.45);
         if self.id == 3 {
-            return tint(paint, 1. + 0.66 * light);
+            return tint(paint, 1. + 0.54 * light);
         }
         // Cool the valley floor and warm high ground. A continuous ramp
         // gives the same cue on either side of a ridge, including its lee.
         let high = height / (height + 0.8);
         let floor = mix(paint, 0x415874, 0.18);
-        let crest = mix(paint, 0xe2b975, 0.32);
-        tint(mix(floor, crest, high), 0.96 + high * 0.23 + light)
+        let crest = mix(paint, 0xdab67e, 0.24);
+        tint(
+            mix(floor, crest, high),
+            0.96 + high * 0.14 + light.min(0.33),
+        )
     }
 
     // Use a shared normal across the terrain and its low woodland layer.
@@ -846,8 +864,9 @@ impl Board {
             let sediment = mix(self.paint.cliff, gravel, blend(0.68 + silt + grit * 0.55));
             base = mix(base, sediment, blend((width - shore.abs()) * 9.));
         }
+        base = regions::ground(self.id, p, shore, v.y, base);
         let grain =
-            0.16 * (p.x * 2.25 + p.y * 1.38 + warp * 2.3).cos() * (p.x * 1.75 - p.y * 2.41).sin();
+            0.10 * (p.x * 2.25 + p.y * 1.38 + warp * 2.3).cos() * (p.x * 1.75 - p.y * 2.41).sin();
         let light = (1.08 + grain - 0.21 * damp) * (1. - 0.52 * edge);
         (tint(self.hillshade(p, v.y, base), light), normal)
     }
@@ -935,7 +954,7 @@ impl Board {
             let mut a = self.bank_vertex(quad[i]);
             for n in 1..=steps {
                 let b = self.bank_vertex(quad[i].lerp(quad[(i + 1) % 4], n as f32 / steps as f32));
-                self.coast(geo, [a, b, centre], 0x5c6065, sea);
+                self.coast(geo, [a, b, centre], sea);
                 a = b;
             }
         }
@@ -943,24 +962,19 @@ impl Board {
     }
 
     fn bank_vertex(&self, v: Vec3) -> (Vec3, f32) {
-        let p = v.xz();
-        (
-            v,
-            self.shore(p)
-                .max(maps::ROAD_RADIUS - self.distance_to_road(p)),
-        )
+        (v, self.shore(v.xz()))
     }
 
     fn shore_quad(&self, geo: &mut Geometry, quad: [Vec3; 4]) {
         let sea = self.sea_color((quad[0] + quad[2]).xz() * 0.5);
         let [a, b, c, d] = quad.map(|v| self.bank_vertex(v));
-        self.coast(geo, [a, b, c], 0x5c6065, sea);
-        self.coast(geo, [a, c, d], 0x626569, sea);
+        self.coast(geo, [a, b, c], sea);
+        self.coast(geo, [a, c, d], sea);
     }
 
-    // Clip the shore at the boundary between water and traversable ground.
-    // The broad stone causeway supports the narrower paved road on top.
-    fn coast(&self, geo: &mut Geometry, triangle: [(Vec3, f32); 3], land: u32, water: u32) {
+    // Clip only the natural shoreline here. A road deck is narrower
+    // than a terrain cell, so it has its own continuous mesh above the water.
+    fn coast(&self, geo: &mut Geometry, triangle: [(Vec3, f32); 3], water: u32) {
         let sea = |v: Vec3| point(v.xz(), -7. / self.scale);
         let mut dry = [Vec3::ZERO; 4];
         // Ground alpha -1 marks pasture and -2 marks paving. Below those
@@ -997,21 +1011,17 @@ impl Board {
                 c,
                 [a, b, c].map(|v| mix(water, self.sea_color(v.xz()), 0.97)),
             );
-            // Interpolate the same zero crossing as the clipped bank. A
-            // causeway shortens the wet span without changing river depth.
+            // Both wave wash and shallow water follow the clipped shore.
             let metres = water::METRES;
             geo.water
                 .uv
-                .extend(triangle.map(|(v, edge)| [-edge * metres, -self.shore(v.xz()) * metres]));
+                .extend(triangle.map(|(_, edge)| [-edge * metres; 2]));
         }
         // Share vertex colours with the adjacent inland triangles. Flat
         // per-cell colour would outline the sampling grid around the bank.
-        let mut colours = [land; 4];
+        let mut colours = [0; 4];
         for i in 0..count {
-            let p = dry[i].xz();
-            if self.shore(p) >= 0. || self.distance_to_road(p) > maps::ROAD_RADIUS {
-                colours[i] = self.ground_shading(dry[i]).0;
-            }
+            colours[i] = self.ground_shading(dry[i]).0;
         }
         for n in 2..count {
             let face = [0, n - 1, n];

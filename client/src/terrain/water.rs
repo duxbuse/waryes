@@ -22,6 +22,8 @@ pub(crate) struct Water {
     metres: f32,
     #[texture(103)]
     shingle: Handle<Image>,
+    #[uniform(104)]
+    board: u32,
 }
 
 impl MaterialExtension for Water {
@@ -72,7 +74,13 @@ impl Board {
                 }
                 field.extend(corners.map(|p| ((p - centre) * METRES).to_array()));
             } else {
-                field.extend(corners.map(|p| current(self.id, p).to_array()));
+                // The two still slag lakes also need a natural shore mask.
+                // Keep it independent of velocity, which is zero in lakes.
+                for (p, colour) in corners.into_iter().zip(colours) {
+                    let (flow, natural) = watercourse(self.id, p);
+                    colour[3] = 1. + natural;
+                    field.push(flow.to_array());
+                }
             }
         }
         field
@@ -99,6 +107,7 @@ impl Board {
                 waves: grain.waves.clone(),
                 shingle: grain.shingle.clone(),
                 metres: METRES,
+                board: self.id as u32,
             },
         };
         commands
@@ -115,20 +124,22 @@ impl Board {
 
 // Speeds are visual metres per second. Closed lakes and reservoirs only
 // get wind waves. Blend nearby tangents to follow the channel around bends.
-fn current(id: usize, p: Vec2) -> Vec2 {
+fn watercourse(id: usize, p: Vec2) -> (Vec2, f32) {
     let speed = match id {
         0 => 3.6, // Black Isle
         1 => 2.4, // Cinder Ward
         3 => 1.1, // Bleak Sound
-        _ => return Vec2::ZERO,
+        _ => 0.,
     };
     let mut flow = Vec2::ZERO;
     let mut weight = 0.;
+    let mut natural = 0_f32;
     for (radius, [a, b]) in maps::watercourses(id) {
         let [a, b] = [a, b].map(Vec2::from);
         let line = b - a;
         let t = ((p - a).dot(line) / line.length_squared()).clamp(0., 1.);
         let d = p.distance(a + line * t) / radius;
+        natural = natural.max(blend((1.25 - d) * 5.));
         if d >= 1.1 {
             continue;
         }
@@ -136,19 +147,19 @@ fn current(id: usize, p: Vec2) -> Vec2 {
         flow += line.normalize() * w;
         weight += w;
     }
-    flow * (speed / weight.max(0.4))
+    (flow * (speed / weight.max(0.4)), natural)
 }
 
 #[test]
 fn both_black_isle_channels_flow_south_through_their_outer_bends() {
-    let west = current(0, vec2(-3., 43.));
-    let east = current(0, vec2(3., -43.));
+    let (west, _) = watercourse(0, vec2(-3., 43.));
+    let (east, _) = watercourse(0, vec2(3., -43.));
     assert!(
         west.y > 0. && west.abs_diff_eq(east, 0.001),
         "{west} and {east}"
     );
     let lake = Board::new(0).map.reservoirs[0].centre(1.);
-    assert_eq!(current(0, lake.into()), Vec2::ZERO);
+    assert_eq!(watercourse(0, lake.into()), (Vec2::ZERO, 0.));
 }
 
 // Red and green store the local slope of a continuous wave height field.
@@ -213,4 +224,18 @@ fn still_water_tracks_both_intakes_without_creating_a_current() {
             assert!((flow[1][1] - 10.).abs() < 0.001);
         }
     }
+}
+
+#[test]
+fn still_slag_lakes_are_distinct_from_still_municipal_water() {
+    let board = Board::new(2);
+    let mut water = Batch::default();
+    for p in [vec2(-6., -15.), board.map.reservoirs[0].centre(1.).into()] {
+        let [a, b, c] = [p, p + Vec2::Y * 0.05, p + Vec2::X * 0.05].map(|q| point(q, 0.));
+        water.tri(a, b, c, board.paint.water);
+    }
+    let flow = board.surface_field(&mut water);
+    assert!(water.colors[..3].iter().all(|c| c[3] >= 2.));
+    assert!(water.colors[3..].iter().all(|c| c[3] <= 1.));
+    assert_eq!(&flow[..3], &[[0., 0.]; 3]);
 }

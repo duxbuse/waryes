@@ -83,6 +83,47 @@ mod tests {
     }
 
     #[test]
+    fn distant_treetops_stream_only_while_they_can_be_seen() {
+        bevy::tasks::AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
+        let mut game = Game::default();
+        game.launch(crate::Room::Practice);
+        game.size = vec2(1920., 1080.);
+        let board = Board::new(game.map_id());
+        let mut tiles = Tiles::default();
+        // An adjacent sector and a rebuilt town reuse the same crown
+        // meshes. Neither change should clear the whole forest.
+        for (width, changed, visible) in [
+            (6600., false, true),
+            (5900., true, true),
+            (12_000., false, false),
+        ] {
+            game.zoom = game.zoom_for_width(width);
+            game.focus_point([-8000., -8000.]);
+            let mut refresh = changed;
+            let mut crowns = 0;
+            let start = std::time::Instant::now();
+            loop {
+                tiles.update(&game, &board, refresh, |_, geo| {
+                    crowns += geo.land.colors.iter().filter(|c| c[3] >= 10.).count();
+                    vec![]
+                });
+                refresh = false;
+                if tiles.complete.is_some() {
+                    break;
+                }
+                assert!(start.elapsed().as_secs() < 5);
+                std::thread::yield_now();
+            }
+            assert_eq!(!tiles.crowns.loaded.is_empty(), visible);
+            assert_eq!(
+                crowns > 0,
+                visible && !changed,
+                "{crowns} treetop vertices at {width} m"
+            );
+        }
+    }
+
+    #[test]
     fn a_jump_to_sector_zoom_never_uploads_every_tile_at_once() {
         bevy::tasks::AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
         let mut game = Game::default();
@@ -132,6 +173,8 @@ struct TileView {
 enum Detail {
     #[default]
     Sector,
+    Treetops,
+    Canopy,
     Fine,
     Close,
 }
@@ -139,7 +182,9 @@ enum Detail {
 #[derive(Default)]
 pub(super) struct Tiles {
     complete: Option<TileView>,
+    map: Option<usize>,
     scenery: TileCache,
+    crowns: TileCache,
 }
 
 #[derive(Default)]
@@ -173,7 +218,13 @@ impl Tiles {
         let detail = if width <= close_limit {
             Detail::Close
         } else if width <= 6_000. {
-            Detail::Fine
+            // Prefetch individual boughs before they replace the sparse
+            // raised crowns near 1 m/px.
+            if g.metres_per_pixel() > 2.0 {
+                Detail::Canopy
+            } else {
+                Detail::Fine
+            }
         } else {
             Detail::Sector
         };
@@ -187,7 +238,8 @@ impl Tiles {
             size: g.size,
             title,
         };
-        if !changed && self.complete == Some(view) {
+        let map_changed = self.map.replace(b.id) != Some(b.id);
+        if !changed && !map_changed && self.complete == Some(view) {
             return;
         }
         let (mut lo, mut hi) = (IVec2::ONE, IVec2::ZERO);
@@ -206,11 +258,47 @@ impl Tiles {
                 .as_ivec2()
                 .min(IVec2::splat(24));
         }
-        let budget = if fine { 2 } else { 8 };
+        // Fetch the raised crowns independently of town and undergrowth
+        // detail. A change of scenery level must not cancel their uploads.
+        // Group four neighbouring tiles so a quick zoom can fill the view
+        // without exceeding the eight uploads per frame used by the sector.
+        let treetops = detail != Detail::Close
+            && g.metres_per_pixel() < woods::CROWN_LIMIT + 1.2
+            && width < woods::CROWN_SPAN + 1_500.;
+        let blocks = if treetops {
+            [lo, hi].map(|v| v.div_euclid(IVec2::splat(2)))
+        } else {
+            [IVec2::ONE, IVec2::ZERO]
+        };
+        let crowns = self.crowns.update(
+            blocks,
+            Detail::Treetops,
+            map_changed || !treetops,
+            4,
+            &mut replace,
+            |block| {
+                let map = b.id;
+                AsyncComputeTaskPool::get().spawn(async move {
+                    let board = Board::new(map);
+                    let mut geo = Geometry::default();
+                    for offset in [IVec2::ZERO, IVec2::X, IVec2::Y, IVec2::ONE] {
+                        board.trees(&mut geo.land, block * 2 + offset, false);
+                    }
+                    geo
+                })
+            },
+        );
+        let budget = if fine {
+            2
+        } else if crowns {
+            8
+        } else {
+            4
+        };
         let scenery = self.scenery.update(
             [lo, hi],
             detail,
-            changed || !enabled,
+            changed || map_changed || !enabled,
             budget,
             &mut replace,
             |tile| {
@@ -227,10 +315,13 @@ impl Tiles {
                     b.ruins = destroyed;
                     b.close_detail = detail == Detail::Close;
                     let mut geo = Geometry::default();
-                    b.trees(&mut geo.land, tile, fine);
+                    if matches!(detail, Detail::Fine | Detail::Close) {
+                        b.trees(&mut geo.land, tile, true);
+                        b.undergrowth(&mut geo.land, tile);
+                        geo.land.stand(0);
+                    }
                     b.scrub(&mut geo.land, tile, fine);
                     if fine {
-                        b.undergrowth(&mut geo.land, tile);
                         b.foreshore(&mut geo.land, tile);
                         b.sleepers(&mut geo.land, tile);
                         b.meadow_fences(&mut geo.land, tile);
@@ -240,7 +331,7 @@ impl Tiles {
                 })
             },
         );
-        self.complete = scenery.then_some(view);
+        self.complete = (scenery && crowns).then_some(view);
     }
 }
 

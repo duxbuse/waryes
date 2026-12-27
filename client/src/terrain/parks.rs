@@ -16,14 +16,21 @@ impl Board {
         let Some(site) = self.map.park_at(self.pos(p)) else {
             return shade;
         };
+        let [ridge, forest, heath] = [
+            [0x305c59, 0x274934, 0x635839],
+            [0x3a5040, 0x344531, 0x466653],
+            [0x6f523a, 0x725035, 0x964e2e],
+            [0x778c9b, 0x49646b, 0x81827d],
+            [0x395449, 0x465736, 0x827146],
+        ][self.id];
         let canopy = if site.is_national() {
-            0x305c59
+            ridge
         } else if site.is_forest() {
-            0x274934
+            forest
         } else {
-            0x77704a
+            heath
         };
-        mix(shade, canopy, 0.31)
+        mix(shade, canopy, 0.35)
     }
 
     pub(super) fn parks(&self, geo: &mut Geometry) {
@@ -64,24 +71,30 @@ impl Board {
 
             geo.land.pasture(start);
 
-            let footpath = |mesh: &mut Batch, a: Vec2, b: Vec2, width: f32| {
+            // A softer worn verge follows each trail. It carries the route
+            // at sector zoom, where the footpath itself is subpixel.
+            let [verge, gravel] = [
+                [0x84734b, 0xc8ad7b],
+                [0x87633e, 0xd0a677],
+                [0x936543, 0xdba974],
+                [0x65727b, 0xd0d6d6],
+                [0x827040, 0xd2b378],
+            ][self.id];
+            let footpath = |mesh: &mut Batch, a: Vec2, b: Vec2, width: f32, lift, colour| {
                 let run = (b - a).normalize() * u * width * 0.5;
                 let n = run.perp();
                 self.drape(
                     mesh,
                     [a - n - run, a + n - run, b + n + run, b - n + run],
-                    0.36,
-                    0xa1825d,
+                    lift,
+                    colour,
                 );
             };
             for &edge in maps::trail(park).array_windows::<2>() {
                 let [p, q] = edge.map(|o| centre + local(o) * u);
-                footpath(
-                    &mut geo.land,
-                    p,
-                    q,
-                    if park.is_national() { 4.2 } else { 2.7 },
-                );
+                let width = if park.is_national() { 4.2 } else { 2.7 };
+                footpath(&mut geo.land, p, q, width + 8., 0.30, verge);
+                footpath(&mut geo.land, p, q, width, 0.42, gravel);
             }
             for (a, b) in [
                 ((-38., -3.), (0., 0.)),
@@ -90,7 +103,7 @@ impl Board {
                 ((32., 4.), (43., 18.)),
                 ((0., 15.), (-26., 24.)),
             ] {
-                footpath(&mut geo.land, at(a.0, a.1), at(b.0, b.1), 3.6);
+                footpath(&mut geo.land, at(a.0, a.1), at(b.0, b.1), 3.6, 0.42, gravel);
             }
             let height = if park.is_national() {
                 36.

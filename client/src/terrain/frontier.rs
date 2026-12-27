@@ -11,7 +11,7 @@ impl Board {
                 self.yard_at_gate(geo, origin, dir);
                 let u = self.scale.recip();
                 self.road_run(geo, origin, Vec2::new(dir * 50., origin.y));
-                for dz in [-23., 23.] {
+                for dz in [-maps::GATEHOUSE_OFFSET, maps::GATEHOUSE_OFFSET] {
                     let p = origin + vec2(dir * 74., dz) * u;
                     if self.draw_ruin(&mut geo.land, p) {
                         continue;

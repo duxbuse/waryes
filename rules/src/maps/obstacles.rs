@@ -338,6 +338,57 @@ impl Obstacles {
 }
 
 impl Map {
+    /// Warehouse offsets and frontages in scenery metres. Alternate bulk
+    /// depots, workshops and smaller stores along the two service lanes.
+    /// Each wing keeps fifteen destructible buildings in three rows.
+    pub fn gate_sheds(&self, gate: Point, wing: f32, row: i32) -> &'static [(f32, f32)] {
+        const PLANS: [[&[(f32, f32)]; 3]; 2] = [
+            [
+                &[(92., 72.), (287., 144.), (481., 118.), (680., 74.)],
+                &[
+                    (112., 44.),
+                    (238., 56.),
+                    (372., 83.),
+                    (523., 54.),
+                    (693., 50.),
+                ],
+                &[
+                    (85., 55.),
+                    (233., 49.),
+                    (315., 44.),
+                    (424., 88.),
+                    (523., 51.),
+                    (661., 38.),
+                ],
+            ],
+            [
+                &[(111., 47.), (252., 71.), (443., 195.), (684., 80.)],
+                &[
+                    (81., 45.),
+                    (272., 115.),
+                    (413., 59.),
+                    (516., 48.),
+                    (665., 63.),
+                ],
+                &[
+                    (104., 65.),
+                    (226., 36.),
+                    (321., 73.),
+                    (411., 43.),
+                    (520., 51.),
+                    (691., 42.),
+                ],
+            ],
+        ];
+        let key = noise::pattern(glam::ivec2(
+            (gate[1] * 100. / self.size).round() as i32
+                + self.index.unwrap_or_default() as i32 * 137,
+            gate[0].signum() as i32 * 3 + wing as i32,
+        ));
+        let run = (key % 3 + row as u32 * (1 + (key >> 3) % 2)) % 3;
+        PLANS[((key >> (8 + row)) & 1) as usize][run as usize]
+    }
+
     fn standing(&self, solid: &Solid) -> bool {
         solid.foliage_radius().is_none() || !self.cleared(solid.centre.into())
     }
@@ -416,14 +467,14 @@ impl Map {
             for dir in [-1., 1.] {
                 emit(
                     "Gatehouse",
-                    origin + vec2(side * 74., 23. * dir),
+                    origin + vec2(side * 74., GATEHOUSE_OFFSET * dir),
                     vec2(13., 12.),
                     22.,
                 );
 
                 for row in 0..3 {
                     let z = dir * (row as f32 * 124. + 159.);
-                    for (x, width) in GATE_SHEDS {
+                    for &(x, width) in self.gate_sheds(gate, dir, row) {
                         emit(
                             "Supply warehouse",
                             origin + vec2(x * side, z),

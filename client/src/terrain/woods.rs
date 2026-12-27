@@ -1,6 +1,6 @@
-//! Woodland is part of the authored cover map. The strategic view shows a
-//! low, continuous layer of undergrowth. Streaming adds metre-sized trees in
-//! small stands above it using the simulation’s exact trunk positions.
+//! Woodland follows the authored cover map. Above a continuous understorey
+//! the tallest trees break the skyline, giving way to the full stands at
+//! close range. Both levels use the simulation's trunk positions.
 use super::*;
 
 // A fixed spatial hash keeps panning, cache eviction and LOD changes from
@@ -19,27 +19,42 @@ pub(super) fn byte(seed: u32, index: u32) -> f32 {
 // the dappled light between boughs and the larger clumps of regrowth.
 pub(super) const REPEAT: f32 = 1024.;
 pub(super) const RIM_CUTOFF: f32 = 0.16;
+// Stop at the point where the silhouette covers under three pixels.
+// The span cap also bounds the number of live stands on 4K displays.
+pub(super) const CROWN_LIMIT: f32 = 5.8;
+pub(super) const CROWN_SPAN: f32 = 12_000.;
+
+#[cfg(test)]
+const DISTANT_VERTICES: usize = 3 * (4 + 5);
 
 fn foliage(p: Vec2) -> f32 {
     use grain::pigment;
     let flecks = pigment(p, 256, 256);
     let leaves = pigment(p, 128, 128);
-    let q = p * 64. + vec2(flecks, leaves) * 0.23;
+    // Give neighbouring crowns a shared edge. Their scalloped sides
+    // should remain legible once the separate tree meshes recede.
+    let q = p * 48. + vec2(flecks, leaves) * 0.16;
     let mut sun = 0.0f32;
     for dz in -1..=1 {
         for dx in -1..=1 {
             let cell = q.floor().as_ivec2() + ivec2(dx, dz);
             // Wrap the hash at the texture seam, but measure distance in
             // the original cell. Crowns overlap and face the northwest sun.
-            let seed = pattern(cell & IVec2::splat(63));
+            let seed = pattern(cell.rem_euclid(IVec2::splat(48)));
             let centre = cell.as_vec2() + vec2(byte(seed, 0), byte(seed, 1));
-            let d = (q - centre) / (0.42 + 0.41 * byte(seed, 2));
+            let d = (q - centre) / (0.54 + 0.32 * byte(seed, 2));
             let dome = (1. - d.length_squared()).max(0.).sqrt();
             let light = 0.72 + 0.36 * byte(seed, 3) - d.dot(vec2(0.55, 0.32));
             sun = sun.max(light * dome);
         }
     }
-    0.31 + 0.53 * sun + 0.28 * pigment(p, 16, 16) + 0.16 * leaves + 0.27 * flecks
+    // Keep the sloping sunlit faces at 2–4 pixels per crown. In the
+    // coarser mips, light falls in pools across several trees at once.
+    0.40 + 0.40 * sun
+        + 0.36 * pigment(p, 16, 16)
+        + 0.19 * pigment(p, 8, 8)
+        + 0.08 * leaves
+        + 0.04 * flecks
 }
 
 pub(super) fn texture() -> Image {
@@ -50,6 +65,59 @@ pub(super) fn texture() -> Image {
         pixel[3] = pixel[0].max(64);
     }
     image
+}
+
+// A filtered height and normal field for the groups of trees visible
+// between the branch meshes and the map view. Each crown has several
+// overlapping boughs. Keep the highest surface at each texel so the
+// seams between neighbours hold their shade as the light moves.
+fn crown_sample(p: Vec2) -> [u8; 4] {
+    use grain::pigment;
+    let curl = vec2(pigment(p, 128, 128), pigment(p + 0.31, 128, 128));
+    // Warp the grid over several crowns as well as within each tree.
+    let drift = vec2(pigment(p, 16, 16), pigment(p + 0.39, 16, 16));
+    let q = p * 32. + drift * 0.78 + curl * 0.25;
+    let mut height = 0.;
+    let mut normal = Vec2::ZERO;
+    let mut tone = 0.5;
+    for dz in -1..=1 {
+        for dx in -1..=1 {
+            let cell = q.floor().as_ivec2() + ivec2(dx, dz);
+            let seed = pattern(cell & IVec2::splat(31));
+            let centre = cell.as_vec2() + 0.10 + vec2(byte(seed, 0), byte(seed, 1)) * 0.8;
+            let local = q - centre;
+            let span = 0.55 + 0.34 * byte(seed, 2);
+            if local.length_squared() > span * span {
+                continue;
+            }
+            let top = 0.73 + 0.26 * byte(seed, 3);
+            let limbs = pattern((cell & IVec2::splat(31)) + ivec2(122, -56));
+            let axis = Vec2::from_angle(byte(limbs, 0) * std::f32::consts::TAU);
+            let mut branch = |v: Vec2, radius: f32, level: f32| {
+                let d = (local - v * span) / (span * radius);
+                let dome = (1. - d.length_squared()).max(0.).sqrt();
+                let h = dome * top * level;
+                if h > height {
+                    height = h;
+                    normal = d * 0.74 + local * 0.43;
+                    tone = byte(limbs, 3);
+                }
+            };
+            branch(Vec2::ZERO, 0.47 + 0.21 * byte(limbs, 1), 1.);
+            let lateral = axis.perp();
+            branch(axis * 0.49, 0.49, 0.87);
+            branch(lateral * 0.46, 0.48, 0.66 + 0.27 * byte(limbs, 2));
+            branch(-axis * 0.47, 0.51, 0.82);
+            branch(-lateral * 0.47, 0.44, 0.77);
+            branch((axis + lateral) * 0.38, 0.32, 0.72);
+            branch((axis - lateral) * -0.36, 0.36, 0.76);
+        }
+    }
+    [0.5 + normal.x * 0.5, 0.5 + normal.y * 0.5, height, tone].map(|v| (v * 255.).round() as u8)
+}
+
+pub(super) fn canopy_relief() -> Image {
+    grain::rgba::<512>(crown_sample)
 }
 
 // The contour follows the signed cover value on a continuous triangle
@@ -111,7 +179,7 @@ impl Canopy {
 impl Board {
     // The soil below the rim interpolates along the NW–SE diagonal.
     // Sample those same corners, including the finer grid at the banks.
-    fn rim_colour(&self, p: Vec2) -> u32 {
+    pub(super) fn rim_colour(&self, p: Vec2) -> u32 {
         let step = if self.map.bank_cell(self.pos(p)) {
             0.5 / maps::BANK_STEPS as f32
         } else {
@@ -288,15 +356,34 @@ impl Board {
     fn woodland(&self, p: Vec2) -> f32 {
         let pos = self.pos(p);
         let cover = self.map.cover(pos);
-        if cover < 0.04
-            || self.distance_to_road(p) <= maps::ROAD_RADIUS
+        if cover < 0.04 {
+            return 0.;
+        }
+        let verge = self.distance_to_road(p) - maps::ROAD_RADIUS;
+        if verge <= 0.
             || self.shore(p) * self.scale < 16.
             || self.district_near(Vec2::from(pos), 14.)
             || near_lane(self.map, Vec2::from(pos), true, 10.)
         {
             return 0.;
         }
-        cover
+        // Taper the understorey into the lane and the cut edges of a
+        // settlement without moving trunks or extending cover over roads.
+        let margin = 34. + 24. * grain::pigment(p / 16., 32, 32);
+        let road = 0.28 + 0.72 * blend(verge * self.scale / margin);
+        let fringe = if self.district_near(Vec2::from(pos), 14. + margin) {
+            0.58 + 0.48 * grain::pigment(p / 32., 64, 128)
+        } else {
+            1.
+        };
+        cover * road.min(fringe)
+    }
+
+    // Tone follows groups of mature or younger trees at both scales.
+    fn stand_tone(&self, p: Vec2) -> f32 {
+        let drift = grain::pigment(p / 32., 64, 64);
+        let q = p + vec2(0.56, -0.27) * drift + Vec2::splat(self.id as f32 * 9.);
+        grain::pigment(q / 64., 64, 128) + 0.46 * drift
     }
 
     // Keep the hue consistent between the baked floor, silhouettes and
@@ -325,20 +412,19 @@ impl Board {
             0.42 * (byte(seed, 1) - 0.5)
         };
         let p = (key.as_vec2() + vec2(dx, dz)) / 6.;
-        let wave = (p.x * 2.9 + p.y * 2.2).sin() * (p.y * 4.7 - p.x).cos();
         let density = self.woodland(p);
         let cover = density - (maps::WOODLAND_THRESHOLD + 0.13 * byte(seed, 2));
         // Mature stands, lighter regrowth and scattered glades. Keep the
         // floor on the same cover map as the individual tree trunks.
-        let stand = (p.x * 1.43 - p.y * 1.81 + wave * 2.7).sin();
-        let crowns = byte(seed, 3);
-        let shade = self.foliage_tone(blend(0.06 + 0.41 * wave + 0.9 * crowns));
+        let stand = self.stand_tone(p);
+        let crowns = byte(seed, 3) - 0.5;
+        let shade = self.foliage_tone(blend(0.56 + 0.86 * stand + 0.24 * crowns));
         let shade = mix(shade, self.paint.floor[0], 0.46 * (1. - density));
-        let sun = 0.94 + 0.14 * stand + 0.16 * (crowns - 0.5);
+        let sun = 0.99 + 0.24 * stand + 0.055 * crowns;
         let height = self.surface(p);
         // Crowns lean towards the sky even on steep, shaded slopes.
         let gradient = self.gradient(p) * 0.55;
-        let shade = self.park_shade(p, shade);
+        let shade = self.park_shade(p, regions::heath(self.id, p, shade));
         let mut shade = tint(mix(shade, self.hillshade(p, height, shade), 0.78), sun);
         if (0. ..0.25).contains(&cover) {
             shade = mix(self.rim_colour(p), shade, blend(cover * 4.));
@@ -481,6 +567,17 @@ impl Board {
             upper * self.scale,
             detail,
             |pos, key, birch| {
+                // Of the five distant pines in a stand, only its tallest
+                // trees project above the surrounding canopy. Give the
+                // outer boughs enough space to keep both lane types clear.
+                let clearance = trees::MAX_RADIUS * self.scale / water::METRES;
+                if !detail
+                    && (byte(key, 2) < 0.55
+                        || near_lane(self.map, pos, true, clearance)
+                        || near_lane(self.map, pos, false, clearance))
+                {
+                    return;
+                }
                 let p = pos * u;
                 if self.close_detail && (birch || byte(key, 0) < 0.68) {
                     self.brush(mesh, p, key, (1.9 + 2.8 * byte(key, 1)) * u);
@@ -538,8 +635,10 @@ impl Board {
         let up = Vec3::Y * height;
         // Mature trees have a wide, sunlit shoulder above the skirt.
         // Leave more narrow spires among the exposed upland spruce.
-        let broad = spread > if self.id == 3 { 0.73 } else { 0.56 };
-        let tone = byte(seed, 3);
+        let stand = self.stand_tone(p);
+        let spires = [0.56, 0.48, 0.42, 0.73, 0.63][self.id];
+        let broad = spread + 0.16 * stand > spires;
+        let tone = (0.32 + 0.36 * byte(seed, 3) + 0.61 * stand).clamp(0., 1.);
         let crown = self.foliage_tone(if broad {
             0.38 + 0.62 * tone
         } else {
@@ -547,23 +646,19 @@ impl Board {
         });
         let crown = mix(crown, self.hillshade(p, ground.y, crown), 0.72);
         let tip = if self.id == 3 {
-            mix(crown, 0xc1d1df, 0.65 + size * 0.25)
+            mix(crown, 0xc1d1df, 0.52 + size * 0.19 + 0.20 * stand)
         } else {
-            tint(crown, 1.33)
+            tint(crown, 1.12)
         };
         let skirt = 0.2 + 0.18 * spread;
         if !detail {
-            // The distant canopy already covers the trunk. Tilt the exposed
-            // tip skywards so turning the camera cannot backface-cull it.
-            let start = mesh.points.len();
-            let stem = ground + up + (Vec3::Z * 1.18 - Vec3::Y * 0.58) * radius;
-            let across = Vec3::X * radius;
-            mesh.shaded_tri(
-                [stem - across, stem + across, ground + up],
-                [crown, tint(crown, 0.63), tip],
-                [vec3(-0.6, 0.8, 0.), vec3(0.6, 0.8, 0.), Vec3::Y],
-            );
-            mesh.root(start, p);
+            let rim = mix(crown, tip, 0.2);
+            let top = if self.id == 3 {
+                mix(crown, tip, 0.59)
+            } else {
+                tip
+            };
+            mesh.treetop(ground, up, seed, rim, top);
             return;
         }
         if self.close_detail {
@@ -602,7 +697,7 @@ impl Board {
             (radius, skirt + 0.32, radius * (0.64 + 0.26 * spread))
         };
         for (sides, level, width, peak, shade, light) in [
-            (5, skirt, width, 0.88, tint(crown, 0.55), crown),
+            (5, skirt, width, 0.88, tint(crown, 0.76), crown),
             (4, shoulder, cap, 1., crown, tip),
         ] {
             let edge = |i: i32| {
@@ -613,7 +708,7 @@ impl Board {
                 let point = ground + ray * width * (0.96 + byte(key, 1) * 0.04) + up * height;
                 (
                     point,
-                    ray * 0.8 + Vec3::Y * 0.6,
+                    ray * 0.6 + Vec3::Y * 0.8,
                     tint(shade, 0.86 + byte(key, 2) * 0.3),
                 )
             };
@@ -746,6 +841,50 @@ mod tests {
     }
 
     #[test]
+    fn crown_groups_retain_directional_relief_at_sector_and_map_scales() {
+        for i in 0..64 {
+            let p = vec2(0.17, i as f32 / 64.);
+            for (v, w) in crown_sample(p).into_iter().zip(crown_sample(p + 1.)) {
+                assert!(v.abs_diff(w) <= 1, "seam at {p}");
+            }
+        }
+        let image = canopy_relief();
+        let pixels = image.data.unwrap();
+        // At roughly eight and four texels per group, adjacent slopes
+        // should still face different directions after mip filtering.
+        let mut offset = 0;
+        for side in [512, 256, 128, 64] {
+            let level = &pixels[offset..offset + side * side * 4];
+            offset += level.len();
+            if side > 256 {
+                continue;
+            }
+            let texels = level.as_chunks::<4>().0;
+            let relief = texels
+                .iter()
+                .map(|v| f32::from(v[0].abs_diff(v[1])))
+                .sum::<f32>()
+                / texels.len() as f32;
+            assert!(relief > 22., "flat forest normals at {side}: {relief}");
+            let delta = |d: usize| {
+                texels
+                    .iter()
+                    .zip(&texels[d..])
+                    .map(|(v, w)| f32::from(v[2].abs_diff(w[2])))
+                    .sum::<f32>()
+                    / (texels.len() - d) as f32
+            };
+            assert!(delta(2) > 17., "lost crown shading at {side}");
+            if side == 256 {
+                assert!(
+                    delta(4) > delta(1) * 1.45,
+                    "pixel noise dominates group contrast"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn forest_rim_thins_without_cutting_holes_in_the_interior() {
         use bevy::mesh::VertexAttributeValues;
         let board = Board::new(0);
@@ -790,17 +929,44 @@ mod tests {
     }
 
     #[test]
+    fn distant_crowns_have_volume_around_the_surveyed_trunk() {
+        let board = Board::new(0);
+        let mut crown = Batch::default();
+        board.pine(&mut crown, Vec2::ZERO, 0xffff_ffff, false);
+        for axis in [Vec2::X, Vec2::Y, Vec2::NEG_X, Vec2::NEG_Y] {
+            let extent = crown
+                .points
+                .iter()
+                .map(|p| vec2(p[0], p[2]).dot(axis) * water::METRES)
+                .fold(0., f32::max);
+            assert!(extent > 5., "flat crown along {axis:?}, only {extent} m");
+        }
+    }
+
+    #[test]
     fn distant_spruce_stay_visible_from_both_sides_of_the_sound() {
         let board = Board::new(3);
         let mut far = Batch::default();
         for i in 0..32 {
             board.pine(&mut far, Vec2::ZERO, pattern(ivec2(i, 3)), false);
         }
-        for face in far.points.as_chunks::<3>().0 {
-            let [a, b, c] = face.map(Vec3::from);
-            let normal = (b - a).cross(c - a).normalize();
-            for side in [-1., 1.] {
-                assert!(normal.dot(vec3(0., 0.8, side * 0.6)) > 0.2, "{normal}");
+        for crown in far.points.as_chunks::<DISTANT_VERTICES>().0 {
+            // Some faces of each tier naturally point away. Check that the
+            // tree as a whole presents a broad, front-facing silhouette.
+            for tier in [&crown[..12], &crown[12..]] {
+                for eye in [Vec3::X, Vec3::Z, Vec3::NEG_X, Vec3::NEG_Z] {
+                    let view = Vec3::Y * 0.8 + eye * 0.6;
+                    let visible = tier
+                        .as_chunks::<3>()
+                        .0
+                        .iter()
+                        .filter(|face| {
+                            let [a, b, c] = face.map(Vec3::from);
+                            (b - a).cross(c - a).normalize().dot(view) > 0.2
+                        })
+                        .count();
+                    assert!(visible >= 2, "narrow silhouette from {eye:?}");
+                }
             }
         }
     }
@@ -816,9 +982,12 @@ mod tests {
             b.pine(&mut near, Vec2::ZERO, seed, true);
             b.pine(&mut far, Vec2::ZERO, seed, false);
         }
-        // At tactical zoom an average crown spans most of the space
-        // between neighbouring trunks. Keep the same geometry budgets.
-        for (tree, vertices) in [(&near, 36), (&far, 3)] {
+        // Nearby crowns are individual boughs in atlas metres. Each distant
+        // crown includes the lower neighbours in its projected footprint.
+        for (tree, vertices, scale, range) in [
+            (&near, 36, b.scale, 11.0..=14.0),
+            (&far, DISTANT_VERTICES, water::METRES, 14.0..=19.0),
+        ] {
             assert_eq!(tree.points.len(), 128 * vertices);
             let width = tree
                 .points
@@ -830,7 +999,7 @@ mod tests {
                         lo = lo.min(p[0]);
                         hi = hi.max(p[0]);
                     }
-                    (hi - lo) * b.scale
+                    (hi - lo) * scale
                 })
                 .sum::<f32>()
                 / 128.;
@@ -838,10 +1007,7 @@ mod tests {
                 "Triangles per tree {}, mean crown width {width:.1}m",
                 vertices / 3
             );
-            assert!(
-                (11.0..=14.).contains(&width),
-                "mean crown width {width:.1}m"
-            );
+            assert!(range.contains(&width), "mean crown width {width:.1}m");
         }
         let mesh = far.mesh();
         let Some(VertexAttributeValues::Float32x4(colors)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR)
@@ -908,8 +1074,8 @@ mod tests {
                 .as_ivec2();
             b.trees(&mut near, tile, true);
             b.trees(&mut far, tile, false);
-            let n = far.points.len() / 3;
-            assert!(n > 50 && n <= 1450, "{} trees on {}", n, b.map.name);
+            let n = far.points.len() / DISTANT_VERTICES;
+            assert!(n > 50 && n <= 700, "{} trees on {}", n, b.map.name);
             assert!(near.points.len() / 3 <= 41_000);
             if id == 0 {
                 assert!(
@@ -925,16 +1091,28 @@ mod tests {
                 .map(|tree| tree[35].map(f32::to_bits))
                 .collect();
             assert_eq!(tips.len() * 36, near.points.len());
-            for billboard in far.points.as_chunks::<3>().0 {
-                let apex = Vec3::from(billboard[2]);
-                assert!(tips.contains(&billboard[2].map(f32::to_bits)));
-                let diameter = (billboard[1][0] - billboard[0][0]) * b.scale;
+            assert!(far.colors.iter().all(|v| (10.0..10.1).contains(&v[3])));
+            for crown in far.points.as_chunks::<DISTANT_VERTICES>().0 {
+                let apex = Vec3::from(crown[2]);
+                assert!(tips.contains(&crown[2].map(f32::to_bits)));
+                let radius = crown
+                    .iter()
+                    .map(|p| vec2(p[0], p[2]).distance(apex.xz()) * water::METRES)
+                    .fold(0., f32::max);
                 let height = (apex.y - b.surface(apex.xz())) * b.scale;
-                assert!((6.0..=14.0).contains(&diameter), "{diameter} m");
+                assert!((5.0..=trees::MAX_RADIUS).contains(&radius), "{radius} m");
                 assert!((12.0..=34.0).contains(&height), "{height} m");
                 let site = b.pos(apex.xz());
                 assert!(b.map.cover(site) > 0. && b.map.shore(site) > 0.);
                 assert!(!b.map.road(site));
+                for local in [false, true] {
+                    assert!(!near_lane(
+                        b.map,
+                        site.into(),
+                        local,
+                        radius * b.scale / water::METRES
+                    ));
+                }
             }
         }
     }
@@ -1008,8 +1186,8 @@ fn rendered_trunks_stop_movement_but_a_single_tree_allows_sight() {
     assert!(mesh.points.len() > 90);
     let mut isolated = 0;
     let mut screened = 0;
-    for triangle in mesh.points.as_chunks::<3>().0 {
-        let [x, _, z] = triangle[2];
+    for crown in mesh.points.as_chunks::<DISTANT_VERTICES>().0 {
+        let [x, _, z] = crown[2];
         let [x, z] = b.pos(vec2(x, z));
         assert!(!b.map.walkable([x, z]), "tree at {x} {z}");
         let (left, right) = ([x - 10., z], [x + 10., z]);

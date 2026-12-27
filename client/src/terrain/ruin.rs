@@ -1,4 +1,4 @@
-use super::Batch;
+use super::{Batch, belfries::Belfry};
 use bevy::prelude::*;
 
 const ASH: u32 = 0x74737c;
@@ -19,7 +19,7 @@ fn lancet(mesh: &mut Batch, sill: Vec3, outward: Vec3, width: f32, color: u32) {
     mesh.tri(spring - side, spring + side, apex, color);
 }
 
-pub(super) fn tower(stone: &mut Batch, embers: &mut Batch, origin: Vec3, scale: f32) {
+pub(super) fn tower(stone: &mut Batch, embers: &mut Batch, origin: Vec3, scale: f32, roof: Belfry) {
     let start = stone.points.len();
     let lights = embers.points.len();
     let v = Vec3::new;
@@ -60,9 +60,7 @@ pub(super) fn tower(stone: &mut Batch, embers: &mut Batch, origin: Vec3, scale: 
     }
     stone.block(at(4.58), v(2.96, 0.24, 2.96), 0x565361);
     stone.block(at(4.76), v(3.03, 0.14, 3.03), EDGE);
-    stone.taper(at(4.83), 1.72, 1.15, 0.55, 8, 0x39394a);
-    stone.taper(at(5.38), 1.22, 0.52, 1.62, 8, 0x272835);
-    stone.taper(at(7.), 0.57, 0., 1.55, 8, 0x373847);
+    roof.install(stone, embers, at(4.83), 1.68, 3.72);
 
     // Recessed door and a flight of worn steps.
     lancet(stone, v(-0.75, 0.5, 1.08), Vec3::Z, 0.75, 0x211f28);
@@ -129,7 +127,13 @@ pub(super) fn tower(stone: &mut Batch, embers: &mut Batch, origin: Vec3, scale: 
 fn scaled_tower_stays_inside_the_clearing() {
     let (mut stone, mut embers) = (Batch::default(), Batch::default());
     let origin = vec3(14., 3., -12.);
-    tower(&mut stone, &mut embers, origin, 0.75);
+    tower(
+        &mut stone,
+        &mut embers,
+        origin,
+        0.75,
+        Belfry::new("Lockfast", 0),
+    );
     assert!(!embers.points.is_empty());
     assert!(stone.points.iter().any(|p| p[1] > origin.y + 5.6));
     for &p in stone.points.iter().chain(&embers.points) {

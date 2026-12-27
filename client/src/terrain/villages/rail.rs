@@ -97,7 +97,7 @@ impl Board {
             return;
         }
 
-        yard.station(geo, kind, west);
+        yard.station(geo, kind, west, Finish::new(site.name));
         yard.freight(geo, kind, east);
         if detail.is_none() {
             // The through shed opens onto the line to the next station.
@@ -243,10 +243,11 @@ impl Yard<'_> {
         }
     }
 
-    fn station(&self, g: &mut Geometry, kind: Settlement, west: f32) {
+    fn station(&self, g: &mut Geometry, kind: Settlement, west: f32, finish: Finish) {
         let passenger = kind == Settlement::Exchange;
         let half = station::hall_half_width(kind);
-        let roof = if passenger { COPPER } else { OXIDE };
+        let base = if passenger { COPPER } else { OXIDE };
+        let roof = mix(base, finish.palette()[1], 0.88);
         let x = -235.;
         let z = -50.;
         let land = &mut g.land;

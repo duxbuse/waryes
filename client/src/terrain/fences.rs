@@ -58,6 +58,14 @@ impl Board {
                 })
         };
         let field = tint(wood, 0.94 + 0.14 * byte(pattern(ivec2(seed as i32, 17)), 1));
+        // Distant boards become narrow highlights well before the posts
+        // are individually visible. Match the timber to the verge there.
+        let field = if self.close_detail {
+            field
+        } else {
+            mix(field, 0x645d49, 0.8)
+        };
+        let start = land.colors.len();
         let mut p = at(0);
         let mut gap = true;
         for i in 0..=count {
@@ -77,7 +85,13 @@ impl Board {
                     top + offset - side * half,
                     top - offset - side * half,
                 ];
-                land.quad(a, b, c, d, tint(paint, 1.43));
+                land.quad(
+                    a,
+                    b,
+                    c,
+                    d,
+                    tint(paint, if self.close_detail { 1.22 } else { 1.04 }),
+                );
                 if self.close_detail {
                     let down = up * (h - 0.04);
                     for (l, r) in [(a, b), (b, c), (c, d), (d, a)] {
@@ -131,5 +145,28 @@ impl Board {
             p = q;
             gap = next_gap;
         }
+        // The wind shader retires the entire fence past the pixel limit.
+        for c in &mut land.colors[start..] {
+            c[3] = 9.;
+        }
     }
+}
+
+#[test]
+fn distant_paddock_caps_do_not_flash_white() {
+    let b = Board::new(1);
+    let mut land = Batch::default();
+    b.fence(
+        &mut land,
+        [Vec2::ZERO, Vec2::Y * 0.5],
+        Fence::Paddock,
+        11,
+        None,
+    );
+    assert!(!land.colors.is_empty());
+    assert!(
+        land.colors
+            .iter()
+            .all(|c| c[0] < 0.43 && c[1] < 0.43 && c[3] == 9.)
+    );
 }

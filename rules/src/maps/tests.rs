@@ -284,8 +284,8 @@ fn each_town_has_multiple_exits_a_highway_connection_and_a_neighbour() {
 #[test]
 fn a_short_road_detour_only_pays_for_units_with_enough_road_speed() {
     let map = get(0);
-    let start = [-3555.56, 111.11];
-    let end = [-2666.67, 111.11];
+    let start = [-9455.56, 111.11];
+    let end = [-8566.67, 111.11];
     assert_eq!(map.route_with_field_cost(start, end, 1.2), vec![end]);
     let path = map.route_with_field_cost(start, end, 80. / 55.);
     assert_eq!(path.last(), Some(&end));
@@ -551,8 +551,16 @@ fn outlying_buildings_have_independent_garrisons_and_doors() {
         }
         for &gate in map.entries.iter().flatten() {
             for dir in [-1., 1.] {
-                check(Vec2::from(gate) + vec2(gate[0].signum() * 74., 23. * dir) * metres);
-                check(Vec2::from(gate) + vec2(gate[0].signum() * 99., 159. * dir) * metres);
+                let bay = |x, z| Vec2::from(gate) + vec2(gate[0].signum() * x, z * dir) * metres;
+                check(bay(74., GATEHOUSE_OFFSET));
+                let mut count = 0;
+                for row in 0..3 {
+                    for &(x, _) in map.gate_sheds(gate, dir, row) {
+                        check(bay(x, 159. + 124. * row as f32));
+                        count += 1;
+                    }
+                }
+                assert_eq!(count, 15);
             }
         }
     }
@@ -572,4 +580,62 @@ fn every_roof_has_a_unique_selection_and_walkable_exit() {
             );
         }
     }
+}
+
+#[test]
+fn crossing_edges_follow_each_highway_even_on_diagonals() {
+    use glam::Vec2;
+    let mut inspected = 0;
+    let mut overwide = 0;
+    for id in 0..COUNT {
+        let map = get(id);
+        for &[a, b] in &map.roads {
+            let [a, b] = [a, b].map(Vec2::from);
+            let across = (b - a).normalize().perp();
+            let mut wet = 0;
+            let n = (a.distance(b) / 18.).ceil() as usize;
+            for i in 0..=n {
+                let p = a.lerp(b, i as f32 / n as f32);
+                if map.shore(p.into()) > -38. {
+                    continue;
+                }
+                // Exclude junctions, where the second deck can legitimately
+                // support a point outside the first one's edge.
+                if map
+                    .roads
+                    .iter()
+                    .filter(|&&road| offset(p.into(), road) < 35.)
+                    .count()
+                    != 1
+                {
+                    continue;
+                }
+                for side in [-1., 1.] {
+                    let q = |d: f32| (p + across * (side * d)).to_array();
+                    let from = q(12.);
+                    let to = (Vec2::from(from) + (b - a) / n as f32).to_array();
+                    assert!(map.ground(from), "missing shoulder on {} at {p}", map.name);
+                    if i < n {
+                        assert!(
+                            map.segment_open(from, to) && map.segment_open(to, from),
+                            "shoulder blocked on {} at {p}",
+                            map.name
+                        );
+                    }
+                    if map.ground(q(16.)) {
+                        overwide += 1;
+                    }
+                    wet += 1;
+                }
+            }
+            if wet > 0 {
+                inspected += 1;
+            }
+        }
+    }
+    assert!(inspected >= 19);
+    assert_eq!(
+        overwide, 0,
+        "points outside the shoulders still count as dry land"
+    );
 }

@@ -25,6 +25,8 @@ pub(super) struct Wind {
     shingle: Handle<Image>,
     #[texture(106)]
     soil: Handle<Image>,
+    #[texture(107)]
+    crowns: Handle<Image>,
 }
 
 impl MaterialExtension for Wind {
@@ -72,19 +74,54 @@ pub(super) fn surface(
             layer,
             shingle: grain.shingle.clone(),
             soil: grain.ground.clone(),
+            crowns: grain.crowns.clone(),
         },
     }
 }
 
-// One byte of amplitude and a 24-bit clock in 1/256 seconds. Fade motion
-// before it becomes shimmer at strategic zoom, then leave tiles untouched.
+// Pack wind and crown weights separately so low-wind modes retain trees.
+// The remaining 20 bits hold the clock in 1/256 seconds.
 pub(super) fn tag(game: &Game, seconds: f32) -> u32 {
     let low = game.settings.quality == crate::settings::Quality::Low;
     let limit = if low { 0.85 } else { 2.4 };
-    let weight = blend((1. - game.metres_per_pixel() / limit) * 1.5);
-    let strength = (255. * weight).round() as u32;
-    if strength == 0 {
-        return 0;
+    let pixel = game.metres_per_pixel();
+    let weight = blend((1. - pixel / limit) * 1.5);
+    let strength = (63. * weight).round() as u32;
+    // 0..32 raises distant treetops above the resident canopy. 32..63
+    // transfers their silhouettes to the full trees. End the wide fade
+    // before streaming shuts off, even on high-resolution displays.
+    let width = pixel * game.field_rect().width();
+    let distant =
+        blend((woods::CROWN_LIMIT - pixel) / 2.7).min(blend((woods::CROWN_SPAN - width) / 3_000.));
+    let crown = (32. * distant + 31. * blend((1.04 - pixel) / 0.64)).round() as u32;
+    let clock = if strength == 0 {
+        0
+    } else {
+        (seconds * 256.) as u32 & 0x000f_ffff
+    };
+    (strength << 26) | (crown << 20) | clock
+}
+
+#[test]
+fn canopy_to_crown_blend_depends_on_pixel_size_even_with_low_wind() {
+    let mut game = Game::default();
+    game.launch(crate::Room::Practice);
+    for quality in [
+        crate::settings::Quality::Low,
+        crate::settings::Quality::Ultra,
+    ] {
+        game.settings.quality = quality;
+        let mut crown = |mpp| {
+            game.zoom = game.zoom_for_width(game.field_rect().width() * mpp);
+            (tag(&game, 0.) >> 20) & 63
+        };
+        // At first only the filtered stands are visible, then the raised
+        // crowns. Only the final half of the range exposes the full trees.
+        assert_eq!(crown(7.), 0);
+        assert!((1..32).contains(&crown(4.5)));
+        assert_eq!(crown(3.1), 32);
+        assert_eq!(crown(1.2), 32);
+        assert!((33..=42).contains(&crown(0.8)));
+        assert_eq!(crown(0.4), 63);
     }
-    (strength << 24) | ((seconds * 256.) as u32 & 0x00ff_ffff)
 }

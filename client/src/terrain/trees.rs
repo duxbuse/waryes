@@ -15,6 +15,48 @@ pub(super) enum Species {
     ScotsPine,
 }
 
+// Maximum projected radius of a distant crown in playable metres.
+pub(super) const MAX_RADIUS: f32 = (7.1 + 5.1) * (0.73 + 0.38);
+
+impl Batch {
+    pub(super) fn treetop(&mut self, ground: Vec3, up: Vec3, seed: u32, rim: u32, tip: u32) {
+        // The raised crown includes the boughs of its lower neighbours.
+        // Its summit remains on the very same tree when zooming in.
+        let start = self.points.len();
+        let spread = byte(seed, 1);
+        let width = (7.1 + 5.1 * spread) / water::METRES;
+        let sweep = byte(seed, 0) * TAU;
+        let tier = |mesh: &mut Batch, sides: u32, shelf: f32, reach: f32, peak: f32| {
+            let edge = |i| {
+                let branch = pattern(ivec2(seed as i32, (i + sides) as i32));
+                let turn = sweep + shelf * 2. - i as f32 * TAU / sides as f32;
+                let ray = direction(turn);
+                let radius = width * reach * (0.73 + 0.38 * byte(branch, 1));
+                let level = shelf + 0.26 * byte(branch, 2);
+                let pos = ground + up * level + ray * radius;
+                let normal = (ray + Vec3::Y * (0.71 + 0.38 * spread)).normalize();
+                (pos, normal, tint(rim, 0.77 + 0.28 * byte(branch, 0)))
+            };
+            fan(mesh, sides, edge, ground + up * peak, tint(tip, 1.11));
+        };
+        tier(self, 4, 0.38, 0.48 + 0.30 * spread, 1.);
+        tier(self, 5, 0.03 + 0.10 * spread, 1., 0.76);
+        // Reserve 10 + height for the distant level in both passes.
+        for (c, v) in self.colors[start..].iter_mut().zip(&self.points[start..]) {
+            c[3] = 10. + (v[1] - ground.y);
+        }
+        self.root(start, ground.xz());
+    }
+
+    // Keep the ordinary wind and branch data in the low part of alpha.
+    // wind.wesl resolves these trees against the permanent canopy/verge.
+    pub(super) fn stand(&mut self, start: usize) {
+        for colour in &mut self.colors[start..] {
+            colour[3] += 4.;
+        }
+    }
+}
+
 impl Board {
     // Windbreaks are part of the always-resident landscape. Give each
     // its own outline and light without streaming a stand of full trees.
@@ -35,6 +77,7 @@ impl Board {
         fan(land, 7, edge, base + Vec3::Y * height, tint(colour, 1.52));
         land.crown(start, base.y);
         land.root(start, p);
+        land.stand(start);
     }
 
     pub(super) fn plant_tree(

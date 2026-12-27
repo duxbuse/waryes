@@ -1807,8 +1807,8 @@ mod tests {
             .unwrap();
         let mut tank = Unit {
             kind,
-            pos: [-2200., 0.],
-            path: vec![[-2200., 320.]],
+            pos: [-8000., 0.],
+            path: vec![[-8000., 320.]],
             ..Default::default()
         };
         let start = tank.pos;

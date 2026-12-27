@@ -82,8 +82,13 @@ impl Board {
                 geo.land
                     .quad(y + half - down, y + half, x + half, x + half - down, ink);
             };
-            beam(up(l, 0.4), up(r, 0.4), 2.8, GIRDER);
-            beam(up(l, 9.), up(r, 9.), 1.05, RUST);
+            let (width, paint) = if self.id == 1 {
+                (2.1, 0xc7865e)
+            } else {
+                (1.25, RUST)
+            };
+            beam(up(l, 0.4), up(r, 0.4), 3.4, GIRDER);
+            beam(up(l, 9.), up(r, 9.), width, paint);
             for j in 0..6 {
                 let [p, q] = [j, j + 1].map(|k| l.lerp(r, k as f32 / 6.));
                 let (bottom, top) = if j % 2 == 0 { (0., 9.) } else { (9., 0.) };

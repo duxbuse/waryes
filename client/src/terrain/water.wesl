@@ -10,6 +10,7 @@ import bevy_pbr::render::{
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var wave_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var<uniform> metres: f32;
 @group(constants::MATERIAL_BIND_GROUP) @binding(103) var shingle: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(104) var<uniform> board: u32;
 
 fn sample_wave(p: vec2<f32>) -> vec4<f32> {
     return textureSample(waves, wave_sampler, p) - vec4<f32>(0.5);
@@ -46,6 +47,9 @@ fn fragment(v: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOutp
     let bank = max(v.uv.x, 0.0);
     let depth = max(v.uv.y, 0.0);
     let reservoir = v.color.a <= 0.0;
+    // One is a municipal basin, two a natural shore. Intake reflections
+    // replace this channel near the pumps, where river staining is zero.
+    let natural = saturate(v.color.a - 1.0);
     let current = select(v.uv_b, vec2<f32>(0.0), reservoir) * smoothstep(0.0, 60.0, bank);
     let wind = vec2<f32>(0.54, 0.84);
     let reach = p + 58.0 * bend(p / 310.0);
@@ -83,15 +87,105 @@ fn fragment(v: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOutp
         let transmission = exp(-depth * vec3<f32>(0.096, 0.057, 0.062));
         let green = vec3<f32>(0.005, 0.097, 0.059) * (0.65 + 0.99 * mottle);
         water = mix(water + green * shoal, bottom * light, transmission * shoal);
+        let silt = natural * shoal * smoothstep(-0.3, 0.19, mottle);
+        if board == 2u {
+            // Iron oxides in the settled shallows below the two slag tips.
+            let ore = mix(vec3<f32>(0.078, 0.052, 0.044), vec3<f32>(0.24, 0.113, 0.041), gravel);
+            water = mix(water, ore * light, 0.79 * silt);
+        } else if board == 1u {
+            let salt = smoothstep(7000.0, 9300.0, p.y) * smoothstep(-4800.0, 4100.0, p.x);
+            let deposit = mix(vec3<f32>(0.044, 0.036, 0.033), vec3<f32>(0.21, 0.26, 0.22), salt);
+            water = mix(water, deposit * light, 0.57 * silt);
+        } else if board == 0u || board == 4u {
+            // Darker weedy bars in the south. Pale shingle in upland water.
+            let southern = select(0.0, smoothstep(-1300.0, 5100.0, p.y), board == 0u);
+            let shelf_colour = mix(vec3<f32>(0.13, 0.16, 0.13), vec3<f32>(0.048, 0.078, 0.024), southern);
+            water = mix(water, shelf_colour * light, 0.52 * silt);
+        }
     }
 
-    // Thin broken wash moves in towards the actual bank and the lips of
-    // causeways. Fade it out before it becomes a flickering line at map zoom.
+    // Wash follows the bank beneath the bridge. Fade it out before it
+    // becomes a flickering line at map zoom.
     let edge = bank + ripples.z * 1.75 + chop.w + capillary.z * 0.6;
     let wash = sin(1.7 * edge + 2.0 * t + 4.0 * ripples.w + 2.0 * swell.w);
     var foam = (1.0 - smoothstep(1.0, 6.5, edge)) *
         smoothstep(0.06, 0.67, wash * 0.32 + ripples.w + chop.w * 0.62 + capillary.w * 0.8 + 0.13)
         * (1.0 - smoothstep(0.45, 2.4, pixel));
+    if board == 0u {
+        // The split current skirts Lockfast. A weaker back eddy catches the
+        // wash in South Bastion's lee. Stretch the same gust field into
+        // streaks that follow the shore rather than drawing concentric rings.
+        let eddy = p - vec2<f32>(435.0, 8820.0);
+        let spin = 1.0 - smoothstep(11.0, 463.0, length(eddy));
+        let angle = spin * 3.5;
+        let twist = mat2x2<f32>(vec2<f32>(cos(angle), sin(angle)), vec2<f32>(-sin(angle), cos(angle)));
+        let q = twist * eddy;
+        let head = 1.0 - smoothstep(280.0, 1430.0, length(p + vec2<f32>(735.0, 8640.0)));
+        let trace = mix(depth + 15.0 * swell.w, q.x + 7.0 * ripples.w, spin);
+        let uv = vec2<f32>(trace / 720.0, (p.y - 4.0 * t) / 6100.0);
+        let streak = textureSampleGrad(waves, wave_sampler, uv, dx / 720.0, dy / 720.0).b;
+        let fan = head * (1.0 - smoothstep(45.0, 347.0, depth));
+        water += vec3<f32>(0.035, 0.077, 0.074) * natural * max(fan, spin) * smoothstep(0.49, 0.86, streak);
+    }
+    var ice = 0.0;
+    if board == 3u {
+        // The tide fans out beyond the narrows. Carry broad changes of
+        // colour along the streamlines, with wisps on their outer edges.
+        // A continuous density field avoids the repeated bright dashes
+        // that thresholding a stretched wave crest produces at map zoom.
+        let mouth = natural * smoothstep(2500.0, 7000.0, p.y);
+        let head = natural * (1.0 - smoothstep(-3600.0, -1200.0, p.y));
+        let lead = smoothstep(170.0, 780.0, depth);
+        let tide = p + 272.0 * bend(p / 1240.0) + 39.0 * bend(p / 281.0);
+        let stream = vec2<f32>((tide.x + 0.16 * tide.y) / (1.0 + 0.72 * mouth),
+            tide.y - 0.26 * tide.x - 0.37 * t);
+        let wide = vec2<f32>(1.0 / 4110.0, 1.0 / 18700.0);
+        let swath = textureSampleGrad(shingle, wave_sampler, stream * wide, dx * wide, dy * wide).a - 0.5;
+        let shear = vec2<f32>(stream.x + 243.0 * swath, stream.y - 0.29 * t);
+        let fine = vec2<f32>(1.0 / 1310.0, 1.0 / 23500.0);
+        let threads = textureSampleGrad(waves, wave_sampler, shear * fine, dx * fine, dy * fine) - 0.5;
+        let density = 0.82 * swath + 0.23 * threads.a + 0.12 * threads.b;
+        let slush = smoothstep(-0.13, 0.41, density) * (0.24 + 0.76 * mouth) * natural;
+        water *= mix(vec3<f32>(0.49, 0.54, 0.70), vec3<f32>(0.43, 0.61, 0.81), lead);
+        water *= 1.0 + natural * (0.53 + 0.22 * mouth) * density;
+        water += vec3<f32>(0.012, 0.032, 0.035) * slush * (1.0 - 0.45 * lead);
+
+        // Stationary blue ice welds together in sheltered reaches. The
+        // outer shelf breaks into rafts, then small chips near the mouth.
+        // Sample fractures at different scales and orientations so floes
+        // vary in size and the near-shore ice has fewer dark dividing lines.
+        let pack = p + 113.0 * bend(p / 398.0) + 18.0 * bend(p / 93.0);
+        let mass = textureSampleGrad(shingle, wave_sampler, turn * pack / 4230.0,
+            turn * dx / 4230.0, turn * dy / 4230.0);
+        let plates = textureSampleGrad(shingle, wave_sampler, pack / 1830.0,
+            dx / 1830.0, dy / 1830.0);
+        let brash = textureSampleGrad(shingle, wave_sampler, turn * pack / 628.0,
+            turn * dx / 628.0, turn * dy / 628.0);
+        let range = mix(37.0, 192.0 + 250.0 * head + 80.0 * mouth, natural);
+        let thickness = 0.16 + 1.12 * mass.a + 0.39 * plates.a + 0.14 * brash.a - depth / range;
+        let shelter = smoothstep(-0.16, 0.98, thickness);
+        let margin = 1.0 - smoothstep(0.0, 43.0, depth - bank);
+        let pieces = mix(mass.b, plates.b, 0.56 + 0.4 * mouth);
+        let fracture = mix(pieces, brash.b, 0.11 + 0.28 * mouth + 0.18 * (1.0 - shelter));
+        let floe = smoothstep(0.29, 0.58, fracture + (shelter - 0.61) * 0.58);
+        ice = floe * smoothstep(0.04, 0.49, shelter) * margin;
+        if reservoir {
+            let intake = length(vec2<f32>(abs(v.uv_b.x) + v.color.a, v.uv_b.y));
+            ice *= smoothstep(21.0, 44.0, intake);
+            water *= 0.65 + 0.35 * smoothstep(0.0, 37.0, intake);
+        }
+        let snow = smoothstep(0.26, 0.85, 0.52 * fracture + 0.31 * plates.a + 0.17 * brash.a);
+        let frost = mix(vec3<f32>(0.047, 0.105, 0.149), vec3<f32>(0.28, 0.43, 0.51), snow);
+        water = mix(water, frost * (0.73 + 0.44 * mass.a), ice);
+        // Reduce unresolved wave glints in the cold water, retaining the
+        // fine movement of the open surface around pumps and piers.
+        let distant = smoothstep(0.46, 3.1, pixel);
+        let flat = mix(0.19 * distant + 0.14 * slush, 0.94, ice);
+        surface.N = normalize(mix(surface.N, vec3<f32>(0.0, 1.0, 0.0), flat));
+        surface.material.perceptual_roughness += ice * 0.32 + 0.06 * distant;
+        let spray = natural * (1.0 - smoothstep(5.0, 27.0, bank)) * mouth;
+        foam = max(foam, spray * smoothstep(0.28, 0.79, brash.a + 0.25 * ripples.w) * 0.26) * (1.0 - ice);
+    }
     // The intake plinth displaces the water. Break the reflected shaft and
     // window light up on individual facets, fading them at tactical zoom.
     var reflected = vec3<f32>(0.0);
@@ -131,7 +225,7 @@ fn fragment(v: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOutp
         let sky = mix(vec3<f32>(0.09, 0.24, 0.48), vec3<f32>(0.65, 0.80, 1.0), horizon);
         let glow = mix(sky, tint * 1.8, warmth);
         let fresnel = 0.025 + 0.36 * pow(1.0 - saturate(dot(surface.N, surface.V)), 3.0);
-        surface.material.emissive = vec4<f32>(glow * fresnel * (1.0 - foam) * (1.0 - 0.72 * mirror) + reflected, 0.0);
+        surface.material.emissive = vec4<f32>(glow * fresnel * (1.0 - foam) * (1.0 - 0.72 * mirror) * (1.0 - ice) + reflected, 0.0);
 
         // Orthographic rays are parallel. Broaden the low sun's reflection
         // onto the shallow wave slopes and let the shadow pass mask the glints.
@@ -150,7 +244,7 @@ fn fragment(v: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOutp
         let glint = pow(saturate(dot(crest, surface.N)), 460.0);
         let detail = 1.0 - smoothstep(0.5, 5.0, pixel);
         let glitter = mix(0.65 + 0.68 * ruffle, 0.12 + 0.79 * ruffle, aligned);
-        water_light += vec3<f32>(glint * breeze * detail * facing * (1.0 - sun.y) * 1.4 * glitter);
+        water_light += vec3<f32>(glint * breeze * detail * (1.0 - ice) * facing * (1.0 - sun.y) * 1.4 * glitter);
     }
     surface.material.base_color = vec4<f32>(mix(water_light, vec3<f32>(0.47, 0.69, 0.74), foam), 1.0);
     var out: FragmentOutput;

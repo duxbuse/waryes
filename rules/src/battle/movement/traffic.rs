@@ -671,13 +671,13 @@ mod tests {
         let truck = "sdf_transport_truck";
         let gun = "sdf_light_howitzer";
         let ids = [
-            add(&mut s, truck, [-2240., 0.]),
-            add(&mut s, gun, [-2200., 0.]),
-            add(&mut s, truck, [-2180., -30.]),
-            add(&mut s, truck, [-2160., 0.]),
-            add(&mut s, gun, [-2120., 0.]),
+            add(&mut s, truck, [-8040., 0.]),
+            add(&mut s, gun, [-8000., 0.]),
+            add(&mut s, truck, [-7980., -30.]),
+            add(&mut s, truck, [-7960., 0.]),
+            add(&mut s, gun, [-7920., 0.]),
         ];
-        let center = [-2180., -120.];
+        let center = [-7980., -120.];
         assert!(s.command(0, &ids, Move(center), false));
         assert_eq!(s.units[0].orders, [Move(center)]);
         let goals: Vec<_> = s
@@ -717,10 +717,10 @@ mod tests {
         for kind in ["sdf_trooper", "sdf_transport_truck", "sdf_tremor_cannon"] {
             let mut s = road(0);
             let ids: Vec<_> = (0..10)
-                .map(|i| add(&mut s, kind, [-2300. + 25. * i as f32, 0.]))
+                .map(|i| add(&mut s, kind, [-8100. + 25. * i as f32, 0.]))
                 .collect();
-            let first = [-2180., -120.];
-            let second = [-1980., 0.];
+            let first = [-7980., -120.];
+            let second = [-7780., 0.];
             assert!(s.command(0, &ids, Move(first), false));
             assert!(s.command(0, &ids, Move(second), true));
             let pitch = super::formation_spacing(&s.units[0]);
@@ -780,6 +780,46 @@ mod tests {
                 u.pos,
                 u.orders
             );
+        }
+    }
+
+    #[test]
+    fn convoys_can_cross_the_channel_in_either_direction_without_driving_on_water() {
+        for (start, end) in [(3080_f32, 1100_f32), (1100., 3080.)] {
+            for side in [-1., 1.] {
+                let mut s = road(0);
+                let ids: Vec<_> = (0..5)
+                    .map(|i| {
+                        add(
+                            &mut s,
+                            "sdf_transport_truck",
+                            [side * (start + (start - end).signum() * 18. * i as f32), 0.],
+                        )
+                    })
+                    .collect();
+                let goal = [end * side, 0.];
+                assert!(s.map().shore(s.units[0].pos) > 0. && s.map().shore(goal) > 0.);
+                assert!(!s.command(0, &ids, Move([side * 2200., 45.]), false));
+                assert!(s.command(0, &ids, Fast(goal), false));
+                for _ in 0..120 * HZ {
+                    let prev = s.units.iter().map(|u| u.pos).collect::<Vec<_>>();
+                    s.step();
+                    for (p, u) in prev.into_iter().zip(&s.units) {
+                        assert!(s.map().segment_open(p, u.pos), "{p:?} -> {:?}", u.pos);
+                    }
+                    if s.units.iter().all(|u| u.orders.is_empty()) {
+                        break;
+                    }
+                }
+                for unit in &s.units {
+                    assert!(
+                        unit.orders.is_empty() && distance(unit.pos, goal) < 25.,
+                        "{:?} stalled at {:?}",
+                        unit.id,
+                        unit.pos
+                    );
+                }
+            }
         }
     }
 
@@ -1000,8 +1040,8 @@ mod tests {
                 for n in 0..8 {
                     let x = side * (85. + n as f32 * 32.);
                     let z = ((seat / 2) as f32 - 2.) * 26.;
-                    let pos = [-2100. + x, z];
-                    let end = [-2100. - x, z];
+                    let pos = [-9000. + x, z];
+                    let end = [-9000. - x, z];
                     let id = add(
                         &mut s,
                         if n % 2 == 0 {

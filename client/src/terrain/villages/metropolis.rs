@@ -20,11 +20,12 @@ impl Board {
         &self,
         geo: &mut Geometry,
         block: &Block,
-        kind: Settlement,
+        city: City,
         seed: usize,
         ruined: bool,
         detail: Option<IVec2>,
     ) {
+        let kind = city.kind;
         if ruined && detail.is_some() {
             return;
         }
@@ -64,7 +65,7 @@ impl Board {
             };
             let start = geo.land.points.len();
             if block.kind == b'x' {
-                site.tower(geo, kind, height, detail.is_some());
+                site.tower(geo, city, height, detail.is_some());
             } else {
                 // Neighbouring lots have a fixed stride of 17, rows 34, and
                 // blocks 11. Seven keeps all three from repeating in lockstep.
@@ -88,6 +89,21 @@ impl Board {
                         })
                         .fold(6., f32::min);
                     site.access(self, &mut geo.land, if annex { 1. } else { 2. }, width);
+                }
+            }
+            if block.kind == b'i' {
+                // Weather the service buildings beside the furnaces with
+                // oxide or zinc. Do not recolour lamps or cargo on the cranes.
+                let filter = match city.finish {
+                    Finish::Oxide => [1.24, 0.84, 0.71],
+                    Finish::Zinc => [0.94, 1.22, 1.38],
+                    Finish::Harbour => [0.63, 0.86, 0.93],
+                    _ => [1.; 3],
+                };
+                for colour in &mut geo.land.colors[start..] {
+                    for i in 0..3 {
+                        colour[i] *= filter[i];
+                    }
                 }
             }
             geo.land.architecture(start, self.id);
@@ -144,7 +160,10 @@ impl Parcel {
         batch.quad(p - x - y, p + x - y, p + x + y, p - x + y, colour);
     }
 
-    fn tower(&self, geo: &mut Geometry, kind: Settlement, height: f32, detail: bool) {
+    fn tower(&self, geo: &mut Geometry, city: City, height: f32, detail: bool) {
+        let kind = city.kind;
+        let landmark = city.landmark == Some(self.origin.xz());
+        let low_roof = city.finish == Finish::Slate;
         let [w, d] = self.half.to_array();
         let v = self.variant;
         let (wall, accent) = match kind {
@@ -152,7 +171,13 @@ impl Parcel {
             Settlement::Port => (0x395865, 0x6d9e95),
             _ => (0x544952, RUST),
         };
-        let cap = if height > 185. {
+        let [masonry, trim, _] = city.finish.palette();
+        let (wall, accent) = if city.finish == Finish::Inland {
+            (wall, accent)
+        } else {
+            (mix(wall, masonry, 0.78), trim)
+        };
+        let cap = if height > 185. || city.finish == Finish::Brick {
             accent
         } else {
             [0x566878, STONE, accent, IRON][(v / 3) % 4]
@@ -160,16 +185,35 @@ impl Parcel {
         // Recess each upper tier, distributing the mechanical floors and
         // the spired top asymmetrically across the block.
         let direction = if v & 1 == 0 { 1. } else { -1. };
-        let split = height * [0.45, 0.65, 0.79][v % 3];
-        let shift = direction * w * [0.18, 0., 0.28][v % 3];
+        let split = height
+            * if low_roof {
+                0.82
+            } else if city.finish == Finish::Copper {
+                [0.41, 0.54, 0.68][v % 3]
+            } else {
+                [0.45, 0.65, 0.79][v % 3]
+            };
+        let shift = if low_roof || landmark {
+            0.
+        } else {
+            direction * w * [0.18, 0., 0.28][v % 3]
+        };
         let tiers = [
             (0., 14., split, w * 0.76, d * 0.75),
             (
                 shift,
                 split,
                 height,
-                w * [0.50, 0.60, 0.38][v % 3],
-                d * [0.55, 0.42, 0.69][v % 3],
+                w * if low_roof {
+                    0.68
+                } else {
+                    [0.50, 0.60, 0.38][v % 3]
+                },
+                d * if low_roof {
+                    0.65
+                } else {
+                    [0.55, 0.42, 0.69][v % 3]
+                },
             ),
         ];
         let (_, _, _, roof, depth) = tiers[1];
@@ -215,6 +259,24 @@ impl Parcel {
                 [roof * 1.6, 6., depth * 1.6],
                 IRON,
             );
+            if low_roof {
+                // A long clerestory in place of a mast and pyramidal cap.
+                self.solid(
+                    &mut geo.land,
+                    [0., height + 6.6, 0.],
+                    [roof * 1.81, 1.6, depth * 1.81],
+                    wall,
+                );
+                for i in -1..=1 {
+                    self.solid(
+                        &mut geo.land,
+                        [0., height + 7.7, depth * 0.51 * i as f32],
+                        [roof * 1.39, 0.76, depth * 0.27],
+                        trim,
+                    );
+                }
+                return;
+            }
             // The largest banks carry beacons. The lower offices have fans
             // and service pylons above their recessed roof terraces.
             if height < 132. && !v.is_multiple_of(3) {
@@ -236,6 +298,44 @@ impl Parcel {
                 return;
             }
             let spire = match kind {
+                _ if landmark => {
+                    let r = roof.min(depth) * self.metre;
+                    geo.land
+                        .taper(peak, r * 1.03, r * 0.61, 16. * self.metre, 8, trim);
+                    let lantern = peak + Vec3::Y * 16. * self.metre;
+                    geo.land
+                        .taper(lantern, r * 0.53, r * 0.53, 5. * self.metre, 8, IRON);
+                    for i in 0..8 {
+                        let bearing = Vec2::from_angle(i as f32 * std::f32::consts::FRAC_PI_4);
+                        let at = lantern + point(bearing * r * 0.53, 2.5 * self.metre);
+                        geo.fire
+                            .block(at, vec3(1.4, 2.6, 1.4) * self.metre, 0xffbe65);
+                    }
+                    geo.land.taper(
+                        lantern + Vec3::Y * 5. * self.metre,
+                        r * 0.72,
+                        0.,
+                        18. * self.metre,
+                        8,
+                        trim,
+                    );
+                    44.
+                }
+                _ if city.landmark.is_some() || city.finish == Finish::Brick => {
+                    self.solid(
+                        &mut geo.land,
+                        [shift, height + 9., 0.],
+                        [roof * 1.21, 6., depth * 1.25],
+                        trim,
+                    );
+                    self.solid(
+                        &mut geo.land,
+                        [shift, height + 14., 0.],
+                        [roof * 0.75, 4., depth * 0.86],
+                        wall,
+                    );
+                    13.
+                }
                 Settlement::Exchange => {
                     // Alternate square copper pyramids with an octagonal
                     // lantern or a low mechanical penthouse.
@@ -965,7 +1065,7 @@ mod tests {
         b.metropolis(
             &mut g,
             &block,
-            Settlement::Steelworks,
+            City::sample(Settlement::Steelworks),
             0,
             false,
             Some(IVec2::splat(-1)),
@@ -1001,7 +1101,7 @@ mod tests {
         b.metropolis(
             &mut g,
             &block,
-            Settlement::Steelworks,
+            City::sample(Settlement::Steelworks),
             2,
             false,
             Some((lot.centre * 0.5).floor().as_ivec2()),
@@ -1034,7 +1134,14 @@ mod tests {
                     }
                     let seed = id * 41 + index;
                     let mut g = Geometry::default();
-                    b.metropolis(&mut g, block, city.settlement, seed, false, None);
+                    b.metropolis(
+                        &mut g,
+                        block,
+                        City::sample(city.settlement),
+                        seed,
+                        false,
+                        None,
+                    );
                     for lot in block
                         .metropolitan_lots(b.scale, seed, city.settlement)
                         .filter(|l| !l.annex)
@@ -1207,7 +1314,7 @@ mod tests {
                 variant,
             };
             let mut g = Geometry::default();
-            site.tower(&mut g, Settlement::Exchange, 156., false);
+            site.tower(&mut g, City::sample(Settlement::Exchange), 156., false);
             profiles.insert(g.land.points.iter().filter(|v| v[1] > 164.).count());
         }
         assert!(profiles.len() >= 3);
@@ -1223,7 +1330,7 @@ mod tests {
             variant: 4,
         };
         let mut geo = Geometry::default();
-        site.tower(&mut geo, Settlement::Exchange, 156., true);
+        site.tower(&mut geo, City::sample(Settlement::Exchange), 156., true);
         for side in [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y] {
             let extent = (site.half * vec2(0.76, 0.75)).dot(side.abs());
             let bays = geo
@@ -1257,7 +1364,7 @@ mod tests {
                             [(false, None), (true, None), (false, Some(IVec2::ZERO))]
                         {
                             let mut geo = Geometry::default();
-                            b.metropolis(&mut geo, &block, city, 9, ruined, detail);
+                            b.metropolis(&mut geo, &block, City::sample(city), 9, ruined, detail);
                             assert!(!geo.land.points.is_empty());
                             assert_eq!(geo.fire.points.is_empty(), ruined);
                             let mut peak = 0_f32;
@@ -1300,13 +1407,15 @@ fn built_city_blocks_keep_towers_in_the_office_quarter_and_clear_of_roads() {
         for id in 0..board.map.buildings.len() {
             let town = board.map.buildings[id].settlement;
             let mut peak = [0_f32; 2];
-            for (n, block) in board.layout(id).blocks.iter().enumerate() {
+            let layout = board.layout(id);
+            let city = City::new(&board.map.buildings[id], &layout.blocks, board.scale, id);
+            for (n, block) in layout.blocks.iter().enumerate() {
                 if !matches!(block.kind, b'x' | b'i') {
                     continue;
                 }
                 assert!(town.is_city());
                 let mut g = Geometry::default();
-                board.metropolis(&mut g, block, town, id * 41 + n, false, None);
+                board.metropolis(&mut g, block, city, id * 41 + n, false, None);
                 let tri = (g.land.points.len() + g.fire.points.len()) / 3;
                 let mut high = 0_f32;
                 for &p in g.land.points.iter().chain(&g.fire.points) {
@@ -1349,7 +1458,14 @@ fn ruined_city_blocks_remain_low_even_on_hillsides() {
                     continue;
                 }
                 let mut geo = Geometry::default();
-                board.metropolis(&mut geo, block, site.settlement, id * 41 + n, true, None);
+                board.metropolis(
+                    &mut geo,
+                    block,
+                    City::sample(site.settlement),
+                    id * 41 + n,
+                    true,
+                    None,
+                );
                 for &[x, y, z] in &geo.land.points {
                     highest = highest.max((y - board.surface(vec2(x, z))) * board.scale);
                 }

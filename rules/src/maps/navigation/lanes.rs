@@ -1,5 +1,4 @@
-//! Physical roads in metres. The much wider terrain corridors support
-//! bridges, but their shoulders don't confer road speed.
+//! Physical roads in metres. Bridge shoulders do not confer road speed.
 use super::*;
 use glam::Vec2;
 

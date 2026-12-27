@@ -315,7 +315,7 @@ fn crowded_resupply_leaves_room_for_the_last_tank() {
         let mut names = vec!["support_truck_heavy"];
         names.extend(["sdf_bastion_mbt"; 18]);
         let mut s = tactical_fixture(&names);
-        let center = [-2200., 0.];
+        let center = [-8000., 0.];
         s.units[0].pos = center;
         s.units[0].hp = s.units[0].data().hp;
         for (n, u) in s.units[1..].iter_mut().enumerate() {
@@ -461,11 +461,11 @@ fn group_refill_trip_keeps_individual_posts_and_replaces_a_depleted_fob() {
         "support_fob",
         "support_fob",
     ]);
-    let posts = [[-2200., -16.], [-2200., 0.], [-2200., 16.]];
+    let posts = [[-8000., -16.], [-8000., 0.], [-8000., 16.]];
     for (u, p) in s
         .units
         .iter_mut()
-        .zip(posts.into_iter().chain([[-2470., 0.], [-2750., 0.]]))
+        .zip(posts.into_iter().chain([[-8270., 0.], [-8550., 0.]]))
     {
         u.pos = p;
         u.hp = u.data().hp;

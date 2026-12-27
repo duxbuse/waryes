@@ -147,6 +147,12 @@ impl Board {
             self.riparian_trees(&mut geo.land, r);
             let origin = Vec2::from(r.dam(self.scale));
             let dir = (origin.y - r.centre(self.scale)[1]).signum();
+            let key = woods::pattern((origin / 25.).round().as_ivec2());
+            let roof = match self.id {
+                2 => [0x934d35, 0x655350, 0x897764],
+                3 => [0x7b4241, 0x52697f, 0x9ba4ac],
+                _ => [COPPER, 0x565664, 0x975239],
+            }[key as usize % 3];
             let pos = |x: f32, z: f32| (origin + vec2(x, z * dir)) * u;
             let at = |x, z, h| point(pos(x, z), h * u);
             let land = &mut geo.land;
@@ -192,7 +198,7 @@ impl Board {
                 land.block(at(-15., 12., 17.), vec3(25., 4., 11.) * u, METAL);
             } else {
                 land.block(at(0., 12., 21.), vec3(65., 14., 19.) * u, STONE);
-                land.block(at(0., 12., 28.5), vec3(70., 3., 23.) * u, COPPER);
+                land.block(at(0., 12., 28.5), vec3(70., 3., 23.) * u, roof);
                 for i in -4..=4 {
                     let x = i as f32 * 6.5;
                     for side in [-1., 1.] {
@@ -266,7 +272,18 @@ impl Board {
             land.block(pad(0., 94., 23.), vec3(115., 2., 61.) * u, METAL);
             for i in -3..=3 {
                 let x = i as f32 * 15.;
-                land.block(pad(x, 94., 25.), vec3(10., 3., 52.) * u, COPPER);
+                if key.is_multiple_of(2) {
+                    let rise = if i % 2 == 0 { 3. } else { 1. };
+                    land.block(
+                        pad(x, 94., 24. + rise * 0.5),
+                        vec3(12., rise, 52.) * u,
+                        roof,
+                    );
+                } else {
+                    // Narrow monitors and a glazed strip along each aisle.
+                    land.block(pad(x, 94., 25.), vec3(14., 3., 52.) * u, roof);
+                    land.block(pad(x, 94., 27.), vec3(4., 1.2, 47.) * u, GLASS);
+                }
                 for side in [-1., 1.] {
                     geo.fire
                         .block(pad(x, 94. + side * 29., 17.), vec3(5., 2., 1.4) * u, LAMP);
@@ -363,7 +380,7 @@ fn municipal_dams_blend_the_shore_into_the_surrounding_terrain() {
     let mut geo = Geometry::default();
     let triangle = [p + vec2(0., 0.05), p + vec2(0., 0.55), p + vec2(0.5, 0.55)]
         .map(|q| (board.landform(q), board.shore(q)));
-    board.coast(&mut geo, triangle, 0x454545, board.paint.water);
+    board.coast(&mut geo, triangle, board.paint.water);
     let mesh = geo.land.mesh();
     let Some(VertexAttributeValues::Float32x4(colours)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR)
     else {

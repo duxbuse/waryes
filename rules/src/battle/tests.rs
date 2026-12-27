@@ -1522,8 +1522,8 @@ fn transport_truck_drives_at_catalogue_kilometres_per_hour() {
     for (z, kmh) in [(0., 120.), (80., 50.)] {
         let mut truck = Unit {
             kind: kind("sdf_transport_truck"),
-            pos: [-2600., z],
-            path: vec![[-1200., z]],
+            pos: [-8400., z],
+            path: vec![[-7000., z]],
             ..Default::default()
         };
         let start = truck.pos;
@@ -1548,7 +1548,8 @@ fn ground_speed_changes_at_the_pavement_edge_even_within_the_causeway_band() {
         .iter()
         .position(|u| u.id == "sdf_armored_transport")
         .unwrap();
-    for (z, paved) in [(0., true), (10., true), (12., false), (100., false)] {
+    assert!(!map.ground([-2200., 100.]));
+    for (z, paved) in [(0., true), (10., true), (12., false), (13., false)] {
         for reverse in [false, true] {
             let start = [-2200., z];
             assert!(map.road(start));
@@ -4331,11 +4332,11 @@ fn cpu_saves_smoke_when_a_spotter_sees_through_a_different_lane() {
 #[test]
 fn cpu_reacts_between_plans_without_losing_the_retreat_order() {
     let mut s = tactical_fixture(&["sdf_bastion_mbt", "sdf_bastion_mbt"]);
-    s.units[0].pos = [-2200., 0.];
-    s.units[1].pos = [-2200., 60.];
+    s.units[0].pos = [-8000., 0.];
+    s.units[1].pos = [-8000., 60.];
     s.units[1].team = 1;
     s.units[1].owner = 1;
-    let retreat = Action::Reverse([-2200., -100.]);
+    let retreat = Action::Reverse([-8000., -100.]);
     assert!(order(&mut s, 1, retreat));
     s.units[0].hp = s.units[0].data().hp;
     s.tick = HZ;
@@ -4916,7 +4917,7 @@ fn mixed_boarding_prefers_the_shorter_drive_around_an_obstacle() {
 fn queued_mixed_boarding_measures_the_route_to_the_squads_waypoint() {
     let mut s = tactical_fixture(&["sdf_transport_truck", "sdf_transport_truck", "sdf_trooper"]);
     s.units[0].pos = [-4600., -3400.];
-    s.units[1].pos = [-1400., -100.];
+    s.units[1].pos = [-1400., 0.];
     s.units[2].pos = s.units[0].pos;
     // Truck 1 is closer to both the squad and its destination, but must
     // detour to a crossing. Truck 2 has a shorter drive on the far bank.
@@ -4974,10 +4975,10 @@ fn mixed_boarding_avoids_crossing_even_when_both_trucks_prefer_the_same_squad() 
         "sdf_trooper",
         "sdf_trooper",
     ]);
-    s.units[0].pos = [-2200., 0.];
-    s.units[1].pos = [-1900., 0.];
-    s.units[2].pos = [-2350., 60.];
-    s.units[3].pos = [-2130., 50.];
+    s.units[0].pos = [-8000., 0.];
+    s.units[1].pos = [-7700., 0.];
+    s.units[2].pos = [-8150., 60.];
+    s.units[3].pos = [-7930., 50.];
 
     // Taking the shortest pair (1, 4) sends truck 2 across truck 1's path.
     for ids in [[4, 3, 2, 1], [1, 2, 3, 4]] {

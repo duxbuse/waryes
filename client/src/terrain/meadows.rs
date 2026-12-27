@@ -84,22 +84,47 @@ impl Board {
     pub(super) fn meadows(&self, land: &mut Batch) {
         for &Meadow { plot, seed, paint } in self.paddocks() {
             let start = land.points.len();
-            self.crop(land, plot, 0.045, paint);
+            // Dissolve the edges of isolated upland fragments into the
+            // same rock and snow colours as their surrounding slopes.
+            let mid = plot.into_iter().sum::<Vec2>() * 0.25;
+            let rough = blend((self.surface(mid) - 1.55) / 2.1)
+                .max(blend((self.gradient(mid).length() - 0.14) / 0.23));
+            self.planted_surface(land, plot, 0.045, paint, rough);
             let offset = vec2(((seed >> 5) & 1) as f32, ((seed >> 6) & 1) as f32);
-            land.uv.extend(
-                land.points[start..]
-                    .iter()
-                    .map(|&p| ((offset + coordinates(plot, Vec3::from(p).xz())) * 0.5).to_array()),
-            );
+            // Alternate the headland, tramline direction and weathering
+            // independently of crop choice. Keep the ditch at the plot edge.
+            let reverse = bevy::math::BVec2::new(seed & 256 != 0, seed & 512 != 0);
+            land.uv.extend(land.points[start..].iter().map(|&p| {
+                let uv = coordinates(plot, Vec3::from(p).xz());
+                let uv = if seed & 1024 == 0 {
+                    uv
+                } else {
+                    vec2(uv.y, uv.x)
+                };
+                let uv = Vec2::select(reverse, Vec2::ONE - uv, uv);
+                ((offset + uv.lerp(Vec2::splat(0.5), rough * 0.75)) * 0.5).to_array()
+            }));
         }
     }
 
     // A parcel can straddle a crest. Carry the surrounding terrain's light
     // and normals through the field without changing its furrows or edges.
     pub(super) fn crop(&self, land: &mut Batch, plot: Parcel, lift: f32, paint: u32) {
+        self.planted_surface(land, plot, lift, paint, 0.);
+    }
+
+    fn planted_surface(&self, land: &mut Batch, plot: Parcel, lift: f32, paint: u32, rough: f32) {
         let start = land.points.len();
         self.drape_surface(plot, lift, |vertices| {
-            let colours = vertices.map(|v| self.hillshade(v.xz(), v.y - lift / self.scale, paint));
+            let colours = vertices.map(|v| {
+                let ground = v - Vec3::Y * (lift / self.scale);
+                let colour = self.hillshade(ground.xz(), ground.y, paint);
+                if rough > 0. {
+                    mix(colour, self.ground_shading(ground).0, rough)
+                } else {
+                    colour
+                }
+            });
             let normals = vertices.map(|v| {
                 let slope = self.gradient(v.xz());
                 vec3(-slope.x, 1., -slope.y).normalize()
@@ -153,7 +178,7 @@ impl Board {
                 let key = pattern(cell + salt * 2);
                 let mut block =
                     [cell, cell + IVec2::Y, cell + IVec2::ONE, cell + IVec2::X].map(corner);
-                if block[0].abs().max_element() > 57. || byte(key, 0) < 0.03 {
+                if block[0].abs().max_element() > 57. {
                     continue;
                 }
                 block.rotate_left((key % 2) as usize);
@@ -181,7 +206,12 @@ impl Board {
                     return;
                 }
                 plot.rotate_left((band % 2) as usize);
-                let base = palette[seed as usize % palette.len()];
+                // Neighbouring plots share a crop family and soil colour.
+                let base = mix(
+                    palette[seed as usize % palette.len()],
+                    palette[band as usize % palette.len()],
+                    0.55,
+                );
                 let shade = mix(base, self.paint.floor[0], 0.16 + 0.24 * byte(key, 3));
                 fit_paddocks(plot, seed, |plot, k| {
                     self.plant(plots, plot, k, shade, &reserved)
@@ -203,6 +233,7 @@ impl Board {
         if mid.abs().max_element() > 49.95
             || self.shore(mid) < 0.2
             || slope > 0.38
+            || (self.id == 3 && self.surface(mid) >= 3.75)
             || self.map.cover(self.pos(mid)) > maps::WOODLAND_THRESHOLD
         {
             return false;
@@ -212,10 +243,7 @@ impl Board {
         if !self.meadow_fits(plot, mid, reserved) {
             return false;
         }
-        // Alpine pasture fades into heath as the slope climbs above the valley.
-        let rough = blend((slope - 0.22) * 6.);
-        let shade = mix(shade, self.paint.floor[1], rough * 0.55);
-        let paint = tint(shade, 0.92 + byte(seed, 3) * 0.19);
+        let paint = tint(shade, 0.95 + byte(seed, 3) * 0.11);
         plots.push(Meadow { plot, paint, seed });
         true
     }
@@ -226,6 +254,9 @@ impl Board {
         if reserved.iter().any(|r| r.intersect(bounds).area() > 0.)
             || self.district_near(bounds.center(), bounds.half_size().max_element())
             || self.map.park_at(self.pos(mid)).is_some()
+            || [a, b, c, d, mid]
+                .iter()
+                .any(|&p| regions::prepared(self.id, p))
         {
             return false;
         }
@@ -277,19 +308,19 @@ pub(super) fn texture() -> Image {
             let pitch = if p.y < 0.5 { 36. } else { 20. };
             let r = (u * pitch).fract();
             let tramline = (u * 5.).fract();
-            0.12 * (r * std::f32::consts::TAU).cos()
-                - 0.18 * blend(1. - ((tramline - 0.5).abs() - 0.035).abs() * 55.)
+            0.073 * (r * std::f32::consts::TAU).cos()
+                - 0.12 * blend(1. - ((tramline - 0.5).abs() - 0.035).abs() * 55.)
         } else {
             let bands = if p.y < 0.5 { 32 } else { 8 };
             0.19 * pigment(p, bands, 4) + 0.11 * pigment(p, 64, 16)
         };
-        let headland = 0.09 * blend(1. - (edge - 0.038).abs() * 86.);
+        let headland = 0.055 * blend(1. - (edge - 0.038).abs() * 86.);
         let ditch = blend(1. - edge * 44. + 0.6 * rough);
-        0.75 + rows * blend(edge * 21.) + headland - 0.39 * ditch
+        0.75 + rows * blend(edge * 21.) + headland - 0.115 * ditch
             + 0.27 * weather
             + 0.19 * pigment(p, 64, 32)
-            + 0.2 * rough
-            + 0.27 * pigment(p, 512, 512)
+            + 0.12 * rough
+            + 0.05 * pigment(p, 512, 512)
     })
 }
 
@@ -448,4 +479,13 @@ fn fences_stay_in_the_streaming_margin_and_below_tree_height() {
         }
     }
     assert!(count > 100);
+}
+
+#[test]
+fn snowy_summits_have_no_artificial_meadows() {
+    let b = Board::new(3);
+    assert!(b.paddocks().iter().all(|field| {
+        let p = field.plot.into_iter().sum::<Vec2>() * 0.25;
+        b.surface(p) < 3.75
+    }));
 }

@@ -15,6 +15,7 @@ const DIR: [isize; 8] = [1, 101, -1, -101, 102, 100, -102, -100];
 
 #[derive(Clone, Copy, Debug, Default)]
 struct Tile {
+    position: Point,
     links: u8,
 }
 
@@ -35,9 +36,14 @@ pub(super) struct Graph {
 
 impl Graph {
     pub(super) fn read(map: &Map) -> Self {
-        let mut tiles = vec![Tile::default(); N * N];
+        let mut tiles: Vec<_> = (0..N * N)
+            .map(|i| Tile {
+                position: map.route_node(i),
+                links: 0,
+            })
+            .collect();
         for index in 0..tiles.len() {
-            let p = map.point(index);
+            let p = tiles[index].position;
             if !map.ground(p) {
                 continue;
             }
@@ -46,7 +52,7 @@ impl Graph {
                 if j >= tiles.len() || (j % N).abs_diff(index % N) > 1 {
                     continue;
                 }
-                let q = map.point(j);
+                let q = tiles[j].position;
                 if map.ground(q) && (map.shore(p) > map.size * 0.02 || map.ground_segment(p, q)) {
                     tiles[index].links |= 1 << d;
                     tiles[j].links |= 1 << (d ^ 2);
@@ -63,7 +69,24 @@ impl Graph {
 
 impl Map {
     fn point(&self, index: usize) -> Point {
-        [index % N, index / N].map(|v| (v as f32 - 50.) * (self.size / 100.))
+        self.graph.tiles[index].position
+    }
+    // The navigation grid is coarser than a deck. Carry the nearest
+    // row of waypoints along the bridge and onto both dry abutments.
+    // Every link is still checked against the continuous ground.
+    fn route_node(&self, index: usize) -> Point {
+        let step = self.size / 100.;
+        let p = [index % N, index / N].map(|v| (v as f32 - 50.) * step);
+        if self.shore(p) < step
+            && self.road_distance(p) < step * 1.2
+            && let Some(edge) = self.nearest_highway(p)
+        {
+            let q = project(p, edge);
+            if length(p, q) <= step * 0.71 {
+                return q;
+            }
+        }
+        p
     }
     fn attaches(&self, p: Point) -> Option<usize> {
         let [x, z] = p.map(|c| (c * 100. / self.size + 50.).round() as usize);
