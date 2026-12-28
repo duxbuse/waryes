@@ -26,7 +26,7 @@ Choose **Play → Deploy** or run `cargo run --locked --release -- --solo` to go
 
 `target/release/stellar-siege` runs independently of the source directory. Maps, game data, meshes, the five-track soundtrack and the [DejaVu font](client/fonts/LICENSE-DejaVu.txt) are embedded. For audio, put `pacat` on PATH, or use `STELLAR_SILENT=1`. CPU-only matches run offline. The first screen defaults to Black Isle. A 10 km copy of its layout is reserved for tests. All five playable maps measure 20 km on each side.
 
-Only commanders can capture or contest a flag. A commander must be dismounted and in good order for three seconds. An opposing commander pauses capture. You keep the flag after leaving until an opposing commander takes it. Regular units can still recover the temporary relay. Starters deploy one commander automatically and include four to six command cards in total. Command squads in **INF**, command tanks in **TNK** and lightly armed command vehicles in **LOG** share six **CMD** slots at one activation point each. Each command card provides three infantry deployments, two logistics vehicles or one tank at any available rank. Every deployment costs its listed price. Older saved decks and shared codes update to the new counts on load.
+Only commanders can capture or contest a flag. A commander must be dismounted and in good order for three seconds. An opposing commander pauses capture. You keep the flag after leaving until an opposing commander takes it. Regular units can still recover the temporary relay. Starters deploy one commander automatically and include four to six command cards in total. During deployment, find command squads in **INF**, command tanks in **TNK** and command vehicles in **LOG**. In the Armoury they share six **CMD** slots at one activation point each. Each command card provides three infantry deployments, two logistics vehicles or one tank at any available rank. Every deployment costs its listed price. Older saved decks and shared codes update to the new counts on load.
 
 The **101st Airborne** and **8th Assault** can fly an INF command squad in a Grav-Lander or Kestrel respectively. Use **Q** to unload before capture. These divisions, **10th Scout** and **2nd Battle Motorised** also have dedicated **LOG** command helicopters. The Petrel and Shrike each cost 145 credits, have 4 HP and provide two deployments per card. Stop on clear ground inside a flag to land automatically in two seconds. Only a landed helicopter can capture or contest. A movement order takes it airborne again, with two seconds to lift off before it travels.
 
@@ -202,13 +202,21 @@ Each squad moves in staggered files. Soldiers can take separate paths around obs
 
 ### Armoury and logistics
 
-The **Armoury** opens on **Muster**. The forward operating base shows your draft, with one formation per card and each squad beside its chosen transport. The number after × is the stock on that card. Click a formation to select it. Double-click it for a **Close-up** or choose **Overview** to see the whole deck again.
+The **Armoury** opens on **Muster**. The forward operating base shows your draft, with one formation per card and each squad beside its chosen transport. The number after × is the stock on that card. Scroll over the yard to zoom in on the unit under the pointer, up to **7×**. This also works in the smaller yard beside the deck tools. Scroll back out or choose **Overview** in the wide view to see the whole deck again.
+
+Parking stripes match the roster colours. Dashed bays and the **Empty slots** row show how many more cards the division can field in each category, taking its roster limits into account. All commanders appear together under **CMD**. A transport shares its unit’s bay.
+
+Click a dashed bay in either view to open its roster tab. Pick a unit and choose **Add card**, or double-click a roster row to fill that exact bay. You can browse even when you’re out of AP. Clicking an empty bay leaves your deck unchanged.
+
+A **+** marks a space you can afford with the remaining activation points (AP). All categories share the same budget. For example, with 1 AP left, a **+** in both LOG and CMD means you can choose either one. Adding a card updates the whole yard.
+
+Click a formation to select its card and highlight its roster entry. Double-click for a lower **Close-up**. Clicking a unit in the **Division roster** brings its formation into view at the current zoom and shows its rank and transport. If you have several copies, the current copy stays selected when it matches. Otherwise the first matching card is selected. A unit you haven’t added appears as a candidate and leaves the numbered selection in place.
 
 When you add a card, tanks turn off the access road and helicopters land on individual pads. Infantry on foot march in. Transported squads wait for their ride to park or touch down, then file out and form up. **Remove** frees the card and its activation points immediately. Troops on foot march out, passengers board their transport and vehicles leave the base. Enable **Reduce flashes** to skip arrivals and departures.
 
 The yard fits every legal deck. In the 101st Airborne you can field up to **22 helicopters in a 37-card deck**, or **20 in a 38-card deck**, including lifts. The stock on each card still determines how many purchases you can make in battle.
 
-Pick a unit on the right, choose its rank and transport, then use **Add card**. You can also double-click a roster entry or drag it into the yard. **Replace** changes the numbered formation and **Remove** clears its spot. Browsing leaves the draft alone. Double-click the deck title to rename it. The editor ignores saved groups from older decks and SS1 codes. In battle, **Ctrl+digit** still saves the current selection.
+Pick a unit on the right, choose its rank and transport, then use **Add card**. You can also double-click a roster entry or drag it into the yard. **Shift-click** a roster unit to preview it while keeping the current formation selected for **Replace**. **Remove** clears the numbered formation’s spot. Browsing leaves the draft alone. Double-click the deck title to rename it. The editor ignores saved groups from older decks and SS1 codes. In battle, **Ctrl+digit** still saves the current selection.
 
 **Decks** opens your library and **Cards** shows the selected formation in the deck list. The yard stays visible and clickable while you use these tools. **Expand base** restores the wide view.
 
@@ -589,6 +597,16 @@ python3 package.py target/x86_64-pc-windows-gnu/release/stellar-siege.exe --targ
 ```
 
 The package script reads Cargo metadata offline, bundles the quick start and third-party notices, then prints the SHA-256 checksum.
+
+### After publishing a stable release
+
+Finish each stable release on the Linux release workstation by updating the game behind the desktop shortcut. GitHub publishes the download. The shortcut launches a separate installation that only checks for updates on request.
+
+1. Verify the latest stable tag and the Linux archive’s SHA-256 against the published release. In `~/.local/share/applications/stellar-siege.desktop`, check that `TryExec` and both `Exec` entries use `~/.local/opt/stellar-siege/stellar-siege` with the home directory expanded. Only **Skirmish vs CPU** takes `--solo`. Keep `Path` set to the installation directory.
+2. With the game closed, record checksums of the existing `armoury.json` and `settings.json` in the [player data directories](#what-runs-where). Use a separate test profile for launch checks.
+3. Launch the installed copy and choose **Update → Install** for the published version, then **Restart & update**. If the updater is unavailable, close the game, keep the previous installation as a backup and install the full verified Linux package at the same path.
+4. Compare the installed `stellar-siege`, `START-HERE.txt`, `LICENSE-DejaVu.txt` and `THIRD-PARTY.txt` byte for byte with the extracted release. Relaunch from the desktop shortcut, check the main menu version against the tag and try a changed feature. Confirm **Skirmish vs CPU** opens deployment. Recheck the player data checksums.
+5. Record the previous and installed versions, shortcut checks and profile verification in the release review. If the desktop update is blocked, report it as pending alongside the published version.
 
 ### Local Windows test signing
 

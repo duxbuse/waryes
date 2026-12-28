@@ -168,10 +168,12 @@ after closing to 6 m. A rear sticky kills after two seconds. Shift-F
 and click an escape point to leave after planting. Watch for trucks
 and tanks running down pinned troops.
 
-Find commanders under INF, TNK and LOG. Each starter includes four to
-six commander cards. Each gives three INF deployments, two LOG vehicles
-or one TNK commander. Unload towed AA and MANPADS with Q. Select radar
-AA and hold C for its gold plane ring. Select MANPADS and hold C
+In battle, find commanders under INF, TNK and LOG. Each starter
+includes four to six commander cards. Each gives three INF deployments,
+two LOG vehicles or one TNK commander.
+
+Unload towed AA and MANPADS with Q. Select radar AA and hold C for
+its gold plane ring. Select MANPADS and hold C
 for their 2,100 m helicopter ring. Plane range is 750 m. Cover helps
 conceal teams. Firing exposes them to nearby helicopters for 3 seconds.
 Only a 1,800 km/h plane can cross directly overhead faster than MANPADS
@@ -431,14 +433,25 @@ Replay            Drag the timeline or seek 10 seconds with Left or Right.
 
 THE ARMOURY
 Muster shows your draft at a forward base. Each card has one formation.
+Parking stripes match the roster colours. Dashed bays and Empty slots
+show the space left in each category after roster limits. Commanders
+use CMD. Squads share a bay with their transport. A + marks bays you
+can afford. All categories share the same activation points (AP).
+Click an empty bay to open its roster tab in either view. Choose
+a unit and click Add card, or double-click a row to fill that bay.
+You can browse with no AP left. Find all commanders under CMD here.
 Squads file out when their transport parks or lands. Remove frees the
 card immediately. Foot troops march out and passengers board before
 their vehicle leaves. Any bay can take a helicopter. Reduce flashes
 skips arrivals and departures.
+Scroll over either yard view to zoom in on a unit or back out. Choose
+Overview in the wide view to see the whole base again.
 Click a squad or its transport to select that card. Double-click for a
-close-up. Overview takes you back to the whole base. Drag a unit from
-the roster into the yard or choose its rank and transport and click Add
-card. Replace changes the numbered formation.
+close-up. Click a unit in the roster to find its formation in the yard.
+If you have several copies, this keeps the selected copy or finds the
+first match. Shift-click a roster unit to keep the current formation
+selected for Replace. Drag a unit into the yard or choose its rank and
+transport and click Add card.
 Use Decks for the library, Cards for the list and Inspect for stats.
 The yard stays visible. Expand base brings back the wide view.
 

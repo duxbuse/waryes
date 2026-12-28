@@ -15,3 +15,7 @@ The root Cargo workspace is the game. The Bevy client in `client/` renders a fil
 - Build the headless driver with `cargo build --locked --release --example conquest`. Use `target/release/examples/conquest --help` for JSON requests, `--record orders.ndjson` for recording and standard input for replay. Check maps with `{"action":"validate_maps"}`.
 - To check the 33% overall win-rate floor, pipe `{"action":"tournament","map":0,"seeds":[45,1700,3200,5400,7400,9200],"workers":4}` into the driver. Save stdout for `resume`. Verify balance on fresh seeds too.
 - See [README.md](README.md) for desktop playtests and packaging. Rebuild without the playtest feature before distribution.
+
+## Stable releases
+
+After publishing a stable release, [update the local Linux desktop installation](README.md#after-publishing-a-stable-release) before reporting the release complete. Both shortcut actions use `~/.local/opt/stellar-siege/stellar-siege`. Verify the installed files, launch both actions and check that decks and settings are unchanged. Record the results in the release review. If blocked, report the published and installed versions separately and flag the desktop update as pending.
