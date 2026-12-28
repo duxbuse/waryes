@@ -127,7 +127,7 @@ impl Board {
 fn watercourse(id: usize, p: Vec2) -> (Vec2, f32) {
     let speed = match id {
         0 => 3.6, // Black Isle
-        1 => 2.4, // Cinder Ward
+        1 => 2.4, // Cinder Airport
         3 => 1.1, // Bleak Sound
         _ => 0.,
     };

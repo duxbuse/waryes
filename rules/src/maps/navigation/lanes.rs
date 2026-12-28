@@ -10,14 +10,18 @@ enum Surface {
     Highway,
     Local,
     Street,
+    Runway,
+    Taxiway,
 }
 
 impl Surface {
-    fn width(self) -> f32 {
+    fn width(self, size: f32) -> f32 {
         match self {
             Self::Highway => HIGHWAY_WIDTH,
             Self::Local => LOCAL_WIDTH,
             Self::Street => STREET_WIDTH,
+            Self::Runway => airfield::WIDTH * (size / PLAYABLE_SIZE as f32),
+            Self::Taxiway => airfield::TAXI_WIDTH * (size / PLAYABLE_SIZE as f32),
         }
     }
 }
@@ -44,7 +48,7 @@ impl Network {
         };
         let mut add = |line: [Point; 2], surface: Surface| {
             let [a, b] = line.map(Vec2::from);
-            let radius = Vec2::splat(surface.width() * 0.5);
+            let radius = Vec2::splat(surface.width(map.size) * 0.5);
             let (lo, _) = map.cell((a.min(b) - radius).into());
             let (hi, _) = map.cell((a.max(b) + radius).into());
             for row in lo / SIDE..=hi / SIDE {
@@ -56,6 +60,17 @@ impl Network {
         };
         for &line in &map.roads {
             add(line, Surface::Highway);
+        }
+        if map.index == Some(airfield::BOARD) {
+            let scale = map.size / PLAYABLE_SIZE as f32;
+            let scaled = |line: [Point; 2]| line.map(|p| p.map(|n| n * scale));
+            add(
+                scaled([-airfield::THRESHOLD, airfield::THRESHOLD].map(|x| [x, airfield::RUNWAY])),
+                Surface::Runway,
+            );
+            for line in airfield::taxiways() {
+                add(scaled(line), Surface::Taxiway);
+            }
         }
         for &line in &map.secondary_roads {
             add(line, Surface::Local);
@@ -85,7 +100,7 @@ impl Map {
             .iter()
             .map(|&i| &network.lanes[i])
             .find(|lane| {
-                offset(p, lane.line) <= lane.surface.width() * 0.5
+                offset(p, lane.line) <= lane.surface.width(self.size) * 0.5
                     && (lane.surface == Surface::Highway || self.shore(p) >= 0.)
             })
     }
@@ -93,6 +108,7 @@ impl Map {
     /// True on the physical pavement, including through-streets in towns.
     pub fn paved(&self, p: Point) -> bool {
         self.pavement(p).is_some()
+            || (self.index == Some(airfield::BOARD) && airfield::apron(p, self.size))
     }
 
     pub fn highway(&self, p: Point) -> bool {

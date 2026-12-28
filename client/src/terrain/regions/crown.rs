@@ -1,5 +1,7 @@
 //! The Crown's mountain roads, signal terraces and ruined palace gardens.
 use super::*;
+mod gates;
+pub(super) use gates::draw as gates;
 use std::f32::consts::TAU;
 use woods::{byte, pattern};
 
@@ -26,8 +28,19 @@ pub(super) fn draw(art: &mut Inlay<'_>) {
 // and the first stretch of the six dispatch roads.
 pub(super) fn prepared(p: Vec2) -> bool {
     let q = p.abs();
-    (p.x > 1080. && p.x < 1470. && (225. ..1050.).contains(&p.y))
+    gates::reserved(p)
+        || (p.x > 1080. && p.x < 1470. && (225. ..1050.).contains(&p.y))
         || (q.x > 9380. && (q.y - 7200.).abs().min(q.y) < 230.)
+        || [
+            vec2(-3520., 6540.),
+            vec2(-6740., 3320.),
+            vec2(-6780., -5980.),
+            vec2(6660., 5940.),
+            vec2(3520., -6540.),
+            vec2(6740., -3320.),
+        ]
+        .into_iter()
+        .any(|c| p.distance_squared(c) < 130. * 130.)
         || p.distance_squared(BEACON) < 190. * 190.
         || [VIGIL, MILL, WEST, CALVARY, WATCH, CITADEL]
             .into_iter()
@@ -100,7 +113,22 @@ pub(super) fn mineral(p: Vec2, shore: f32, height: f32, colour: u32) -> u32 {
         let field = blend((p.x.abs() - 7300.) / 1280.) * blend((p.y.abs() - 5600.) / 1570.);
         ground = mix(ground, crop, field * (0.25 + 0.31 * blend(0.5 + run * 2.)));
     }
-    ground
+    // Pale limestone rubble brightens streets between the two exchanges.
+    // The darker belt of the old city wall falls off into market gardens.
+    let radius = (p / vec2(1730., 1600.)).length() + 0.1 * drift;
+    let inner = blend((1.03 - radius) * 4.);
+    let belt = blend((1.29 - radius) * 3.6);
+    let stone = mix(0x535d53, 0xc1ac91, inner);
+    let city = mix(ground, stone, belt * (0.65 + 0.23 * run));
+    // Continuous lawns link the forecourts across the rail cutting. Leave
+    // a limestone margin uphill where the suburbs return to open fields.
+    let common = (p / vec2(1290., 1030.)).length();
+    let grass = mix(0x53613f, 0x82834c, blend(0.54 + run + 0.43 * drift));
+    mix(
+        city,
+        grass,
+        0.82 * blend((1.18 - common) * 2.6 + drift * 0.3),
+    )
 }
 
 // A narrow skirt of wheel-worn soil beside the carriageway. The outer

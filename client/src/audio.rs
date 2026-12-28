@@ -36,7 +36,7 @@ fn spatial(
     seed: u32,
     selected: bool,
 ) -> Option<mix::Cue> {
-    if sound.alert() || sound.order() {
+    if sound.alert() || sound.ui() {
         let field = g.field_rect();
         let pan = (g.project(pos).x - field.center().x) * 2. / field.width().max(1.);
         return Some(mix::Cue {
@@ -107,6 +107,11 @@ fn cues(g: &Game, view: View) -> Vec<mix::Cue> {
         };
         cues.extend(spatial(g, view, sound, alert.pos, 0, true));
     }
+    if g.history.cursor.is_none() && g.view.connected {
+        for &pos in &g.feedback.new_pings {
+            cues.extend(spatial(g, view, Sound::Ping, pos, 0, false));
+        }
+    }
     if !view.audible() {
         return cues;
     }
@@ -130,7 +135,9 @@ fn cues(g: &Game, view: View) -> Vec<mix::Cue> {
             let sound = match hit.outcome {
                 Outcome::Unaffected => continue,
                 Outcome::Destroyed if hit.unit.is_some_and(|u| u.airborne) => Sound::Intercept,
-                Outcome::Detonation { .. } | Outcome::Destroyed => Sound::Explosion,
+                Outcome::Detonation { .. } | Outcome::Crash { .. } | Outcome::Destroyed => {
+                    Sound::Explosion
+                }
                 Outcome::Miss if hit.unit.is_some_and(|u| u.airborne) => continue,
                 Outcome::Miss => Sound::Miss,
                 Outcome::Glance => Sound::Glance,
@@ -369,6 +376,7 @@ impl Output {
         if live
             && (g.feedback.horn
                 || g.order_feedback.new.is_some()
+                || !g.feedback.new_pings.is_empty()
                 || !g.feedback.new.is_empty()
                 || !g.feedback.alerts.is_empty())
         {
@@ -581,6 +589,50 @@ mod tests {
     use isle_rules::{CombatEvent, CombatUnit, Impact, Launch};
 
     #[test]
+    fn team_pings_sound_once_at_any_zoom_and_do_not_repeat_on_reconnect() {
+        use isle_rules::{PingKind, TeamPing};
+
+        let mut g = Game::default();
+        g.launch(Room::Practice);
+        let mut output = Output::default();
+        let mut heard = |g: &mut Game| {
+            g.feedback.update(&g.view.state, g.team(), 0.);
+            output.update(g)
+                && cues(g, View::default())
+                    .iter()
+                    .any(|c| c.sound == Sound::Ping && c.source.is_none())
+        };
+        g.view.state.pings.push(TeamPing {
+            owner: 2,
+            sender: 2,
+            kind: PingKind::Attack,
+            pos: [9000., 0.],
+            age: 2,
+        });
+        assert!(heard(&mut g));
+        assert!(!heard(&mut g));
+        g.view.state.phase = Phase::Playing;
+        g.view.state.pings[0].age = HZ;
+        assert!(!heard(&mut g));
+        g.view.state.pings[0].age = 0;
+        assert!(heard(&mut g));
+        g.history.cursor = Some(0);
+        assert!(
+            !cues(&g, View::default())
+                .iter()
+                .any(|c| c.sound == Sound::Ping)
+        );
+        g.history.cursor = None;
+        g.feedback.disconnect();
+        assert!(!heard(&mut g));
+        g.settings.effects = 0;
+        g.view.state.pings[0].kind = PingKind::ArtilleryHere;
+        assert!(!heard(&mut g));
+        g.settings.effects = 100;
+        assert!(!heard(&mut g));
+    }
+
+    #[test]
     fn music_is_independent_in_the_menu_and_battle_and_both_mutes_are_immediate() {
         let mut game = Game::default();
         game.settings.effects = 0;
@@ -696,6 +748,72 @@ mod tests {
                 assert!(family(&w.id).is_some(), "{}", w.id);
             }
         }
+    }
+
+    #[test]
+    fn a_shootdown_and_its_crash_sound_once_each_at_distinct_positions() {
+        use isle_rules::AircraftFall;
+        let mut game = Game {
+            room: Room::Practice,
+            ..Default::default()
+        };
+        game.view.connected = true;
+        game.zoom = game.zoom_for_width(800.);
+        game.focus_point([0., 0.]);
+        let fall = AircraftFall::new(2, 40, [-50., 0.], [85., 0.], 42.);
+        let mut state = State {
+            tick: fall.start + 2,
+            falls: vec![fall],
+            ..Default::default()
+        };
+        state.combat.push(CombatEvent {
+            id: 100,
+            tick: fall.start,
+            source: None,
+            impact: Some(Impact {
+                pos: fall.origin,
+                unit: Some(CombatUnit {
+                    id: fall.id,
+                    owner: 1,
+                    kind: catalog().units.iter().position(|u| u.helicopter).unwrap(),
+                    pos: fall.origin,
+                    airborne: true,
+                }),
+                outcome: Outcome::Destroyed,
+            }),
+        });
+        game.feedback.update(&state, 0, 0.);
+        let first = cues(&game, View::new(&game));
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].sound, Sound::Intercept);
+        assert!(first[0].pan < 0.);
+        assert_eq!(game.feedback.burns[0].age, 2. / isle_rules::HZ as f32);
+        state.tick = fall.landing - 1;
+        game.feedback.update(&state, 0, 3.);
+        assert!(game.feedback.burns[0].age < fall.duration());
+        assert!(cues(&game, View::new(&game)).is_empty());
+        state.tick = fall.landing;
+        state.combat.push(CombatEvent {
+            id: 101,
+            tick: state.tick,
+            source: None,
+            impact: Some(Impact {
+                pos: fall.touchdown(),
+                unit: None,
+                outcome: Outcome::Crash {
+                    radius: AircraftFall::RADIUS,
+                },
+            }),
+        });
+        game.feedback.update(&state, 0, 0.);
+        assert_eq!(game.feedback.burns.len(), 1);
+        assert_eq!(game.feedback.burns[0].age, fall.duration());
+        let landed = cues(&game, View::new(&game));
+        assert_eq!(landed.len(), 1);
+        assert_eq!(landed[0].sound, Sound::Explosion);
+        assert!(landed[0].pan > 0.);
+        game.feedback.update(&state, 0, 0.);
+        assert!(cues(&game, View::new(&game)).is_empty());
     }
 
     #[test]

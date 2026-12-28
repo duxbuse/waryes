@@ -3,16 +3,32 @@
 use super::*;
 use woods::{byte, pattern};
 
+mod cutting;
+mod harvest;
+pub(in crate::terrain) use cutting::ironstone;
+pub(super) use cutting::red_hill;
+
 const CINDER: u32 = 0x494041;
 const OXIDE: u32 = 0x965136;
 const LIME: u32 = 0xbb9d75;
 
 pub(super) fn prepared(p: Vec2) -> bool {
     let blackslag = (p.x + 1380.).abs() < 640. && (p.y + 1680.).abs() < 275.;
+    let pipe_yards =
+        (2360.0..3260.0).contains(&p.x.abs()) && (10.0..58.0).contains(&(p.x.signum() * p.y));
     let pit = (p.y.abs() - 6610.).abs() < 325. && p.x.abs() < 755.;
     let cutting = (p.x + 5820.).abs() < 230. && (p.y + 3560.).abs() < 665.;
     let crest = p.y.abs() > 7750. && (p.x + 800.).abs() < 2830.;
-    blackslag || pit || cutting || crest || (p.x.abs() < 440. && p.y.abs() < 360.)
+    let washery = [vec2(-3592., 3080.), vec2(3550., -3082.)]
+        .iter()
+        .any(|&q| ((p - q).abs() / vec2(108., 141.)).max_element() < 1.);
+    blackslag
+        || pipe_yards
+        || pit
+        || washery
+        || cutting
+        || crest
+        || (p.x.abs() < 440. && p.y.abs() < 360.)
 }
 
 fn falloff(p: Vec2, centre: Vec2, radii: Vec2) -> f32 {
@@ -51,6 +67,14 @@ pub(super) fn mineral(p: Vec2, shore: f32, mut colour: u32) -> u32 {
         let silt = mix(0x475044, 0x73694c, blend(0.47 + ridge + grain * 0.35));
         colour = mix(colour, mix(silt, oxide, slag), 0.74 * shore_band);
     }
+    // Half-buried overburden reaches beyond the northern benches. The
+    // refinery's pale aggregate yard contrasts with the west-bank slag.
+    let north_cut = at(90., -6660., 680., 490.);
+    colour = mix(
+        colour,
+        mix(0x452e2a, 0x924e2c, blend(0.5 + ridge * 1.7)),
+        north_cut * 0.85,
+    );
     let dark = at(-150., -8000., 4150., 1870.).max(at(7550., 4200., 1920., 1240.));
     let iron = blend(0.48 + ridge * 1.43 - grain * 0.71);
     colour = mix(
@@ -71,6 +95,8 @@ pub(super) fn mineral(p: Vec2, shore: f32, mut colour: u32) -> u32 {
         .max(at(-6310., -1180., 1170., 1060.))
         .max(at(6340., 970., 1280., 980.));
     colour = mix(colour, mix(0x65524a, CINDER, iron), soot * 0.63);
+    let works = at(1370., 320., 890., 870.);
+    colour = mix(colour, mix(0x817665, 0x696967, iron), works * 0.74);
     let slate = at(-5770., -3620., 680., 1360.)
         .max(at(-7330., -5280., 1110., 1010.))
         .max(at(2460., -7350., 1750., 730.));
@@ -86,7 +112,12 @@ pub(super) fn mineral(p: Vec2, shore: f32, mut colour: u32) -> u32 {
 
 // Work across the slope between two rock contours. Sample the terrain at
 // either unpainted edge, including where it crosses the elevation grid.
-fn grade(art: &mut Inlay<'_>, [a, b, c, d]: [Vec2; 4], inks: [Option<u32>; 2], lift: f32) {
+pub(super) fn grade(
+    art: &mut Inlay<'_>,
+    [a, b, c, d]: [Vec2; 4],
+    inks: [Option<u32>; 2],
+    lift: f32,
+) {
     let board = art.board;
     let start = art.land.points.len();
     let left = (b - a).normalize().perp();
@@ -612,15 +643,15 @@ fn freight_yards(art: &mut Inlay<'_>) {
 
 // Cut back the rock in stepped arcs. Each bench narrows at the end of the
 // haul road, where the next ramp starts. The dark face and sunlit lip are
-// paint alone, so the pit stays as traversable as the adjacent shoulders.
+// surface detail over the same graded terraces used by the simulation.
 fn quarry(art: &mut Inlay<'_>, north: bool) {
     let (centre, axis, rock, lip, face, levels) = if north {
         (
             vec2(88., -6660.),
             vec2(1., 1.),
-            0x755346,
-            0xab8060,
-            0x48393a,
+            0x744a39,
+            0xd09762,
+            0x37282b,
             4,
         )
     } else {
@@ -628,8 +659,8 @@ fn quarry(art: &mut Inlay<'_>, north: bool) {
             vec2(-249., 6640.),
             vec2(-1.21, -0.96),
             0xa78462,
-            0xcfb482,
-            0x72533e,
+            0xeac088,
+            0x543b31,
             3,
         )
     };
@@ -682,7 +713,7 @@ fn quarry(art: &mut Inlay<'_>, north: bool) {
                 local((p + shift).lerp(floor, inset) + vec2(0., 11. * (byte(key, 1) - 0.5)))
             })
             .collect();
-        let width = if north { 29. } else { 34. } - level as f32 * 2.;
+        let width = if north { 37. } else { 41. } - level as f32 * 2.;
         ledge(
             art,
             &path,
@@ -732,18 +763,91 @@ fn quarry(art: &mut Inlay<'_>, north: bool) {
         let start = bay + vec2((i as f32 - 1.5) * 19., -13.);
         art.strip(start, start + vec2(7., 22.), 1.4, 0.101, lip);
     }
-    let ramp = [
-        junction,
-        local(vec2(-98., 212.)),
-        local(vec2(-94., 177.)),
-        local(vec2(-66., 126.)),
-        local(vec2(-25., 85.)),
-        local(floor + vec2(70., 49.)),
-        local(floor + vec2(91., 28.)),
-        local(floor + vec2(95., -5.)),
-    ];
-    haul_track(art, &ramp, 14., 0.111, mix(rock, lip, 0.25));
+    // Fork before the live headframe. The loading arc follows the mine
+    // floor into the receiving bin, keeping both shafts clear of the ruts.
+    let ramp = if north {
+        [
+            junction,
+            vec2(-10., -6450.),
+            vec2(-6., -6483.),
+            vec2(22., -6534.),
+            vec2(21., -6601.),
+            vec2(47., -6643.),
+            vec2(104., -6651.),
+            vec2(157., -6682.),
+            vec2(157., -6718.),
+        ]
+    } else {
+        [
+            junction,
+            vec2(-15., 6442.),
+            vec2(3., 6485.),
+            vec2(5., 6546.),
+            vec2(-25., 6593.),
+            vec2(-57., 6624.),
+            vec2(-66., 6683.),
+            vec2(-73., 6716.),
+            vec2(-105., 6725.),
+        ]
+    };
+    haul_track(art, &ramp, 16., 0.111, mix(rock, lip, 0.25));
     ruts(art, &ramp, mix(face, rock, 0.36));
+    if north {
+        let spur = [
+            ramp[4],
+            vec2(-35., -6650.),
+            vec2(-81., -6669.),
+            vec2(-118., -6710.),
+        ];
+        haul_track(art, &spur, 15., 0.112, rock);
+        ruts(art, &spur, face);
+    }
+}
+
+// Scale houses and washery belts have the same dark loading strips as
+// the quarries. Service lanes run on the outside of the conveyor supports.
+fn washery_yards(art: &mut Inlay<'_>) {
+    for (gate, bin, works) in [
+        (
+            vec2(-3800., 3200.),
+            vec2(-3601., 3010.),
+            vec2(-3582., 3150.),
+        ),
+        (
+            vec2(3800., -3200.),
+            vec2(3519., -3014.),
+            vec2(3582., -3150.),
+        ),
+    ] {
+        let side = bin.y.signum();
+        let centre = bin.midpoint(works);
+        let axis = Vec2::Y * side;
+        for (w, h, ink) in [(178., 0.068, 0x514941), (164., 0.077, 0x937459)] {
+            art.rect(centre, vec2(w, 238. + w * 0.1), h, ink);
+        }
+        for i in 0..4 {
+            let x = side * (10. + i as f32 * 18.);
+            let p = centre + vec2(x, 0.) - axis * 44.;
+            art.rect(
+                p,
+                vec2(14., 61.),
+                0.087,
+                if i % 2 == 0 { 0x684e3f } else { 0x776458 },
+            );
+            art.strip(p - axis * 27., p + axis * 24., 1.9, 0.095, 0xc5ad8c);
+        }
+        let service = centre - Vec2::X * side * 57.;
+        let track = [
+            gate,
+            gate + vec2(49., -9.) * side,
+            vec2(service.x, works.y + 46. * side),
+            service + Vec2::Y * 26. * side,
+            service - Vec2::Y * 62. * side,
+            bin,
+        ];
+        haul_track(art, &track, 16., 0.113, 0x977b61);
+        ruts(art, &track, CINDER);
+    }
 }
 
 fn ridges(art: &mut Inlay<'_>) {
@@ -875,12 +979,24 @@ fn farmland(art: &mut Inlay<'_>) {
 pub(super) fn draw(art: &mut Inlay<'_>) {
     crossing(art);
     verges(art);
+    let (centre, axis) = pump_road();
+    wheel_verge(
+        art,
+        centre,
+        axis,
+        roads::LOCAL_PAVEMENT * 0.5 * METRES / art.board.scale,
+        0x91725b,
+    );
+    mill_approaches(art);
+    iron_verges(art);
+    slag_tip_tracks(art);
     west_cut(art);
     blackslag_quay(art);
     freight_yards(art);
     ridges(art);
     quarry(art, true);
     quarry(art, false);
+    washery_yards(art);
     farmland(art);
 }
 
@@ -963,5 +1079,568 @@ fn ore_crossing_both_pits_and_blackslag_have_ground_detail() {
                 .any(|&[x, _, z]| (vec2(x, z) * METRES).distance(p) < 120.),
             "bare at {p}"
         );
+    }
+}
+
+// Round the bends but retain both surveyed mouths beneath the asphalt.
+// Each cross-section carries two weathered wheel tracks, with the edges
+// grading into the local sediment on either side.
+fn worn_loop(art: &mut Inlay<'_>, route: &[Vec2], earth: u32) {
+    let mut path = route.to_vec();
+    for _ in 0..2 {
+        let mut rounded = Vec::with_capacity(path.len() * 2);
+        rounded.push(path[0]);
+        for &[a, b] in path.array_windows() {
+            rounded.extend([a.lerp(b, 0.26), a.lerp(b, 0.74)]);
+        }
+        rounded.push(*path.last().unwrap());
+        path = rounded;
+    }
+    let section = |i: usize, side: f32| {
+        let p = path[i];
+        let key = pattern(p.round().as_ivec2());
+        let width = 3.4 + byte(key, 2);
+        let shoulder = width + 2.8 + 3.1 * byte(key, 0);
+        let rut = 1.7 + 0.19 * byte(key, 3);
+        let out = normal(&path, i) * side;
+        [0., rut - 0.52, rut, rut + 0.52, width, shoulder].map(|d| p + out * d)
+    };
+    for (i, [p, _]) in path.array_windows().enumerate() {
+        let stain = byte(pattern(p.as_ivec2()), 1);
+        let track = mix(earth, 0x4c3f37, 0.33 + stain * 0.44);
+        let tones = [
+            Some(tint(earth, 1.06)),
+            Some(earth),
+            Some(track),
+            Some(earth),
+            Some(tint(earth, 0.93)),
+            None,
+        ];
+        for sign in [-1., 1.] {
+            let (a, b) = (section(i, sign), section(i + 1, sign));
+            for j in 0..5 {
+                grade(
+                    art,
+                    [a[j], b[j], b[j + 1], a[j + 1]],
+                    [tones[j], tones[j + 1]],
+                    0.155,
+                );
+            }
+        }
+    }
+}
+
+// The ore trucks peel off the main route and turn behind the pipe racks.
+// Keep a broad dusty fan at each entrance, with one dark pair of ruts.
+fn mill_approaches(art: &mut Inlay<'_>) {
+    for sign in [-1., 1.] {
+        let at = |x, z| vec2(x, z) * sign;
+        for side in [-1., 1.] {
+            let shoulder = |i: i32, outside: bool| {
+                let x = 2190. + i as f32 * 15.;
+                let key = pattern(ivec2(x as i32, (side + 2. * sign) as i32));
+                let edge = if outside {
+                    14. + byte(key, 1) * 6.
+                } else {
+                    10.
+                };
+                at(x, side * edge)
+            };
+            for i in 0..78 {
+                let a = shoulder(i, true);
+                let b = shoulder(i + 1, true);
+                let seed = pattern(a.as_ivec2());
+                let shade = mix(0x63514a, 0xa07b58, byte(seed, 2));
+                grade(
+                    art,
+                    [a, b, shoulder(i + 1, false), shoulder(i, false)],
+                    [None, Some(shade)],
+                    0.148,
+                );
+                for k in 0..3 {
+                    let p = a.lerp(b, byte(seed, k)) - vec2(0., 2. * side * sign);
+                    art.strip(
+                        p,
+                        p + at(1.8 + 2.1 * byte(seed, 1), side * 0.42),
+                        0.63,
+                        0.153,
+                        tint(shade, 0.79),
+                    );
+                }
+            }
+        }
+        for (start, count) in industry::PIPE_RUNS {
+            let end = start + count as f32 * industry::SUPPORT_PITCH;
+            let bend = (end - start) * 0.32;
+            seam(
+                art,
+                at(start - 50., 28.),
+                at(end + 57., 35.),
+                61.,
+                CINDER,
+                0.116,
+            );
+            seam(
+                art,
+                at(start - 38., -15.),
+                at(end + 28., -54.),
+                63.,
+                OXIDE,
+                0.113,
+            );
+            let track = [
+                at(start - 21., 6.),
+                at(start - 18., 23.),
+                at(start - 12., 38.),
+                at(start + 7., 46.),
+                at(start + bend, 48.),
+                at(end - 20., 45.),
+                at(end, 42.),
+                at(end + 12., 36.),
+                at(end + 17., 23.),
+                at(end + 18., 7.),
+            ];
+            worn_loop(art, &track, 0x9f7451);
+            for i in 0..=count {
+                let p = at(start + i as f32 * industry::SUPPORT_PITCH, 31.);
+                art.rect(p, vec2(6., 10.), 0.136, 0x534942);
+                art.rect(p, vec2(5., 8.8), 0.147, 0x988371);
+            }
+        }
+    }
+}
+
+#[test]
+fn red_hill_has_broken_stone_on_both_sides_clear_of_the_haul_routes() {
+    let board = Board::new(2);
+    let mut geo = Geometry::default();
+    gateways(&board, &mut geo);
+    let mut flanks = [0; 2];
+    for &[x, y, z] in &geo.land.points {
+        let p = vec2(x, z);
+        let delta = p * METRES - vec2(-5472., -1695.);
+        if delta.length() < 95. && (y - board.surface(p)) * METRES > 0.8 {
+            assert!(board.clear_roadside(p, 0.), "at {}", p * METRES);
+            flanks[usize::from(delta.y > delta.x * 9. / 11.)] += 1;
+        }
+    }
+    assert!(flanks.into_iter().all(|n| n > 20), "{flanks:?}");
+}
+
+#[test]
+fn slag_shoulders_follow_the_red_hill_turn_and_ore_yard_grades() {
+    let board = Board::new(2);
+    let mut land = Batch::default();
+    draw(&mut Inlay {
+        board: &board,
+        land: &mut land,
+    });
+    for sign in [-1., 1.] {
+        for point in [vec2(5470., 1694.), vec2(6090., 1751.), vec2(4930., 1252.)] {
+            assert!(
+                land.points
+                    .iter()
+                    .any(|&v| (Vec3::from(v).xz() * METRES - point * sign).length() < 25.),
+                "missing graded verge at {}",
+                point * sign
+            );
+        }
+    }
+}
+
+// Broken lines of planted ground between the mill housing and the road.
+const MILL_BEDS: [(Vec2, Vec2, i32); 6] = [
+    (vec2(6060., 1795.), vec2(5990., 1804.), 5),
+    (vec2(5981., 1808.), vec2(5890., 1818.), 6),
+    (vec2(6088., 1725.), vec2(6023., 1727.), 4),
+    (vec2(6014., 1728.), vec2(5943., 1740.), 5),
+    (vec2(6171., 1716.), vec2(6242., 1711.), 5),
+    (vec2(6258., 1710.), vec2(6318., 1701.), 4),
+];
+
+// The red cut on the east side of the old works has loose orange spoil.
+// Use the actual highways through town so the shoulders follow deviations
+// around the surviving houses and vanish beneath the junctions.
+fn iron_verges(art: &mut Inlay<'_>) {
+    let board = art.board;
+    for &road in &board.map.roads {
+        let [a, b] = road.map(|p| Vec2::from(p) * (METRES / board.scale));
+        let count = (a.distance(b) / 24.).ceil() as i32;
+        let along = (b - a).normalize();
+        for i in 0..count {
+            let at = |i| a.lerp(b, i as f32 / count as f32);
+            let (p, q) = (at(i), at(i + 1));
+            let mid = p.midpoint(q);
+            if (mid.abs() - vec2(5450., 1610.))
+                .abs()
+                .cmpgt(vec2(1280., 850.))
+                .any()
+            {
+                continue;
+            }
+            for sign in [-1., 1.] {
+                let out = along.perp() * sign;
+                let edge = |v: Vec2| {
+                    let key = pattern((v + out * 17.).as_ivec2());
+                    let width = 19. + 12. * byte(key, 2);
+                    [v + out * 10., v + out * 14., v + out * width]
+                };
+                let ([l, m, n], [r, s, t]) = (edge(p), edge(q));
+                let key = pattern((mid + out * 12.).as_ivec2());
+                let gravel = mix(0x665248, 0xa17453, byte(key, 2));
+                art.quad([l, r, s, m], 0.116, gravel);
+                grade(art, [m, s, t, n], [Some(gravel), None], 0.116);
+                // The old gutter breaks into silt fans between gratings.
+                // Keep the stones loose rather than drawing another lane.
+                let u = m.lerp(n, 0.28);
+                let v = s.lerp(t, 0.33);
+                if key % 5 < 2 {
+                    let drain = u.lerp(v, 0.4);
+                    art.strip(
+                        drain - along * 3.,
+                        drain + along * 3.,
+                        1.28,
+                        0.145,
+                        0x594c42,
+                    );
+                    for j in -3..=3 {
+                        let p = drain + along * (j as f32 * 0.79);
+                        art.strip(p - out * 0.7, p + out * 0.7, 0.21, 0.154, 0x94816b);
+                    }
+                }
+                for j in 0..6 {
+                    let chip = pattern(ivec2(key as i32, j));
+                    let p = u.lerp(v, byte(chip, 0)) + out * (byte(chip, 1) * 4. - 1.9);
+                    art.strip(
+                        p,
+                        p + along * (0.6 + 1.3 * byte(chip, 2)),
+                        0.47,
+                        0.143,
+                        tint(gravel, 0.72 + 0.55 * byte(chip, 3)),
+                    );
+                }
+            }
+        }
+    }
+    // A worn foot crossing from the mill houses to the northern
+    // pavement. The curved drainage apron stops below the highway.
+    for sign in [-1., 1.] {
+        for (a, b, _) in MILL_BEDS {
+            seam(art, a * sign, b * sign, 20., 0x666437, 0.139);
+        }
+        art.strip(
+            vec2(6081., 1796.) * sign,
+            vec2(6067., 1796.) * sign,
+            3.5,
+            0.184,
+            0x957a5b,
+        );
+        art.rect(vec2(6068., 1795.) * sign, vec2(11., 7.), 0.194, 0x978672);
+        let trail = [
+            vec2(6095., 1827.),
+            vec2(6095., 1820.),
+            vec2(6084., 1808.),
+            vec2(6080., 1800.),
+            vec2(6081., 1792.),
+            vec2(6088., 1782.),
+            vec2(6090., 1766.),
+            vec2(6094., 1750.),
+            vec2(6095., 1722.),
+            vec2(6104., 1715.),
+            vec2(6134., 1716.),
+            vec2(6150., 1711.),
+            vec2(6157., 1707.),
+            vec2(6159., 1702.),
+            vec2(6159., 1696.),
+        ]
+        .map(|p| p * sign);
+        for (i, &[a, b]) in trail.array_windows().enumerate() {
+            let [u, v] = [i, i + 1].map(|j| normal(&trail, j));
+            for side in [-1., 1.] {
+                let edge = |p: Vec2, dir: Vec2, d: f32| p + dir * (side * d);
+                let strip = |d, e| [edge(a, u, d), edge(b, v, d), edge(b, v, e), edge(a, u, e)];
+                grade(art, strip(1.7, 5.1), [Some(0x957a5b), None], 0.181);
+                art.quad(strip(0., 1.7), 0.185, 0x957a5b);
+                art.quad(strip(0.84, 1.44), 0.198, 0xac9173);
+            }
+        }
+        for (u, v) in [
+            (vec2(6071., 1772.), vec2(6091., 1768.)),
+            (vec2(6091., 1768.), vec2(6170., 1755.)),
+        ] {
+            let gutter = (v - u).normalize().perp();
+            art.strip(u * sign, v * sign, 3., 0.155, 0x594c42);
+            for s in [-1., 1.] {
+                art.strip(
+                    (u + gutter * (s * 1.6)) * sign,
+                    (v + gutter * (s * 1.6)) * sign,
+                    0.46,
+                    0.16,
+                    0xb69b7a,
+                );
+            }
+            for i in 0..7 {
+                let p = (u.lerp(v, 0.56) + (v - u).normalize() * (i as f32 * 0.48)) * sign;
+                art.strip(p - gutter * 1.4, p + gutter * 1.4, 0.25, 0.168, 0x9b8778);
+            }
+        }
+    }
+    for sign in [-1., 1.] {
+        let at = |x, z| vec2(x, z) * sign;
+        for (x, z, dx, dz) in [(5620., 1708., -137., -59.), (5490., 1778., -158., -125.)] {
+            let shelf = [
+                at(x, z),
+                at(x + dx * 0.23, z + dz * 0.31),
+                at(x + dx * 0.51, z + dz * 0.48),
+                at(x + dx * 0.79, z + dz * 0.83),
+                at(x + dx, z + dz),
+            ];
+            ledge(art, &shelf, 23., [CINDER, 0xc89467, OXIDE], 0.089);
+        }
+    }
+}
+
+type HaulRoute = [(f32, f32); 7];
+const HAUL_LOOPS: [(u32, HaulRoute); 2] = [
+    (
+        OXIDE,
+        [
+            (-5583., -1787.),
+            (-5560., -1744.),
+            (-5507., -1665.),
+            (-5460., -1634.),
+            (-5416., -1629.),
+            (-5395., -1641.),
+            (-5392., -1662.),
+        ],
+    ),
+    (
+        CINDER,
+        [
+            (-5849., 3494.),
+            (-5825., 3457.),
+            (-5802., 3447.),
+            (-5754., 3444.),
+            (-5727., 3453.),
+            (-5712., 3473.),
+            (-5702., 3509.),
+        ],
+    ),
+];
+
+impl Board {
+    pub(in crate::terrain) fn on_haul_track(&self, p: Vec2, radius: f32) -> bool {
+        HAUL_LOOPS.iter().any(|(_, route)| {
+            let centre = vec2(route[3].0, route[3].1);
+            if p.distance_squared(centre) > (240. + radius).powi(2) {
+                return false;
+            }
+            route.array_windows().any(|&[(a, b), (c, d)]| {
+                roads::project(p, vec2(a, b), vec2(c, d)).distance_squared(p)
+                    < (8. + radius).powi(2)
+            })
+        })
+    }
+}
+
+// The haul loops serve different spoil banks at the road junction and at
+// the pumps. The old tyre tracks narrow as they cross the loosened ore.
+fn slag_tip_tracks(art: &mut Inlay<'_>) {
+    for (axis, route) in HAUL_LOOPS {
+        let path = route.map(|(x, z)| vec2(x, z));
+        seam(art, path[1], path[5], 64., axis, 0.091);
+        worn_loop(art, &path, mix(axis, 0xac855e, 0.72));
+        let side = if axis == OXIDE { 1. } else { -1. };
+        for i in 0..3 {
+            let d = vec2(8. * i as f32, side * (13. + i as f32 * 6.));
+            let tip = [
+                path[2] + d,
+                path[2].midpoint(path[3]) + d + vec2(1., -1.8),
+                path[3] + d,
+                path[4] + d,
+            ];
+            ledge(
+                art,
+                &tip,
+                7.5,
+                [CINDER, LIME, axis],
+                0.104 + i as f32 * 0.004,
+            );
+        }
+    }
+    // Broken concrete foundations in the refinery and the old haul cut
+    // above North Pit give the industrial sites distinct silhouettes.
+    for (p, r) in [
+        (vec2(1090., -175.), 89.),
+        (vec2(1337., -214.), 71.),
+        (vec2(1570., -153.), 58.),
+    ] {
+        ring(art, p, 0., r, 0.089, 0x504845);
+        ring(art, p, r - 17., r, 0.099, 0xb8a57f);
+        ring(art, p, r - 28., r - 21., 0.109, 0x73695e);
+        art.strip(p, p + Vec2::Y * r, 6., 0.116, 0x897867);
+    }
+    let ridge = [
+        (-284., -6550.),
+        (-398., -6680.),
+        (-369., -6784.),
+        (-105., -6892.),
+        (242., -6884.),
+        (431., -6763.),
+        (498., -6591.),
+        (411., -6470.),
+    ]
+    .map(|(x, z)| vec2(x, z));
+    ledge(art, &ridge, 84., [0x36292a, 0xd29658, 0x6e3e29], 0.066);
+    haul_track(art, &ridge, 16., 0.071, 0xb67a48);
+    ruts(art, &ridge, 0x624331);
+}
+
+#[test]
+fn red_hill_cross_town_footpath_reaches_both_ends() {
+    let board = Board::new(2);
+    let mut land = Batch::default();
+    draw(&mut Inlay {
+        board: &board,
+        land: &mut land,
+    });
+    for side in [-1., 1.] {
+        for corner in [
+            vec2(6090., 1766.),
+            vec2(6080., 1796.),
+            vec2(6095., 1827.),
+            vec2(6159., 1696.),
+        ] {
+            assert!(
+                land.points.iter().any(|&v| {
+                    let p = Vec3::from(v);
+                    (p.xz() * METRES - corner * side).length() < 8.
+                        && (p.y - board.surface(p.xz())) * board.scale > 0.18
+                }),
+                "missing crossing path at {corner:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn basin_column_has_a_graded_shoulder_and_low_verge_markers() {
+    let board = Board::new(2);
+    let site = vec2(-5790., 3483.);
+    let mut land = Batch::default();
+    draw(&mut Inlay {
+        board: &board,
+        land: &mut land,
+    });
+    let mut geo = Geometry::default();
+    super::gateways(&board, &mut geo);
+    let mut gravel = 0;
+    let mut furniture = 0;
+    for &[x, y, z] in land.points.iter().chain(&geo.land.points) {
+        let q = vec2(x, z);
+        let p = q * METRES;
+        if p.distance(site) > 92. {
+            continue;
+        }
+        let d = roads::connection(board.map, p).distance(p);
+        let h = (y - board.surface(q)) * board.scale;
+        if d > 4. && (0.145..0.31).contains(&h) {
+            gravel += 1;
+        }
+        if d > 12. && (1.0..4.0).contains(&(h * METRES / board.scale)) {
+            furniture += 1;
+        }
+    }
+    assert!(
+        gravel > 50 && furniture > 12,
+        "gravel {gravel}, markers {furniture}"
+    );
+}
+
+// Broad wheels ride out over packed gravel at the ore turnoffs and
+// country junctions. Leave the surveyed asphalt and its paint visible.
+pub(super) fn wheel_verge(art: &mut Inlay<'_>, centre: Vec2, u: Vec2, half: f32, ink: u32) {
+    for s in [-1., 1.] {
+        let section = |i: i32| {
+            let p = centre + u * (i as f32 * 10.);
+            let grain = byte(pattern(p.round().as_ivec2()), 1);
+            let reach = blend((14 - i.abs()) as f32 / 6.);
+            let w = if half > 7. { 2.9 } else { 4.8 };
+            let rut = half + reach * (1.25 + 0.37 * grain);
+            [
+                half - 0.16,
+                rut - 0.44 * reach,
+                rut,
+                rut + 0.44 * reach,
+                half + reach * (w + grain),
+                half + reach * (w + 3. + 2.1 * grain),
+            ]
+            .map(|d| p + u.perp() * s * d)
+        };
+        let inks = [
+            Some(tint(ink, 0.72)),
+            Some(ink),
+            Some(tint(ink, 0.56)),
+            Some(ink),
+            Some(tint(ink, 1.07)),
+            None,
+        ];
+        for i in -14..14 {
+            let (a, b) = (section(i), section(i + 1));
+            for k in 0..5 {
+                grade(
+                    art,
+                    [a[k], b[k], b[k + 1], a[k + 1]],
+                    [inks[k], inks[k + 1]],
+                    if half > 7. { 0.181 } else { 0.174 },
+                );
+            }
+        }
+    }
+}
+
+fn pump_road() -> (Vec2, Vec2) {
+    let a = vec2(-7210., 3360.);
+    let b = vec2(-5080., 3568.254);
+    (
+        roads::project(vec2(-5790., 3483.), a, b),
+        (b - a).normalize(),
+    )
+}
+
+// Rusted crash rails and painted end posts on the downhill verge.
+// The upstream side stays clear for both entrances to the haul loop.
+fn pump_rails(board: &Board, land: &mut Batch) {
+    let (p, u) = pump_road();
+    let at = |x: f32, h: f32| {
+        let q = p + u * x + u.perp() * 13.6;
+        point(q, board.surface(q / METRES) * METRES + h)
+    };
+    for (a, b) in [(-61., -34.), (23., 65.)] {
+        for i in 0..=6 {
+            let t = a + (b - a) * i as f32 / 6.;
+            land.block(
+                at(t, 0.69) / METRES,
+                vec3(0.51, 1.75, 0.52) / METRES,
+                CINDER,
+            );
+            if i == 0 || i == 6 {
+                land.block(
+                    at(t, 1.71) / METRES,
+                    vec3(0.67, 0.61, 0.71) / METRES,
+                    0xffb54b,
+                );
+            }
+            if i > 0 {
+                industry::beam(
+                    land,
+                    at(t - (b - a) / 6., 1.2),
+                    at(t, 1.2),
+                    0.38,
+                    0.68,
+                    0xb49674,
+                );
+            }
+        }
     }
 }

@@ -276,6 +276,17 @@ fn publish(
             ..View::default()
         });
     } else {
+        // Deployment can exchange guest battle accounts. Labels use the
+        // original lobby player numbers, even in an extra guest's view.
+        let player_view = |commander| {
+            let mut view = state.for_seat(commander);
+            for ping in &mut view.pings {
+                if let Some(seat) = seats.iter().find(|s| s.commander == ping.sender) {
+                    ping.sender = seat.id;
+                }
+            }
+            view
+        };
         let mut path = Path::Direct;
         let mut rtt = None;
         let mut peers: Vec<_> = seats
@@ -303,11 +314,11 @@ fn publish(
             let mut receipt = receipts[seat.id].clone();
             receipt.peers.clone_from(&peers);
             receipt.present.clone_from(&present);
-            let data = codec::view(state.for_seat(seat.commander), &receipt)
+            let data = codec::view(player_view(seat.commander), &receipt)
                 .map_err(|_| "Room snapshot too large")?;
             channel.snapshots.send_replace(data);
         }
-        let mut view = connected(state.for_seat(0), present, path, rtt);
+        let mut view = connected(player_view(0), present, path, rtt);
         view.receipts.clone_from(&receipts[0]);
         view.receipts.peers = peers;
         output.send_replace(view);

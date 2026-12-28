@@ -358,7 +358,7 @@ pub(super) fn reservoirs(map_index: usize) -> &'static [Reservoir] {
             basin("Upper Weir", 3, -17, false, false, Broad),
             basin("South Weir", -2, 17, false, true, Bend),
         ],
-        // Cinder Ward
+        // Cinder Airport
         &[
             basin("Glazier", -26, -32, true, false, Fork),
             basin("Calder Lake", 34, 34, true, false, Broad),

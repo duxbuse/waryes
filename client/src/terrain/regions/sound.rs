@@ -1,5 +1,58 @@
 //! Salt, ploughed snow and worn approaches around the Sound.
 use super::*;
+mod waterfront;
+pub(super) fn gateways(board: &Board, geo: &mut Geometry) {
+    waterfront::ferry(board, geo);
+    for side in [-1., 1.] {
+        ramp_bank(board, &mut geo.land, side);
+    }
+}
+
+// Wind breaks the ploughed bank into shallow ridges on the outside of
+// each return sweep. Follow the same arc as the gravel beneath the snow.
+fn ramp_bank(board: &Board, land: &mut Batch, side: f32) {
+    let ramp = vec2(side * 6400., -4600.);
+    let fork = vec2(side * 3600., -6800.);
+    let a = ramp.lerp(fork, 0.09);
+    let b = ramp.lerp(fork, 0.006);
+    let axis = (b - a).normalize();
+    let section = |i| {
+        let t = i as f32 / 46.;
+        let p = a.lerp(b, t);
+        let edge = 48. * turnout_arc(t);
+        let hash = woods::pattern(p.round().as_ivec2());
+        let wave = woods::byte(hash, 1);
+        let at = |d: f32, h| {
+            let q = (p + axis.perp() * d) / METRES;
+            point(q, board.surface(q) + h / METRES)
+        };
+        let lift = (edge - 27.).clamp(0., 10.) * 0.1;
+        [
+            at(edge - 11. + wave * 5., 0.),
+            at(
+                edge - 6. + wave * 4.,
+                lift * (0.8 + 1.7 * woods::byte(hash, 2)),
+            ),
+            at(edge + 4. + wave * 6., 0.),
+        ]
+    };
+    for i in 0..46 {
+        let [a, b, c] = section(i);
+        let [x, y, z] = section(i + 1);
+        if [b, y]
+            .iter()
+            .all(|v| (v.y - board.surface(v.xz())) * METRES < 0.1)
+        {
+            continue;
+        }
+        land.gradient(x, a, b, y, 0x899caa, 0xe8f2f6);
+        land.gradient(c, z, y, b, 0xadbcc3, 0xe8f2f6);
+    }
+}
+
+fn turnout_arc(t: f32) -> f32 {
+    blend(t * 4.3) * blend((1. - t) * 3.65)
+}
 
 const GRIT: u32 = 0x62636a;
 const SALT: u32 = 0xabb5b6;
@@ -26,6 +79,132 @@ fn drift(art: &mut Inlay<'_>, corners: [Vec2; 4], lift: f32, paint: impl Fn(Vec2
         art.land
             .shaded_tri(tri, tri.map(|v| paint(v.xz() * METRES)), normals);
     });
+}
+
+impl Board {
+    // Twin wheel ruts through compacted slush. Short wedges on either
+    // side follow the grade with their own irregular lip of pushed snow.
+    pub(in crate::terrain) fn ploughed_lane(&self, land: &mut Batch, a: Vec2, b: Vec2) {
+        self.snow_lane(land, a, b, None);
+    }
+
+    pub(in crate::terrain) fn snow_lane(
+        &self,
+        land: &mut Batch,
+        a: Vec2,
+        b: Vec2,
+        junction: Option<Vec2>,
+    ) {
+        let u = self.scale.recip();
+        let length = a.distance(b);
+        if length < 10. * u {
+            return;
+        }
+        let axis = (b - a).normalize();
+        let width = axis.perp() * u;
+        let metres = length * self.scale;
+        let n = (metres / 5.).ceil().max(4.) as usize;
+        let seed = woods::pattern((a.midpoint(b) * self.scale).round().as_ivec2());
+        let phase = woods::byte(seed, 0) * std::f32::consts::TAU;
+        let hand = if seed & 1 == 0 { 1. } else { -1. };
+        // Keep the surveyed entrances and market turns fixed. Between
+        // them both wheels and the pushed banks follow a single sweep.
+        let section = |i: usize| {
+            let t = i as f32 / n as f32;
+            let run = t * metres;
+            let edge = run.min(metres - run);
+            let straight = a.lerp(b, t);
+            let crossing = junction.map_or(f32::INFINITY, |q| q.distance(straight) * self.scale);
+            let gap = blend((crossing - 8.) / 8.);
+            let arc = (t * std::f32::consts::PI).sin() * blend(crossing / 16.);
+            let drift = (metres * 0.039).min(2.6)
+                * arc
+                * (0.61 * hand + 0.51 * (phase + run * 0.071).sin());
+            let centre = straight + width * drift;
+            let fade = blend(edge / (metres * 0.32).min(14.));
+            let shoulder =
+                2.65 + fade * (1.23 + 0.36 * (phase + run * 0.15).cos()) + 0.54 * (1. - gap);
+            let gauge = 1.5 + 0.16 * (phase + run * 0.11).sin();
+            let rut = |side: f32| {
+                let wave = (phase * side + run * 0.21).sin();
+                let radius = 0.16 + fade * (0.33 + 0.16 * wave);
+                let ink = mix(0x45515a, 0x6c7a84, 0.36 + 0.32 * wave);
+                (radius, ink)
+            };
+            let (l, left) = rut(-1.);
+            let (r, right) = rut(1.);
+            let transverse = [
+                -shoulder,
+                -gauge - l,
+                -gauge + l,
+                gauge - r,
+                gauge + r,
+                shoulder,
+            ]
+            .map(|x| centre + width * x);
+            let tone = fade * (0.56 + 0.44 * gap);
+            let colours =
+                [0x89979d, left, 0x788691, right, 0x89979d].map(|ink| mix(0xa2adb1, ink, tone));
+            // Drop the windrow below the compacted layer as the plough
+            // lifts, with a clear gap for the cross aisle.
+            let bank = |side: f32| {
+                let offset = phase + side * 1.6;
+                let taper = blend((edge - 1.5) / (10. + side * 2.)) * gap;
+                let wave = (0.47
+                    + 0.28 * (offset + run * 0.14).sin()
+                    + 0.15 * (offset * 2. + run * 0.27).cos())
+                    * taper;
+                let at = |x: f32, h: f32| {
+                    let q = centre + width * side * (shoulder + x);
+                    point(q, self.surface(q) + h * u)
+                };
+                [
+                    at(-0.06, 0.53 + 0.52 * taper),
+                    at(
+                        0.04 + 0.42 * taper + wave,
+                        0.53 + 0.52 * taper + 2.15 * wave,
+                    ),
+                    at(0.15 + 1.46 * taper + 2.55 * wave, 0.48),
+                ]
+            };
+            (transverse, colours, [bank(-1.), bank(1.)])
+        };
+        let mut last = section(0);
+        for i in 1..=n {
+            let next = section(i);
+            let (lo, near, banks) = last;
+            let (hi, far, ends) = next;
+            for j in 0..5 {
+                self.drape_surface([lo[j], hi[j], hi[j + 1], lo[j + 1]], 1.06, |tri| {
+                    let shades = tri.map(|v| {
+                        let t = (v.xz() - lo[j]).dot(axis) * n as f32 / length;
+                        mix(near[j], far[j], t.clamp(0., 1.))
+                    });
+                    land.colored_tri(tri[0], tri[1], tri[2], shades);
+                });
+            }
+            for side in 0..2 {
+                let [p, q, r] = banks[side];
+                let [x, y, z] = ends[side];
+                if [q, y]
+                    .into_iter()
+                    .all(|v| v.y - self.surface(v.xz()) < 0.55 * u)
+                {
+                    continue;
+                }
+                let mut face = |a, b, c, d, ink| {
+                    if side == 1 {
+                        land.gradient(a, b, c, d, ink, 0xd3e3ed);
+                    } else {
+                        land.gradient(b, a, d, c, ink, 0xd3e3ed);
+                    }
+                };
+                face(x, p, q, y, 0x8495a1);
+                face(r, z, y, q, 0xa1b4c1);
+            }
+            last = next;
+        }
+    }
 }
 
 // Feather each shoulder into the terrain. A dark wet lip catches the grit
@@ -75,12 +254,12 @@ fn turnout(art: &mut Inlay<'_>, a: Vec2, b: Vec2, depth: f32, paint: u32) {
     let axis = (b - a).normalize();
     let n = axis.perp();
     let board = art.board;
-    let count = (a.distance(b) / 19.).ceil().max(10.) as u32;
+    let count = (a.distance(b) / 11.).ceil().max(10.) as u32;
     let section = |i: u32| {
         let t = i as f32 / count as f32;
         let p = a.lerp(b, t);
-        let sweep = blend(t * 4.3) * blend((1. - t) * 3.65);
-        let far = depth * sweep;
+        let sweep = turnout_arc(t);
+        let far = (depth + 3.5 * grain::pigment(p / 1110., 64, 64)) * sweep;
         let drift = 0.24 + 0.19 * grain::pigment(p / 2870., 64, 64);
         [p, p + n * far, p + n * far * (1. + drift)]
     };
@@ -93,8 +272,8 @@ fn turnout(art: &mut Inlay<'_>, a: Vec2, b: Vec2, depth: f32, paint: u32) {
             let edge = (m - l).lerp(y - x, at(p)).length();
             let wet = (p - l).dot(n) / edge.max(0.1);
             let scuff = grain::pigment(p / 2010., 64, 64);
-            let ash = tint(paint, 0.93 + scuff * 0.26 - 0.12 * wet);
-            mix(ash, SALT, 0.39 * blend(5. * (wet - 0.81) + scuff))
+            let ash = tint(paint, 0.98 + scuff * 0.38 - 0.07 * wet);
+            mix(ash, SALT, 0.83 * blend(3.8 * (wet - 0.6) + scuff * 0.7))
         });
         drift(art, [m, r, z, y], 0.085, |p| {
             let edge = (r - m).lerp(z - y, at(p)).length();
@@ -138,6 +317,23 @@ fn pass(art: &mut Inlay<'_>) {
         let ramp = vec2(x * 6400., -4600.);
         verge(art, fork, slope, 52., shade);
         turnout(art, fork, fork.lerp(slope, 0.09), 31., shade);
+        // The return plough pulls off on the opposite side at Glacier.
+        // A shorter sweep leads into the Sound road at the foot of the ramp.
+        verge(art, ramp, ramp.lerp(fork, 0.17), 73., SHALE);
+        turnout(
+            art,
+            ramp.lerp(fork, 0.09),
+            ramp.lerp(fork, 0.006),
+            48.,
+            0x727c84,
+        );
+        turnout(
+            art,
+            ramp,
+            ramp.lerp(vec2(6600. * x, 1000.), 0.035),
+            37.,
+            0x5f6974,
+        );
         turnout(art, ramp, ramp.lerp(fork, 0.08), 36., shade);
         let gate = vec2(x * 9600., -5200.);
         verge(art, ramp, gate, 42., shade);
@@ -181,24 +377,7 @@ fn terminals(art: &mut Inlay<'_>) {
     // beyond the rails and leaves room to merge before the abutment.
     let queue = ferry + vec2(214., 0.);
     turnout(art, queue, queue + vec2(332., 0.), 47., 0x494c53);
-    for row in 0..3 {
-        let y = 12. + row as f32 * 9.;
-        let head = queue + vec2(226. - 4. * row as f32, y);
-        let back = head - Vec2::X * (137. - 9. * row as f32);
-        art.strip(back, head, 1.05, 0.115, 0x969b96);
-        art.strip(head, head + vec2(0., 8.), 2.3, 0.129, OCHRE);
-        for dy in [3., 6.] {
-            let line = Vec2::Y * dy;
-            art.strip(back + line, head + line, 1.28, 0.112, 0x35383c);
-        }
-    }
-    art.strip(
-        queue + vec2(86., 39.),
-        queue + vec2(222., 39.),
-        1.45,
-        0.12,
-        SALT,
-    );
+    waterfront::marshalling(art);
 
     // A short signal refuge faces the opposite direction at Beacon.
     let landing = beacon - vec2(215., 0.);
@@ -305,7 +484,12 @@ pub(super) fn prepared(p: Vec2) -> bool {
     let north = (p.y + 800.).abs() < 215. && (1660.0..2490.0).contains(&x);
     let south = (p.y - 3600.).abs() < 244. && (2240.0..3140.0).contains(&x);
     let gate = x > 9560. && GATES.into_iter().any(|y| (p.y - y).abs() < 250.);
-    north || south || gate || (x > 3400. && p.y > 6900.) || p.y < -8200.
+    provinces::winter_stop(p)
+        || north
+        || south
+        || gate
+        || (x > 3400. && p.y > 6900.)
+        || p.y < -8200.
 }
 
 pub(super) fn heath(p: Vec2, colour: u32) -> u32 {
@@ -324,6 +508,24 @@ pub(super) fn mineral(p: Vec2, shore: f32, height: f32, colour: u32) -> u32 {
     let mut ground = heath(p, colour);
     let wind = grain::pigment(vec2(0.8, 0.6).rotate(p) / 21500., 16, 64);
     let seam = grain::pigment(p / 17200., 64, 32);
+    // Long ribbons of packed snow cross the dairy pastures. The same
+    // ground vertices are shared by the approach, open fields and town.
+    let local = vec2(p.x.abs(), p.y);
+    for centre in [
+        vec2(7000., -4000.),
+        vec2(5670., 5800.),
+        vec2(2800., -2000.),
+        vec2(800., -6200.),
+    ] {
+        let delta = local - centre;
+        let reach = (delta / vec2(1640., 890.)).length();
+        if reach < 1.35 {
+            let exposure = blend((1.35 - reach) * 1.65);
+            let sweep = grain::pigment(vec2(p.x + p.y * 0.39, p.y - p.x * 0.33) / 14900., 32, 128);
+            let load = blend(0.53 + sweep * 1.42 + seam * 0.63);
+            ground = mix(ground, 0xb0c1cc, exposure * (0.21 + load * 0.62));
+        }
+    }
     if p.x.abs() > 9000. {
         // Ploughed salt on the high road, soot and bark at the freight
         // gate, washed shingle under the lower depot. Blend through the
@@ -448,6 +650,14 @@ fn every_bleak_sound_objective_has_a_dressed_approach() {
         board: &board,
         land: &mut land,
     });
+    let ramp = vec2(-6400., -4600.);
+    let road = (vec2(-3600., -6800.) - ramp).normalize();
+    let far_shoulder = ramp + road * 180. - road.perp() * 37.;
+    assert!(
+        land.points
+            .iter()
+            .any(|&[x, _, z]| (vec2(x, z) * METRES).distance(far_shoulder) < 16.)
+    );
     for site in board.map.zones.iter() {
         let centre = Vec2::from(site.pos) * METRES / board.scale;
         let close = land
@@ -457,4 +667,94 @@ fn every_bleak_sound_objective_has_a_dressed_approach() {
             .count();
         assert!(close > 6, "undressed approach at {}", site.name);
     }
+}
+
+#[test]
+fn ferry_has_low_fixtures_beside_both_waiting_areas_clear_of_the_roads() {
+    let board = Board::new(3);
+    let mut geo = Geometry::default();
+    gateways(&board, &mut geo);
+    let mut occupied = [false; 2];
+    for [x, y, z] in geo.land.points {
+        let p = vec2(x, z);
+        let height = (y - board.surface(p)) * METRES;
+        if height > 0.5 {
+            let q = p * METRES;
+            assert!(height < 4.5, "oversized fixture at {q}");
+            for local in [true, false] {
+                assert!(
+                    !near_lane(board.map, p * board.scale, local, 2.),
+                    "fixture on road at {q}"
+                );
+            }
+            assert!((q.y + 800.).abs() > 18.);
+            occupied[usize::from(q.y > -800.)] = true;
+        }
+    }
+    assert_eq!(occupied, [true; 2]);
+}
+
+#[test]
+fn glacier_turnout_has_a_low_scalloped_snowbank_beyond_the_wheel_tracks() {
+    let board = Board::new(3);
+    let ramp = vec2(-6400., -4600.);
+    let fork = vec2(-3600., -6800.);
+    let axis = (ramp - fork).normalize();
+    let mut land = Batch::default();
+    ramp_bank(&board, &mut land, -1.);
+    let mut banks = [false; 5];
+    for [x, y, z] in land.points {
+        let q = vec2(x, z);
+        let h = (y - board.surface(q)) * METRES;
+        let delta = q * METRES - ramp;
+        let along = -delta.dot(axis);
+        if h > 0.6 && (80.0..230.0).contains(&along) {
+            assert!(h < 3. && delta.dot(axis.perp()) > 30.);
+            banks[((along - 80.) / 30.) as usize] = true;
+        }
+    }
+    assert_eq!(banks, [true; 5]);
+}
+
+#[test]
+fn ploughed_market_turnings_have_no_snow_ridge_across_the_entrance() {
+    let board = Board::new(3);
+    let u = board.scale.recip();
+    let mut land = Batch::default();
+    let a = Vec2::X * 23. * u;
+    let b = Vec2::X * 106. * u;
+    board.snow_lane(&mut land, a, b, Some(Vec2::X * 61.56 * u));
+    for [x, y, z] in land.points {
+        let depth = (y - board.surface(vec2(x, z))) / u;
+        if (x / u - 61.56).abs() < 5. {
+            assert!(
+                depth < 1.12,
+                "bank blocks approach at {}m, height {depth}",
+                x / u
+            );
+        }
+    }
+}
+
+#[test]
+fn delivery_ruts_fade_at_both_doors_and_curve_between_them() {
+    let board = Board::new(3);
+    let mut land = Batch::default();
+    board.ploughed_lane(&mut land, Vec2::ZERO, Vec2::X * 90. / board.scale);
+    let mut lines = std::collections::BTreeSet::new();
+    let mut ends = [false; 2];
+    for (&[x, y, z], shade) in land.points.iter().zip(&land.colors) {
+        let p = vec2(x, z) * board.scale;
+        if ((y - board.surface(vec2(x, z))) * board.scale - 1.06).abs() > 0.004 {
+            continue;
+        }
+        if p.x < 0.1 || p.x > 89.9 {
+            assert!(shade[0] > 0.21, "hard tyre edge at {p}");
+            ends[usize::from(p.x > 45.)] = true;
+        } else if shade[0] < 0.13 {
+            lines.insert((p.y * 5.).round() as i32);
+        }
+    }
+    assert_eq!(ends, [true; 2]);
+    assert!(lines.len() > 8, "uniform paths: {lines:?}");
 }

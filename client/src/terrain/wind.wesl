@@ -24,6 +24,37 @@ import bevy_pbr::render::{
 @group(constants::MATERIAL_BIND_GROUP) @binding(105) var shingle: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(106) var soil_grain: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(107) var crowns: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(108) var trampling: texture_2d<u32>;
+
+// The near field hashes 8 m cells into a 64 x 64 grid. Actual centres
+// are in map metres so a hash collision can never repeat a footprint.
+fn flattening(p: vec2<f32>) -> vec3<f32> {
+    let cell = vec2<i32>(floor(p / 8.0)) & vec2<i32>(63);
+    var entry = textureLoad(trampling, cell, 0);
+    var push = vec3<f32>(0.0);
+    for (var i = 0u; i < 12u && entry.w != 0u; i++) {
+        let offset = p - bitcast<vec2<f32>>(entry.xy);
+        let axis = unpack2x16snorm(entry.z) * 32.0;
+        let length2 = max(dot(axis, axis), 1e-8);
+        let delta = offset - axis * clamp(dot(offset, axis) / length2, -1.0, 1.0);
+        let radius = f32((entry.w >> 16u) & 255u) / 32.0;
+        let strength = f32(entry.w >> 24u) / 255.0;
+        let weight = strength * (1.0 - smoothstep(0.26, 1.0, dot(delta, delta) / (radius * radius)));
+        if weight > push.z {
+            push = vec3<f32>(axis * inverseSqrt(length2) * weight, weight);
+        }
+        let next = entry.w & 65535u;
+        if next == 0u || push.z >= 1.0 { break; }
+        entry = textureLoad(trampling, vec2<u32>(next % 64u, next / 64u), 0);
+    }
+    return push;
+}
+
+// As the camera approaches, wind reaches full strength at 31. The
+// remaining 32 steps ease individual blades out of the ground.
+fn wind_strength(tag: u32) -> f32 {
+    return min(1.0, f32(tag >> 26u) / 31.0);
+}
 
 fn excavated(p: vec2<f32>) -> bool {
     let side = textureDimensions(damage).x;
@@ -61,19 +92,29 @@ fn vertex(input: Vertex) -> VertexOutput {
     // Stand geometry adds four to the usual bend and leaf masks. Fence
     // rails use nine and disappear once their verge fills less than a pixel.
     let fence = v.color.a == 9.0;
-    let treetop = v.color.a >= 10.0;
+    let treetop = v.color.a >= 10.0 && v.color.a < 11.0;
+    let tuft = v.color.a >= 11.0;
+    let blade = v.color.a >= 12.0;
+    let visible = !blade || (tag >> 26u) > 31u;
     let stand = v.color.a >= 4.0 && v.color.a < 9.0;
     let bend_mask = select(v.color.a, v.color.a - 4.0, stand);
-    let alpha = select(bend_mask, 1.0, fence || treetop);
+    // Both grass meshes store height above the root in the fraction.
+    // Convert it back to the same negative bend used for flexible cloth.
+    let alpha = select(select(bend_mask, 1.0, fence || treetop), 1.0 - fract(v.color.a), tuft);
     let level = f32((tag >> 20u) & 63u);
     let crown = max(0.0, (level - 32.0) / 31.0);
-    let field = alpha <= 0.0 && layer != 2u;
+    var field = alpha <= 0.0 && layer != 2u;
+    @if(VERTEX_UVS_B) {
+        // Gravel stores ground coverage in alpha, never wind amplitude.
+        if v.uv_b.x > 103.5 { field = true; }
+    }
     let foliage = alpha >= 2.0;
     let height = select(alpha - 1.0, fract(alpha), foliage);
     var position = rest;
     var light = 1.0;
-    if (tag >> 26u) != 0u && layer != 2u && !field && height != 0.0 {
-        let strength = f32(tag >> 26u) / 63.0;
+    var tilt = vec2<f32>(0.0);
+    if visible && (tag >> 26u) != 0u && layer != 2u && !field && height != 0.0 {
+        let strength = wind_strength(tag);
         let t = f32(tag & 0x000fffffu) / 256.0;
         let p = rest.xz * metres;
         let grass = height < 0.0;
@@ -81,9 +122,19 @@ fn vertex(input: Vertex) -> VertexOutput {
         let flex = gust(p, t) + select(0.09, 0.24, grass) * flutter;
         let drag = strength * flex * select(0.051, 0.33, grass);
         let sideways = 0.28 * sin(dot(p, across) * 0.23 + t * 1.42);
-        let bend = drag * (along + across * sideways);
-        // Tilt stems around the root and shorten their vertical projection.
-        position += abs(height) * vec4<f32>(bend.x, -0.5 * dot(bend, bend), bend.y, 0.0);
+        tilt = drag * (along + across * sideways);
+        var drop = 0.5 * dot(tilt, tilt);
+        @if(VERTEX_UVS_B) {
+            if tuft {
+                // Sample the root so the whole stalk bends together. The
+                // tread lays it along the path and shields it from gusts.
+                let track = flattening(v.uv_b * metres);
+                tilt = tilt * (1.0 - track.z) + track.xy * 0.81;
+                drop = mix(drop, 0.91, track.z);
+                light -= 0.24 * track.z;
+            }
+        }
+        position += abs(height) * vec4<f32>(tilt.x, -drop, tilt.y, 0.0);
         light += drag * select(0.72, 0.48, grass);
     }
     // Move between the filtered, resident canopy and individual trees in
@@ -92,6 +143,11 @@ fn vertex(input: Vertex) -> VertexOutput {
         position = vec4<f32>(0.0, -100.0, 0.0, 1.0);
     }
     @if(VERTEX_UVS_B) {
+        if blade {
+            let root = vec3<f32>(v.uv_b.x, rest.y + height, v.uv_b.y);
+            let growth = max(0.0, (f32(tag >> 26u) - 31.0) / 32.0);
+            position = vec4<f32>(mix(root, position.xyz, growth), 1.0);
+        }
         if treetop {
             // Keep the branches broad until there is another crown to
             // replace them. Both colour and shadows use the same pivot.
@@ -116,7 +172,7 @@ fn vertex(input: Vertex) -> VertexOutput {
     // A whole tree shares a root. Collapse it in both passes so a felled
     // tree casts no shadow, including on tiles streamed after the strike.
     @if(VERTEX_UVS_B) {
-        if v.uv_b.x < 99.0 && excavated(v.uv_b * metres) {
+        if visible && v.uv_b.x < 99.0 && excavated(v.uv_b * metres) {
             position = vec4<f32>(0.0, -100.0, 0.0, 1.0);
         }
     }
@@ -142,8 +198,14 @@ fn vertex(input: Vertex) -> VertexOutput {
             out.color.a = floor(alpha);
         }
     }
-    @if(!PREPASS_PIPELINE || NORMAL_PREPASS_OR_DEFERRED_PREPASS)
-    out.world_normal = mesh_functions::mesh_normal_local_to_world(v.normal, id);
+    @if(!PREPASS_PIPELINE || NORMAL_PREPASS_OR_DEFERRED_PREPASS) {
+        out.world_normal = mesh_functions::mesh_normal_local_to_world(v.normal, id);
+        if blade {
+            let normal = normalize(out.world_normal - vec3<f32>(tilt.x, 0.0, tilt.y) * 0.56);
+            out.world_normal = normal;
+            out.color.a = 5.0 - height * metres;
+        }
+    }
     @if(VERTEX_OUTPUT_INSTANCE_INDEX)
     out.instance_index = id;
     @if(UNCLIPPED_DEPTH_ORTHO_EMULATION) {
@@ -172,10 +234,16 @@ fn fragment(v: VertexOutput) {
 }
 
 @if(!PREPASS_PIPELINE)
+struct Turf {
+    colour: vec3<f32>,
+    slope: vec2<f32>,
+}
+
+@if(!PREPASS_PIPELINE)
 // Sample at two unrelated scales and bearings so the same fans do not
 // recur in the same clumps. The texture stores blades, clumps, dry patches
 // and grit. Use explicit gradients since only planted triangles sample it.
-fn ground_detail(p: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, grass: f32, tilt: f32) -> vec3<f32> {
+fn ground_detail(p: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, grass: f32, tilt: f32, relief: f32) -> Turf {
     let turn = mat2x2<f32>(vec2<f32>(0.8, 0.6), vec2<f32>(-0.6, 0.8)) * (1.0 / 67.0);
     let coarse = textureSampleGrad(turf, turf_sampler, turn * p, turn * dx, turn * dy) - 0.5;
     let uv = (p + coarse.b * vec2<f32>(0.63, -0.49)) / 41.0;
@@ -183,7 +251,30 @@ fn ground_detail(p: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, grass: f32, tilt: f
     let blades = (fine.r + coarse.r * 0.55) * (1.16 + tilt * 0.22);
     let soil = 0.24 * fine.g + 0.17 * coarse.g + 0.3 * fine.a;
     let dry = (fine.b + coarse.b) * vec3<f32>(0.28, 0.13, -0.07);
-    return max(vec3<f32>(-0.76), vec3<f32>(soil) + grass * (dry + blades));
+    var colour = vec3<f32>(soil) + grass * (dry + blades);
+    var slope = vec2<f32>(0.0);
+    if relief > 0.0 {
+        // Carry light across the short sward between 3D tufts. Read
+        // neighbouring tips about 12 cm away at the very same mip level.
+        let x = textureSampleGrad(turf, turf_sampler, uv + vec2<f32>(0.003, 0.0), dx / 41.0, dy / 41.0).rg;
+        let z = textureSampleGrad(turf, turf_sampler, uv + vec2<f32>(0.0, 0.003), dx / 41.0, dy / 41.0).rg;
+        let height = vec2<f32>(0.56, 0.78);
+        let centre = fine.rg + 0.5;
+        let rise = vec2<f32>(dot(x - centre, height), dot(z - centre, height));
+        // Larger fans occupy the gaps between mesh tufts. Vary their
+        // exposure in patches and let only the tips turn with the wind.
+        let fan_uv = (p + along * (tilt * 0.12) + across * coarse.b * 0.94) / 116.0;
+        let fan = textureSampleGrad(turf, turf_sampler, fan_uv, dx / 116.0, dy / 116.0) - 0.5;
+        let cover = smoothstep(-0.32, 0.24, fan.b + 0.61 * coarse.b);
+        let straw = vec3<f32>(0.99, 0.87, 0.53) * max(fan.r, 0.0);
+        let leaf = vec3<f32>(0.91, 0.78, 0.65) * min(fan.r, 0.0);
+        let tips = (straw + leaf) * (0.55 + 1.09 * cover) + fan.g * 0.24;
+        colour += relief * (tips + (cover - 0.5) * vec3<f32>(-0.13, 0.035, -0.16));
+        let track = flattening(p);
+        slope = relief * ((rise + along * (tilt * 0.09)) * (1.0 - track.z) + track.xy * 0.17);
+        colour = mix(colour, vec3<f32>(soil * 0.54 - 0.16), relief * track.z);
+    }
+    return Turf(max(vec3<f32>(-0.76), colour), slope);
 }
 
 // Coverage of a joint, filtered over the pixel instead of testing the
@@ -221,18 +312,28 @@ fn fragment(v: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOutp
         let finish_dx = dpdx(finish_uv);
         let finish_dy = dpdy(finish_uv);
         let finish_pixel = max(length(finish_dx), length(finish_dy));
-        let built = v.uv_b.x > 102.5;
+        let gravel = v.uv_b.x > 103.5;
+        let built = v.uv_b.x > 102.5 && !gravel;
         let paved = abs(v.color.a + 2.0) < 0.1;
         // The region code is shared by each triangle. Street trees, debris
         // and intact buildings retain their separate damage masks.
-        if (built || paved) && v.uv_b.y > 0.5 {
+        if built || paved || gravel {
             let winter = abs(v.uv_b.y - 3.0) < 0.25;
             let mill = abs(v.uv_b.y - 2.0) < 0.25;
             let fade = 1.0 - smoothstep(0.6, 4.5, finish_pixel);
             let mottling = textureSampleGrad(shingle, turf_sampler, finish_uv / 116.0, finish_dx / 116.0, finish_dy / 116.0).a - 0.5;
             let noise = textureSampleGrad(turf, turf_sampler, finish_uv / 57.0, finish_dx / 57.0, finish_dy / 57.0) - 0.5;
             let grit = 0.69 * noise.g + 0.42 * noise.a + 0.56 * noise.b;
-            if paved {
+            if gravel {
+                let grit_uv = finish_uv / 9.0;
+                let sand = textureSampleGrad(shingle, turf_sampler, grit_uv, finish_dx / 9.0, finish_dy / 9.0) - 0.5;
+                let chips = 0.54 * sand.b + 0.87 * sand.a;
+                // Follow the underlying ground through an uneven fringe.
+                // Use world-space grain so patches stay fixed as the camera moves.
+                let loose = clamp(0.21 + grit * 0.94 + chips * 1.34 + noise.b * 0.5, 0.02, 0.71);
+                if v.color.a < fade * loose { discard; }
+                colour *= 1.0 + fade * clamp(chips + grit * 0.67 + mottling * 0.31, -0.45, 0.43);
+            } else if paved {
                 let cuts = max(joint(finish_uv.x, 4.2, 0.075, finish_pixel), joint(finish_uv.y, 5.5, 0.075, finish_pixel));
                 let repair = textureSampleGrad(shingle, turf_sampler, (floor(finish_uv / vec2<f32>(4.2,5.5)) + 0.5) / 32.0,
                     finish_dx / 140.0, finish_dy / 140.0).b - 0.5;
@@ -242,7 +343,11 @@ fn fragment(v: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOutp
                 let stain = smoothstep(-0.15, 0.16, mottling + 0.44 * noise.b);
                 let patina = select(vec3<f32>(0.83,0.85,0.86), vec3<f32>(0.91,0.73,0.60), mill);
                 colour *= mix(vec3<f32>(1.0), patina, stain);
-                let wear = 0.74 * grit + 0.41 * mottling + concrete * (0.28 * repair - 0.29 * cuts);
+                // Fine aggregate keeps the bitumen distinct from poured slabs at vehicle scale.
+                let aggregate = textureSampleGrad(shingle, turf_sampler, finish_uv / 8.0, finish_dx / 8.0, finish_dy / 8.0) - 0.5;
+                let bitumen = 0.58 * aggregate.b + 0.73 * aggregate.a;
+                let wear = mix(bitumen + grit * 0.26, 0.74 * grit + 0.28 * repair - 0.29 * cuts, concrete)
+                    + 0.41 * mottling;
                 colour *= 1.0 + fade * clamp(wear, -0.56, 0.52);
                 if winter {
                     // Ploughed asphalt remains readable between banks of snow.
@@ -299,7 +404,16 @@ fn fragment(v: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOutp
         let du = dx_uv * (metres / 21.0);
         let dv = dy_uv * (metres / 21.0);
         let footprint = 21.0 * max(length(du), length(dv));
-        if v.color.a > 3.5 {
+        if v.color.a > 4.5 {
+            // Light filtering through the outer leaves softens the dark
+            // side of a tuft when the sun is low. Alpha carries tip height.
+            if lights.n_directional_lights > 0u {
+                let sun = lights.directional_lights[0].direction_to_light;
+                let through = smoothstep(-0.12, 0.52, -dot(surface.N, sun));
+                let tip = smoothstep(0.0, 0.48, v.color.a - 5.0);
+                colour *= 1.0 + vec3<f32>(1.05, 0.82, 0.34) * (tip * through);
+            }
+        } else if v.color.a > 3.5 {
             // Light catches small overlapping boughs on the outer tiers.
             let p = v.world_position.xyz * metres;
             let branch = textureSampleGrad(crowns, turf_sampler,
@@ -341,7 +455,7 @@ fn fragment(v: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOutp
         // plough lines, the field boundary and the ground itself in place.
         let p = v.world_position.xz * metres;
         let t = f32(tag & 0x000fffffu) / 256.0;
-        let strength = f32(tag >> 26u) / 63.0;
+        let strength = wind_strength(tag);
         let ripple = sin(dot(p, along) * 0.89 - t * 4.4 + 1.5 * sin(dot(p, across) * 0.48));
         let tilt = gust(p, t) + 0.12 * ripple;
         let pasture = v.color.a < 0.0;
@@ -349,7 +463,11 @@ fn fragment(v: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOutp
         let turning = (smoothstep(0.36, 1.1, tilt) - 0.3) * 0.135 * select(1.0, green, pasture);
         let detail = 1.0 - smoothstep(0.18, 1.0, pixel);
         if detail > 0.0 {
-            colour *= 1.0 + detail * ground_detail(p, dx, dy, select(0.85, green, pasture), strength * tilt);
+            let grass = select(0.85, green, pasture);
+            let relief = grass * (1.0 - smoothstep(0.13, 0.4, pixel));
+            let growth = ground_detail(p, dx, dy, grass, strength * tilt, relief);
+            colour *= 1.0 + detail * growth.colour;
+            surface.N = normalize(surface.N - vec3<f32>(growth.slope.x, 0.0, growth.slope.y));
         }
         colour *= 1.0 + strength * turning;
     }
@@ -433,7 +551,7 @@ fn fragment(v: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOutp
             let detail = 1.0 - smoothstep(0.25, 2.4, pixel);
             let rim = 1.0 - smoothstep(0.55, 1.0, v.color.a);
             cover *= 1.0 + detail * rim * (0.73 * mottle.b + 0.58 * mottle.g);
-            litter = ground_detail(p, dx, dy, 1.0, 0.0);
+            litter = ground_detail(p, dx, dy, 1.0, 0.0, 0.0).colour;
             let moss = mottle.b * vec3<f32>(0.45, 0.26, -0.14) + 0.58 * mottle.g;
             colour *= max(vec3<f32>(0.24), 1.0 + detail * (litter + moss));
         }

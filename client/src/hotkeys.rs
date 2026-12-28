@@ -2,6 +2,7 @@
 //! the same key in disjoint contexts, e.g. Space in combat and replay.
 use super::*;
 use bevy_input::keyboard::KeyCode;
+use isle_rules::PingKind;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -168,10 +169,10 @@ catalogue! {
     General {
         Back: "Back / cancel", ALL, Escape;
         Accept: "Confirm / ready / rematch", ALL, Enter;
-        Menu: "Match menu", FIELD, F1;
-        Guide: "Field guide", HOME|FIELD, F2;
+        Menu: "Match menu", FIELD, Backquote;
+        Guide: "Field guide", HOME|FIELD, Slash;
         Help: "Controls guide", FIELD, Slash + SHIFT;
-        Diagnostics: "Performance overlay", ALL, F3;
+        Diagnostics: "Performance overlay", ALL, F12 + CTRL;
         Join: "Paste invite and join", HOME, KeyV + CTRL;
         Rename: "Armoury · rename deck", EDITOR, F2;
         ApplyName: "Deck name · apply", DECK_NAME, Enter;
@@ -183,6 +184,10 @@ catalogue! {
         Reposition: "Reposition", DEPLOY, KeyJ;
         Refund: "Refund deployment", DEPLOY, KeyL;
         RefundAlt: "Refund · alternate", DEPLOY, Delete;
+        PingEnemy: "Team ping · Enemy spotted", LIVE, F1;
+        PingArtillery: "Team ping · Artillery here", LIVE, F2;
+        PingAttack: "Team ping · Attack", LIVE, F3;
+        PingWatchOut: "Team ping · Watch out", LIVE, F4;
     }
     Groups {
         Recall0: "Recall group 0", LIVE, Digit0;
@@ -229,7 +234,7 @@ catalogue! {
         Category6: "Select category 6", LIVE, F6 + CTRL;
         Category7: "Select category 7", LIVE, F7 + CTRL;
         Category8: "Select category 8", LIVE, F8 + CTRL;
-        Quick4: "Select card 4 · alternate", LIVE, F4;
+        Quick4: "Select card 4 · alternate", LIVE, Digit4 + ALT;
         Quick5: "Select card 5 · alternate", LIVE, F5;
         Quick6: "Select card 6 · alternate", LIVE, F6;
         Quick7: "Select card 7 · alternate", LIVE, F7;
@@ -242,6 +247,13 @@ catalogue! {
 }
 
 impl Hotkey {
+    pub const PINGS: [(Self, PingKind); 4] = [
+        (Self::PingEnemy, PingKind::EnemySpotted),
+        (Self::PingArtillery, PingKind::ArtilleryHere),
+        (Self::PingAttack, PingKind::Attack),
+        (Self::PingWatchOut, PingKind::WatchOut),
+    ];
+
     fn overlaps(self, other: Self) -> bool {
         use Hotkey::*;
         self != other
@@ -270,7 +282,8 @@ impl From<Overrides> for Bindings {
         let mut keys = Self::default();
         for &action in Hotkey::ALL {
             if let Some(&binding) = map.get(action.name()) {
-                keys.0[action as usize] = binding;
+                // A saved override takes precedence over newly added defaults.
+                keys.assign(action, binding);
             }
         }
         keys
@@ -284,6 +297,21 @@ impl From<Bindings> for Overrides {
             .filter(|&h| keys.changed(h))
             .map(|h| (h.name().to_owned(), keys.get(h)))
             .collect()
+    }
+}
+
+#[test]
+fn a_saved_f1_binding_takes_priority_over_the_new_team_ping() {
+    let overrides = Overrides::from([
+        ("Menu".into(), None),
+        ("Fast".into(), Some(Chord::new(KeyCode::F1, 0))),
+    ]);
+    let keys = Bindings::from(overrides);
+    assert_eq!(keys.label(Hotkey::Fast), "F1");
+    assert!(keys.get(Hotkey::PingEnemy).is_none());
+    assert!(keys.get(Hotkey::Menu).is_none());
+    for (action, _) in Hotkey::PINGS.into_iter().skip(1) {
+        assert!(!keys.changed(action));
     }
 }
 
@@ -346,6 +374,7 @@ impl Bindings {
         // a dedicated chord such as Shift+Tab over the plain key.
         chord.modifiers == 0
             && actual & CTRL == 0
+            && !Hotkey::PINGS.iter().any(|&(ping, _)| h == ping)
             && !Hotkey::ALL.iter().any(|&other| {
                 other.scope() & scope != 0 && self.get(other) == Some(Chord::new(chord.key, actual))
             })

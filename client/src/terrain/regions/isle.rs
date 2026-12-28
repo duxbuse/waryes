@@ -1,6 +1,7 @@
-//! Stonework and weathering on Black Isle. The surviving masonry is flush
-//! with the ground, including where it passes under a later road or railway.
+//! Black Isle’s paths and buried foundations continue below the rebuilt abbey.
 use super::*;
+mod landings;
+pub(super) use landings::draw as landings;
 use woods::{byte, pattern};
 
 const LIMESTONE: u32 = 0xb2a68a;
@@ -10,6 +11,7 @@ const SLATE: u32 = 0x51535a;
 pub(super) fn draw(art: &mut Inlay<'_>) {
     abbey(art);
     crossings(art);
+    coldwatch(art);
     headlands(art);
     yards(art);
     approaches(art);
@@ -172,6 +174,9 @@ fn abbey(art: &mut Inlay<'_>) {
 // Worn corners trace the inside of a turn. Each fan reaches both road
 // edges tangentially. Use different radii so the wear follows the curve.
 fn turn(art: &mut Inlay<'_>, p: Vec2, a: Vec2, b: Vec2, ink: u32) {
+    // The survey vectors give directions down the roads. Extending
+    // the fan to their full length crosses fences on the tighter bends.
+    let [a, b] = [a, b].map(|arm| arm.clamp_length_max(74.));
     let corner = |t: f32| p + a * (1. - t).powi(2) + b * t.powi(2);
     for i in 0..12 {
         let left = corner(i as f32 / 12.);
@@ -184,8 +189,23 @@ fn turn(art: &mut Inlay<'_>, p: Vec2, a: Vec2, b: Vec2, ink: u32) {
                 p.lerp(right, lo),
             ]
         };
-        art.quad(strip(0., 1.), 0.071, ink);
-        for r in [0.62, 0.78] {
+        let start = art.land.points.len();
+        art.quad(strip(0., 0.8), 0.071, ink);
+        let rim = art.land.points.len();
+        art.quad(strip(0.8, 1.), 0.071, ink);
+        // Fade perpendicular to each chord, including vertices where
+        // a terrain triangle clips the strip.
+        let normal = (right - left).normalize().perp();
+        let reach = (left - p).dot(normal);
+        for (v, c) in art.land.points[rim..]
+            .iter()
+            .zip(&mut art.land.colors[rim..])
+        {
+            let ratio = (Vec3::from(*v).xz() * METRES - p).dot(normal) / reach;
+            c[3] = ((1. - ratio) * 5.).clamp(0., 1.);
+        }
+        art.land.gravel(start, art.board.id);
+        for r in [0.68, 0.80] {
             art.quad(strip(r, r + 0.045), 0.085, tint(ink, 0.83));
         }
     }
@@ -307,7 +327,9 @@ pub(super) fn prepared(p: Vec2) -> bool {
     // Leave the exposed crests to the rock, sloping into the fields below.
     let crest =
         p.y.abs() > 8910. && p.x.abs() > 3100. && p.y.abs() > 9170. + 260. * (p.x * 0.0021).sin();
-    north_walk
+    landings::reserved(p)
+        || eastgate::reserved(p)
+        || north_walk
         || point
         || crest
         || (p.x.abs() < 158. && p.y.abs() < 90.)
@@ -548,4 +570,142 @@ fn abbey_forecourt_and_processional_route_reach_saint_orra() {
             "no surviving paving at {p}"
         );
     }
+}
+
+#[test]
+fn isle_column_has_a_graded_shoulder_and_low_verge_markers() {
+    let board = Board::new(0);
+    let site = vec2(-5940., -4325.);
+    let mut land = Batch::default();
+    draw(&mut Inlay {
+        board: &board,
+        land: &mut land,
+    });
+    let mut geo = Geometry::default();
+    super::gateways(&board, &mut geo);
+    let mut gravel = 0;
+    let mut furniture = 0;
+    for &[x, y, z] in land.points.iter().chain(&geo.land.points) {
+        let q = vec2(x, z);
+        let p = q * METRES;
+        if p.distance(site) > 92. {
+            continue;
+        }
+        let d = roads::connection(board.map, p).distance(p);
+        let h = (y - board.surface(q)) * board.scale;
+        if d > 4. && (0.145..0.31).contains(&h) {
+            gravel += 1;
+        }
+        if d > 12. && (1.0..4.0).contains(&(h * METRES / board.scale)) {
+            furniture += 1;
+        }
+    }
+    assert!(
+        gravel > 50 && furniture > 12,
+        "gravel {gravel}, markers {furniture}"
+    );
+}
+
+fn coldwatch_axes() -> (Vec2, Vec2, Vec2) {
+    let p = vec2(-5800., -4200.);
+    let q = vec2(-5840., -3_622.222_2);
+    let u = vec2(1800., 1600.).normalize();
+    let v = (q - vec2(-6_034.285_6, -4960.)).normalize();
+    (p + u * ((q - p).perp_dot(v) / u.perp_dot(v)), u, v)
+}
+
+fn coldwatch(art: &mut Inlay<'_>) {
+    let (p, u, v) = coldwatch_axes();
+    let half = roads::LOCAL_PAVEMENT * 0.5 * METRES / art.board.scale;
+    super::basin::wheel_verge(art, p, u, 11., 0x938365);
+    super::basin::wheel_verge(art, p, v, half, 0x978361);
+    // Flare each mouth along the two intersecting road edges.
+    for s in [-1., 1.] {
+        for t in [-1., 1.] {
+            let x = p + u.perp() * 11. * s;
+            let y = p - v.perp() * half * t;
+            let corner = x + u * ((y - x).perp_dot(v) / u.perp_dot(v));
+            let arc = |i: i32| {
+                let f = i as f32 / 12.;
+                corner + u * t * 23. * (1. - f).powi(2) + v * s * 18. * f * f
+            };
+            for i in 0..12 {
+                let (a, b) = (arc(i), arc(i + 1));
+                art.quad([corner, a, b, corner], 0.193, 0x716856);
+                art.strip(a, b, 0.88, 0.201, 0xac976e);
+            }
+        }
+    }
+}
+
+fn coldwatch_stones(board: &Board, land: &mut Batch) {
+    let (p, u, v) = coldwatch_axes();
+    for s in [-1., 1.] {
+        for i in 0..4 {
+            let q = p + (v * (42. + i as f32 * 8.) - v.perp() * 15.) * s;
+            let at = |h| point(q, board.surface(q / METRES) * METRES + h) / METRES;
+            land.taper(
+                at(-0.5),
+                0.74 / METRES,
+                0.56 / METRES,
+                2.45 / METRES,
+                6,
+                LIMESTONE,
+            );
+            land.taper(
+                at(1.95),
+                0.6 / METRES,
+                0.58 / METRES,
+                0.29 / METRES,
+                6,
+                SLATE,
+            );
+        }
+        let q = p + (u * 42. - u.perp() * 19.) * s;
+        let base = point(q, board.surface(q / METRES) * METRES);
+        land.block(
+            (base + Vec3::Y * 2.) / METRES,
+            vec3(0.53, 5., 0.53) / METRES,
+            0x674733,
+        );
+        for (a, h) in [(u, 4.), (v, 2.85)] {
+            industry::beam(
+                land,
+                base + point(-a, h),
+                base + point(a * 4., h),
+                0.48,
+                0.91,
+                LIMESTONE,
+            );
+        }
+    }
+}
+
+#[test]
+fn granary_inside_bend_stays_clear_of_the_pasture_fence() {
+    let b = Board::new(0);
+    let mut land = Batch::default();
+    let corner = vec2(5200., -4600.);
+    turn(
+        &mut Inlay {
+            board: &b,
+            land: &mut land,
+        },
+        corner,
+        vec2(176., -96.),
+        vec2(-154., -77.),
+        0x937858,
+    );
+    let reach = land
+        .points
+        .iter()
+        .map(|v| {
+            let p = Vec3::from(*v).xz() * METRES;
+            p.distance(roads::connection(b.map, p))
+        })
+        .fold(0.0, f32::max);
+    assert!(
+        (12.0..17.0).contains(&reach),
+        "turn reaches {reach} m from either highway"
+    );
 }

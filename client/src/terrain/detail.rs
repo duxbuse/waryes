@@ -8,6 +8,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_razed_roof_keeps_the_village_visible_until_each_tile_is_replaced() {
+        bevy::tasks::AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
+        let mut g = Game::default();
+        g.launch(crate::Room::Practice);
+        g.size = vec2(1600., 900.);
+        g.zoom = g.zoom_for_width(180.);
+        g.focus_point([-5000., -4000.]);
+        let board = Board::new(g.map_id());
+        let mut tiles = Tiles::default();
+        let start = std::time::Instant::now();
+        while tiles.complete.is_none() {
+            tiles.update(&g, &board, false, |_, _| vec![Entity::PLACEHOLDER]);
+            assert!(start.elapsed().as_secs() < 5);
+            std::thread::yield_now();
+        }
+        let before = tiles.scenery.loaded.len();
+        assert!(before > 0);
+        let id = g.state().building_at([-5000., -4000.]).unwrap();
+        g.view.state.buildings[id] = 0.;
+        tiles.update(&g, &board, true, |_, _| vec![Entity::PLACEHOLDER]);
+        assert_eq!(tiles.scenery.loaded.len(), before);
+        let mut replaced = 0;
+        while tiles.complete.is_none() {
+            tiles.update(&g, &board, false, |old, _| {
+                assert_eq!(old, [Entity::PLACEHOLDER]);
+                replaced += 1;
+                vec![Entity::PLACEHOLDER]
+            });
+            assert_eq!(tiles.scenery.loaded.len(), before);
+            assert!(start.elapsed().as_secs() < 5);
+            std::thread::yield_now();
+        }
+        assert_eq!(replaced, before);
+    }
+
+    #[test]
     fn exposed_banks_have_stone_on_both_sides_of_the_waterline() {
         let board = Board::new(0);
         let mut mesh = Batch::default();
@@ -104,7 +140,12 @@ mod tests {
             let start = std::time::Instant::now();
             loop {
                 tiles.update(&game, &board, refresh, |_, geo| {
-                    crowns += geo.land.colors.iter().filter(|c| c[3] >= 10.).count();
+                    crowns += geo
+                        .land
+                        .colors
+                        .iter()
+                        .filter(|c| (10.0..11.0).contains(&c[3]))
+                        .count();
                     vec![]
                 });
                 refresh = false;
@@ -121,6 +162,19 @@ mod tests {
                 "{crowns} treetop vertices at {width} m"
             );
         }
+    }
+
+    #[test]
+    fn a_jump_from_the_street_prefetches_a_full_ring_of_nearby_tiles() {
+        bevy::tasks::AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::default);
+        let mut game = Game::default();
+        game.launch(crate::Room::Practice);
+        game.size = vec2(1920., 1080.);
+        let board = Board::new(game.map_id());
+        let mut tiles = Tiles::default();
+        game.zoom = game.zoom_for_width(3450.);
+        tiles.update(&game, &board, true, |_, _| vec![]);
+        assert!((8..=16).contains(&tiles.scenery.pending.len()));
     }
 
     #[test]
@@ -179,6 +233,12 @@ enum Detail {
     Close,
 }
 
+impl Detail {
+    fn headlands(self) -> bool {
+        matches!(self, Self::Close | Self::Fine)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Tiles {
     complete: Option<TileView>,
@@ -189,7 +249,7 @@ pub(super) struct Tiles {
 
 #[derive(Default)]
 struct TileCache {
-    loaded: HashMap<IVec2, (Vec<Entity>, Detail)>,
+    loaded: HashMap<IVec2, (Vec<Entity>, Option<Detail>)>,
     pending: HashMap<IVec2, Task<Geometry>>,
     detail: Detail,
 }
@@ -288,21 +348,33 @@ impl Tiles {
                 })
             },
         );
-        let budget = if fine {
+        // Sector views need many more roadside cells than street views.
+        // Reuse the canopy's spare slots once its treetops have arrived.
+        let budget = if detail == Detail::Close || detail == Detail::Fine && width < 1_500. {
             2
         } else if crowns {
             8
         } else {
             4
         };
+        // A lost roof invalidates the fine detail baked into existing tiles.
+        // Keep the old meshes on screen until their replacements can be
+        // swapped in the same frame. Discard work using the old roof mask.
+        if changed && !map_changed {
+            self.scenery.pending.clear();
+            for (_, quality) in self.scenery.loaded.values_mut() {
+                *quality = None;
+            }
+        }
         let scenery = self.scenery.update(
             [lo, hi],
             detail,
-            changed || map_changed || !enabled,
+            map_changed || !enabled,
             budget,
             &mut replace,
             |tile| {
                 let map = b.id;
+                let cuts = b.cuts.clone();
                 let destroyed = if fine {
                     (0..b.map.site_count())
                         .map(|i| g.destroyed(i))
@@ -313,6 +385,7 @@ impl Tiles {
                 AsyncComputeTaskPool::get().spawn(async move {
                     let mut b = Board::new(map);
                     b.ruins = destroyed;
+                    b.cuts = cuts;
                     b.close_detail = detail == Detail::Close;
                     let mut geo = Geometry::default();
                     if matches!(detail, Detail::Fine | Detail::Close) {
@@ -325,6 +398,12 @@ impl Tiles {
                         b.foreshore(&mut geo.land, tile);
                         b.sleepers(&mut geo.land, tile);
                         b.meadow_fences(&mut geo.land, tile);
+                        // Hedge silhouettes and field entrances stay visible
+                        // when individual boughs drop to the lighter mesh.
+                        if detail.headlands() {
+                            b.headlands(&mut geo.land, tile);
+                        }
+                        b.roadside_details(&mut geo, tile);
                         b.town_details(&mut geo, tile, |i| b.ruins[i]);
                     }
                     geo
@@ -368,7 +447,7 @@ impl TileCache {
                 if self
                     .loaded
                     .get(&tile)
-                    .is_none_or(|(_, loaded)| *loaded != detail)
+                    .is_none_or(|(_, loaded)| *loaded != Some(detail))
                 {
                     missing.push(tile);
                 }
@@ -387,7 +466,8 @@ impl TileCache {
             {
                 self.pending.remove(&tile);
                 let (previous, _) = self.loaded.remove(&tile).unwrap_or_default();
-                self.loaded.insert(tile, (replace(previous, geo), detail));
+                self.loaded
+                    .insert(tile, (replace(previous, geo), Some(detail)));
                 uploads += 1;
             } else if self.pending.len() < 2 * budget {
                 self.pending.entry(tile).or_insert_with(|| build(tile));
@@ -395,4 +475,12 @@ impl TileCache {
         }
         false
     }
+}
+
+#[test]
+fn an_east_bank_pullback_keeps_the_tree_line_and_tractor_tracks() {
+    assert!(Detail::Close.headlands());
+    assert!(Detail::Fine.headlands());
+    assert!(!Detail::Canopy.headlands());
+    assert!(!Detail::Sector.headlands());
 }

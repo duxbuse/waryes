@@ -2,25 +2,36 @@
 //! The terrain and the surviving buildings have different lifetimes.
 mod belfries;
 mod cranes;
+mod dispatch;
+mod eastgate;
 mod estate;
 pub(crate) use estate::{farm_at, farm_counts};
 mod fences;
 use fences::Fence;
 mod geometry;
 pub(crate) mod grain;
+mod industry;
+mod landmarks;
 mod meadows;
+mod provinces;
 mod railways;
 mod regions;
 mod roads;
 pub(crate) use railways::{Route, railway};
 mod parks;
+mod precincts;
 mod reservoirs;
 pub(crate) use roads::{PAVEMENT as PAVEMENT_METRES, near_lane};
+mod collapse;
 mod damage;
 mod detail;
 mod ruin;
+mod scars;
 mod shore;
+mod signals;
+pub(crate) mod trampling;
 mod water;
+mod wharves;
 mod wind;
 
 use super::Game;
@@ -36,6 +47,7 @@ use isle_rules::maps::{self, Map, Settlement, Style};
 pub(crate) fn install(app: &mut App) {
     water::install(app);
     wind::install(app);
+    trampling::install(app);
     app.add_systems(Update, advance.after(draw));
 }
 
@@ -43,6 +55,37 @@ pub(crate) fn install(app: &mut App) {
 enum SurfaceMotion {
     Water,
     Wind,
+}
+
+/// Small machines share the same deployment and replay clock as the cranes.
+/// Their meshes are local to their pivot. No match state or simulation units
+/// are created by the scenery.
+#[derive(Component)]
+enum Motion {
+    Province(provinces::Activity),
+    Industry(industry::Machine),
+    Mill(roads::Mill),
+}
+
+impl Motion {
+    fn pose(&self, seconds: f32) -> Transform {
+        match self {
+            Self::Province(v) => v.pose(seconds),
+            Self::Industry(v) => v.pose(seconds),
+            Self::Mill(v) => v.pose(seconds),
+        }
+    }
+}
+
+type FreeMotion = (Without<cranes::Rigging>, Without<signals::Rotor>);
+
+#[derive(SystemParam)]
+struct Machinery<'w, 's> {
+    moving: Query<'w, 's, (&'static Motion, &'static mut Transform), FreeMotion>,
+    hoists: Query<'w, 's, &'static cranes::Hoist>,
+    parts: Query<'w, 's, &'static mut Transform, With<cranes::Rigging>>,
+    rotors:
+        Query<'w, 's, (&'static signals::Rotor, &'static mut Transform), Without<cranes::Rigging>>,
 }
 
 // Water and wind share the same ambient clock. Streaming a tile
@@ -53,8 +96,7 @@ fn advance(
     mut elapsed: Local<f64>,
     mut deployment: Local<f64>,
     mut surfaces: Query<(&SurfaceMotion, &mut MeshTag)>,
-    machinery: Query<&cranes::Hoist>,
-    mut parts: Query<&mut Transform, With<cranes::Rigging>>,
+    mut machinery: Machinery,
 ) {
     let seconds = if game.history.cursor.is_some() {
         game.history.seconds()
@@ -77,8 +119,14 @@ fn advance(
     } else {
         (*deployment + game.state().tick as f64 / isle_rules::HZ as f64) as f32
     };
-    for hoist in &machinery {
-        hoist.advance(shift, &mut parts);
+    for hoist in &machinery.hoists {
+        hoist.advance(shift, &mut machinery.parts);
+    }
+    for (rotor, mut transform) in &mut machinery.rotors {
+        transform.set_if_neq(rotor.pose(shift));
+    }
+    for (motion, mut transform) in &mut machinery.moving {
+        transform.set_if_neq(motion.pose(shift));
     }
     let wind = wind::tag(&game, seconds);
     for (motion, mut tag) in &mut surfaces {
@@ -328,6 +376,9 @@ struct Geometry {
     water: Batch,
     fire: Batch,
     cranes: Vec<cranes::Crane>,
+    rotors: Vec<signals::Rotor>,
+    moving: Vec<(Batch, Motion)>,
+    dust: Vec<(Batch, Motion)>,
 }
 
 #[derive(Default)]
@@ -335,12 +386,13 @@ pub(crate) struct Scene {
     grain: Option<grain::Grain>,
     map: Option<usize>,
     frame: Option<frontier::Frame>,
-    destroyed: Vec<bool>,
+    buildings: scars::Damage,
     landscape: Vec<Entity>,
-    towns: Vec<Entity>,
+    towns: Vec<Vec<Entity>>,
     facilities: Vec<Entity>,
     detail: detail::Tiles,
     damage: damage::Ground,
+    collapses: collapse::Collapses,
     chart: Vec<Entity>,
     chart_key: Option<u8>,
     pending_chart: Option<Task<Geometry>>,
@@ -353,6 +405,7 @@ pub fn draw(
     mut materials: Materials,
     mut scene: Local<Scene>,
     mut images: ResMut<Assets<Image>>,
+    mut tracks: ResMut<trampling::Tracks>,
 ) {
     let index = game.map_id();
     let mut board = Board::new(index);
@@ -367,9 +420,11 @@ pub fn draw(
         game.yaw,
     );
     let scene = &mut *scene;
-    let grain = scene
-        .grain
-        .get_or_insert_with(|| grain::Grain::load(&mut images));
+    let grain = scene.grain.get_or_insert_with(|| {
+        let grain = grain::Grain::load(&mut images);
+        tracks.image = grain.trampling.clone();
+        grain
+    });
     if let Some(mask) = scene.damage.update(&game, changed, |ids, geo| {
         for id in ids {
             commands.entity(id).despawn();
@@ -405,37 +460,29 @@ pub fn draw(
         scene.landscape = geo.spawn(&mut commands, &mut meshes, &mut materials, grain);
         scene.landscape.push(surface);
     }
-    let mut towns_changed = changed;
-    let mut facilities_changed = changed;
-    if !changed {
-        for (id, old) in scene.destroyed.iter_mut().enumerate() {
-            let ruined = game.destroyed(id);
-            if *old != ruined {
-                *old = ruined;
-                if board.map.facility_name(id).is_some() {
-                    facilities_changed = true;
-                } else {
-                    towns_changed = true;
-                }
-            }
-        }
-    } else {
-        scene.destroyed = (0..board.map.site_count())
-            .map(|id| game.destroyed(id))
-            .collect();
-    }
-    if towns_changed || facilities_changed {
-        board.ruins.clone_from(&scene.destroyed);
-    }
-    if towns_changed {
-        for id in scene.towns.drain(..) {
+    let changes = scene.buildings.update(&game, &mut board, changed);
+    let towns_changed = changes.towns.contains(&true);
+    if changed {
+        for id in scene.towns.drain(..).flatten() {
             commands.entity(id).despawn();
         }
-        let mut towns = board.towns(|i| scene.destroyed[i]);
-        towns.grain_scale = Some(board.scale * 3.);
-        scene.towns = towns.spawn(&mut commands, &mut meshes, &mut materials, grain);
+        scene.towns.resize_with(changes.towns.len(), Vec::new);
     }
-    if facilities_changed {
+    for (town, dirty) in changes.towns.into_iter().enumerate() {
+        if !dirty {
+            continue;
+        }
+        for id in scene.towns[town].drain(..) {
+            commands.entity(id).despawn();
+        }
+        let mut geo = Geometry {
+            grain_scale: Some(board.scale * 3.),
+            ..default()
+        };
+        board.town(&mut geo, town, board.ruins[town]);
+        scene.towns[town] = geo.spawn(&mut commands, &mut meshes, &mut materials, grain);
+    }
+    if changes.facilities {
         for id in scene.facilities.drain(..) {
             commands.entity(id).despawn();
         }
@@ -444,6 +491,11 @@ pub fn draw(
         sites.grain_scale = Some(board.scale);
         scene.facilities = sites.spawn(&mut commands, &mut meshes, &mut materials, grain);
     }
+    scene
+        .collapses
+        .update(&game, &board, &mut commands, |commands, geo| {
+            geo.spawn(commands, &mut meshes, &mut materials, grain)
+        });
     // Keep the diagram of the road network legible at strategic zoom.
     let chart = pixel.and_then(|px| roads::chart_key(px * board.scale));
     if changed || chart != scene.chart_key {
@@ -497,6 +549,40 @@ impl Geometry {
                 &mut materials.plain,
                 &mut ids,
             );
+        }
+        signals::spawn(
+            self.rotors,
+            commands,
+            meshes,
+            &mut materials.plain,
+            &mut ids,
+        );
+        for (items, translucent) in [(self.moving, false), (self.dust, true)] {
+            if items.is_empty() {
+                continue;
+            }
+            let mut material = StandardMaterial {
+                cull_mode: None,
+                ..default()
+            };
+            if translucent {
+                material.alpha_mode = AlphaMode::Blend;
+                material.base_color = Color::WHITE.with_alpha(0.28);
+                material.unlit = true;
+            }
+            let handle = materials.plain.add(material);
+            for (batch, motion) in items {
+                let mut entity = commands.spawn((
+                    Mesh3d(meshes.add(batch.mesh())),
+                    MeshMaterial3d(handle.clone()),
+                    motion.pose(0.),
+                    motion,
+                ));
+                if translucent {
+                    entity.insert(bevy::light::NotShadowCaster);
+                }
+                ids.push(entity.id());
+            }
         }
         enum Layer {
             Soil,
@@ -664,6 +750,8 @@ const PALETTES: [Colors; maps::COUNT] = [
 struct Board {
     close_detail: bool,
     ruins: Vec<bool>,
+    cuts: std::sync::Arc<[scars::Cut]>,
+    collapsed: Vec<scars::Cut>,
     map: &'static Map,
     id: usize,
     scale: f32,
@@ -700,6 +788,8 @@ impl Board {
             paint: PALETTES[id],
             close_detail: false,
             ruins: vec![],
+            cuts: default(),
+            collapsed: vec![],
         }
     }
     fn ruined_at(&self, p: Vec2) -> bool {
@@ -728,18 +818,31 @@ impl Board {
         };
         self.ground(&mut geo);
         self.meadows(&mut geo.fields);
+        self.field_margins(&mut geo.land);
         self.terraces(&mut geo);
         regions::draw(self, &mut geo.land);
+        regions::gateways(self, &mut geo);
+        self.courtyards(&mut geo);
         self.roads(&mut geo);
         self.freight(&mut geo);
+        wharves::draw(self, &mut geo);
+        provinces::draw(self, &mut geo);
+        eastgate::draw(self, &mut geo);
+        self.verges(&mut geo);
         self.woods(&mut geo.woodland);
         geo
     }
     fn facilities(&self, geo: &mut Geometry) {
+        let starts = [geo.land.points.len(), geo.fire.points.len()];
         self.parks(geo);
         self.reservoirs(geo);
         self.frontier(geo);
         self.freight_yards(geo);
+        self.landmarks(geo);
+        industry::draw(self, geo);
+        for cut in self.cuts.iter().filter(|cut| cut.town.is_none()) {
+            cut.apply(self, geo, starts, false);
+        }
     }
     fn draw_ruin(&self, land: &mut Batch, p: Vec2) -> bool {
         if !self.ruined_at(p) {
@@ -792,16 +895,16 @@ impl Board {
         let aspect = 0.8 * (east - west) + 0.6 * (south - north);
         // Preserve contrast on gentle gradients without crushing steep
         // shaded faces. Snow already reflects much more light than pasture.
-        let sun = 0.44 * aspect / (0.55 + aspect.abs());
+        let sun = 0.49 * aspect / (0.55 + aspect.abs());
         let light = (sun + rise * 0.82).clamp(-0.36, 0.45);
         if self.id == 3 {
-            return tint(paint, 1. + 0.54 * light);
+            return tint(paint, 1. + 0.61 * light);
         }
         // Cool the valley floor and warm high ground. A continuous ramp
         // gives the same cue on either side of a ridge, including its lee.
         let high = height / (height + 0.8);
-        let floor = mix(paint, 0x415874, 0.18);
-        let crest = mix(paint, 0xdab67e, 0.24);
+        let floor = mix(paint, 0x415874, 0.21);
+        let crest = mix(paint, 0xdab67e, 0.28);
         tint(
             mix(floor, crest, high),
             0.96 + high * 0.14 + light.min(0.33),

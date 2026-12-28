@@ -13,7 +13,7 @@ use bevy::{
 
 // Keep the blend width and sight checks per observer stable across map sizes.
 const SIDE: usize = maps::PLAYABLE_SIZE as usize / 90;
-const SHADE: u8 = 110;
+const SHADE: u8 = 154;
 const REFRESH: u32 = HZ / 10;
 
 fn cell(point: Point, width: f32) -> usize {
@@ -231,13 +231,16 @@ impl Mask {
 // Index shared vertices once per board. Subsequent updates touch only pixels.
 fn surface(g: &Game) -> Mesh {
     const ROW: u32 = 201;
+    // Split the gap between loading bay stripes (1.02 m) and the
+    // strategic road casing (1.10 m). Both use the scenery scale.
+    let lift = 1.06 * 100. / maps::scenery(g.map_id()).size;
     let mut vertices = Vec::with_capacity((ROW * ROW) as usize);
     let mut uv = Vec::with_capacity(vertices.capacity());
     let mut indices = Vec::with_capacity(200 * 200 * 6);
     for z in 0..ROW {
         for x in 0..ROW {
             let p = vec2(x as f32, z as f32) * 0.5 - 50.;
-            vertices.push([p.x, terrain::surface(g, p) + 0.001, p.y]);
+            vertices.push([p.x, terrain::surface(g, p) + lift, p.y]);
             uv.push((p / 100. + 0.5).to_array());
             if x + 1 < ROW && z + 1 < ROW {
                 let a = z * ROW + x;
@@ -435,6 +438,24 @@ pub(super) fn draw(
 mod tests {
     use super::*;
 
+    #[test]
+    fn fog_clears_town_paving_and_yards_but_stays_below_the_road_chart() {
+        let game = Game::default();
+        let scenery = maps::scenery(game.map_id());
+        let scale = scenery.size / 100.;
+        let mesh = surface(&game);
+        let points = mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap();
+        for &[x, y, z] in points {
+            let lift = y * scale - scenery.height([x * scale, z * scale]);
+            // Keep at least 2 cm clearance on both sides in scenery metres.
+            assert!((1.04..1.08).contains(&lift), "fog lift {lift} at {x}, {z}");
+        }
+    }
+
     fn kind(id: &str) -> usize {
         catalog().units.iter().position(|k| k.id == id).unwrap()
     }
@@ -503,6 +524,17 @@ mod tests {
         state.tick = REFRESH;
         assert_eq!(overlay.update(&state, 0, Some(2)), None);
         assert_eq!(overlay.update(&state, 0, None), Some(true));
+    }
+
+    #[test]
+    fn fog_blocks_over_half_the_light_outside_sight_but_keeps_open_ground_clear() {
+        let state = State::default();
+        let mut pixels = vec![0; SIDE * SIDE * 4];
+        Mask::default().current(&state, 0, &mut pixels);
+        let alpha =
+            |team: usize| pixels[cell(state.map().entries[team][1], state.map().size) * 4 + 3];
+        assert_eq!(alpha(0), 0);
+        assert!((140..=180).contains(&alpha(1)), "unseen alpha {}", alpha(1));
     }
 
     #[test]

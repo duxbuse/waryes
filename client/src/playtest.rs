@@ -1,5 +1,6 @@
 //! Desktop smoke test. Compiled out of normal Linux binaries.
 mod animation;
+mod arrivals;
 mod awareness;
 mod clarity;
 mod eligibility;
@@ -7,6 +8,7 @@ mod freight;
 mod impacts;
 mod interaction;
 mod manoeuvre;
+mod muster;
 mod pacing;
 mod passing;
 mod replay_motion;
@@ -36,6 +38,14 @@ pub fn install(app: &mut App) {
         return;
     };
     let folder = PathBuf::from(std::env::var_os("ISLE_SHOTS").expect("ISLE_SHOTS"));
+    if matches!(scene.as_str(), "muster-arrivals" | "muster-departures") {
+        arrivals::install(app, folder, scene == "muster-departures");
+        return;
+    }
+    if scene == "muster" {
+        muster::install(app, folder);
+        return;
+    }
     if scene == "freight-lines" {
         freight::lines(app, folder);
         return;
@@ -375,6 +385,32 @@ fn prepare_scene(g: &mut Game, scene: &str) {
             g.settings.fog = false;
             encounter(g, 0);
         }
+        "artillery-ranges" => {
+            g.launch(Room::Practice);
+            g.sim = None;
+            g.opening_view = false;
+            g.settings.edge = 0;
+            g.view.state.phase = Phase::Playing;
+            let kind = catalog()
+                .units
+                .iter()
+                .position(|u| u.id == "sdf_mortar_team")
+                .unwrap();
+            let profile = &catalog().units[kind];
+            let pos = [-3486., 806.];
+            g.view.state.units = vec![Unit {
+                id: 1,
+                kind,
+                pos,
+                hp: profile.hp,
+                ammo: profile.weapons.iter().map(|w| w.ammo).collect(),
+                morale: 100.,
+                ..default()
+            }];
+            g.selected = vec![1];
+            g.zoom = g.zoom_for_width(13_400.);
+            g.focus_point(pos);
+        }
         "grove-edge" | "grove-road" => {
             // Compare the same woodland in daylight with the normal field
             // camera. Freeze the board after deployment and hide the fog.
@@ -590,6 +626,28 @@ fn prepare_scene(g: &mut Game, scene: &str) {
             g.focus_point(grain_stop(g));
         }
         "host" => g.launch(Room::Lan),
+        "pings" => {
+            g.launch(Room::Practice);
+            g.sim = None;
+            g.perform(Action::ResetView);
+            let mut s = State::default();
+            for _ in 0..3 {
+                assert!(s.add_guest(0, s.decks[0].clone()));
+            }
+            assert!(s.apply(0, Order::Starter));
+            for (seat, (_, kind), pos) in [
+                (2, Hotkey::PINGS[0], [3600., -4900.]),
+                (3, Hotkey::PINGS[1], [5700., 1300.]),
+                (0, Hotkey::PINGS[2], [-2800., -2200.]),
+                (4, Hotkey::PINGS[3], [-3500., 5300.]),
+            ] {
+                assert!(s.apply(seat, Order::Ping { kind, pos }));
+            }
+            for _ in 0..HZ / 2 {
+                s.step();
+            }
+            g.view.state = s.for_seat(0);
+        }
         "diagnostics" => {
             g.launch(Room::Practice);
             g.perform(Action::Starter);
@@ -1110,7 +1168,8 @@ fn drive(
         }
         "diagnostics" => {
             if t.stage == 0 && secs > 0.7 {
-                keys.press(KeyCode::F3);
+                keys.press(KeyCode::ControlLeft);
+                keys.press(KeyCode::F12);
                 t.stage = 1;
             }
             secs > 3. && g.diagnostics.as_ref().is_some_and(|x| !x.is_empty())
@@ -1145,8 +1204,8 @@ fn drive(
             }
             false
         }
-        "menu" | "setup" | "swapped" | "teams" | "mapkey" | "guide" | "editor" | "inspection"
-        | "weapons" | "behemoth" | "antiair" | "compare" => {
+        "pings" | "artillery-ranges" | "menu" | "setup" | "swapped" | "teams" | "mapkey"
+        | "guide" | "editor" | "inspection" | "weapons" | "behemoth" | "antiair" | "compare" => {
             t.settled_frames += 1;
             t.settled_frames >= 55 && secs > 3.5
         }
@@ -1154,8 +1213,7 @@ fn drive(
             if t.stage == 0 && secs > 0.6 {
                 keys.press(KeyCode::KeyP);
                 t.stage = 1;
-            }
-            if t.stage == 1 && secs > 1.2 {
+            } else if t.stage == 1 && secs > 1.2 {
                 assert!(!g.selected.is_empty() && g.state().tick == 0);
                 assert!(g.state().units.iter().all(|u| u.team == g.team()));
                 if name != "deploy" {
@@ -1168,7 +1226,8 @@ fn drive(
                 t.stage = 2;
             }
             if name == "deploy" {
-                secs > 3.
+                t.settled_frames += 1;
+                t.stage == 2 && t.settled_frames >= 55 && secs > 3.
             } else if name == "opening" {
                 g.state().tick > HZ
                     && g.feedback.start_banner > 0.

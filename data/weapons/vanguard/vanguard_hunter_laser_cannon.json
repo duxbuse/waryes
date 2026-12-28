@@ -13,5 +13,8 @@
   "supplyCost": 25,
   "id": "vanguard_hunter_laser_cannon",
   "isAntiAir": false,
-  "canTargetGround": true
+  "canTargetGround": true,
+  "tags": [
+    "breaching"
+  ]
 }

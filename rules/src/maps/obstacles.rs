@@ -485,6 +485,15 @@ impl Map {
                 }
             }
         }
+        let factor = self.size / PLAYABLE_SIZE as f32;
+        for site in self.landmarks() {
+            emit(
+                site.name,
+                Vec2::from(site.centre) * factor,
+                Vec2::from(site.size) * factor,
+                site.height * factor,
+            );
+        }
     }
 
     pub fn visit_trees(

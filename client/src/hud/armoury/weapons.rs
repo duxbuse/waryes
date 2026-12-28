@@ -353,6 +353,10 @@ impl Profile<'_> {
                 damage > w.damage,
                 if fixed {
                     "Each hit deals fixed damage and ignores armour."
+                } else if w.can_breach() {
+                    "Base damage per hit. Close hits deal more. Can break building tiers."
+                } else if w.ground {
+                    "Base damage per hit. Close hits deal more. Cannot break building tiers."
                 } else {
                     "Base damage per hit. Close hits can deal more damage."
                 },

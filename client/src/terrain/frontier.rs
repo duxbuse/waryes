@@ -9,6 +9,7 @@ impl Board {
             for &gate in entries {
                 let origin = Vec2::from(gate) / self.scale;
                 self.yard_at_gate(geo, origin, dir);
+                self.marshalling(geo, origin, dir);
                 let u = self.scale.recip();
                 self.road_run(geo, origin, Vec2::new(dir * 50., origin.y));
                 for dz in [-maps::GATEHOUSE_OFFSET, maps::GATEHOUSE_OFFSET] {

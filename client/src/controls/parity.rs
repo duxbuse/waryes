@@ -82,6 +82,69 @@ fn right_drag_waits_for_release_then_spreads_along_a_bend() {
 }
 
 #[test]
+fn team_ping_keys_mark_terrain_and_minimap_without_changing_orders() {
+    use isle_rules::PingKind::*;
+    let mut g = opening();
+    let selected = g.selected.clone();
+    let units = g.state().units.clone();
+    g.choose_mode(Mode::Fast);
+    let ground = g.field_rect().center();
+    let mini = hud::mini(&g);
+    for (button, kind, cursor, expected) in [
+        (F1, EnemySpotted, ground, g.ground(ground)),
+        (F2, ArtilleryHere, mini.center(), [0., 0.]),
+        (F3, Attack, ground, g.ground(ground)),
+        (
+            F4,
+            WatchOut,
+            mini.center() + mini.size() * vec2(-0.25, 0.25),
+            [-5000., 5000.],
+        ),
+    ] {
+        g.cursor = Some(cursor);
+        tap(&mut g, &[button]);
+        assert_eq!(g.state().pings.len(), 1);
+        let p = g.state().pings[0];
+        assert_eq!((p.kind, p.pos), (kind, expected));
+        assert_eq!(g.selected, selected);
+        assert_eq!(g.state().units, units);
+        assert!(g.mode == Mode::Fast && g.buying.is_none());
+        assert!(!g.confirm && g.guide.is_none() && g.diagnostics.is_none());
+        for _ in 0..isle_rules::PING_COOLDOWN {
+            g.sim.as_mut().unwrap().step();
+        }
+        g.sync_frame();
+    }
+}
+
+#[test]
+fn team_pings_ignore_overlays_modified_shortcuts_and_replays() {
+    let mut g = opening();
+    for cursor in [
+        None,
+        Some(vec2(50., 18.)),
+        Some(hud::mini(&g).min - Vec2::Y * 20.),
+    ] {
+        g.cursor = cursor;
+        tap(&mut g, &[F3]);
+    }
+    g.cursor = Some(g.field_rect().center());
+    tap(&mut g, &[AltLeft, F4]);
+    tap(&mut g, &[ControlLeft, F2]);
+    tap(&mut g, &[ShiftLeft, F4]);
+    assert!(g.buying.is_some());
+    g.guide = Some(0);
+    tap(&mut g, &[F1]);
+    g.guide = None;
+    g.history.cursor = Some(0);
+    tap(&mut g, &[F1]);
+    assert!(g.state().pings.is_empty());
+    g.history.cursor = None;
+    tap(&mut g, &[F1]);
+    assert!(g.buying.is_some() && g.state().pings.len() == 1);
+}
+
+#[test]
 fn deck_shortcuts_stay_clear_of_menu_help_and_diagnostics() {
     let mut g = Game::default();
     g.launch(Room::Practice);
@@ -90,12 +153,12 @@ fn deck_shortcuts_stay_clear_of_menu_help_and_diagnostics() {
     tap(&mut g, &[ShiftLeft, F1]);
     assert_eq!(g.buying, Some(g.cards()[0]));
     tap(&mut g, &[Escape]);
-    tap(&mut g, &[F2]);
+    tap(&mut g, &[Slash]);
     assert_eq!(g.guide, Some(0));
-    tap(&mut g, &[F2]);
-    tap(&mut g, &[F3]);
+    tap(&mut g, &[Slash]);
+    tap(&mut g, &[ControlLeft, F12]);
     assert!(g.diagnostics.is_some());
-    tap(&mut g, &[F1]);
+    tap(&mut g, &[Backquote]);
     assert!(g.confirm);
 }
 
@@ -187,6 +250,212 @@ fn setup_refund_is_locked_in_battle() {
     let remaining = g.selected.clone();
     tap(&mut g, &[Delete]);
     assert!(!remaining.is_empty() && remaining == g.selected);
+}
+
+#[test]
+fn right_click_undeploys_just_the_clicked_purchase_with_or_without_a_selection() {
+    for group in [false, true] {
+        let mut g = opening();
+        let (squad, carrier) = g
+            .state()
+            .units
+            .iter()
+            .find_map(|u| u.mounted.map(|id| (u.id, id)))
+            .unwrap();
+        let unit = g.unit(carrier).unwrap();
+        let (card, pos) = (unit.card, unit.pos);
+        let credits = g.state().credits[0];
+        let stock = g.available(card);
+        g.zoom = g.zoom_for_width(480.);
+        g.focus_point(pos);
+        let p = if group {
+            assert!(g.selected.contains(&carrier));
+            button(&g, Action::Select(carrier))
+        } else {
+            g.perform(Action::Clear);
+            field::unit_anchor(&g, g.unit(carrier).unwrap(), pos)
+        };
+        let mut rest = g.selected.clone();
+        rest.retain(|&id| id != carrier);
+        let mut mouse = ButtonInput::default();
+        g.cursor = Some(p);
+        mouse.press(MouseButton::Right);
+        g.pointer(&mouse, false);
+        assert!(g.unit(carrier).is_some());
+        assert_eq!(g.order_caption(), ("Undeploy", true));
+        mouse.clear();
+        mouse.release(MouseButton::Right);
+        g.pointer(&mouse, false);
+        assert!(g.unit(carrier).is_none() && g.unit(squad).is_none());
+        assert_eq!(g.selected, rest);
+        assert_eq!(g.available(card), stock + 1);
+        assert_eq!(g.state().credits[0], credits + g.deck().cards[card].cost());
+        assert!(g.controlled_selection().all(|u| u.orders.is_empty()));
+    }
+}
+
+#[test]
+fn a_right_drag_or_modified_click_on_a_deployment_never_refunds_it() {
+    let mut g = opening();
+    let id = g
+        .controlled_selection()
+        .find(|u| u.can_take_waypoint() && !u.can_fly())
+        .unwrap()
+        .id;
+    g.perform(Action::Select(id));
+    g.perform(Action::Inspect);
+    let u = g.unit(id).unwrap();
+    let p = field::unit_anchor(&g, u, u.pos);
+    let mut mouse = ButtonInput::default();
+    g.cursor = Some(p);
+    mouse.press(MouseButton::Right);
+    g.pointer(&mouse, false);
+    mouse.clear();
+    g.cursor = Some(p + Vec2::X * 40.);
+    mouse.release(MouseButton::Right);
+    g.pointer(&mouse, false);
+    assert!(matches!(
+        g.unit(id).unwrap().orders.as_slice(),
+        [Command::Face(_)]
+    ));
+    click(&mut g, p, MouseButton::Right, true);
+    assert!(g.unit(id).is_some());
+    g.perform(Action::Mode(Mode::Move));
+    click(&mut g, p, MouseButton::Right, false);
+    assert!(g.unit(id).is_some());
+    g.perform(Action::Vote);
+    click(&mut g, p, MouseButton::Right, false);
+    assert!(g.unit(id).is_some());
+}
+
+#[test]
+fn deployment_drag_moves_a_single_purchase_and_undeploy_restores_stock_and_credits() {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    let card = g
+        .deck()
+        .cards
+        .iter()
+        .position(|c| c.transport.is_some())
+        .unwrap();
+    let before = (g.available(card), g.state().credits[0]);
+    let gate = g.map().entries[0][1];
+    g.perform(Action::Card(card));
+    g.target(gate, false, None);
+    let carrier = g.selected[0];
+    let passenger = g
+        .state()
+        .units
+        .iter()
+        .find(|u| u.mounted == Some(carrier))
+        .unwrap()
+        .id;
+    let paid = (g.available(card), g.state().credits[0]);
+    g.perform(Action::Inspect);
+    g.perform(Action::Clear);
+    let mut mouse = ButtonInput::default();
+    g.cursor = Some(field::unit_anchor(&g, g.unit(carrier).unwrap(), gate));
+    mouse.press(MouseButton::Left);
+    g.pointer(&mouse, false);
+    let dest = (30..110)
+        .map(|d| [gate[0] + d as f32, gate[1]])
+        .find(|&p| g.state().deployable(0, card, p))
+        .unwrap();
+    g.cursor = Some(g.project(dest));
+    mouse.clear();
+    g.pointer(&mouse, false);
+    assert_eq!(g.unit(carrier).unwrap().pos, gate);
+    assert!(g.selection_box().is_none());
+    assert_eq!(g.order_caption(), ("Redeploy", true));
+    mouse.release(MouseButton::Left);
+    g.pointer(&mouse, false);
+    assert_eq!(g.selected, [carrier]);
+    for id in [carrier, passenger] {
+        let u = g.unit(id).unwrap();
+        assert!(Vec2::from(u.pos).distance(dest.into()) < 0.1);
+        assert!(u.orders.is_empty());
+    }
+    assert_eq!((g.available(card), g.state().credits[0]), paid);
+    let refund = button(&g, Action::Command(Command::Sell));
+    g.cursor = Some(refund);
+    assert!(
+        hud::layout(&g)
+            .iter()
+            .any(|i| i.caption().contains("restore stock"))
+    );
+    click(&mut g, refund, MouseButton::Left, false);
+    assert!(g.unit(carrier).is_none() && g.unit(passenger).is_none());
+    assert!(g.selected.is_empty());
+    assert_eq!((g.available(card), g.state().credits[0]), before);
+}
+
+#[test]
+fn deployment_drag_cancels_over_hud_and_leaves_shift_and_battle_box_selection_intact() {
+    let mut g = opening();
+    let id = g.selected[0];
+    let original = g.unit(id).unwrap().pos;
+    g.perform(Action::Select(id));
+    g.perform(Action::Inspect);
+    for (battle, shift) in [(false, false), (false, true), (true, false)] {
+        if battle {
+            g.perform(Action::Vote);
+        }
+        let start = field::unit_anchor(&g, g.unit(id).unwrap(), original);
+        let mut mouse = ButtonInput::default();
+        mouse.press(MouseButton::Left);
+        g.cursor = Some(start);
+        g.pointer(&mouse, shift);
+        mouse.clear();
+        g.cursor = Some(start + Vec2::splat(40.));
+        g.pointer(&mouse, false);
+        assert_eq!(g.selection_box().is_some(), battle || shift);
+        g.cursor = Some(hud::mini(&g).center());
+        mouse.release(MouseButton::Left);
+        g.pointer(&mouse, false);
+        assert!(g.order_preview().is_none() && g.drag.is_none());
+        assert_eq!(g.unit(id).unwrap().pos, original);
+    }
+}
+
+#[test]
+fn deployment_toolbar_retries_a_bad_drop_and_refunds_a_starter_group() {
+    let mut g = opening();
+    let pair = g.selected[..2].to_vec();
+    g.selected = pair.clone();
+    let move_now = button(&g, Action::Mode(Mode::Reposition));
+    let refund = button(&g, Action::Command(Command::Sell));
+    let plan = button(&g, Action::Mode(Mode::Move));
+    assert!(move_now.x < refund.x && refund.x < plan.x);
+    click(&mut g, move_now, MouseButton::Left, false);
+    let outside = g.field_rect().center();
+    assert!(
+        !g.state()
+            .deployable(0, g.unit(pair[0]).unwrap().card, g.ground(outside))
+    );
+    click(&mut g, outside, MouseButton::Left, false);
+    assert!(g.mode == Mode::Reposition && g.notice.contains("deployment"));
+    let gate = g.map().entries[0][1];
+    let inside = g.project(gate);
+    click(&mut g, inside, MouseButton::Left, false);
+    assert!(g.mode == Mode::Move);
+    assert!(pair.iter().all(|&id| {
+        let u = g.unit(id).unwrap();
+        u.orders.is_empty() && Vec2::from(u.pos).distance(gate.into()) < 350.
+    }));
+    let credits = g.state().credits[0];
+    let cost = pair
+        .iter()
+        .map(|&id| g.deck().cards[g.unit(id).unwrap().card].cost())
+        .sum::<u32>();
+    click(&mut g, refund, MouseButton::Left, false);
+    assert_eq!(g.state().credits[0], credits + cost);
+    assert!(pair.iter().all(|&id| g.unit(id).is_none()));
+    assert!(
+        g.state()
+            .units
+            .iter()
+            .all(|u| u.mounted.is_none_or(|id| !pair.contains(&id)))
+    );
 }
 
 #[test]
@@ -674,6 +943,100 @@ fn input_app(g: Game) -> App {
         .init_resource::<ButtonInput<MouseButton>>()
         .add_systems(Update, input);
     app
+}
+
+#[test]
+fn holding_inspect_tracks_the_same_visible_unit_until_release() {
+    for mouse in [true, false] {
+        let mut g = opening();
+        g.perform(Action::Vote);
+        let id = g.selected[0];
+        g.perform(Action::Select(id));
+        g.cursor = Some(button(&g, Action::Inspect));
+        let center = g.field_rect().center();
+        let mut app = input_app(g);
+        if mouse {
+            app.world_mut()
+                .resource_mut::<ButtonInput<MouseButton>>()
+                .press(MouseButton::Left);
+        } else {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.press(ShiftLeft);
+            keys.press(Tab);
+        }
+        app.update();
+        let world = app.world_mut();
+        world.resource_mut::<ButtonInput<MouseButton>>().clear();
+        world.resource_mut::<ButtonInput<KeyCode>>().clear();
+        for pos in [vec2(-3000., 140.), vec2(-2950., 156.)] {
+            app.world_mut()
+                .resource_mut::<Game>()
+                .displayed
+                .insert(id, pos);
+            app.update();
+            let g = app.world().resource::<Game>();
+            assert!(
+                g.project(pos.into()).distance(center) < 0.1,
+                "mouse={mouse}"
+            );
+            assert_eq!(g.selected, [id]);
+        }
+        let focus = app.world().resource::<Game>().focus;
+        let world = app.world_mut();
+        world
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .release(MouseButton::Left);
+        world.resource_mut::<ButtonInput<KeyCode>>().release(Tab);
+        world
+            .resource_mut::<Game>()
+            .displayed
+            .insert(id, Vec2::ZERO);
+        app.update();
+        assert_eq!(app.world().resource::<Game>().focus, focus);
+    }
+}
+
+#[test]
+fn losing_an_inspected_contact_ends_follow_without_switching_targets() {
+    let mut g = opening();
+    g.selected.clear();
+    let mut contact = g
+        .view
+        .state
+        .units
+        .iter()
+        .find(|u| u.present())
+        .unwrap()
+        .clone();
+    contact.id = g.state().next_id;
+    contact.owner = 1;
+    contact.pos = [1500., -400.];
+    g.inspected = Some(contact.id);
+    g.view.state.units.push(contact.clone());
+    let mut app = input_app(g);
+    let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+    keys.press(ShiftLeft);
+    keys.press(Tab);
+    app.update();
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .clear();
+    let mut g = app.world_mut().resource_mut::<Game>();
+    let focus = g.focus;
+    assert!(g.project(contact.pos).distance(g.field_rect().center()) < 0.1);
+    g.view.state.units.pop();
+    g.sync_selection();
+    app.update();
+    assert_eq!(app.world().resource::<Game>().focus, focus);
+    contact.pos = [2000., -500.];
+    app.world_mut()
+        .resource_mut::<Game>()
+        .view
+        .state
+        .units
+        .push(contact);
+    app.update();
+    assert_eq!(app.world().resource::<Game>().focus, focus);
 }
 
 #[test]

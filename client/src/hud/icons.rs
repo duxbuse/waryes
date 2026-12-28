@@ -69,6 +69,7 @@ pub(crate) enum Icon {
     NatoSupply,
     NatoSupplyBase,
     NatoSupplyLift,
+    Warning,
 }
 
 const CELL: usize = 112;
@@ -137,6 +138,7 @@ const STATS: &[Icon] = &[
     Icon::NatoSupply,
     Icon::NatoSupplyBase,
     Icon::NatoSupplyLift,
+    Icon::Warning,
 ];
 
 impl Icon {
@@ -186,6 +188,11 @@ impl Icon {
     fn strokes(self) -> &'static [&'static [(i8, i8)]] {
         use Icon::*;
         match self {
+            Warning => &[
+                &[(12, 2), (22, 21), (2, 21), (12, 2)],
+                &[(12, 9), (12, 13)],
+                &[(12, 17), (12, 17)],
+            ],
             Move => &[&[(4, 20), (20, 4), (20, 16)], &[(8, 4), (20, 4)]],
             Fast => &[&[(3, 4), (11, 12), (3, 20)], &[(12, 4), (20, 12), (12, 20)]],
             Fire => &[
@@ -595,7 +602,7 @@ impl Icon {
         }
     }
 
-    fn distance(self, p: Vec2) -> f32 {
+    pub(super) fn distance(self, p: Vec2) -> f32 {
         let radius = match self {
             Self::Fire | Self::Range => 8.,
             Self::Hold => 9.,

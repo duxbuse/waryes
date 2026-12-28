@@ -28,7 +28,7 @@ const SERVICES: [[Service; 2]; maps::COUNT] = [
         &[(1, Some(0)), (22, Some(2))],
         &[(8, Some(3)), (7, None), (23, Some(1))],
     ],
-    // Cinder Ward: the northern branch of the freight loop to Bourse.
+    // Cinder Airport: the northern branch of the freight loop to Bourse.
     [
         &[(1, Some(0)), (38, Some(6))],
         &[(57, None), (31, Some(3)), (41, Some(6))],

@@ -217,7 +217,10 @@
           "turret": true,
           "air": false,
           "ground": true,
-          "smoke": null
+          "smoke": null,
+          "tags": [
+            "breaching"
+          ]
         }
       ]
     },
@@ -271,7 +274,10 @@
           "turret": true,
           "air": false,
           "ground": true,
-          "smoke": null
+          "smoke": null,
+          "tags": [
+            "breaching"
+          ]
         },
         {
           "id": "sdf_heavy_auto_cannon_hull",
@@ -346,7 +352,10 @@
           "turret": true,
           "air": false,
           "ground": true,
-          "smoke": null
+          "smoke": null,
+          "tags": [
+            "breaching"
+          ]
         },
         {
           "id": "sdf_heavy_auto_cannon_hull",
@@ -582,7 +591,10 @@
           "turret": true,
           "air": false,
           "ground": true,
-          "smoke": null
+          "smoke": null,
+          "tags": [
+            "breaching"
+          ]
         },
         {
           "id": "sdf_siege_mortar",
@@ -655,7 +667,10 @@
           "turret": true,
           "air": false,
           "ground": true,
-          "smoke": null
+          "smoke": null,
+          "tags": [
+            "breaching"
+          ]
         },
         {
           "id": "sdf_heavy_auto_cannon_hull",
@@ -1390,7 +1405,10 @@
           "turret": false,
           "air": false,
           "ground": true,
-          "smoke": null
+          "smoke": null,
+          "tags": [
+            "breaching"
+          ]
         },
         {
           "id": "sdf_hellstrike_missile",
@@ -1620,7 +1638,10 @@
           "turret": true,
           "air": false,
           "ground": true,
-          "smoke": null
+          "smoke": null,
+          "tags": [
+            "breaching"
+          ]
         }
       ]
     },
@@ -1892,7 +1913,10 @@
           "turret": false,
           "air": false,
           "ground": true,
-          "smoke": null
+          "smoke": null,
+          "tags": [
+            "breaching"
+          ]
         }
       ]
     },
@@ -2921,7 +2945,10 @@
           "turret": false,
           "air": false,
           "ground": true,
-          "smoke": null
+          "smoke": null,
+          "tags": [
+            "breaching"
+          ]
         }
       ]
     },
@@ -5089,7 +5116,10 @@
           "turret": true,
           "air": false,
           "ground": true,
-          "smoke": null
+          "smoke": null,
+          "tags": [
+            "breaching"
+          ]
         },
         {
           "id": "vanguard_twin_heavy_auto_cannon",
@@ -5557,7 +5587,10 @@
           "turret": false,
           "air": false,
           "ground": true,
-          "smoke": null
+          "smoke": null,
+          "tags": [
+            "breaching"
+          ]
         },
         {
           "id": "vanguard_kinetic_rifle",
@@ -5631,7 +5664,10 @@
           "turret": false,
           "air": false,
           "ground": true,
-          "smoke": null
+          "smoke": null,
+          "tags": [
+            "breaching"
+          ]
         },
         {
           "id": "vanguard_kinetic_rifle",
@@ -5708,7 +5744,10 @@
           "turret": true,
           "air": false,
           "ground": true,
-          "smoke": null
+          "smoke": null,
+          "tags": [
+            "breaching"
+          ]
         }
       ]
     },
@@ -5764,7 +5803,10 @@
           "turret": true,
           "air": false,
           "ground": true,
-          "smoke": null
+          "smoke": null,
+          "tags": [
+            "breaching"
+          ]
         },
         {
           "id": "vanguard_heavy_bolter_pintle",
@@ -5839,7 +5881,10 @@
           "turret": true,
           "air": false,
           "ground": true,
-          "smoke": null
+          "smoke": null,
+          "tags": [
+            "breaching"
+          ]
         }
       ]
     },
@@ -5987,7 +6032,10 @@
           "turret": false,
           "air": false,
           "ground": true,
-          "smoke": null
+          "smoke": null,
+          "tags": [
+            "breaching"
+          ]
         }
       ]
     },
@@ -6061,7 +6109,10 @@
           "turret": false,
           "air": false,
           "ground": true,
-          "smoke": null
+          "smoke": null,
+          "tags": [
+            "breaching"
+          ]
         }
       ]
     },
@@ -6554,7 +6605,10 @@
           "turret": true,
           "air": false,
           "ground": true,
-          "smoke": null
+          "smoke": null,
+          "tags": [
+            "breaching"
+          ]
         },
         {
           "id": "vanguard_walker_fist",
@@ -7464,7 +7518,10 @@
           "turret": false,
           "air": false,
           "ground": true,
-          "smoke": null
+          "smoke": null,
+          "tags": [
+            "breaching"
+          ]
         }
       ]
     },
@@ -7518,7 +7575,10 @@
           "turret": false,
           "air": true,
           "ground": true,
-          "smoke": null
+          "smoke": null,
+          "tags": [
+            "breaching"
+          ]
         },
         {
           "id": "vanguard_ion_cannon",
@@ -7539,7 +7599,10 @@
           "turret": false,
           "air": false,
           "ground": true,
-          "smoke": null
+          "smoke": null,
+          "tags": [
+            "breaching"
+          ]
         },
         {
           "id": "vanguard_skystrike_missile",
@@ -7995,7 +8058,10 @@
           "turret": false,
           "air": true,
           "ground": true,
-          "smoke": null
+          "smoke": null,
+          "tags": [
+            "breaching"
+          ]
         },
         {
           "id": "vanguard_rotary_missile",
@@ -8233,7 +8299,10 @@
           "turret": true,
           "air": false,
           "ground": true,
-          "smoke": null
+          "smoke": null,
+          "tags": [
+            "breaching"
+          ]
         }
       ]
     },
@@ -8533,7 +8602,10 @@
           "turret": false,
           "air": true,
           "ground": true,
-          "smoke": null
+          "smoke": null,
+          "tags": [
+            "breaching"
+          ]
         },
         {
           "id": "vanguard_typhoon_missile",
@@ -8813,7 +8885,10 @@
           "turret": false,
           "air": true,
           "ground": true,
-          "smoke": null
+          "smoke": null,
+          "tags": [
+            "breaching"
+          ]
         },
         {
           "id": "vanguard_air_laser_cannon",
@@ -8834,7 +8909,10 @@
           "turret": false,
           "air": true,
           "ground": true,
-          "smoke": null
+          "smoke": null,
+          "tags": [
+            "breaching"
+          ]
         },
         {
           "id": "vanguard_heavy_bolter_pintle",

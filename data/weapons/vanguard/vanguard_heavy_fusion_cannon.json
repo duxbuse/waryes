@@ -14,5 +14,8 @@
   "id": "vanguard_heavy_fusion_cannon",
   "isAntiAir": false,
   "canTargetGround": true,
-  "groundMountRange": 1500
+  "groundMountRange": 1500,
+  "tags": [
+    "breaching"
+  ]
 }

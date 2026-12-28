@@ -15,8 +15,9 @@ const SCREEN_TO_BOARD: Vec2 = Vec2::new(1., 1.25);
 /// Scale edge movement by how far the pointer is inside the edge zone.
 /// Corners should move no faster than the middle of an edge.
 pub(super) fn edge_direction(cursor: Vec2, size: Vec2) -> Vec2 {
-    let margin = 9.;
-    let depth = |p: Vec2| ((Vec2::splat(margin) - p) / margin).clamp(Vec2::ZERO, Vec2::ONE);
+    // Reach full speed before the pointer hits the window border. The
+    // centre of the buttons in the top bar stays outside the scroll zone.
+    let depth = |p: Vec2| ((Vec2::splat(18.) - p) / 14.).clamp(Vec2::ZERO, Vec2::ONE);
     (depth(size - cursor) - depth(cursor)).clamp_length_max(1.)
 }
 
@@ -190,7 +191,7 @@ impl Game {
         self.focus = focus - self.projected_bounds().center();
         self.clamp_focus();
     }
-    pub(super) fn inspect(&mut self) {
+    pub(super) fn inspect(&mut self) -> Option<u32> {
         let center = self.field_rect().center();
         let target = self
             .inspected_unit()
@@ -206,10 +207,20 @@ impl Game {
                         )
                     })
             })
-            .map(|u| u.pos)
+            .map(|u| u.id);
+        let point = target
+            .and_then(|id| self.inspection_point(id))
             .unwrap_or_else(|| self.ground(center));
         self.zoom = self.zoom_for_width(480.);
-        self.focus_point(target);
+        self.focus_point(point);
+        target
+    }
+
+    pub(super) fn inspection_point(&self, id: u32) -> Option<Point> {
+        // Only follow a contact still present in the filtered player view.
+        // Use the interpolated model position to avoid stepping between ticks.
+        let u = self.unit(id).filter(|u| u.present())?;
+        Some(self.displayed.get(&id).copied().map_or(u.pos, Into::into))
     }
     // The north and south edges follow piecewise-linear ridges. Sample
     // at their knots so Home includes the full boundary at every aspect.

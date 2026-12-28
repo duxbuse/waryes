@@ -494,7 +494,9 @@ impl State {
     ) -> u32 {
         let id = self.next_id;
         let team = self.side(owner);
-        let entry = self.account(owner).0.cards[card];
+        let deck = self.account(owner).0;
+        let entry = deck.cards[card];
+        let vanguard = catalog().divisions[deck.division].faction == "vanguard";
         let mut spawn = |kind: usize, veterancy, mounted| {
             let data = &catalog().units[kind];
             self.units.push(Unit {
@@ -502,6 +504,7 @@ impl State {
                 team,
                 owner,
                 kind,
+                vanguard_supply: vanguard && data.id.starts_with("support_"),
                 card,
                 pos,
                 hp: data.hp,
@@ -642,4 +645,28 @@ mod tests {
         assert_eq!(game.credits[0], START_CREDITS);
         assert!(!game.apply(0, refund(vec![id])));
     }
+}
+
+#[test]
+fn shared_logistics_take_the_purchasers_livery_even_on_one_team() {
+    let mut game = State::default();
+    for (i, faction) in ["sdf", "vanguard"].into_iter().enumerate() {
+        let deck = catalog()
+            .starters
+            .iter()
+            .find(|d| catalog().divisions[d.division].faction == faction)
+            .unwrap()
+            .clone();
+        let truck = deck
+            .cards
+            .iter()
+            .position(|c| catalog().units[c.unit].id == "support_truck")
+            .unwrap();
+        assert!(game.add_guest(0, deck));
+        game.spawn_pair(i + 2, truck, [0., 0.], None);
+    }
+    let view = game.for_seat(3);
+    assert_eq!(view.units[0].kind, view.units[1].kind);
+    assert!(!view.units[0].vanguard_supply);
+    assert!(view.units[1].vanguard_supply);
 }

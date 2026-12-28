@@ -10,7 +10,7 @@ pub(crate) mod battery;
 pub(crate) mod bot;
 mod clock;
 mod combat;
-pub use combat::{PendingShell, PendingShot};
+pub use combat::{AircraftFall, PendingCrash, PendingShell, PendingShot};
 mod deploy;
 mod estimate;
 pub(crate) mod feedback;
@@ -125,10 +125,13 @@ impl State {
             decks,
             remaining,
             units: Vec::new(),
+            pings: Vec::new(),
             combat: Vec::new(),
             shells: Vec::new(),
             guidance: Vec::new(),
             flares: Vec::new(),
+            falls: Vec::new(),
+            pending_crashes: Vec::new(),
             pending_shells: Vec::new(),
             pending_shots: Vec::new(),
             smoke: Vec::new(),
@@ -136,6 +139,7 @@ impl State {
             combat_history: None,
             zones: vec![Control::default(); map.zones.len()],
             buildings,
+            building_damage: Default::default(),
             terrain: Default::default(),
             defenses: Vec::new(),
             winner: None,
@@ -211,7 +215,10 @@ impl State {
         self.ready == [true; 2] && self.cpu.iter().all(|c| !c.human || c.ready)
     }
 
-    fn clear_votes(&mut self) {
+    fn finish(&mut self, winner: Option<usize>) {
+        self.phase = Phase::Finished;
+        self.winner = winner;
+        self.pings.clear();
         self.ready = [false; 2];
         for c in &mut self.cpu {
             c.ready = false;
@@ -344,7 +351,7 @@ impl State {
             return 0;
         };
         if self.view_team.is_some()
-            || self.phase != Phase::Playing && ready
+            || self.phase != Phase::Playing && ready && !matches!(order, Order::Ping { .. })
             || self.lobby_allies
                 && !(seat == 0
                     && matches!(
@@ -357,10 +364,27 @@ impl State {
         let team = self.team(seat);
         let owner = if seat < 2 { team } else { seat };
         match (self.phase, order) {
+            (Phase::Lobby | Phase::Playing, Order::Ping { kind, pos }) => {
+                if seat == 1 && self.cpu_opponent
+                    || !inside(pos, [0.; 2], [self.map().size; 2])
+                    || self
+                        .pings
+                        .iter()
+                        .any(|p| p.owner == owner && p.age < PING_COOLDOWN)
+                {
+                    return 0;
+                }
+                self.pings.retain(|p| p.owner != owner);
+                self.pings.push(TeamPing {
+                    owner,
+                    sender: seat,
+                    kind,
+                    pos,
+                    age: 0,
+                });
+            }
             (Phase::Playing, Order::Forfeit) => {
-                self.phase = Phase::Finished;
-                self.winner = Some(1 - team);
-                self.clear_votes();
+                self.finish(Some(1 - team));
             }
             (
                 Phase::Lobby,
@@ -495,6 +519,10 @@ impl State {
     }
 
     pub fn step(&mut self) {
+        self.pings.retain_mut(|p| {
+            p.age += 1;
+            p.age < PING_TICKS
+        });
         if self.phase != Phase::Playing {
             return;
         }
@@ -538,9 +566,11 @@ impl State {
         }
         let team = self.team(seat);
         let mut view = self.clone();
+        view.pings.retain(|p| self.side(p.owner) == team);
         view.terrain = self.terrain.observed(team);
         view.pending_shells.clear();
         view.pending_shots.clear();
+        view.pending_crashes.clear();
         view.smoke
             .retain(|c| c.team == team || self.sees_smoke(team, c.pos));
         view.canisters.retain(|c| {
@@ -551,6 +581,7 @@ impl State {
             // Cloning the host state shares history. Copy only this team's cues.
             view.combat.clone_from(&history[team].events);
             view.flares.clone_from(&history[team].flares);
+            view.falls.clone_from(&history[team].falls);
             view.shells = self.shell_sightings(team);
         }
         if seat >= 2 {
@@ -575,6 +606,9 @@ impl State {
             };
             for u in &mut view.units {
                 u.owner = normalize(u.owner);
+            }
+            for p in &mut view.pings {
+                p.owner = normalize(p.owner);
             }
             for report in &mut view.combat {
                 if let Some(source) = &mut report.source {

@@ -1626,6 +1626,7 @@ impl State {
         self.observe_incoming();
         self.land_shells();
         self.land_shots();
+        self.land_crashes();
         for i in 0..self.units.len() {
             if let Some(id) = self.units[i].mounted
                 && let Some(carrier) = self.index(id)

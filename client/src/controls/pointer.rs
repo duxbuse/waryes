@@ -108,6 +108,7 @@ fn drawing_from_either_end_preserves_flanks_and_distributes_only_mobile_units() 
 pub(super) struct Stroke {
     start: Vec2,
     pressed_unit: Option<u32>,
+    undeploy: Option<u32>,
     path: Vec<Vec2>,
     queued: bool,
     intent: Result<Command, &'static str>,
@@ -161,6 +162,7 @@ impl Game {
     pub(crate) fn cancel_pointer(&mut self) {
         self.drag = None;
         self.gestures.before_drag.clear();
+        self.gestures.deployment_pick = None;
         self.gestures.supply_click = None;
         self.gestures.dragging_box = false;
         self.gestures.additive_drag = false;
@@ -172,8 +174,24 @@ impl Game {
         self.gestures.stroke.is_some()
     }
 
+    // A plain drag starting on one of our deployed units moves that purchase.
+    // Empty ground and Shift-drags still start a selection box.
+    pub(crate) fn deployment_drag(&self) -> Option<Vec2> {
+        let id = self.gestures.deployment_pick?;
+        let p = self.cursor?;
+        (self.state().phase == Phase::Lobby
+            && self.selected == [id]
+            && !self.gestures.additive_drag
+            && !self.gestures.dragging_box
+            && self.drag?.distance(p) > 5.)
+            .then_some(p)
+    }
+
     pub(crate) fn selection_box(&self) -> Option<Rect> {
         let (a, b) = (self.drag?, self.cursor?);
+        if self.deployment_drag().is_some() {
+            return None;
+        }
         // Once a drag starts, shrinking the box back to the origin must
         // still update the selection instead of turning it into a click.
         (self.gestures.dragging_box || a.distance(b) > 5.).then(|| Rect::from_corners(a, b))
@@ -240,6 +258,9 @@ impl Game {
     }
 
     pub(crate) fn order_preview(&self) -> Option<(Vec2, bool)> {
+        if let Some(p) = self.deployment_drag() {
+            return (!hud::panel_at(self, p)).then_some((p, false));
+        }
         let stroke = self.gestures.stroke.as_ref()?;
         let p = self.cursor?;
         if let Some(drag) = self.facing_preview() {
@@ -253,7 +274,7 @@ impl Game {
                 .unit(id)
                 .filter(|u| u.present())
                 .map(|u| {
-                    let pos = self.displayed.get(&id).copied().unwrap_or(u.pos.into());
+                    let pos = field::miniature_position(self, u);
                     field::unit_anchor(self, u, pos.into())
                 })
                 .unwrap_or(p),
@@ -263,6 +284,9 @@ impl Game {
     }
 
     fn held_intent(&self) -> Result<Command, &'static str> {
+        if let Some(p) = self.deployment_drag() {
+            return self.reposition_command(self.ground(p));
+        }
         let stroke = self.gestures.stroke.as_ref().ok_or("Order cancelled.")?;
         let intent = stroke.intent?;
         if let Command::Attack(id) | Command::Mount(id) | Command::Resupply(id) = intent
@@ -283,11 +307,19 @@ impl Game {
                 .is_some_and(|stroke| stroke.queued)
     }
 
-    // A gun may still be hitching when its next target is picked.
     pub(crate) fn firing_weapons(
         &self,
         queued: bool,
     ) -> impl Iterator<Item = (&Unit, Point, &isle_rules::catalog::Weapon)> {
+        self.ground_weapons(queued)
+            .filter_map(|(crew, origin, w, ammo)| (ammo > 0).then_some((crew, origin, w)))
+    }
+
+    // A gun may still be hitching or resupplying when its next target is picked.
+    pub(crate) fn ground_weapons(
+        &self,
+        queued: bool,
+    ) -> impl Iterator<Item = (&Unit, Point, &isle_rules::catalog::Weapon, u32)> {
         self.controlled_selection()
             .filter(|u| u.present() && !u.routing && !u.returning)
             .flat_map(move |u| {
@@ -306,7 +338,7 @@ impl Game {
                             Mode::AttackGround if crew.is_battery() => slot == 0,
                             _ => true,
                         };
-                        (eligible && w.ground && ammo > 0).then_some((crew, origin, w))
+                        (eligible && w.ground).then_some((crew, origin, w, ammo))
                     })
             })
     }
@@ -367,6 +399,14 @@ impl Game {
     }
 
     pub(crate) fn order_caption(&self) -> (&'static str, bool) {
+        if self
+            .gestures
+            .stroke
+            .as_ref()
+            .is_some_and(|s| s.undeploy.is_some())
+        {
+            return ("Undeploy", true);
+        }
         if let Some(drag) = self.facing_preview() {
             if drag.in_place {
                 return ("Turn in place", true);
@@ -401,7 +441,7 @@ impl Game {
             Ok(Command::SmokeShell(_)) => "Smoke shell",
             Ok(Command::SmokeGrenade(_)) => "Smoke grenade",
             Ok(Command::UnloadAt(_)) => "Fast move and unload",
-            Ok(Command::Reposition(_)) => "Reposition",
+            Ok(Command::Reposition(_)) => "Redeploy",
             Ok(Command::Attack(id))
                 if self.unit(id).is_some_and(|t| t.vehicle_target())
                     && self.controlled_selection().any(|u| u.sticky_ammo() > 0) =>
@@ -469,16 +509,65 @@ impl Game {
         (label, true)
     }
 
-    fn click_intent(&self, p: Vec2) -> Result<Command, &'static str> {
+    fn field_unit(&self, p: Vec2) -> Option<u32> {
         match hud::hit(self, p) {
-            Some(Action::Target(pos)) => self.point_command(pos, None),
-            Some(Action::Select(id)) => {
-                let unit = self.unit(id).ok_or(CONTACT_LOST)?;
-                self.point_command(unit.pos, Some(id))
-            }
-            None | Some(Action::Station(_)) => self.point_command(self.ground(p), self.waypoint(p)),
+            Some(Action::Select(id)) => Some(id),
+            None => self.waypoint(p),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn can_undeploy(&self, id: u32) -> bool {
+        !self.gestures.queue_held
+            && self.state().phase == Phase::Lobby
+            && !self.choosing_destination()
+            && self.eligible_command(id, Command::Sell)
+    }
+
+    // Hover already has the topmost HUD hit. Reuse it instead of laying out
+    // all the markers again just to resolve the same click.
+    pub(crate) fn pointer_target(
+        &self,
+        p: Vec2,
+        hit: Option<Action>,
+    ) -> Result<(Point, Option<u32>), &'static str> {
+        match hit {
+            Some(Action::Target(pos)) => Ok((pos, None)),
+            Some(Action::Select(id)) => Ok((self.unit(id).ok_or(CONTACT_LOST)?.pos, Some(id))),
+            None | Some(Action::Station(_)) => Ok((self.ground(p), self.waypoint(p))),
             _ => Err("Order cancelled."),
         }
+    }
+
+    /// Check the resolved point order against the filtered view, including
+    /// crews planning their next shot before the transport drops them off.
+    pub(crate) fn can_issue_point(&self, action: Command) -> bool {
+        let queued = self.fire_queued();
+        let state = self.state();
+        self.controlled_selection().any(|u| match action {
+            // point_command already accounts for blocked endpoints that
+            // the host will snap to the nearest clear ground.
+            Command::Move(_) | Command::Fast(_) | Command::Reverse(_) => u.can_take_waypoint(),
+            Command::AttackGround(p) if queued => {
+                let carrier = state.formation_mover(u.id, true).unwrap_or(u);
+                if state.unloading_shooter(carrier).is_some() {
+                    state.may_order_in_plan(carrier, Command::FireAfterUnload(p), true)
+                } else {
+                    state.may_order_in_plan(u, action, true)
+                }
+            }
+            Command::UnloadAt(p) => {
+                let carrier = state.formation_mover(u.id, queued).unwrap_or(u);
+                let destination = self.map().nearby_ground(p).unwrap_or(p);
+                state.may_order_in_plan(carrier, Command::UnloadAt(destination), queued)
+            }
+            _ => state.may_order_in_plan(u, action, queued),
+        })
+    }
+
+    fn click_intent(&self, p: Vec2) -> Result<Command, &'static str> {
+        let (pos, contact) = self.pointer_target(p, hud::hit(self, p))?;
+        self.point_command(pos, contact)
     }
 
     pub(crate) fn formation_preview(&self) -> Vec<(u32, Point)> {
@@ -618,7 +707,7 @@ impl Game {
             .units
             .iter()
             .filter(|u| {
-                let pos = self.displayed.get(&u.id).copied().unwrap_or(u.pos.into());
+                let pos = field::miniature_position(self, u);
                 u.alive()
                     && u.owner == self.team()
                     && u.mounted.is_none()
@@ -643,15 +732,8 @@ impl Game {
     }
 
     fn context_order(&mut self, p: Vec2, hit: Option<Action>, shift: bool) {
-        match hit {
-            Some(Action::Target(pos)) => self.target(pos, shift, None),
-            Some(Action::Select(id)) => {
-                if let Some(unit) = self.unit(id) {
-                    self.target(unit.pos, shift, Some(id));
-                }
-            }
-            None => self.target(self.ground(p), shift, self.waypoint(p)),
-            _ => {}
+        if let Ok((pos, contact)) = self.pointer_target(p, hit) {
+            self.target(pos, shift, contact);
         }
     }
 
@@ -712,14 +794,17 @@ impl Game {
             self.cancel_pointer();
             return None;
         }
-        if field && right && !self.selected.is_empty() {
+        if field && right {
             self.cancel_pointer();
+            let pressed_unit = self.field_unit(p);
+            let undeploy = pressed_unit.filter(|&id| self.can_undeploy(id));
+            if self.selected.is_empty() && undeploy.is_none() {
+                return None;
+            }
             self.gestures.stroke = Some(Stroke {
                 start: p,
-                pressed_unit: match hud::hit(self, p) {
-                    Some(Action::Select(id)) => Some(id),
-                    _ => self.waypoint(p),
-                },
+                pressed_unit,
+                undeploy,
                 path: vec![self.ground(p).into()],
                 queued: shift,
                 intent: self.click_intent(p),
@@ -734,6 +819,33 @@ impl Game {
             let single = self.facing_unit().is_some();
             let stroke = self.gestures.stroke.as_mut().unwrap();
             stroke.queued |= shift;
+            // A drag still sets facing or formation. Once it starts, returning
+            // to the original point must never turn it back into a refund.
+            if stroke.queued || stroke.start.distance(p) > 5. {
+                stroke.undeploy = None;
+            }
+            if let Some(id) = stroke.undeploy {
+                if buttons.just_released(Right) {
+                    self.cancel_pointer();
+                    // A refund belongs to the clicked purchase, even with a
+                    // different group selected. Recheck before sending Sell.
+                    if self.can_undeploy(id)
+                        && self.field_unit(p) == Some(id)
+                        && !self.order(Order::Command {
+                            ids: vec![id],
+                            action: Command::Sell,
+                            queue: false,
+                        })
+                    {
+                        self.message("Could not undeploy that unit.");
+                    }
+                }
+                return None;
+            }
+            if self.selected.is_empty() {
+                self.cancel_pointer();
+                return None;
+            }
             if !single {
                 stroke.sample(p, pos.into());
             }
@@ -832,6 +944,12 @@ impl Game {
                     self.gestures.supply_click = Some(id);
                 } else {
                     self.select_at(p, tag, shift);
+                    if !shift
+                        && self.state().phase == Phase::Lobby
+                        && let [id] = self.selected.as_slice()
+                    {
+                        self.gestures.deployment_pick = Some(*id);
+                    }
                 }
                 self.drag = Some(p);
             }
@@ -842,6 +960,17 @@ impl Game {
                 return None;
             }
             self.gestures.additive_drag |= shift;
+            if self.deployment_drag().is_some() {
+                self.gestures.click = None;
+                if buttons.just_released(Left) {
+                    self.cancel_pointer();
+                    if field {
+                        let pos = self.ground(p);
+                        self.issue_point(self.reposition_command(pos), pos, false);
+                    }
+                }
+                return None;
+            }
             if let Some(area) = self.selection_box() {
                 self.gestures.supply_click = None;
                 self.gestures.dragging_box = true;
@@ -870,9 +999,7 @@ impl Game {
         {
             return None;
         }
-        let mini = hud::mini(self);
-        if mini.contains(p) {
-            let pos = ((p - mini.center()) / mini.width() * self.map().size).to_array();
+        if let Some(pos) = self.minimap_point(p) {
             if left {
                 return Some(Action::Focus(pos));
             }
@@ -881,6 +1008,12 @@ impl Game {
             }
         }
         None
+    }
+
+    pub(super) fn minimap_point(&self, p: Vec2) -> Option<Point> {
+        let mini = hud::mini(self);
+        mini.contains(p)
+            .then(|| ((p - mini.center()) / mini.width() * self.map().size).to_array())
     }
 }
 

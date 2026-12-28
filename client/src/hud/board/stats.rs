@@ -356,8 +356,9 @@ impl Layout {
             let boost = d.speed_factor(u.veterancy);
             format!("{:.0}/{:.0} km/h", d.road * boost, d.speed * boost)
         };
-        // Leave space for fractional speeds or three-digit armour facings.
-        let split = if speed.len() > 11 { 109. } else { 98. };
+        // Each extra digit beyond “99/99 km/h” needs 8 px at the bold
+        // veteran weight. Slower tanks keep that space for armour.
+        let split = 98. + 8. * speed.len().saturating_sub(10) as f32;
         stat(Icon::Speed, 0., 312., split, speed, GREEN);
         let [front, side, rear, _] = d.armor;
         stat(
@@ -818,6 +819,98 @@ mod tests {
         assert_eq!(speed.ink, GREEN);
         g.cursor = Some(speed.rect.center());
         assert!(layout(&g).iter().any(|i| i.content.contains("Road 122.4")));
+    }
+
+    // Shape with the same font assets as the HUD. A veteran speed is bold,
+    // while the same number of digits in a regular label is narrower.
+    fn label_width() -> impl FnMut(&Item, f32) -> f32 {
+        use bevy::ecs::system::RunSystemOnce;
+        use bevy::text::{
+            ComputedTextBlock, FontCx, LayoutCx, TextBounds, TextElement, TextPipeline,
+            load_font_assets_into_font_collection,
+        };
+
+        let mut world = World::new();
+        world.init_resource::<Assets<Font>>();
+        world.init_resource::<Assets<Image>>();
+        world.init_resource::<FontCx>();
+        world.run_system_once(crate::hud::setup).unwrap();
+        world
+            .run_system_once(load_font_assets_into_font_collection)
+            .unwrap();
+        let mut font_cx = world.remove_resource::<FontCx>().unwrap();
+        let fonts = world.remove_resource::<Assets<Font>>().unwrap();
+        let hud = world.remove_resource::<HudAssets>().unwrap();
+        let mut layout_cx = LayoutCx::default();
+        let mut pipeline = TextPipeline::default();
+        let mut block = ComputedTextBlock::default();
+        move |value, scale| {
+            let handle = if value.regular() {
+                &hud.regular
+            } else {
+                &hud.bold
+            };
+            let font = TextFont::from_font_size(value.size).with_font(handle.clone());
+            let text = TextElement::Text {
+                text: value.caption(),
+                font: &font,
+                color: default(),
+                line_height: default(),
+                letter_spacing: default(),
+            };
+            pipeline
+                .update_buffer(
+                    &fonts,
+                    std::iter::once((Entity::PLACEHOLDER, 0, text)),
+                    default(),
+                    default(),
+                    TextBounds::UNBOUNDED,
+                    scale,
+                    &mut block,
+                    &mut font_cx,
+                    &mut layout_cx,
+                    Vec2::ZERO,
+                    default(),
+                )
+                .unwrap();
+            block.buffer().full_width() / scale
+        }
+    }
+
+    #[test]
+    fn selected_unit_values_fit_on_one_line_at_every_rank() {
+        let mut measure = label_width();
+        let mut g = selected("sdf_transport_truck");
+        for window in [
+            vec2(1920., 1080.),
+            vec2(1280., 720.),
+            vec2(1265., 1545.),
+            vec2(800., 480.),
+        ] {
+            let scale = g.settings.interface.scale(window);
+            g.size = window / scale;
+            for (kind, d) in catalog().units.iter().enumerate() {
+                for rank in 0..=isle_rules::catalog::MAX_VETERANCY {
+                    let u = &mut g.view.state.units[0];
+                    u.kind = kind;
+                    u.hp = d.hp;
+                    u.ammo = d.weapons.iter().map(|w| w.ammo).collect();
+                    u.supply_points = d.supply_capacity;
+                    u.veterancy = rank;
+                    let mut panel = Layout::default();
+                    panel.unit_stats(&g, 0., &g.view.state.units[0]);
+                    for value in panel.0.iter().filter(|i| !i.content.is_empty()) {
+                        let width = measure(value, scale);
+                        assert!(
+                            width > 0. && width <= value.rect.width(),
+                            "{} needs {width:.1} px, has {} px",
+                            value.caption(),
+                            value.rect.width()
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

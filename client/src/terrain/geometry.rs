@@ -6,7 +6,7 @@ pub(super) struct Batch {
     pub(super) uv: Vec<[f32; 2]>,
     pub(super) windy: bool,
     roots: Vec<(std::ops::Range<usize>, Vec2)>,
-    normals: Vec<[f32; 3]>,
+    pub(super) normals: Vec<[f32; 3]>,
     pub(super) colors: Vec<[f32; 4]>,
 }
 impl Batch {
@@ -73,6 +73,11 @@ impl Batch {
 
     pub(super) fn paving(&mut self, start: usize, board: usize) {
         self.root(start, vec2(101., board as f32));
+    }
+
+    // Loose material shares the ground noise without the slab joints.
+    pub(super) fn gravel(&mut self, start: usize, board: usize) {
+        self.root(start, vec2(104., board as f32));
     }
 
     pub(super) fn architecture(&mut self, start: usize, board: usize) {

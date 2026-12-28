@@ -154,7 +154,7 @@ fn only_affordable_available_cards_get_the_add_highlight() {
     // Also try an empty draft. Starters can spend all their activation points.
     for i in 0..=catalog().starters.len() {
         if i == catalog().starters.len() {
-            g.armoury.draft.cards.clear();
+            g.armoury.change(Edit::New).unwrap();
         } else {
             g.armoury.load(i);
         }
@@ -306,7 +306,7 @@ fn analysis_counts_dismounts_once_and_compare_can_pin_the_carrier() {
     assert_eq!(force.armed, card.quantity);
     editor.change(Edit::Inspect).unwrap();
     editor.change(Edit::Carrier).unwrap();
-    assert!(editor.weapons);
+    assert!(editor.pane == Pane::Weapons);
     editor.change(Edit::Pin).unwrap();
     editor.change(Edit::Card(1)).unwrap();
     assert_eq!(editor.pinned, Some(carrier));
@@ -454,10 +454,17 @@ fn dragging_a_roster_card_adds_it_and_every_transport_is_selectable() {
         let a = Action::Armoury(Edit::PickTransport(id));
         let item = ui.0.iter().find(|i| i.action == Some(a)).unwrap();
         assert!(crate::hud::hit(&g, item.rect.center()) == Some(a));
+        g.cursor = Some(item.rect.center());
+        preview_transport(&mut g);
+        assert_eq!(g.armoury.preview().unwrap().0, id);
+        assert!(g.armoury.muster.formations().is_empty());
+        assert_eq!(g.armoury.muster_area().width(), 722.);
     }
     let carrier = *opts.last().unwrap();
     g.armoury.change(Edit::PickTransport(carrier)).unwrap();
-    assert_eq!(g.armoury.preview().unwrap().0, carrier);
+    assert_eq!(g.armoury.choice.transport, Some(carrier));
+    assert!(g.armoury.preview().is_none());
+    assert_eq!(g.armoury.muster_area().width(), 722.);
     g.armoury.change(Edit::DropCard(index)).unwrap();
     assert_eq!(g.armoury.draft.cards[0].transport, Some(carrier));
 }
@@ -998,4 +1005,149 @@ fn light_gun_shows_ranked_crew_times_and_full_reserve() {
     for label in ["Set 2.25s · Pack 4.05s · Hitch 2.25s", "4.5 s", "18 shots"] {
         assert!(layout.0.iter().any(|i| i.content == label), "{label}");
     }
+}
+
+#[test]
+fn opening_armoury_shows_the_muster_with_the_division_roster() {
+    let mut game = Game {
+        size: vec2(1280., 720.),
+        armoury: empty(),
+        ..default()
+    };
+    game.perform(Action::Editor);
+    let items = crate::hud::layout(&game);
+    for title in ["MUSTER", "DIVISION ROSTER", "Add card"] {
+        assert!(
+            items.iter().any(|item| item.content == title),
+            "missing {title}"
+        );
+    }
+}
+
+#[test]
+fn the_yard_tracks_only_accepted_edits_and_keeps_existing_groups() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut a = Armoury::with_library(Library::load(Some(folder.path().join("decks.json"))));
+    a.change(Edit::New).unwrap();
+    let index = a
+        .division()
+        .roster
+        .iter()
+        .position(|e| e.unit == a.choice.unit)
+        .unwrap();
+    a.change(Edit::Choice(index)).unwrap();
+    let carrier = a.entry().transports[1];
+    a.change(Edit::Transport).unwrap();
+    a.change(Edit::PickTransport(carrier)).unwrap();
+    assert_eq!(a.muster_area().width(), 722.);
+    assert!(a.muster.formations().is_empty());
+    a.change(Edit::DropCard(index)).unwrap();
+    let first = a.muster.formations()[0];
+    assert_eq!(first.card.transport, Some(carrier));
+    assert!(first.arrival.is_some());
+    a.change(Edit::Rank(1)).unwrap();
+    assert_eq!(a.muster.formations(), &[first]);
+    a.change(Edit::Replace).unwrap();
+    assert_eq!(a.muster.formations()[0].center, first.center);
+    assert_eq!(a.muster.formations()[0].card, a.choice);
+    assert_eq!(a.muster.formations()[0].arrival, first.arrival);
+    let limit = a.entry().max_cards;
+    for _ in 1..limit {
+        a.change(Edit::Add).unwrap();
+    }
+    let before = a.muster.formations().to_vec();
+    assert!(a.change(Edit::Add).is_err());
+    assert_eq!(a.muster.formations(), before);
+    a.change(Edit::Formation(0)).unwrap();
+    a.change(Edit::Remove).unwrap();
+    assert_eq!(a.muster.formations(), &before[1..]);
+    a.muster.advance(first.duration() + 2.);
+    let parked = a.muster.formations().to_vec();
+    assert!(parked.iter().all(|g| g.arrival.is_none()));
+    a.change(Edit::Clone).unwrap();
+    a.change(Edit::Save).unwrap();
+    assert_eq!(a.muster.formations(), parked);
+    while !a.draft.cards.is_empty() {
+        a.change(Edit::Remove).unwrap();
+    }
+    assert!(a.muster.formations().is_empty());
+    assert!(a.change(Edit::Save).is_err());
+}
+
+#[test]
+fn every_armoury_tool_keeps_the_muster_visible_and_picks_the_exact_card() {
+    let mut game = Game {
+        room: Room::Editor,
+        size: vec2(1280., 720.),
+        armoury: empty(),
+        ..default()
+    };
+    for size in [vec2(1265., 1545.), vec2(1920., 1080.), vec2(1280., 720.)] {
+        game.size = size;
+        let offset = (game.size * 0.5 - vec2(600., 340.)).round();
+        for edit in [
+            Edit::Build,
+            Edit::Cards,
+            Edit::Inspect,
+            Edit::Analysis(true),
+            Edit::Analysis(false),
+            Edit::Weapons,
+            Edit::Enlarge,
+            Edit::Browse,
+            Edit::Decks,
+        ] {
+            game.armoury.change(edit).unwrap();
+            let layout = crate::hud::layout(&game);
+            assert!(layout.iter().any(|i| i.content == "MUSTER"));
+            let area = game.armoury.muster_area();
+            assert!(area.width() >= 410.);
+            let screen = Rect::from_corners(area.min + offset, area.max + offset);
+            assert!(
+                layout.iter().all(|i| i.fill == CLEAR
+                    || i.rect.intersect(screen).area() == 0.
+                    || i.rect.width() < 26.),
+                "an opaque panel covers the yard"
+            );
+            for (index, formation) in game.armoury.muster.formations().iter().enumerate() {
+                let center = formation.rect(area).center() + offset;
+                assert!(
+                    interaction::pick(&layout, center, false)
+                        .is_some_and(|t| t.action == Action::Armoury(Edit::Formation(index)))
+                );
+            }
+        }
+    }
+    let offset = (game.size * 0.5 - vec2(600., 340.)).round();
+    game.armoury.change(Edit::Build).unwrap();
+    let center = game.armoury.muster.formations()[19]
+        .rect(game.armoury.muster_area())
+        .center()
+        + offset;
+    assert!(deck_drop(&game, center));
+    game.cursor = Some(center);
+    let mut items = crate::hud::layout(&game);
+    interaction::highlight(&game, &mut items, &ButtonInput::default());
+    assert!(
+        items
+            .iter()
+            .any(|i| i.action == Some(Action::Armoury(Edit::Formation(19)))
+                && i.fill == CLEAR
+                && i.edge != CLEAR)
+    );
+    game.armoury.change(Edit::Formation(19)).unwrap();
+    assert_eq!(game.armoury.card, 19);
+    assert_eq!(game.armoury.page, 1);
+    assert_eq!(game.armoury.muster_area().width(), 722.);
+    game.armoury.change(Edit::Focus).unwrap();
+    assert_eq!(game.armoury.muster_focus(), Some(19));
+    let mut keys = ButtonInput::default();
+    keys.press(KeyCode::Escape);
+    assert!(game.armoury.input(&keys, &game.settings.keys));
+    assert!(game.armoury.muster_focus().is_none());
+    game.armoury.change(Edit::Cards).unwrap();
+    assert!(
+        crate::hud::layout(&game)
+            .iter()
+            .any(|i| i.action == Some(Action::Armoury(Edit::Card(19))) && i.fill == SELECTED)
+    );
 }

@@ -9,6 +9,7 @@ use trial::Trial;
 
 pub(super) mod art;
 mod inspect;
+pub(crate) mod muster;
 mod storage;
 #[cfg(test)]
 mod tests;
@@ -40,6 +41,11 @@ pub enum Edit {
     DeckTitle,
     Cancel,
     Accept,
+    Build,
+    Decks,
+    Browse,
+    Focus,
+    Formation(usize),
     Card(usize),
     Page(usize),
     Category(usize),
@@ -63,7 +69,20 @@ pub enum Edit {
     Enlarge,
 }
 
+// In Build the yard takes the full left pane. Every other tool keeps a
+// smaller, interactive view above the purchase controls.
+#[derive(Clone, Copy, PartialEq)]
+enum Pane {
+    Build,
+    Browse,
+    Cards,
+    Weapons,
+}
+
 pub struct Armoury {
+    pub(crate) muster: muster::Muster,
+    pane: Pane,
+    close_up: bool,
     pub selected: usize,
     library: Library,
     draft: Deck,
@@ -74,7 +93,6 @@ pub struct Armoury {
     category: usize,
     roster_page: usize,
     choice: Card,
-    weapons: bool,
     enlarged: bool,
     last_click: Option<(Edit, f64)>,
     opponent: usize,
@@ -103,6 +121,9 @@ impl Armoury {
         let choice = draft.cards[0];
         let status = library.load_status();
         let mut editor = Self {
+            muster: muster::Muster::new(&draft.cards),
+            pane: Pane::Build,
+            close_up: false,
             selected: 0,
             library,
             draft,
@@ -113,7 +134,7 @@ impl Armoury {
             category: 0,
             roster_page: 0,
             choice,
-            weapons: false,
+
             enlarged: false,
             last_click: None,
             pinned_rank: 0,
@@ -133,6 +154,11 @@ impl Armoury {
         editor
     }
     pub fn open(&mut self) {
+        self.build();
+        self.muster.settle();
+        self.last_click = None;
+        self.transports_open = false;
+        self.hover_carrier = None;
         if self.selected != self.original {
             self.load(self.selected);
         }
@@ -150,11 +176,35 @@ impl Armoury {
         self.set_draft(deck);
     }
 
+    fn build(&mut self) {
+        self.pane = Pane::Build;
+        self.inspecting = false;
+        self.analysis = false;
+        self.enlarged = false;
+        self.close_up = false;
+        self.carrier = false;
+    }
+
+    #[cfg(any(test, feature = "playtest"))]
+    pub(crate) fn stage(&mut self, deck: Deck) {
+        self.set_draft(deck);
+    }
+
+    #[cfg(feature = "playtest")]
+    pub(crate) fn stage_add(&mut self, card: Card) {
+        self.inspect(card);
+        self.change(Edit::Add).unwrap();
+    }
+
     fn set_draft(&mut self, deck: Deck) {
+        self.status.clear();
+        if deck.division != self.draft.division || deck.cards != self.draft.cards {
+            self.muster = muster::Muster::new(&deck.cards);
+        }
+        self.muster.settle();
+        self.build();
         self.trial = Trial::default();
         self.draft = deck;
-        self.weapons = false;
-        self.enlarged = false;
         self.last_click = None;
         self.page = 0;
         self.card = 0;
@@ -189,6 +239,7 @@ impl Armoury {
         let double = match edit {
             Edit::DeckTitle => Edit::Rename,
             Edit::Choice(index) => Edit::DropCard(index),
+            Edit::Formation(_) => Edit::Focus,
             _ => return edit,
         };
         if previous.is_some_and(|(action, t)| action == edit && now - t < 0.35) {
@@ -287,12 +338,30 @@ impl Armoury {
         };
     }
 
+    pub(crate) fn faction(&self) -> usize {
+        usize::from(self.division().faction != "sdf")
+    }
+
+    pub(crate) fn muster_area(&self) -> Rect {
+        if self.pane == Pane::Build {
+            Rect::new(17., 126., 739., 566.)
+        } else {
+            Rect::new(770., 106., 1186., 106. + 416. * 440. / 722.)
+        }
+    }
+
+    pub(crate) fn muster_focus(&self) -> Option<usize> {
+        self.close_up.then_some(self.card)
+    }
+
     pub(crate) fn preview(&self) -> Option<(usize, usize)> {
-        (self.inspecting && !self.analysis)
-            .then(|| (self.focus(), usize::from(self.division().faction != "sdf")))
+        (self.inspecting && !self.analysis || self.transports_open)
+            .then(|| (self.focus(), self.faction()))
     }
     pub(crate) fn preview_area(&self) -> Rect {
-        if self.enlarged {
+        if self.pane == Pane::Build {
+            Rect::new(770., 106., 1186., 359.)
+        } else if self.enlarged {
             Rect::new(14., 129., 736., 569.)
         } else {
             Rect::new(14., 122., 280., 312.)
@@ -354,28 +423,53 @@ impl Armoury {
         if !matches!(action, Transport) {
             self.transports_open = false;
         }
-        if matches!(
-            action,
-            Choice(_) | Card(_) | PickTransport(_) | Rank(_) | Transport | Weapons
-        ) {
+        if matches!(action, Card(_) | Weapons)
+            || self.pane != Pane::Build
+                && matches!(action, Choice(_) | PickTransport(_) | Rank(_) | Transport)
+        {
             self.inspecting = true;
             self.analysis = false;
         }
         match action {
             Enlarge => self.enlarged = !self.enlarged,
-            Inspect => self.inspecting = !self.inspecting,
+            Build => self.build(),
+            Focus if !self.draft.cards.is_empty() => {
+                let was_close = self.close_up;
+                self.build();
+                self.close_up = !was_close;
+            }
+            Decks => {
+                self.build();
+                self.pane = Pane::Cards;
+            }
+            Inspect => {
+                self.inspecting = !self.inspecting;
+                self.analysis = false;
+                if self.pane == Pane::Build {
+                    self.pane = Pane::Browse;
+                }
+                self.close_up = false;
+            }
             Analysis(show) => self.analysis = show,
             Carrier if self.choice.transport.is_some() => {
                 self.carrier = !self.carrier;
-                self.weapons = true;
+                self.pane = Pane::Weapons;
             }
             Pin => {
                 self.pinned = self.pinned.is_none().then(|| self.focus());
                 self.pinned_rank = self.choice.veterancy;
             }
             DeckTitle => {}
-            Cards => self.weapons = false,
-            Weapons => self.weapons = true,
+            Browse => self.pane = Pane::Browse,
+            Cards => {
+                self.pane = Pane::Cards;
+                self.page = self.card / CARDS;
+                self.close_up = false;
+            }
+            Weapons => {
+                self.pane = Pane::Weapons;
+                self.close_up = false;
+            }
             Select(id) => self.load(id),
             DeckPage(i) => self.deck_page = i,
             Clone => {
@@ -434,7 +528,12 @@ impl Armoury {
                     self.carrier = false;
                 }
             }
-            Card(index) => {
+            Card(index) | Formation(index) => {
+                if matches!(action, Card(_)) && self.pane == Pane::Build {
+                    self.pane = Pane::Cards;
+                }
+                self.page = index / CARDS;
+                self.close_up = false;
                 self.card = index;
                 self.inspect(self.draft.cards[index]);
             }
@@ -450,7 +549,11 @@ impl Armoury {
                 self.transports_open = !self.transports_open;
                 if self.transports_open {
                     self.carrier = true;
-                    self.weapons = true;
+                    if self.pane != Pane::Build {
+                        self.pane = Pane::Weapons;
+                    }
+                } else if self.pane == Pane::Build {
+                    self.carrier = false;
                 }
             }
             PickTransport(id) => {
@@ -458,8 +561,10 @@ impl Armoury {
                     return Err("Transport unavailable".into());
                 }
                 self.choice.transport = Some(id);
-                self.weapons = true;
-                self.carrier = true;
+                self.carrier = self.pane != Pane::Build;
+                if self.carrier {
+                    self.pane = Pane::Weapons;
+                }
             }
             Add | Replace => {
                 let mut candidate = self.draft.clone();
@@ -471,14 +576,33 @@ impl Armoury {
                     self.card
                 };
                 candidate.validate()?;
+                if let Some(old) = self.draft.cards.get(id) {
+                    let before = self.muster.formations()[id];
+                    self.muster.replace(id, self.choice);
+                    if old.unit != self.choice.unit || old.transport != self.choice.transport {
+                        let same_squad = old.unit == self.choice.unit
+                            && self.muster.formations()[id].center == before.center;
+                        self.muster.arrive(id, same_squad);
+                    }
+                } else {
+                    self.muster.add(self.choice);
+                    self.muster.arrive(id, false);
+                }
+                self.close_up = false;
                 self.card = id;
                 self.page = id / CARDS;
                 self.draft = candidate;
-                self.weapons = false;
+                if self.pane == Pane::Weapons {
+                    self.pane = Pane::Cards;
+                }
             }
             Remove if !self.draft.cards.is_empty() => {
                 self.draft.cards.remove(self.card);
-                self.weapons = false;
+                self.muster.depart(self.card);
+                self.close_up = false;
+                if self.pane == Pane::Weapons {
+                    self.pane = Pane::Cards;
+                }
                 self.card = self.card.min(self.draft.cards.len().saturating_sub(1));
                 self.page = self.card / CARDS;
                 if let Some(card) = self.draft.cards.get(self.card) {
@@ -524,7 +648,13 @@ pub(crate) fn preview_transport(g: &mut Game) {
 
 pub(crate) fn deck_drop(g: &Game, p: Vec2) -> bool {
     let offset = (g.size * 0.5 - vec2(600., 340.)).round();
-    !g.armoury.enlarged && Rect::new(306., 160., 748., 617.).contains(p - offset)
+    let a = &g.armoury;
+    a.typing.is_none()
+        && !a.transports_open
+        && (a.muster_area().contains(p - offset)
+            || (!a.enlarged
+                && a.pane == Pane::Cards
+                && Rect::new(306., 160., 748., 617.).contains(p - offset)))
 }
 pub(super) fn draw(l: &mut Layout, g: &Game) {
     ui::draw(l, g);
@@ -540,8 +670,20 @@ impl Armoury {
         };
         let key = |h| bindings.pressed(h, keys, scope);
         if self.typing.is_none() {
-            if self.enlarged && key(Hotkey::Back) {
-                self.enlarged = false;
+            if key(Hotkey::Back) {
+                if self.transports_open {
+                    self.transports_open = false;
+                    self.hover_carrier = None;
+                    if self.pane == Pane::Build {
+                        self.carrier = false;
+                    }
+                } else if self.enlarged {
+                    self.enlarged = false;
+                } else if self.pane != Pane::Build || self.close_up {
+                    self.build();
+                } else {
+                    return false;
+                }
                 return true;
             }
             if key(Hotkey::Rename) {

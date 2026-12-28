@@ -15,8 +15,10 @@ bevy = { version = "=0.20.1", default-features = false, features = [
     "std", "async_executor", "bevy_asset", "bevy_log", "multi_threaded",
     "bevy_winit", "x11", "wayland", "system_clipboard", "default_font",
     "bevy_pbr", "bevy_light", "bevy_core_pipeline", "bevy_render", "bevy_ui_render",
-    "png", "bevy_post_process", "tonemapping_luts", "zstd_rust", "keyboard", "mouse",
+    "png", "bevy_post_process", "area_light_luts", "tonemapping_luts", "zstd_rust", "keyboard", "mouse", "custom_cursor",
 ] }
+bevy_mod_outline = { version = "0.14", default-features = false, features = ["flood"] }
+bevy_hanabi = { version = "0.20", default-features = false, features = ["3d"] }
 lewton = "0.10.2"
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls-no-provider"] }
 iroh-relay = { version = "=1.7.0", default-features = false, features = ["tls-ring-ml-kem"] }

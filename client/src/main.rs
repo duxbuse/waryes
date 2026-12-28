@@ -631,7 +631,7 @@ impl Game {
             || self
                 .sim
                 .as_ref()
-                .is_some_and(|s| s.tick != self.view.state.tick)
+                .is_some_and(|s| s.tick != self.view.state.tick || s.pings != self.view.state.pings)
         {
             self.sync();
         }
@@ -774,11 +774,13 @@ fn practice(mut game: ResMut<Game>) {
         return;
     }
     let speed = game.speed;
-    if let Some(ref mut s) = game.sim
-        && s.phase == Phase::Playing
-    {
-        for _ in 0..speed {
-            s.bot(1);
+    if let Some(ref mut s) = game.sim {
+        if s.phase == Phase::Playing {
+            for _ in 0..speed {
+                s.bot(1);
+                s.step();
+            }
+        } else if !s.pings.is_empty() {
             s.step();
         }
     }
@@ -952,6 +954,9 @@ fn main() {
         ..default()
     }))
     .add_plugins(terrain::install)
+    .add_plugins(field::finish::install)
+    .add_plugins(field::particles::install)
+    .add_plugins(bevy_mod_outline::OutlinePlugin::JUMP_FLOOD)
     .insert_resource(Game::default())
     .insert_resource(Time::<Fixed>::from_hz(HZ as f64))
     .add_systems(Startup, (field::setup, hud::setup))
@@ -969,6 +974,7 @@ fn main() {
             field::animate,
             settings::diagnose,
             hud::paint,
+            field::outline::apply,
             audio::sound,
         )
             .chain(),

@@ -152,13 +152,37 @@ fn repeated_inputs_accumulate_and_reverse_without_drift() {
 }
 
 #[test]
+fn approaching_each_window_edge_scrolls_until_the_mouse_leaves() {
+    let (mut g, w, mut controls) = scene();
+    let c = controls.get(&w).unwrap();
+    for direction in [Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y] {
+        g.focus = Vec2::ZERO;
+        g.cursor = Some(g.size * 0.5 + direction * (g.size * 0.5 - 12.));
+        g.camera(&c, 1. / 60.);
+        assert!(g.focus.dot(direction) > 0., "no pan toward {direction}");
+        let first = g.focus;
+        g.camera(&c, 1. / 60.);
+        assert_eq!(g.focus, first * 2.);
+        g.cursor = None;
+        g.camera(&c, 1. / 60.);
+        assert_eq!(g.focus, first * 2.);
+    }
+    g.settings.edge = 0;
+    g.cursor = Some(Vec2::ZERO);
+    let focus = g.focus;
+    g.camera(&c, 1. / 60.);
+    assert_eq!(g.focus, focus);
+}
+
+#[test]
 fn edge_pan_ramps_and_never_accelerates_at_corners() {
     let size = vec2(1280., 720.);
-    assert_eq!(camera::edge_direction(vec2(15., 200.), size), Vec2::ZERO);
+    assert_eq!(camera::edge_direction(vec2(19., 200.), size), Vec2::ZERO);
     assert_eq!(
-        camera::edge_direction(vec2(4.5, 200.), size),
+        camera::edge_direction(vec2(11., 200.), size),
         -0.5 * Vec2::X
     );
+    assert_eq!(camera::edge_direction(vec2(3., 200.), size), -Vec2::X);
     assert_eq!(camera::edge_direction(vec2(0., 200.), size), -Vec2::X);
     assert!((camera::edge_direction(size, size).length() - 1.).abs() < 0.001);
 }

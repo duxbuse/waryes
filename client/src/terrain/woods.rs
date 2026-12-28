@@ -208,6 +208,11 @@ impl Board {
     }
 
     pub(super) fn open_scrub_site(&self, p: Vec2) -> bool {
+        if self.id == maps::airfield::BOARD
+            && maps::airfield::outside((p * water::METRES).into()) <= 0.
+        {
+            return false;
+        }
         let pos = Vec2::from(self.pos(p));
         if self.map.cover(pos.to_array()) > 0.17
             || self.shore(p) * self.scale < 14.
@@ -268,6 +273,13 @@ impl Board {
                 if !detail {
                     continue;
                 }
+                if self.close_detail
+                    && !exposed
+                    && size > 0.4
+                    && !regions::prepared(self.id, centre)
+                {
+                    self.grass_clump(mesh, centre, group);
+                }
                 // Some stones stand alone. Others trail loose fragments
                 // and tufts, with the occasional patch of pure sedge.
                 let fragments = if has_outcrop { (group >> 24) % 4 } else { 0 };
@@ -292,7 +304,7 @@ impl Board {
         }
     }
 
-    fn outcrop(&self, mesh: &mut Batch, centre: Vec2, axis: Vec2, r: f32, seed: u32) {
+    pub(super) fn outcrop(&self, mesh: &mut Batch, centre: Vec2, axis: Vec2, r: f32, seed: u32) {
         let shore = blend(1. - self.shore(centre) * self.scale / 145.);
         let mineral = mix(self.paint.cliff, 0x9e895f, 0.67 * shore);
         let shade = tint(mineral, 0.83 + byte(seed, 0) * 0.29);
@@ -325,6 +337,51 @@ impl Board {
         }
     }
 
+    // Low windrows of grass in open pasture. Draw the tufts in patches
+    // with occasional light seed heads, keeping the running lanes bare.
+    pub(super) fn grass_clump(&self, mesh: &mut Batch, centre: Vec2, seed: u32) {
+        let u = water::METRES.recip();
+        let axis = Vec2::from_angle(byte(seed, 2) * std::f32::consts::PI);
+        let straw = [0xc5ac68, 0xdea658, 0xc68a50, 0xc1c9d2, 0xc9b656][self.id];
+        let leaf = [0x767e39, 0x928047, 0x916132, 0x869396, 0x8e8739][self.id];
+        let root = tint(leaf, 0.56);
+        let start = mesh.points.len();
+        for i in 0..4 + (seed % 5) as i32 {
+            let h = pattern(ivec2(i + 43, seed as i32));
+            let spread = (byte(h, 0) - 0.5) * 8.;
+            let p = centre + (axis * spread + axis.perp() * (byte(h, 1) - 0.5) * 2.8) * u;
+            let colour = mix(leaf, straw, byte(seed, 1));
+            if self.close_detail {
+                // The outer tufts can reach four metres beyond the centre.
+                // Keep each rooted independently for craters and wheel tracks.
+                if !regions::prepared(self.id, p)
+                    && !self.rail_intersects(Rect::from_center_size(p * self.scale, Vec2::ZERO), 3.)
+                {
+                    let base = point(p, self.surface(p) + 0.065 * u);
+                    grass_blades(mesh, base, h, leaf, colour);
+                }
+                continue;
+            }
+            // The permanent clumps on the Red Hill cutting stay coarse.
+            let base = point(p, self.surface(p) + 0.12 * u);
+            let height = (0.46 + 0.54 * byte(h, 2)) * u;
+            for j in -1..=1 {
+                let dir = Vec2::from_angle(j as f32 * 1.1 + spread);
+                let w = point(dir.perp(), 0.) * (0.16 * u);
+                let tip = base + point(dir * (0.71 * u), height);
+                mesh.shaded_tri_alpha(
+                    [base - w, base + w, tip],
+                    [root, leaf, if j == 0 { tint(colour, 1.31) } else { colour }],
+                    [Vec3::Y; 3],
+                    [11., 11., 11. + height],
+                );
+            }
+        }
+        if !self.close_detail {
+            mesh.root(start, centre);
+        }
+    }
+
     pub(super) fn sedge(&self, mesh: &mut Batch, centre: Vec2, seed: u32) {
         let straw = match self.id {
             3 => 0xc0c6be,
@@ -333,22 +390,24 @@ impl Board {
         };
         let shade = mix(self.paint.floor[1], straw, 0.6 * byte(seed, 2));
         let base = point(centre, self.surface(centre) + 0.13 / self.scale);
+        let axis = Vec2::from_angle(byte(seed, 0) * std::f32::consts::TAU);
+        let side = point(axis.perp(), 0.);
+        let forward = point(axis, 0.);
         let lean = byte(seed, 3) - 0.5;
         let tuft = mesh.points.len();
         let count = 2 + seed % 4;
         for j in 0..count {
             let spread = j as f32 / (count - 1) as f32 - 0.5;
             let height = (0.38 + byte(seed, j % 4) * 1.08) / self.scale;
-            let root = base + Vec3::X * spread * height * 0.44;
-            let width = Vec3::X * height * 0.16;
-            let tip = root + vec3(spread + lean, 1., -0.44) * height;
-            let start = mesh.points.len();
-            mesh.shaded_tri(
+            let root = base + side * spread * height * 0.44;
+            let width = side * height * 0.16;
+            let tip = root + (side * (spread + lean) + Vec3::Y + forward * 0.62) * height;
+            mesh.shaded_tri_alpha(
                 [root - width, root + width, tip],
                 [shade, shade, tint(shade, 1.35)],
                 [Vec3::Y; 3],
+                [11., 11., 11. + height],
             );
-            mesh.grass(start, height);
         }
         mesh.root(tuft, centre);
     }
@@ -729,6 +788,56 @@ impl Board {
     }
 }
 
+// Three front-facing triangles form a curved ribbon. Rolling the normals
+// across its width softens the sunlit edge without adding another strip.
+fn grass_blades(mesh: &mut Batch, base: Vec3, seed: u32, leaf: u32, straw: u32) {
+    let u = water::METRES.recip();
+    let start = mesh.points.len();
+    let rotation = byte(seed, 3) * std::f32::consts::TAU;
+    let length = 0.67 + 0.46 * byte(seed, 2);
+    let root = tint(leaf, 0.58);
+    for i in 0..5 + (seed % 3) as i32 {
+        let h = pattern(ivec2(seed as i32, i + 113));
+        let axis = Vec2::from_angle(rotation + 2.4 * i as f32 + 0.5 * byte(h, 0));
+        let forward = point(axis, 0.);
+        let side = point(axis.perp(), 0.);
+        let foot = base + forward * (0.18 * byte(h, 1) * u);
+        let height = length * (0.63 + 0.37 * byte(h, 2)) * u;
+        let lean = forward * ((0.48 + 0.46 * byte(h, 1)) * u);
+        let width = side * ((0.105 + 0.045 * byte(h, 3)) * u);
+        let knee = foot + Vec3::Y * (0.61 * height) + 0.24 * lean;
+        let tip = foot + Vec3::Y * height + lean;
+        let shade = tint(leaf, 0.86 + 0.22 * byte(h, 3));
+        let light = tint(mix(leaf, straw, byte(h, 0)), 1.16);
+        let facing = Vec3::Y - forward * 0.46;
+        let left = (facing - side * 0.33).normalize();
+        let right = (facing + side * 0.33).normalize();
+        let [a, b] = [foot - width, foot + width];
+        let [c, d] = [knee - 0.66 * width, knee + 0.66 * width];
+        // wind.wesl uses 12 + vertical distance above the pinned root.
+        let bend = 12. + 0.61 * height;
+        mesh.shaded_tri_alpha(
+            [a, b, c],
+            [root, root, shade],
+            [left, right, left],
+            [12., 12., bend],
+        );
+        mesh.shaded_tri_alpha(
+            [c, b, d],
+            [shade, root, shade],
+            [left, right, right],
+            [bend, 12., bend],
+        );
+        mesh.shaded_tri_alpha(
+            [c, d, tip],
+            [shade, shade, light],
+            [left, right, Vec3::Y],
+            [bend, bend, 12. + height],
+        );
+    }
+    mesh.root(start, base.xz());
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -744,8 +853,71 @@ mod tests {
             .as_chunks::<3>()
             .0
             .iter()
-            .map(|tri| tri[2][3] < 1.)
+            .map(|tri| tri[2][3] > 11. && tri[2][3] < 12.)
             .collect()
+    }
+
+    #[test]
+    fn close_grass_curves_and_tapers_from_anchored_roots() {
+        use bevy::mesh::VertexAttributeValues;
+        let mut board = Board::new(0);
+        board.close_detail = true;
+        let mut batch = Batch::default();
+        board.grass_clump(&mut batch, vec2(-43., -1.), 123);
+        let (blades, tail) = batch.points.as_chunks::<9>();
+        assert!(tail.is_empty() && blades.len() > 21);
+        // At a 120 m view in an 816 px play area, subpixel bases turn
+        // the swaying tips into disconnected sparks. Allow for the tilt.
+        let pixel = 120. / 816.;
+        for (i, blade) in blades.iter().enumerate() {
+            let [left, right, knee_l, _, _, knee_r, _, _, tip] = blade.map(Vec3::from);
+            let root = left.midpoint(right);
+            let knee = knee_l.midpoint(knee_r);
+            assert!(left.distance(right) * water::METRES * 0.8 >= pixel);
+            assert!(knee_l.distance(knee_r) < left.distance(right));
+            assert!(root.y < knee.y && knee.y < tip.y);
+            assert!(root.xz().distance(knee.xz()) < knee.xz().distance(tip.xz()));
+            assert!((tip.y - root.y) * water::METRES < 1.2);
+            for [a, b, c] in blade.as_chunks::<3>().0 {
+                let [a, b, c] = [*a, *b, *c].map(Vec3::from);
+                assert!((b - a).cross(c - a).y > 0., "culled from above");
+            }
+            for (j, p) in blade.iter().enumerate() {
+                let bend = batch.colors[i * 9 + j][3] - 12.;
+                assert!((bend - (p[1] - root.y)).abs() < 1e-6);
+            }
+        }
+        assert!(batch.normals.iter().all(|&n| Vec3::from(n).is_normalized()));
+        assert_ne!(batch.normals[0], batch.normals[1]);
+        assert_ne!(batch.normals[0], batch.normals[9]);
+
+        // Every triangle of a blade must sample the same wheel contact.
+        // A neighbouring tuft can remain upright under the hull.
+        let mesh = batch.mesh();
+        let Some(VertexAttributeValues::Float32x2(roots)) = mesh.attribute(Mesh::ATTRIBUTE_UV_1)
+        else {
+            panic!("missing grass roots")
+        };
+        let (anchors, tail) = roots.as_chunks::<9>();
+        assert!(tail.is_empty());
+        assert!(anchors.iter().all(|blade| *blade == [blade[0]; 9]));
+        assert!(roots.iter().any(|&p| p != roots[0]));
+    }
+
+    #[test]
+    fn sedge_rotates_by_tuft_and_keeps_its_silhouette_at_close_range() {
+        let mut board = Board::new(0);
+        let draw = |board: &Board, seed| {
+            let mut batch = Batch::default();
+            board.sedge(&mut batch, vec2(-43., -1.), seed);
+            batch.points
+        };
+        let medium = draw(&board, 789);
+        let direction = |v: &[[f32; 3]]| (Vec3::from(v[1]) - Vec3::from(v[0])).normalize();
+        let other = draw(&board, 1567);
+        assert!(direction(&medium).dot(direction(&other)).abs() < 0.99);
+        board.close_detail = true;
+        assert_eq!(medium, draw(&board, 789));
     }
 
     #[test]
@@ -785,7 +957,16 @@ mod tests {
             else {
                 panic!("missing plant colours");
             };
-            colours.iter().map(|c| c[3] - 1.).collect::<Vec<_>>()
+            colours
+                .iter()
+                .map(|c| {
+                    if c[3] >= 11. {
+                        -c[3].fract()
+                    } else {
+                        c[3] - 1.
+                    }
+                })
+                .collect::<Vec<_>>()
         };
         let mut pine = Batch::default();
         board.pine(&mut pine, Vec2::ZERO, 123, true);
@@ -1314,4 +1495,20 @@ fn mature_stands_mix_broad_and_narrow_crowns() {
         (32..96).contains(&broad),
         "{broad} spreading crowns in a stand of 128"
     );
+}
+
+#[test]
+fn the_airport_hinterland_retains_clusters_of_low_vegetation_at_street_zoom() {
+    let mut b = Board::new(maps::airfield::BOARD);
+    let mut far = Batch::default();
+    let mut near = Batch::default();
+    let tile = ivec2(-19, 1);
+    b.scrub(&mut far, tile, true);
+    b.close_detail = true;
+    b.scrub(&mut near, tile, true);
+    assert!(near.points.len() > far.points.len() + 450);
+    for [x, y, z] in near.points {
+        let p = vec2(x, z);
+        assert!((y - b.surface(p)) * water::METRES < 4.);
+    }
 }

@@ -18,6 +18,12 @@ enum TravelKey {
 }
 
 #[derive(Clone, Copy)]
+enum InspectHold {
+    Button,
+    Key(Hotkey),
+}
+
+#[derive(Clone, Copy)]
 pub(super) struct ArtilleryPreview {
     pub center: Point,
     pub radius: f32,
@@ -44,11 +50,13 @@ pub(super) struct Gestures {
     queue_held: bool,
     stroke: Option<pointer::Stroke>,
     before_drag: Vec<u32>,
+    deployment_pick: Option<u32>,
     supply_click: Option<u32>,
     dragging_box: bool,
     additive_drag: bool,
     pub(super) ui_press: Option<hud::Target>,
     pub(super) zoom: Option<camera::WheelZoom>,
+    following: Option<(u32, InspectHold)>,
     roster_lines: f32,
 }
 
@@ -64,7 +72,7 @@ impl Game {
             // Individual occupants remain selectable through their IN tags.
             .filter(|u| u.alive() && (u.mounted.is_none() || u.hitched()) && u.building.is_none())
             .filter_map(|u| {
-                let pos = self.displayed.get(&u.id).copied().unwrap_or(u.pos.into());
+                let pos = field::miniature_position(self, u);
                 let offset = p - field::unit_anchor(self, u, pos.into());
                 let dist = offset.length();
                 (dist < 19. || field::over_behemoth(self, u, offset))
@@ -435,6 +443,18 @@ impl Game {
         if key(H::Accept) && self.view.connected && self.state().phase != Phase::Playing {
             return Some(Action::Vote);
         }
+        // A ready player can still coordinate during deployment. Pinging
+        // leaves any active placement, drag or queued command untouched.
+        if self.view.connected
+            && let Some((_, kind)) = H::PINGS.into_iter().find(|&(h, _)| key(h))
+        {
+            let cursor = self.cursor.filter(|&p| !hud::show_at(self, p))?;
+            let pos = self
+                .minimap_point(cursor)
+                .or_else(|| self.cursor_terrain().map(Into::into))?;
+            self.order(Order::Ping { kind, pos });
+            return None;
+        }
         if key(H::Pause) && self.room == Room::Practice && self.state().phase == Phase::Playing {
             return Some(Action::Pause);
         }
@@ -542,7 +562,19 @@ impl Game {
         {
             self.gestures.zoom = None;
             self.gestures.roster_lines = 0.;
+            self.gestures.following = None;
             return;
+        }
+        if let Some((id, source)) = self.gestures.following {
+            let held = match source {
+                InspectHold::Button => c.buttons.pressed(MouseButton::Left),
+                InspectHold::Key(key) => self.held(key, &c.keys),
+            };
+            if held && let Some(pos) = self.inspection_point(id) {
+                self.focus_point(pos);
+                return;
+            }
+            self.gestures.following = None;
         }
         let cursor = self.cursor.unwrap_or_else(|| self.field_rect().center());
         let wheel = c
@@ -630,6 +662,11 @@ pub(super) fn input(
     let shift = g.held(Hotkey::Queue, &c.keys);
     g.gestures.now = time.elapsed_secs_f64();
     if g.room == Room::Editor {
+        if g.settings.reduced_flashes {
+            g.armoury.muster.settle();
+        } else {
+            g.armoury.muster.advance(time.delta_secs());
+        }
         hud::armoury::preview_transport(&mut g);
     }
     g.camera(&c, time.delta_secs());
@@ -641,7 +678,17 @@ pub(super) fn input(
         Some(key @ (Action::Pause | Action::Inspect | Action::ResetView | Action::Seek(_))) => {
             let pointer = g.pointer(&c.buttons, shift);
             if pointer != Some(key) {
-                g.perform(key);
+                if key == Action::Inspect {
+                    // Tab also inspects when there are no subgroups to cycle.
+                    let binding = if g.held(Hotkey::Inspect, &c.keys) {
+                        Hotkey::Inspect
+                    } else {
+                        Hotkey::Cycle
+                    };
+                    g.gestures.following = g.inspect().map(|id| (id, InspectHold::Key(binding)));
+                } else {
+                    g.perform(key);
+                }
             }
             pointer
         }
@@ -650,6 +697,9 @@ pub(super) fn input(
     };
     if let Some(a) = action {
         match a {
+            Action::Inspect => {
+                g.gestures.following = g.inspect().map(|id| (id, InspectHold::Button));
+            }
             Action::Armoury(edit) => {
                 let now = g.gestures.now;
                 let edit = g.armoury.click(edit, now);

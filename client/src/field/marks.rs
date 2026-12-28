@@ -8,11 +8,42 @@ pub(super) const GOLD: Vec3 = vec3(1.74, 0.87, 0.21);
 pub(super) const BONE: Vec3 = vec3(0.93, 0.81, 0.56);
 pub(super) const INK: Vec3 = vec3(0.014, 0.019, 0.028);
 
+// A white patch in the margin of the plume texture leaves all other
+// translucent geometry unchanged, including smoke screens and shadows.
+pub(super) const WHITE_TEXEL: [f32; 2] = [0.016; 2];
+
+pub(super) fn haze_texture() -> Image {
+    use crate::terrain::grain::{pigment, rgba};
+    rgba::<256>(|uv| {
+        if uv.max_element() < 0.035 {
+            return [255; 4];
+        }
+        let p = (uv - 0.5) / 0.445;
+        let edge = 1. - p.length();
+        if edge <= 0. {
+            return [0; 4];
+        }
+        // Warp the low frequencies first, then cut smaller curls into
+        // the outer contour. Retain a dense core to mask other layers.
+        let q = uv + vec2(pigment(uv, 8, 8), pigment(uv + 0.43, 8, 8)) * 0.103;
+        let n = pigment(q, 8, 8)
+            + 0.56 * pigment(q, 16, 16)
+            + 0.32 * pigment(q, 32, 32)
+            + 0.19 * pigment(q, 64, 64)
+            + 0.10 * pigment(q, 128, 128);
+        let density = ((edge - 0.20 + n * 0.54) * 1.67).clamp(0., 1.);
+        let alpha = density * density * (3. - 2. * density) * (edge * 6.).min(1.);
+        let light = (196. + n * 167. + 42. * edge).clamp(75., 255.) as u8;
+        [light, light, light, (alpha * 255.) as u8]
+    })
+}
+
 pub(super) struct Marks {
     pub eye: Vec3,
     pos: Vec<[f32; 3]>,
     color: Vec<[f32; 4]>,
     indices: Vec<u32>,
+    uv: Vec<[f32; 2]>,
 }
 
 impl Marks {
@@ -29,6 +60,11 @@ impl Marks {
             Some(VertexAttributeValues::Float32x4(v)) => v,
             _ => vec![],
         };
+        let mut uv = match mesh.remove_attribute(Mesh::ATTRIBUTE_UV_0) {
+            Some(VertexAttributeValues::Float32x2(uv)) => uv,
+            _ => vec![],
+        };
+        uv.clear();
         indices.clear();
         pos.clear();
         color.clear();
@@ -37,8 +73,31 @@ impl Marks {
             pos,
             color,
             indices,
+            uv,
         }
     }
+    pub fn plume(&mut self, p: Vec3, x: Vec3, y: Vec3, tint: Vec3, opacity: f32, angle: f32) {
+        if opacity < 0.002 {
+            return;
+        }
+        let (s, c) = angle.sin_cos();
+        let (x, y) = (x * c + y * s, y * c - x * s);
+        self.uv.resize(self.pos.len(), WHITE_TEXEL);
+        self.uv
+            .extend([[0.05, 0.05], [0.95, 0.05], [0.95, 0.95], [0.05, 0.95]]);
+        let i = self.pos.len() as u32;
+        self.indices.extend([i, i + 1, i + 2, i + 2, i + 3, i]);
+        self.pos
+            .extend([p - x + y, p + x + y, p + x - y, p - x - y].map(|v| v.to_array()));
+        self.color.extend([tint.extend(opacity).to_array(); 4]);
+    }
+
+    pub fn finish_haze(mut self, mesh: &mut Mesh) {
+        self.uv.resize(self.pos.len(), WHITE_TEXEL);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, std::mem::take(&mut self.uv));
+        self.finish(mesh);
+    }
+
     pub fn finish(self, mesh: &mut Mesh) {
         // Both overlay materials are unlit and never cast shadows.
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, self.pos);
@@ -101,10 +160,14 @@ impl Marks {
         }
     }
     pub fn quad(&mut self, a: Vec3, b: Vec3, c: Vec3, d: Vec3, tint: Vec3) {
+        self.colored_quad([(a, tint), (b, tint), (c, tint), (d, tint)]);
+    }
+    pub fn colored_quad(&mut self, vertices: [(Vec3, Vec3); 4]) {
         let i = self.pos.len() as u32;
         self.indices.extend([i, i + 1, i + 2, i + 2, i + 3, i]);
-        self.pos.extend([a, b, c, d].map(|v| v.to_array()));
-        self.color.extend([tint.extend(1.).to_array(); 4]);
+        self.pos.extend(vertices.map(|(p, _)| p.to_array()));
+        self.color
+            .extend(vertices.map(|(_, tint)| tint.extend(1.).to_array()));
     }
     /// Camera-facing stroke. Projected right vector of this orthographic view.
     pub fn line(&mut self, a: Vec3, b: Vec3, width: f32, tint: Vec3) {
@@ -203,19 +266,88 @@ impl Base {
         m.diamond(self.p, 1.2 * self.x.length(), team);
     }
 
-    pub fn token(self, m: &mut Marks, u: &Unit, selected: bool, pixel: f32) {
+    pub fn token(
+        self,
+        m: &mut Marks,
+        u: &Unit,
+        selected: bool,
+        pixel: f32,
+        hulls: &[Hull],
+        coupling: bool,
+    ) {
         let team = TEAM[u.team];
         let accent = if selected { GOLD } else { team };
-        self.chevron(m, 3.08, 0.53, accent);
+        if coupling {
+            // The cab stays facing forward while the hitch closes. Mark
+            // the drawbar with a pair of ticks during the manoeuvre.
+            for side in [-1., 1.] {
+                m.line(
+                    self.at(1.93, side * 0.25),
+                    self.at(2.49, side * 0.25),
+                    pixel * 2.,
+                    accent,
+                );
+            }
+        } else {
+            self.chevron(m, 3.08, 0.53, accent);
+        }
         let stroke = (1.65 * pixel / self.x.length()).min(0.68);
         if selected {
             for n in 0..4 {
                 let a = n as f32 * 0.25;
-                self.arc(m, 2.48, stroke, a + 0.035..a + 0.214, accent);
+                let start = a + 0.035;
+                let step = 0.179 / 6.;
+                if hulls.len() <= 1 {
+                    self.arc(m, 2.48, stroke, start..start + 0.179, accent);
+                    continue;
+                }
+                // Leave a break where a neighbouring vehicle crosses the ring.
+                for j in 0..6 {
+                    let from = start + j as f32 * step;
+                    let mid = self.radial(from + step * 0.5, 2.48 - stroke * 0.5);
+                    if clearance(hulls, m.eye, u.id, u.team, mid) > pixel {
+                        self.arc(m, 2.48, stroke, from..from + step, accent);
+                    }
+                }
             }
         } else {
-            self.arc(m, 2.48, stroke, 0.67..0.83, team);
+            let centre = if coupling { 0.25 } else { 0.75 };
+            self.arc(m, 2.48, stroke, centre - 0.08..centre + 0.08, team);
         }
+    }
+}
+
+fn inside_minimum(bounds: Rect, centre: Vec2, radius: f32) -> bool {
+    ((centre - bounds.center()).abs() + bounds.half_size()).length_squared() < radius * radius
+}
+
+impl Game {
+    fn artillery_field(&self) -> Rect {
+        self.visible_world()
+            .inflate(24. * self.metres_per_pixel() * self.scale())
+            .intersect(Rect::new(-50., -50., 50., 50.))
+    }
+
+    pub(crate) fn artillery_too_close(&self) -> bool {
+        if !self.selected_orders() || self.placing() {
+            return false;
+        }
+        let aiming = matches!(self.mode, Mode::AttackGround | Mode::SmokeShell);
+        let mut bounds = None;
+        for (_, origin, w, ammo) in self.ground_weapons(self.fire_queued()) {
+            if w.artillery.is_none() || aiming && ammo == 0 {
+                continue;
+            }
+            let field = *bounds.get_or_insert_with(|| self.artillery_field());
+            if !inside_minimum(
+                field,
+                Vec2::from(origin) * self.scale(),
+                w.minimum_range() * self.scale(),
+            ) {
+                return false;
+            }
+        }
+        bounds.is_some()
     }
 }
 
@@ -223,7 +355,10 @@ impl Painter<'_> {
     /// Follow the relief without displacing a line into a neighbouring road
     /// at high zoom. Clip before subdivision, especially for the metre grid.
     fn stripe(&mut self, a: Vec2, b: Vec2, width: f32, ink: Vec3) {
-        let Some((lo, hi)) = clip(self.visible, a, b) else {
+        self.stripe_in(self.visible, a, b, width, ink);
+    }
+    fn stripe_in(&mut self, bounds: Rect, a: Vec2, b: Vec2, width: f32, ink: Vec3) {
+        let Some((lo, hi)) = clip(bounds, a, b) else {
             return;
         };
         let (a, b) = (a.lerp(b, lo), a.lerp(b, hi));
@@ -339,35 +474,112 @@ impl Painter<'_> {
         }
     }
 
-    fn artillery_minimums(&mut self) {
+    fn artillery_ranges(&mut self) {
         let g = self.g;
-        if !matches!(g.mode, Mode::AttackGround | Mode::SmokeShell) || !g.can_order() || g.placing()
+        if !g.selected_orders() || g.placing() {
+            return;
+        }
+        // A heavy gun's outer limit can fall completely beyond the map.
+        let field = self.visible.intersect(Rect::new(-50., -50., 50., 50.));
+        if field.is_empty() {
+            return;
+        }
+        // Empty batteries still show their reach for planning. When aiming,
+        // match the guns that could actually contribute to this volley.
+        let aiming = matches!(g.mode, Mode::AttackGround | Mode::SmokeShell);
+        let mut minima = Vec::new();
+        for (_, origin, w, ammo) in g.ground_weapons(g.fire_queued()) {
+            if w.artillery.is_none() || aiming && ammo == 0 {
+                continue;
+            }
+            let center = Vec2::from(origin) * g.scale();
+            let minimum = w.minimum_range() * g.scale();
+            minima.push((center, minimum));
+            let near = center.distance(field.clamp_point(center));
+            let far = ((center - field.center()).abs() + field.size() * 0.5).length();
+            for (radius, tint, fraction) in [
+                (minimum, vec3(2., 0.08, 0.04), 0.72),
+                (w.range * g.scale(), vec3(0.08, 1.45, 1.7), 1.),
+            ] {
+                if !(near..=far).contains(&radius) {
+                    continue;
+                }
+                let segments = (std::f32::consts::TAU * radius / (18. * self.pixel))
+                    .clamp(16., 1024.) as usize;
+                let step = std::f32::consts::TAU / segments as f32;
+                let rim = |i: f32| center + Vec2::from_angle(i * step) * radius;
+                for i in 0..segments {
+                    self.stripe_in(
+                        field,
+                        rim(i as f32),
+                        rim(i as f32 + fraction),
+                        self.pixel * 2.4,
+                        tint,
+                    );
+                }
+            }
+        }
+        if !minima.is_empty() {
+            self.hatch_minimum(field, &minima);
+        }
+    }
+
+    /// Intersect each diagonal with every gun's minimum disc. Only stripe
+    /// ground that is too close for all the selected artillery to engage.
+    fn hatch_minimum(&mut self, mut bounds: Rect, minima: &[(Vec2, f32)]) {
+        // A warning in the HUD replaces the pattern when even the farthest
+        // visible corner lies inside every selected gun's minimum range.
+        if minima
+            .iter()
+            .all(|&(center, radius)| inside_minimum(bounds, center, radius))
         {
             return;
         }
-        for (_, origin, w) in g.firing_weapons(g.fire_queued()) {
-            let radius = w.minimum_range() * g.scale();
-            let center = Vec2::from(origin) * g.scale();
-            if radius == 0. || !self.visible.inflate(radius).contains(center) {
-                continue;
+        let mut spacing = self.pixel * 56.;
+        for &(center, radius) in minima {
+            bounds = bounds.intersect(Rect::from_center_half_size(center, Vec2::splat(radius)));
+            spacing = spacing.min(radius * 0.24);
+        }
+        if bounds.is_empty() {
+            return;
+        }
+        spacing = spacing.max(self.pixel * 14.);
+        let normal = Vec2::from_angle(std::f32::consts::FRAC_PI_4 - self.g.yaw);
+        let along = normal.perp();
+        // Keep the pattern centred on the gun as the camera zooms or turns.
+        let anchor = minima[0].0;
+        let offset = (bounds.center() - anchor).dot(normal);
+        let reach = bounds.size().dot(normal.abs()) * 0.5;
+        let rows = ((offset - reach) / spacing).ceil() as i32
+            ..=((offset + reach) / spacing).floor() as i32;
+        'rows: for i in rows {
+            let origin = anchor + normal * (spacing * i as f32);
+            let (mut lo, mut hi) = (f32::NEG_INFINITY, f32::INFINITY);
+            for &(center, radius) in minima {
+                let delta = center - origin;
+                let length_sq = radius * radius - delta.dot(normal).powi(2);
+                if length_sq <= 0. {
+                    continue 'rows;
+                }
+                let half = length_sq.sqrt();
+                lo = lo.max(delta.dot(along) - half);
+                hi = hi.min(delta.dot(along) + half);
+                if lo >= hi {
+                    continue 'rows;
+                }
             }
-            let segments =
-                (std::f32::consts::TAU * radius / (18. * self.pixel)).clamp(32., 384.) as usize;
-            let step = std::f32::consts::TAU / segments as f32;
-            let rim = |i: f32| center + Vec2::from_angle(i * step) * radius;
-            for i in 0..segments {
-                self.stripe(
-                    rim(i as f32),
-                    rim(i as f32 + 0.62),
-                    self.pixel * 1.8,
-                    vec3(1.8, 0.19, 0.1),
-                );
-            }
+            self.stripe_in(
+                bounds,
+                origin + along * lo,
+                origin + along * hi,
+                self.pixel * 1.05,
+                vec3(0.84, 0.072, 0.040),
+            );
         }
     }
 
     pub(super) fn artillery_spread(&mut self) {
-        self.artillery_minimums();
+        self.artillery_ranges();
         let Some(aim) = self.g.gestures.artillery else {
             return;
         };
@@ -498,8 +710,20 @@ impl Painter<'_> {
             ] {
                 let l = a.lerp(b, 0.15);
                 let h = a.lerp(b, 0.85);
+                // A dark inner edge separates each perimeter from road
+                // circuits, rust-coloured soil and snow on the tactical map.
+                let snow = g.map_id() == 3;
+                if snow || g.metres_per_pixel() >= 2. {
+                    let edge = (b - a).normalize_or_zero().perp() * (1.2 * self.pixel);
+                    self.stripe(
+                        a + edge,
+                        b + edge,
+                        self.pixel * if snow { 1.25 } else { 0.95 },
+                        vec3(0.04, 0.069, 0.095),
+                    );
+                }
                 self.stripe(a, l, width * 1.83, color * 1.2);
-                self.stripe(l, h, width * 0.79, color * 0.73);
+                self.stripe(l, h, width * 0.95, color * 0.84);
                 self.stripe(h, b, width * 1.83, color * 1.2);
             }
             if p != destination {
@@ -543,7 +767,8 @@ impl Painter<'_> {
         if s.phase == Phase::Lobby {
             let x = if g.team() == 0 { -35. } else { 35. };
             let mut edges = Vec::new();
-            let reposition = g.mode == Mode::Reposition && g.can_order();
+            let reposition =
+                (g.mode == Mode::Reposition || g.deployment_drag().is_some()) && g.can_order();
             for c in g.buying.into_iter().chain(
                 g.controlled_selection()
                     .filter(|_| reposition)
@@ -778,6 +1003,84 @@ fn orange_supply_rings_match_stocked_friendly_vehicles_and_bases() {
 }
 
 #[test]
+fn selecting_a_mortar_shows_its_full_reach_and_hatches_only_the_dead_zone() {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    g.view.state.units = vec![Unit {
+        id: 1,
+        kind: catalog()
+            .units
+            .iter()
+            .position(|u| u.id == "sdf_mortar_team")
+            .unwrap(),
+        pos: [0., 0.],
+        hp: 5.,
+        ammo: vec![2, 20],
+        ..default()
+    }];
+    g.selected = vec![1];
+    g.zoom = g.zoom_for_width(14_000.);
+    g.focus_point([0., 0.]);
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all());
+    let mut painter = Painter::begin(&g, &mut mesh);
+    painter.artillery_spread();
+    let radii = painter
+        .ink
+        .pos
+        .iter()
+        .map(|v| (Vec3::from(*v) - painter.eye * 0.45).xz().length() / g.scale())
+        .collect::<Vec<_>>();
+    let close = |r: f32, expected: f32| (r - expected).abs() < 3. * g.metres_per_pixel();
+    assert!(radii.iter().any(|&r| close(r, 5000.)));
+    assert!(radii.iter().any(|&r| close(r, 500.)));
+    assert!(radii.iter().any(|&r| r < 350.));
+    assert!(
+        radii
+            .iter()
+            .all(|&r| r < 500. || close(r, 500.) || close(r, 5000.))
+    );
+    for (r, tint) in radii.iter().zip(&painter.ink.color) {
+        assert_eq!(tint[0] > tint[1], !close(*r, 5000.));
+    }
+    // Check coverage before resupplying. Once aiming, only a loaded mortar
+    // should contribute, even when its crew still has rifle ammunition.
+    g.view.state.units[0].ammo[0] = 0;
+    let mut painter = Painter::begin(&g, &mut mesh);
+    painter.artillery_spread();
+    assert!(!painter.ink.pos.is_empty());
+    g.mode = Mode::AttackGround;
+    let mut painter = Painter::begin(&g, &mut mesh);
+    painter.artillery_spread();
+    assert!(painter.ink.pos.is_empty());
+}
+
+#[test]
+fn artillery_stripes_only_cover_ground_inside_every_selected_minimum() {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    g.yaw = 0.8;
+    g.zoom = g.zoom_for_width(3000.);
+    g.focus_point([0., 0.]);
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all());
+    for (distance, overlap) in [(600., true), (1800., false)] {
+        let mut painter = Painter::begin(&g, &mut mesh);
+        let minima = [
+            (Vec2::ZERO, 500. * g.scale()),
+            (Vec2::X * distance * g.scale(), 1000. * g.scale()),
+        ];
+        painter.hatch_minimum(painter.visible, &minima);
+        assert_eq!(!painter.ink.pos.is_empty(), overlap);
+        for &v in &painter.ink.pos {
+            let p = (Vec3::from(v) - painter.eye * 0.45).xz();
+            for (center, radius) in minima {
+                assert!(p.distance(center) < radius + painter.pixel);
+            }
+        }
+        painter.ink.finish(&mut mesh);
+    }
+}
+
+#[test]
 fn minimum_ring_follows_the_planned_firing_position_even_without_a_valid_aim() {
     let mut g = Game::default();
     g.launch(Room::Practice);
@@ -803,11 +1106,13 @@ fn minimum_ring_follows_the_planned_firing_position_even_without_a_valid_aim() {
     let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all());
     let mut painter = Painter::begin(&g, &mut mesh);
     painter.artillery_spread();
-    assert!(!painter.ink.pos.is_empty());
-    for v in &painter.ink.pos {
-        let at = (Vec3::from(*v) - painter.eye * 0.45).xz();
-        assert!((at.length() - 2000. * g.scale()).abs() < 2. * painter.pixel);
-    }
+    let outer = painter
+        .ink
+        .pos
+        .iter()
+        .map(|v| (Vec3::from(*v) - painter.eye * 0.45).xz().length())
+        .fold(0., f32::max);
+    assert!((outer - 2000. * g.scale()).abs() < 2. * painter.pixel);
 }
 
 #[test]
@@ -864,7 +1169,7 @@ fn clearing_orders_removes_all_old_markings_in_the_same_mesh() {
         let mut painter = Painter::begin(&g, &mut mesh);
         let p = vec2(-10., 0.);
         painter.objectives();
-        painter.unit(&u, p, selected);
+        painter.unit(&u, p, selected, 1.);
         if selected {
             painter.orders(&u, p);
         }
@@ -968,7 +1273,7 @@ fn movement_chevrons_follow_travel_and_disappear_at_counter_zoom() {
             }
             let mut painter = Painter::begin(&g, &mut mesh);
             let p = Vec2::from(pos) * g.scale();
-            painter.unit(&u, p, false);
+            painter.unit(&u, p, false, 1.);
             let project = |i: usize| {
                 let [x, y, z] = painter.ink.pos[painter.ink.indices[i] as usize];
                 vec2(x, z * 0.8 - y * 0.6)
@@ -1112,5 +1417,97 @@ fn facing_arrow_points_along_the_heading_at_both_zoom_levels() {
         }
         assert!((43. ..47.).contains(&reach), "{reach}");
         painter.ink.finish(&mut mesh);
+    }
+}
+
+#[test]
+fn tactical_artillery_close_view_keeps_the_interior_clear() {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    g.zoom = g.zoom_for_width(230.);
+    g.focus_point([0., 0.]);
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all());
+    let mut painter = Painter::begin(&g, &mut mesh);
+    painter.hatch_minimum(painter.visible, &[(Vec2::ZERO, 2000. * g.scale())]);
+    assert!(painter.ink.pos.is_empty());
+}
+
+#[test]
+fn ground_attack_dots_leave_space_for_a_friendly_vehicle() {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    g.zoom = g.zoom_for_width(230.);
+    g.focus_point([0., 0.]);
+    let kind = |id: &str| catalog().units.iter().position(|u| u.id == id).unwrap();
+    let gun = Unit {
+        id: 1,
+        hp: 10.,
+        kind: kind("sdf_light_howitzer"),
+        orders: vec![Command::AttackGround([100., 0.])],
+        ..default()
+    };
+    g.view.state.units = vec![
+        gun,
+        Unit {
+            id: 2,
+            hp: 10.,
+            kind: kind("sdf_transport_truck"),
+            pos: [10., 0.],
+            ..default()
+        },
+    ];
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all());
+    let mut painter = Painter::begin(&g, &mut mesh);
+    painter.orders(&g.view.state.units[0], Vec2::ZERO);
+    let xs = painter
+        .ink
+        .pos
+        .iter()
+        .map(|p| p[0] / g.scale())
+        .collect::<Vec<_>>();
+    assert!(xs.iter().all(|x| !(7.5..12.5).contains(x)));
+    assert!(xs.iter().any(|x| (18.0..36.).contains(x)));
+}
+
+#[test]
+fn full_map_perimeters_have_a_dark_rim_on_warm_ground_as_well_as_snow() {
+    for board in [2, 3, 1, 4, 0] {
+        let mut g = Game { board, ..default() };
+        g.launch(Room::Practice);
+        g.view.state.phase = Phase::Playing;
+        g.zoom = 1.;
+        g.focus_point([0., 0.]);
+        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all());
+        let mut painter = Painter::begin(&g, &mut mesh);
+        painter.objectives();
+        assert!(
+            painter
+                .ink
+                .color
+                .iter()
+                .any(|c| (c[0] - 0.04).abs() < 0.001 && (c[2] - 0.095).abs() < 0.001),
+            "no edge on board {board}"
+        );
+    }
+}
+#[test]
+fn a_mixed_haze_batch_preserves_untextured_marks_and_discards_last_frames_clouds() {
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all());
+    let triangle = |ink: &mut Marks| ink.tri(Vec3::ZERO, Vec3::X, Vec3::Z, INK);
+    for plume in [true, false] {
+        let mut ink = Marks::begin(&mut mesh);
+        triangle(&mut ink);
+        if plume {
+            ink.plume(Vec3::ZERO, Vec3::X, Vec3::Y, BONE, 0.8, 0.25);
+        }
+        triangle(&mut ink);
+        ink.finish_haze(&mut mesh);
+        let Some(VertexAttributeValues::Float32x2(uv)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0)
+        else {
+            panic!()
+        };
+        assert_eq!(mesh.count_vertices(), uv.len());
+        assert_eq!(uv.iter().filter(|&&q| q == WHITE_TEXEL).count(), 6);
+        assert_eq!(uv.len(), if plume { 10 } else { 6 });
     }
 }

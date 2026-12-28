@@ -12,7 +12,7 @@ pub use battle::feedback::{
     ShotStage,
 };
 pub use battle::smoke::{GRENADE_RANGE, SmokeCanister, SmokeScreen, smoke_blocks};
-pub use battle::{PendingShell, PendingShot};
+pub use battle::{AircraftFall, PendingCrash, PendingShell, PendingShot};
 pub mod catalog;
 pub mod maps;
 #[cfg(test)]
@@ -79,6 +79,29 @@ pub const INCOME: u32 = 200;
 pub const INCOME_TICKS: u32 = 60 * HZ;
 pub const SCORE_TICKS: u32 = 4 * HZ;
 pub type Point = [f32; 2];
+
+pub const PING_TICKS: u32 = 6 * HZ;
+pub const PING_COOLDOWN: u32 = HZ;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum PingKind {
+    EnemySpotted,
+    ArtilleryHere,
+    Attack,
+    WatchOut,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TeamPing {
+    /// Battle account, normalized to the receiving player's view.
+    pub owner: usize,
+    /// Original player number (zero-based). The room restores lobby IDs.
+    pub sender: usize,
+    pub kind: PingKind,
+    pub pos: Point,
+    /// Measured in host steps because the battle clock stops during deployment.
+    pub age: u32,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Action {
@@ -210,6 +233,10 @@ pub enum Order {
         gate: Option<usize>,
         movement: Travel,
     },
+    Ping {
+        kind: PingKind,
+        pos: Point,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -257,6 +284,10 @@ pub enum WeaponPhase {
 pub struct Unit {
     #[serde(default)]
     pub close: CloseCombat,
+    /// Visible fittings of a shared logistics model. The other side
+    /// receives the model without access to its owner's division or deck.
+    #[serde(default)]
+    pub vanguard_supply: bool,
     pub air_slot: Option<usize>,
     pub id: u32,
     pub team: usize,
@@ -479,6 +510,9 @@ pub struct State {
     pub decks: [Deck; 2],
     pub remaining: [Vec<u32>; 2],
     pub units: Vec<Unit>,
+    /// One transient marker per sender, filtered like friendly units.
+    #[serde(default)]
+    pub pings: Vec<TeamPing>,
     /// Recent launches and strikes authorised for this filtered player view.
     pub combat: Vec<CombatEvent>,
     /// Authoritative flights are private, including in headless matches.
@@ -486,6 +520,11 @@ pub struct State {
     pub pending_shells: Vec<PendingShell>,
     #[serde(skip)]
     pub pending_shots: Vec<PendingShot>,
+    #[serde(skip)]
+    pub pending_crashes: Vec<PendingCrash>,
+    /// Only the trajectories of aircraft observed at the moment of loss.
+    #[serde(default)]
+    pub falls: Vec<AircraftFall>,
     /// Current sightings with hidden endpoints removed.
     #[serde(default)]
     pub shells: Vec<ShellTrace>,
@@ -504,6 +543,9 @@ pub struct State {
     pub combat_history: Option<std::sync::Arc<[CombatHistory; 2]>>,
     pub zones: Vec<Control>,
     pub buildings: Vec<f32>,
+    /// Structural HP lost by authored building, ordered by face (+Z, +X, -Z, -X).
+    #[serde(default)]
+    pub building_damage: std::collections::BTreeMap<usize, [f32; 4]>,
     #[serde(default)]
     pub terrain: maps::Terrain,
     pub defenses: Vec<Defense>,

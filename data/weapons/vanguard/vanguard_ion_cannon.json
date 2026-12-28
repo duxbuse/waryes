@@ -13,5 +13,8 @@
   "supplyCost": 8,
   "id": "vanguard_ion_cannon",
   "isAntiAir": false,
-  "canTargetGround": true
+  "canTargetGround": true,
+  "tags": [
+    "breaching"
+  ]
 }

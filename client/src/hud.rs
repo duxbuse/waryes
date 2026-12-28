@@ -20,7 +20,7 @@ pub(super) use board::roster_area;
 pub(super) use icons::Icon;
 
 pub(super) use board::{hit, mini, over_roster, panel_at, selection_area, target_at};
-pub(super) use interaction::Target;
+pub(super) use interaction::{FieldHover, Target};
 use isle_net::Path;
 use isle_rules::{HZ, Phase, catalog::catalog, maps};
 
@@ -132,6 +132,7 @@ fn color(hex: u32) -> Color {
 
 #[derive(Resource)]
 pub(crate) struct HudAssets {
+    cursors: interaction::OrderCursors,
     icons: Handle<Image>,
     rings: Handle<Image>,
     weapons: Handle<Image>,
@@ -144,7 +145,9 @@ pub fn setup(
     mut fonts: ResMut<Assets<Font>>,
     mut images: ResMut<Assets<Image>>,
 ) {
+    commands.init_resource::<FieldHover>();
     commands.insert_resource(HudAssets {
+        cursors: interaction::OrderCursors::new(&mut images),
         icons: images.add(icons::sheet()),
         rings: images.add(rings::sheet()),
         weapons: images.add(armoury::art::sheet()),
@@ -160,6 +163,7 @@ pub fn setup(
 #[derive(PartialEq)]
 pub(crate) struct Item {
     pub rect: Rect,
+    rotation: Rot2,
     pub action: Option<Action>,
     content: String,
     size: f32,
@@ -223,6 +227,7 @@ impl Layout {
     ) -> &mut Item {
         self.0.push(Item {
             rect: Rect::new(x, y, x + w, y + h),
+            rotation: Rot2::IDENTITY,
             action: None,
             content: text.into(),
             size,
@@ -292,14 +297,14 @@ pub(crate) struct Panels(Vec<(Entity, Entity, Item)>);
 pub fn paint(
     g: Res<Game>,
     assets: Res<HudAssets>,
-    pointer: interaction::Pointer,
+    mut pointer: interaction::Pointer,
     mut slots: Local<Panels>,
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
     mut maps: Local<[Option<Handle<Image>>; maps::COUNT]>,
 ) {
     let mut items = layout(&g);
-    pointer.present(&g, &mut items, &mut commands);
+    pointer.present(&g, &mut items, &assets.cursors, &mut commands);
     rings::update(&items, &slots, &mut images, &assets.rings);
     while slots.0.len() > items.len() {
         commands.entity(slots.0.pop().unwrap().0).despawn();
@@ -349,6 +354,14 @@ pub fn paint(
             },
             BackgroundColor(item.background()),
         ));
+        // Restore the identity when this reusable panel stops being a leader.
+        if item.rotation != Rot2::IDENTITY
+            || previous.is_some_and(|(_, _, last)| last.rotation != Rot2::IDENTITY)
+        {
+            commands
+                .entity(panel)
+                .insert(UiTransform::from_rotation(item.rotation));
+        }
         if item.fill == MENU_SHADE {
             let base = color(INK);
             commands

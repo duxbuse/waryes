@@ -61,7 +61,9 @@ impl Painter<'_> {
         for i in 0..spokes {
             let angle = i as f32 * step + seed;
             let a = p + self.screen_direction(angle) * radius * 0.36;
-            let b = p + self.screen_direction(angle + step * 0.5) * radius;
+            let fold = (angle * 7.71 + seed).fract().abs();
+            let b = p + self.screen_direction(angle + step * (0.26 + 0.35 * fold))
+                * (radius * (0.42 + 0.69 * fold));
             let c = p + self.screen_direction(angle + step) * radius * 0.36;
             self.ink.quad(p, a, b, c, tint);
         }
@@ -175,7 +177,26 @@ impl Painter<'_> {
             let source = e.source.map(|s| projected(s.unit.pos, Some(s.unit)));
             // Only the host can steer a round after launch.
             let impact = effect.visual_impact();
-            let target = impact.map(|i| projected(i.pos, i.unit));
+            // A transport may already be descending when struck. Use the
+            // kill event's recorded height for culling, the missile tip and
+            // the flash. Earlier shots from the same aircraft stay put.
+            let drop = if let Some(unit) = impact
+                .filter(|hit| hit.outcome == Outcome::Destroyed)
+                .and_then(|hit| hit.unit)
+                .filter(|u| u.airborne)
+            {
+                let cruise = models::classify(&catalog().units[unit.kind]).altitude();
+                self.g
+                    .feedback
+                    .burns
+                    .iter()
+                    .find(|b| b.id == e.id)
+                    .and_then(|b| b.fall)
+                    .map_or(0., |fall| (cruise - fall.height) * scale)
+            } else {
+                0.
+            };
+            let target = impact.map(|i| projected(i.pos, i.unit) + depth * (0.75 * drop));
             let source_visible = source.is_some_and(|p| bounds.contains(p));
             // The projectile may land just inside the view when its target
             // is beyond an edge. Allow for the largest aircraft miss offset.
@@ -186,7 +207,9 @@ impl Painter<'_> {
                     effect.impact_age() < crate::feedback::SMOKE_FADE
                 }
                 Flight::Burst { tracers, .. } => {
-                    tracers > 0 && effect.impact_age() < 0.1 + (tracers - 1) as f32 * 0.042
+                    tracers > 0
+                        && effect.impact_age()
+                            < 0.1 + (tracers - 1) as f32 * crate::feedback::TRACER_INTERVAL
                 }
                 Flight::Instant => false,
             };
@@ -216,24 +239,38 @@ impl Painter<'_> {
                 age,
                 seed,
             });
-            let strike = impact.map(|hit| Strike::new(self, hit, shot.as_ref(), seed));
+            let strike = impact.map(|hit| {
+                let mut point = Strike::new(self, hit, shot.as_ref(), seed);
+                point.pos.y -= drop;
+                point
+            });
+            let exposure = match &shot {
+                Some(s) if s.kind == Sound::Flamer => projectiles::FLAME_DURATION,
+                Some(s) if catalog().units[s.launch.unit.kind].id == "sdf_orbital_lance_strike" => {
+                    0.41
+                }
+                _ => 0.115,
+            };
             if let Some(s) = &shot
-                && (travelling || age < 0.115 && (s.kind.heavy() || !overview))
+                && (travelling || age < exposure && (s.kind.heavy() || !overview))
             {
                 let end = strike
                     .filter(|_| travelling || !overview && hit_visible)
                     .map(|point| point.pos);
                 if travelling && let Some(end) = end {
-                    self.projectile(s, end, air);
+                    self.projectile(e.id, s, end, air);
                 }
-                if age < 0.115 && s.launch.stage != isle_rules::ShotStage::Landed {
+                if age < exposure && s.launch.stage != isle_rules::ShotStage::Landed {
                     self.fire(s, end, source_visible, air);
                 }
             }
             if let (Some(hit), Some(point)) = (impact, strike) {
                 if !hit_visible
                     || overview
-                        && !matches!(hit.outcome, Outcome::Destroyed | Outcome::Detonation { .. })
+                        && !matches!(
+                            hit.outcome,
+                            Outcome::Destroyed | Outcome::Detonation { .. } | Outcome::Crash { .. }
+                        )
                 {
                     continue;
                 }
@@ -242,21 +279,32 @@ impl Painter<'_> {
                     continue;
                 }
                 match hit.outcome {
-                    Outcome::Detonation { kind, radius } => {
-                        let tint = match kind {
-                            ShellKind::Plasma => PLASMA,
-                            ShellKind::Ion => vec3(2.6, 0.8, 8.),
+                    Outcome::Detonation { radius, .. } | Outcome::Crash { radius } => {
+                        let tint = match hit.outcome {
+                            Outcome::Detonation {
+                                kind: ShellKind::Plasma,
+                                ..
+                            } => PLASMA,
+                            Outcome::Detonation {
+                                kind: ShellKind::Ion,
+                                ..
+                            } => vec3(2.6, 0.8, 8.),
                             _ => FIRE,
                         };
                         let ground = self.ground(Vec2::from(hit.pos) * scale);
+                        let metres = f32::from(radius);
+                        // At map scale keep the charge readable without drawing a
+                        // second tactical range ring over the real blast footprint.
+                        let width = if matches!(hit.outcome, Outcome::Crash { .. }) {
+                            0.56
+                        } else {
+                            0.34
+                        };
+                        let size =
+                            (metres * width * scale).max(self.pixel * (4.8 + metres * 0.085));
                         let centre = ground + self.eye * 1.02;
-                        let radius = f32::from(radius) * scale;
-                        let size = (radius * 0.24).max(self.pixel * 4.);
-                        air.flash(ground, radius, tint, (1. - 4. * t).max(0.));
-                        self.impact(hit, centre, size, t, seed, tint);
-                        if radius > 5. * self.pixel && t < 0.65 {
-                            self.blast_dust(centre, radius / 2.28, t / 0.65, seed);
-                        }
+                        air.flash(ground, metres * scale, tint, (1. - 9. * t).max(0.).powi(2));
+                        self.impact(hit, (centre, size), t, seed, tint, air);
                         continue;
                     }
                     Outcome::Miss => {
@@ -272,22 +320,17 @@ impl Painter<'_> {
                 }
                 let (p, k) = (point.pos, point.size);
                 let tint = shot.as_ref().map_or(FIRE, Shot::tint);
-                if hit.outcome >= Outcome::Penetration && !hit.unit.is_some_and(|u| u.airborne) {
-                    let power = if hit.outcome == Outcome::Destroyed {
-                        1.
-                    } else {
-                        0.44
-                    };
-                    let ground = self.ground(Vec2::from(hit.pos) * scale);
-                    air.flash(ground, k * power * 9., tint, (1. - t * 3.) * power);
-                }
-                self.impact(hit, p, k, t, seed, tint);
+                self.impact(hit, (p, k), t, seed, tint, air);
             }
         }
     }
 
-    // Immediate weapons keep their short terminal stroke. Moving rounds
-    // draw their own path and share only the muzzle flash.
+    fn muzzle(&self, launch: Launch) -> Option<Vec3> {
+        self.muzzles.get(&(launch.unit.id, launch.slot)).copied()
+    }
+
+    // Beams and jets need both observed endpoints. Moving rounds draw
+    // their own path and share only the muzzle flash.
     fn fire(
         &mut self,
         shot: &Shot,
@@ -297,9 +340,49 @@ impl Painter<'_> {
     ) {
         use Sound::*;
         let src = shot.launch;
+        // The uplink is a designator. The visible energy arrives above the
+        // confirmed impact, without drawing a line back to the observer.
+        if catalog().units[src.unit.kind].id == "sdf_orbital_lance_strike" {
+            if let Some(point) = end {
+                // A rapidly cooling core leaves a brief contracting corona
+                // only where the strike is already visible to this player.
+                let t = (shot.age / 0.41).clamp(0., 1.);
+                let fade = (1. - t).powi(2);
+                for i in 0..6 {
+                    let (z, x) = (i as f32 * std::f32::consts::TAU / 6. + t * 0.75).sin_cos();
+                    let radial = vec3(x, 0., z) * self.pixel * (9. + 17. * t);
+                    self.ink.line(
+                        point + radial,
+                        point + radial * 1.42,
+                        self.pixel * fade * 2.,
+                        self.glow(PLASMA * fade),
+                    );
+                }
+                let top = point + Vec3::Y * 184. * self.g.scale();
+                let width = self.pixel * fade.sqrt() / (1. + 4. * t);
+                self.ink
+                    .line(top, point, width * 9., self.glow(PLASMA * fade));
+                self.ink.line(
+                    top + self.eye * 0.004,
+                    point + self.eye * 0.004,
+                    width * 3.,
+                    self.glow(WHITE * fade),
+                );
+                self.burst(point, 18. * width, self.glow(PLASMA * fade), 9, shot.seed);
+            }
+            return;
+        }
         let heavy = shot.kind.heavy();
         let energy = matches!(shot.kind, Energy | Lance);
         let rocket = matches!(shot.kind, Launcher | Missile);
+        let (origin, k) = self.contact(src.unit.pos, Some(src.unit));
+        let mut muzzle = self.muzzle(src).unwrap_or(origin);
+        if shot.kind == Flamer
+            && let Some(end) = end
+        {
+            self.flame_stream(shot, muzzle, end, air);
+            return;
+        }
         let life = if rocket {
             0.115
         } else if heavy {
@@ -311,19 +394,21 @@ impl Painter<'_> {
         if fade <= 0. || matches!(shot.kind, Melee | Bomb) {
             return;
         }
-        let (origin, k) = self.contact(src.unit.pos, Some(src.unit));
-        let mut muzzle = self
-            .muzzles
-            .get(&src.unit.id)
-            .copied()
-            .filter(|_| src.slot == 0)
-            .unwrap_or(origin);
         let tint = self.glow(shot.tint());
         // Limit close-up muzzle bloom so the barrel and first few metres of
         // the round remain visible even on the narrowest inspection camera.
+        // The longest jet reaches 2.5 radii from the muzzle. Keep its
+        // bright core on the barrel even with a crew vehicle just ahead.
+        let radius_limit = if heavy && !src.unit.airborne {
+            let side = self.g.state().side(src.unit.owner);
+            let gap = clearance(&self.hulls, self.eye, src.unit.id, side, muzzle);
+            (0.4 * gap).max(4. * self.pixel)
+        } else {
+            f32::INFINITY
+        };
         let radius = (k * if heavy { 2.8 } else { 1.4 })
             .min(self.pixel * if heavy { 29. } else { 14. })
-            * fade;
+            .min(radius_limit);
         if let Some(end) = end {
             let dir = (end - origin).normalize_or_zero();
             if muzzle == origin {
@@ -334,63 +419,22 @@ impl Painter<'_> {
             let side = axis.cross(self.eye).normalize_or_zero();
             let width = self.pixel * if heavy { 2.2 } else { 1.25 } * fade.sqrt();
             let distance = span.length();
-            let rise = match shot.kind {
-                Mortar => 1.5,
-                Artillery => 0.63,
-                _ => 0.,
-            };
-            let reach = match shot.kind {
-                Lance => 200.,
-                Energy => 62.,
-                Flamer => 52.,
-                Artillery | Mortar => 45.,
-                Cannon => 58.,
-                _ => 27.,
-            };
-            let length = if energy {
-                distance
-            } else {
-                distance.min(reach * self.pixel) * fade
-            };
-            let tail = end - axis * length;
-            if shot.kind == Flamer {
-                for i in 0..8 {
-                    let t = i as f32 / 7.;
-                    let drift = (shot.age * 20. + i as f32 + shot.seed).sin() * t;
-                    let p = tail.lerp(end, t) + side * width * drift;
-                    let heat = vec3(3.6, 1.28 - t, 0.08) * fade;
-                    self.puff(p, width * (1.4 + t * 3.4), heat, drift);
-                }
-            } else if energy && matches!(shot.flight, Flight::Instant) {
-                self.ink.line(tail, end, 1.75 * width, tint);
+            if energy && matches!(shot.flight, Flight::Instant) {
+                self.ink.line(muzzle, end, 1.75 * width, tint);
                 self.ink.line(
-                    tail + self.eye * 0.002,
+                    muzzle + self.eye * 0.002,
                     end + self.eye * 0.002,
                     width * 0.65,
                     self.glow(WHITE),
                 );
-            } else if !rocket && rise == 0. && matches!(shot.flight, Flight::Instant) {
+            } else if !rocket
+                && !matches!(shot.kind, Mortar | Artillery)
+                && matches!(shot.flight, Flight::Instant)
+            {
+                let reach = if shot.kind == Cannon { 58. } else { 27. };
+                let tail = end - axis * distance.min(reach * self.pixel) * fade;
                 self.ink
                     .tri(tail, end + side * width, end - side * width, tint);
-            }
-            if source_visible && heavy {
-                // Flash from the moving barrel, flaring along its bore.
-                let bore = (axis + (self.rotation * UP) * rise).normalize_or_zero();
-                let nose =
-                    muzzle + bore * (radius * if energy { 4. } else { 2.5 }).min(distance * 0.4);
-                self.ink.tri(
-                    muzzle + side * radius * 0.55,
-                    muzzle - side * radius * 0.55,
-                    nose,
-                    tint,
-                );
-                if matches!(shot.kind, Cannon | Artillery) {
-                    for sign in [-1., 1.] {
-                        let jet = muzzle + side * radius * sign * 1.7;
-                        self.ink
-                            .tri(muzzle, muzzle + axis * radius * 0.72, jet, tint);
-                    }
-                }
             }
         }
         if source_visible {
@@ -398,122 +442,502 @@ impl Painter<'_> {
                 let ground = self.ground((muzzle - self.eye * 1.02).xz());
                 air.flash(ground, k * 6., shot.tint(), fade * 0.48);
             }
-            self.burst(muzzle, radius, tint, if energy { 4 } else { 6 }, shot.seed);
-            if heavy {
-                self.burst(
-                    muzzle + self.eye * 0.003,
-                    radius * 0.62,
-                    self.glow(WHITE),
-                    5,
-                    shot.seed,
-                );
+            if let Some(end) = end
+                && !rocket
+            {
+                self.discharge(shot, muzzle, end, radius, fade, air);
+            } else {
+                // No directional geometry from a partial contact. Rockets
+                // light the tube briefly before the exhaust takes over.
+                self.puff(muzzle, radius * 0.58 * fade, tint, shot.seed);
             }
         }
     }
 
-    fn impact(&mut self, hit: Impact, p: Vec3, k: f32, t: f32, seed: f32, tint: Vec3) {
-        let detail = self.g.metres_per_pixel() < 12.;
-        let w = (k * 0.14).max(self.pixel);
-        let airborne = hit.unit.is_some_and(|u| u.airborne);
+    fn impact(
+        &mut self,
+        hit: Impact,
+        (p, k): (Vec3, f32),
+        t: f32,
+        seed: f32,
+        tint: Vec3,
+        air: &mut atmosphere::Air,
+    ) {
+        let metre = self.g.scale();
         let lost = hit.outcome == Outcome::Destroyed;
-        let scale = if lost { 4.2 } else { 2.3 } * k;
-        let flash = (1. - t * if lost { 4. } else { 2.5 }).max(0.);
-        if detail {
-            // Broken, rising smoke silhouette behind the hot core.
-            for i in 0..3 {
-                let drift =
-                    self.screen_direction(seed + i as f32 / 3.) * 0.42 + (self.rotation * UP);
-                let centre = p - self.eye * 0.01 + drift * scale * (0.35 + 1.7 * t);
-                let radius = (0.44 + t) * (1. - t) * scale;
-                let tint = Vec3::splat(0.044 + 0.028 * i as f32 + 0.07 * t);
-                self.puff(centre, radius, tint, seed);
-            }
-            if !airborne && lost {
-                let floor = self.ground(Vec2::from(hit.pos) * self.g.scale()) + self.eye * 1.015;
-                if t < 0.42 {
-                    self.blast_dust(floor, scale, t / 0.42, seed);
-                }
-                if hit
+        let crash = matches!(hit.outcome, Outcome::Crash { .. });
+        let shell = crash || matches!(hit.outcome, Outcome::Detonation { .. });
+        let airborne = hit.unit.is_some_and(|u| u.airborne);
+        let material = if shell && !self.g.map().ground(hit.pos) {
+            Ejecta::Water
+        } else if hit.unit.is_none() && !shell {
+            Ejecta::Masonry
+        } else if crash
+            || lost
+                && hit
                     .unit
-                    .is_some_and(|u| !catalog().units[u.kind].can_be_transported)
-                {
-                    self.fragments(floor, scale, t, seed);
-                }
-            }
-            if lost && t < 0.5 {
-                for i in 0..5 {
-                    let ray = self.screen_direction(seed + i as f32 / 5.);
-                    let centre = p + (ray * (0.36 + 0.6 * t) + (self.rotation * UP) * t) * scale;
-                    let tint = self.glow(vec3(3., 0.64, 0.06) * (1. - 2. * t));
-                    self.puff(centre, scale * (0.54 - 1.08 * t), tint * 0.72, seed);
-                }
-            }
+                    .is_some_and(|u| !models::classify(&catalog().units[u.kind]).squad())
+        {
+            Ejecta::Metal
+        } else {
+            Ejecta::Soil
+        };
+        let blast = shell || material == Ejecta::Metal;
+        let radius = if shell {
+            k
+        } else if blast {
+            (k * 3.35).min((metre * 27.).max(self.pixel * 7.))
+        } else {
+            // The hit is local to the plate. A penetration on a carrier
+            // should not bloom to cover the whole chassis.
+            (k * 1.45).min((metre * 4.5).max(self.pixel * 3.))
+        };
+        let site = if let Some(u) = hit
+            .unit
+            .filter(|u| lost && catalog().units[u.kind].category == "RAIL")
+        {
+            freight::engine_anchor(
+                self.g,
+                u.owner,
+                hit.pos,
+                t * crate::feedback::GROUND_LOSS_DURATION,
+            )
+        } else {
+            Vec2::from(hit.pos)
+        };
+        let floor = self.ground(site * metre);
+        let centre = if site != Vec2::from(hit.pos) {
+            p + floor - self.ground(Vec2::from(hit.pos) * metre)
+        } else {
+            p
+        };
+        // A shell already illuminates the terrain at its point of impact.
+        // Masonry breaks into cool dust, even when several roofs give way.
+        if !airborne && !shell && material != Ejecta::Masonry {
+            let energy = if blast { 0.83 } else { 0.35 };
+            air.flash(floor, radius * 2.6, tint, (1. - t * 6.).max(0.) * energy);
         }
-        if flash > 0. {
-            self.burst(p, scale * flash, self.glow(tint), 7, seed);
-            self.burst(
-                p + self.eye * 0.005,
-                scale * 0.58 * flash,
-                self.glow(WHITE),
-                5,
+
+        if lost && material == Ejecta::Masonry {
+            self.collapse_dust(
+                hit.pos,
+                t * crate::feedback::GROUND_LOSS_DURATION,
                 seed,
+                air,
             );
         }
-        if lost && t < 0.65 {
-            for i in 0..if detail { 9 } else { 5 } {
-                let ray = self.screen_direction(seed + i as f32 * 0.382);
-                let centre = p + (ray * (0.52 + t * 2.4) - (self.rotation * UP) * t * t) * scale;
-                self.ink.line(
-                    centre,
-                    centre + ray * scale * 0.35,
-                    w * (1. - t),
-                    self.glow(FIRE * (0.65 - t)),
+        let detail = radius > 10. * self.pixel && self.metres_per_pixel < 3.5;
+        let cool = if airborne && lost {
+            0.22
+        } else if shell {
+            0.29
+        } else {
+            0.42
+        };
+        let heat = (1. - t / cool).max(0.);
+        if detail {
+            if blast && (material != Ejecta::Water || crash) {
+                let roll = (seed
+                    + 0.127
+                        * hit.unit.map_or(8., |unit| {
+                            models::classify(&catalog().units[unit.kind]).metres()
+                        }))
+                .fract();
+                self.fireball(centre, radius, t, roll, tint, air);
+                if shell && material == Ejecta::Soil {
+                    self.earth_column(centre, radius, t, roll, air);
+                } else if !airborne && radius > 21. * metre && (0.16..0.89).contains(&t) {
+                    // Secondary ignition vents from a separate compartment.
+                    let (s, c) = (roll * std::f32::consts::TAU).sin_cos();
+                    let offset = vec3(c, 0.27, -s) * radius * 0.46;
+                    self.fireball(
+                        centre - offset,
+                        radius * 0.61,
+                        (t - 0.16) / 0.73,
+                        1. - roll,
+                        tint,
+                        air,
+                    );
+                }
+            } else {
+                air.impact_smoke(centre - self.eye * 0.01, self.rotation, radius, t, seed);
+            }
+            if !airborne && material != Ejecta::Masonry && (shell || lost) {
+                self.blast_dust(floor + self.eye * 1.015, radius, t, seed, material, air);
+            }
+            if blast {
+                // Carried fragments follow the same filtered path as the
+                // wreck. Detached debris in an isolated flash just drops.
+                let mut debris = centre;
+                if let Some(unit) = hit.unit.filter(|u| u.airborne) {
+                    if let Some((fall, age)) = self
+                        .g
+                        .feedback
+                        .burns
+                        .iter()
+                        .find_map(|b| b.fall.filter(|f| f.id == unit.id).map(|f| (f, b.age)))
+                    {
+                        let Some(point) = wrecks::airframe(self.g, fall, age) else {
+                            return;
+                        };
+                        debris = point + self.eye * 1.02 + Vec3::Y * k;
+                    } else {
+                        let age = t * crate::feedback::AIR_LOSS_DURATION;
+                        debris.y -= (6. + 4.905 * age) * age * metre;
+                    }
+                }
+                self.fragments(debris, radius, t, seed, material, airborne);
+            }
+        }
+        if heat > 0. || blast && t < 0.59 {
+            let quiet = self.g.settings.reduced_flashes;
+            let hot = match material {
+                Ejecta::Masonry => vec3(0.54, 0.46, 0.33),
+                Ejecta::Water => vec3(0.69, 0.82, 0.91),
+                _ if quiet => self.glow(tint) * 0.72,
+                _ => tint,
+            };
+            let core = if quiet || material == Ejecta::Masonry {
+                hot
+            } else {
+                WHITE
+            };
+            self.impact_sparks(
+                (centre, radius),
+                (hot, core),
+                t,
+                heat,
+                seed,
+                (detail, blast),
+            );
+        }
+    }
+
+    fn collapse_dust(&self, pos: Point, age: f32, seed: f32, air: &mut atmosphere::Air) {
+        let metre = self.g.scale();
+        if self.metres_per_pixel < 3.5
+            && let Some(id) = self.g.map().structure_at(pos)
+            && let Some((pos, size, _)) = self.g.map().roof(id)
+        {
+            let half = Vec2::from(size) * 0.5;
+            // Sample the ground at each bank. Dust on the back side of
+            // the building should be hidden by the walls still standing.
+            for bank in 0..16 {
+                if let Some((offset, width, opacity)) = collapse_bank(half, bank, age, seed) {
+                    let ground = self.ground((Vec2::from(pos) + offset) * metre);
+                    let r = width * metre;
+                    let colour = vec3(0.42, 0.37, 0.31);
+                    air.cloud(ground + Vec3::Y * (r * 0.19), r, colour, opacity);
+                }
+            }
+        }
+    }
+
+    // Use only the recorded contact as a centre. Shots from the fog
+    // produce the same short spray, with no inferred incoming bearing.
+    fn impact_sparks(
+        &mut self,
+        (centre, radius): (Vec3, f32),
+        (hot, core): (Vec3, Vec3),
+        t: f32,
+        heat: f32,
+        seed: f32,
+        (detail, blast): (bool, bool),
+    ) {
+        let count = if !detail {
+            6
+        } else if blast {
+            24
+        } else {
+            10
+        };
+        let reach = if detail { 1.95 } else { 1.05 };
+        for i in 0..count {
+            let f = i as f32;
+            let strength = (seed * 4.73 + f * 0.618).fract();
+            let u = t / (0.34 + strength * 0.25);
+            if u >= 1. {
+                continue;
+            }
+            let angle = seed + f * 0.463 + strength * 0.18;
+            let (s, c) = (angle * std::f32::consts::TAU).sin_cos();
+            let ray = vec3(c, 0., s);
+            let rise = (seed + f * 0.41).fract();
+            let arc = |x: f32| {
+                let lift = 4. * x * (1. - x) * (0.13 + 0.88 * rise);
+                centre + (ray * ((0.08 + x) * (0.35 + strength) * reach) + Vec3::Y * lift) * radius
+            };
+            let head = arc((u + 0.065).min(1.));
+            let tail = arc((u - 0.035 * (1. - u)).max(0.));
+            let energy = (heat * (1. + strength)).min(1.);
+            let colour = vec3(0.19, 0.11, 0.066).lerp(hot.lerp(core, rise * heat), energy);
+            let width = (self.pixel * 1.7).max(radius * 0.024) * (1. - u) * (0.55 + rise);
+            let edge = (head - tail).cross(self.eye).normalize_or_zero() * width;
+            self.ink
+                .tri(tail, head - edge * 0.57, head + edge * 0.57, colour);
+        }
+        // Retain a compact, broken core in the opaque batch. It is the
+        // fallback when zoom, Low quality, or the soft-particle cap
+        // removes the surrounding gas.
+        if heat > 0. {
+            let span = radius * heat * if detail { 0.135 * heat } else { 0.71 };
+            for i in 0..5 {
+                let a = seed + i as f32 * 0.382;
+                let ray = self.screen_direction(a);
+                let r = span * (0.32 + 0.35 * (a * 3.7).fract());
+                let pos = centre + (ray * 0.43 + Vec3::Y * t) * span + self.eye * (0.004 * a);
+                self.puff(pos, r, hot.lerp(core, (a * 2.7).fract()) * heat, a);
+            }
+        }
+    }
+
+    // The initial impulse spreads rapidly. Compartments ignite at different
+    // times, then roll up through the soot and travel with the wind. The
+    // cooler outer layer surrounds each pocket of burning gas.
+    fn fireball(
+        &self,
+        p: Vec3,
+        radius: f32,
+        t: f32,
+        seed: f32,
+        tint: Vec3,
+        air: &mut atmosphere::Air,
+    ) {
+        let wind = vec3(0.54, 0., 0.84);
+        let energy = tint.z > tint.x;
+        let quiet = self.g.settings.reduced_flashes;
+        let flame = if energy {
+            tint * 0.62
+        } else {
+            vec3(4.6, 0.48, 0.038)
+        };
+        let core = if energy {
+            WHITE.lerp(tint, 0.38)
+        } else {
+            vec3(8., 2.8, 0.47)
+        };
+        let soot = if energy {
+            vec3(0.046, 0.08, 0.12)
+        } else {
+            vec3(0.032, 0.024, 0.022)
+        };
+        let hot = |colour| {
+            if quiet {
+                self.glow(colour) * 0.72
+            } else {
+                colour
+            }
+        };
+        // The short incandescent centre occludes the newly excavated
+        // ground while the cooler outer material is still accelerating.
+        if t < 0.16 {
+            let flash = 1. - t / 0.16;
+            air.billow(
+                p,
+                radius * (0.70 + t),
+                hot(core),
+                0.90 * flash,
+                Some(6. * seed + t),
+            );
+        }
+        let rise = 1. - (1. - t).powi(3);
+        let fade = (1. - t).powf(1.4);
+        for i in 0..9 {
+            let f = i as f32;
+            let n = (seed * 1.71 + f * 0.618).fract();
+            let phase = (seed * 9.3 + f * 0.373).fract();
+            let u = (t - phase * 0.055).max(0.);
+            let turn = (seed + f * 0.382) * std::f32::consts::TAU + u * (n - 0.5) * 2.6;
+            let (s, c) = turn.sin_cos();
+            let out = (0.09 + 0.64 * rise.sqrt()) * (0.56 + phase);
+            let y = (0.15 + n * 1.48) * (0.22 * rise + t);
+            let offset = vec3(c * out, y, s * out) + wind * (t * t * 1.3);
+            let at = p + offset * radius;
+            let r = radius * (0.28 + phase * 0.24 + rise * (0.27 + n * 0.36));
+            let heat = (1. - u / (0.16 + n * 0.23)).max(0.);
+            let ash = soot + vec3(0.19, 0.17, 0.14) * (0.23 * n + 0.72 * t);
+            air.billow(
+                at,
+                r * 1.35,
+                ash.lerp(hot(flame), 0.14 * heat * heat),
+                fade * 0.88,
+                Some(turn + t * (n - 0.55) * 4.),
+            );
+            if heat > 0. {
+                let curl = vec3(-s, 0.55, c) * r * (0.15 + 0.32 * rise);
+                let light = flame.lerp(core, heat * heat);
+                air.billow(
+                    at + curl,
+                    r * (0.51 + 0.42 * heat),
+                    hot(light),
+                    heat * 0.87,
+                    Some(-turn + t * 3.6),
                 );
             }
         }
     }
 
-    fn blast_dust(&mut self, floor: Vec3, scale: f32, t: f32, seed: f32) {
-        let ring = Base::flat(floor, scale);
-        let radius = 0.36 + 1.92 * t.sqrt();
-        for i in 0..8 {
-            let turn = seed + i as f32 * 0.125;
-            let (s, c) = (turn * std::f32::consts::TAU).sin_cos();
-            let tint = vec3(0.46, 0.34, 0.23) * (1. - 0.66 * t);
-            let r = radius * (0.95 + 0.08 * (s * 15.).sin());
-            ring.arc(&mut self.ink, r, 0.15 * (1. - t), turn..turn + 0.082, tint);
-            let dust = ring.at(s * r, -c * r) + Vec3::Y * scale * t * 0.24;
-            self.puff(dust, scale * (0.13 + t * 0.18) * (1. - t), tint, turn);
+    // A charge in soil drives a steep fan of clods behind the luminous
+    // front. The tips decelerate, leaving denser material at the base.
+    fn earth_column(&self, p: Vec3, r: f32, t: f32, seed: f32, air: &mut atmosphere::Air) {
+        for i in 0..7 {
+            let n = i as f32;
+            let speed = (seed * 3.1 + n * 0.618).fract();
+            let u = t / (0.55 + speed * 0.45);
+            if u >= 1. {
+                continue;
+            }
+            let a = (n * 0.382 + seed) * std::f32::consts::TAU;
+            let axis = vec3(a.cos(), 0., a.sin());
+            let height = u * (1. - u) * (2.4 + 6.5 * speed);
+            let spread = (0.4 + (seed + 7.6 * speed).fract()) * u.sqrt() * 1.6;
+            for j in 0..3 {
+                let f = 0.44 + j as f32 * 0.28;
+                let at = p + (axis * spread + Vec3::Y * height) * f * r;
+                let size = r * (0.46 - f * 0.29 + 0.41 * u);
+                let tint = vec3(0.19, 0.13, 0.086) * (0.67 + 0.44 * speed + 0.98 * u);
+                air.billow(
+                    at,
+                    size,
+                    tint,
+                    (u * 13.).min(1.) * (1. - u).powi(2),
+                    Some(a + f * 2.6 + 1.5 * u),
+                );
+            }
         }
     }
 
-    fn fragments(&mut self, floor: Vec3, scale: f32, t: f32, seed: f32) {
-        // Distinct flight times and spin, but identical trajectories on every
-        // redraw of a paused frame. Each chip drops back onto the ground plane.
-        for i in 0..8 {
+    fn blast_dust(
+        &mut self,
+        floor: Vec3,
+        radius: f32,
+        t: f32,
+        seed: f32,
+        material: Ejecta,
+        air: &mut atmosphere::Air,
+    ) {
+        let water = material == Ejecta::Water;
+        let dust = match material {
+            Ejecta::Water => vec3(0.66, 0.86, 0.98),
+            Ejecta::Masonry => vec3(0.42, 0.37, 0.31),
+            _ if self.g.map_id() == 3 => vec3(0.73, 0.79, 0.86),
+            _ if self.g.map_id() == 2 => vec3(0.63, 0.32, 0.13),
+            _ => vec3(0.41, 0.28, 0.17),
+        };
+        // Break the pressure front up into dust banks, with separate
+        // velocities for slow dense clumps and the thin leading edge.
+        let reach = if water { 1.25 } else { 2.5 };
+        for i in 0..12 {
+            let n = i as f32;
+            let lift = (seed * 6.63 + n * 0.7549).fract();
+            let speed = (seed + n * 0.618).fract();
+            let u = t / (0.55 + lift * 0.45);
+            if u >= 1. {
+                continue;
+            }
+            let (s, c) = ((seed + n * 0.382 + lift * 0.053) * std::f32::consts::TAU).sin_cos();
+            let spread = reach * (0.09 + u.sqrt()) * (0.44 + speed * 0.68);
+            let y = if water {
+                6. * u * (1. - u)
+            } else {
+                u * (0.15 + lift * 0.66)
+            };
+            let p = floor + vec3(c * spread, y, s * spread) * radius;
+            let r = radius * (0.17 + speed * 0.23 + u * 0.59);
+            air.billow(
+                p,
+                r * 1.14,
+                dust * (0.56 + lift * 0.66),
+                0.78 * (1. - u),
+                Some(n * 2.4 + lift + u * 1.13),
+            );
+        }
+    }
+
+    fn fragments(
+        &mut self,
+        p: Vec3,
+        radius: f32,
+        t: f32,
+        seed: f32,
+        material: Ejecta,
+        airborne: bool,
+    ) {
+        let metal = material == Ejecta::Metal;
+        let spray = material == Ejecta::Water;
+        for i in 0..if metal { 13 } else { 24 } {
             let n = i as f32;
             let speed = (seed + n * 0.382).fract();
-            let phase = t / (0.58 + speed * 0.37);
+            let shape = (seed * 8.73 + n * 0.7549).fract();
+            let phase = t / (0.56 + speed * 0.43);
             if phase >= 1. {
                 continue;
             }
-            let (s, c) = (seed * std::f32::consts::TAU + n * 2.4).sin_cos();
-            let out = vec3(c, 0., s) * phase * (1.4 + speed * 1.5);
-            let rise = 4. * phase * (1. - phase) * (0.92 + speed * 0.91);
-            let p = floor + (out + Vec3::Y * rise) * scale;
-            let r = scale * (0.1 + 0.055 * speed) * ((1. - phase) * 5.).min(1.);
-            let edge = self.screen_direction(speed + phase * 1.6) * r * 1.4;
-            let corner = edge.cross(self.eye) * 0.65;
-            let heat = self.glow(vec3(6., 1.35, 0.14) * (1. - phase * 1.7).max(0.));
-            self.ink.tri(p - edge, p + corner, p + edge, INK);
-            self.ink.tri(
-                p - edge,
-                p - corner,
-                p + edge,
-                heat.max(vec3(0.21, 0.18, 0.16)),
-            );
+            let angle = seed * std::f32::consts::TAU + n * 2.4 + shape * 0.85;
+            let (s, c) = angle.sin_cos();
+            let radial = vec3(c, 0., s);
+            let drift = (0.48 + speed * 1.65) * phase * (1.23 - 0.23 * phase);
+            let rise = if airborne {
+                (shape - 0.42) * t
+            } else {
+                4. * phase * (1. - phase) * (0.14 + shape * if spray { 1.65 } else { 0.75 })
+            };
+            let centre = p + radius * (radial * drift + Vec3::Y * rise);
+            let size = if metal {
+                0.021 + shape * shape * 0.054
+            } else {
+                0.009 + shape * shape * 0.023
+            };
+            let r = radius * size * ((1. - phase) * 5.).min(1.);
+            let (sin, cos) = (angle + phase * (7. + speed * 16.)).sin_cos();
+            let edge = (radial * cos + Vec3::Y * sin) * r;
+            let cross = radial.cross(Vec3::Y) * r * (0.28 + shape * 0.63);
+            let tip = centre + edge;
+            let base = centre - edge * 0.81;
+            let highlight = if spray {
+                vec3(0.79, 0.92, 1.)
+            } else if metal {
+                let heat = (1. - phase * 3.).max(0.);
+                self.glow(FIRE * heat * heat).max(vec3(0.11, 0.12, 0.14))
+            } else {
+                vec3(0.22, 0.14, 0.082)
+            };
+            self.ink
+                .tri(tip, base, centre - cross, highlight * (0.67 + 0.3 * sin));
+            self.ink.tri(tip, base, centre + cross, highlight * 0.29);
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ejecta {
+    Soil,
+    Water,
+    Metal,
+    Masonry,
+}
+
+// The pressure of a collapsing roof vents through the four walls. Stagger
+// the banks and slow their outward travel as they approach the street.
+fn collapse_bank(half: Vec2, bank: usize, age: f32, seed: f32) -> Option<(Vec2, f32, f32)> {
+    let jitter = (seed * 3.7 + bank as f32 * 0.618).fract();
+    let start = 0.24 + jitter * 0.09;
+    let u = (age - start) / (0.86 - start);
+    if !(0.0..1.).contains(&u) {
+        return None;
+    }
+    let along = (bank % 4) as f32 * 0.5 - 0.75 + 0.24 * (jitter - 0.5);
+    let sign = if bank % 8 < 4 { -1. } else { 1. };
+    let span = half.max_element().clamp(7., 32.);
+    let drift = span * (0.12 + 0.2 * jitter) * u * (2. - u);
+    let offset = if bank < 8 {
+        vec2((half.x + drift) * sign, half.y * along)
+    } else {
+        vec2(half.x * along, (half.y + drift) * sign)
+    };
+    let radius = span * (0.16 + u * 0.32 + jitter * 0.09);
+    let opacity = (u * 8.).min(1.) * (1. - u * u) * 0.83;
+    Some((offset, radius, opacity))
 }
 
 #[cfg(test)]
@@ -809,6 +1233,103 @@ mod tests {
     }
 
     #[test]
+    fn flamer_stream_connects_the_visible_nozzle_to_the_contact_then_clears() {
+        for width in [120., 480.] {
+            let mut g = Game::default();
+            g.launch(Room::Practice);
+            g.view.state.phase = Phase::Playing;
+            g.zoom = g.zoom_for_width(width);
+            g.focus_point([0., 0.]);
+            let gun = CombatUnit {
+                id: 1,
+                owner: 0,
+                airborne: false,
+                pos: [-23., 0.],
+                kind: catalog()
+                    .units
+                    .iter()
+                    .position(|u| u.id == "sdf_engineer")
+                    .unwrap(),
+            };
+            let event = CombatEvent {
+                id: 1,
+                tick: 1,
+                source: Some(Launch::new(gun, 1)),
+                impact: Some(Impact {
+                    pos: [23., 0.],
+                    unit: None,
+                    outcome: Outcome::Unaffected,
+                }),
+            };
+            g.feedback.playback(&[event], 0., true);
+            for age in [0.03, 0.16, 0.31] {
+                g.settings.reduced_flashes = age > 0.1;
+                g.feedback.active[0].age = age;
+                let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all());
+                let mut painter = Painter::begin(&g, &mut mesh);
+                let tip = painter.contact(gun.pos, Some(gun)).0 + Vec3::X * g.scale();
+                painter.muzzles.insert((gun.id, 1), tip);
+                painter.combat(&mut default());
+                painter.ink.finish(&mut mesh);
+                let points = mesh
+                    .attribute(Mesh::ATTRIBUTE_POSITION)
+                    .unwrap()
+                    .as_float3()
+                    .unwrap();
+                if age > 0.3 {
+                    assert!(points.is_empty());
+                    continue;
+                }
+                let bevy::mesh::VertexAttributeValues::Float32x4(colors) =
+                    mesh.attribute(Mesh::ATTRIBUTE_COLOR).unwrap()
+                else {
+                    panic!()
+                };
+                assert!(
+                    colors
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .any(|face| face[0] != face[3])
+                );
+                if g.settings.reduced_flashes {
+                    assert!(colors.iter().flatten().all(|c| (0.0..=1.).contains(c)));
+                }
+                for x in [0., 9., 18., 27., 36., 45.] {
+                    assert!(
+                        points
+                            .iter()
+                            .any(|p| ((p[0] - tip.x) / g.scale() - x).abs() < 3.),
+                        "missing stream at {x} m after {age} s"
+                    );
+                }
+                // The rolling flame must still be wide at ground contact.
+                assert!(points.iter().any(|p| {
+                    (p[0] - tip.x) > 43. * g.scale() && (p[2] - tip.z).abs() > 0.4 * g.scale()
+                }));
+            }
+            for partial in [
+                CombatEvent {
+                    source: None,
+                    ..event
+                },
+                CombatEvent {
+                    impact: None,
+                    ..event
+                },
+            ] {
+                g.feedback.active[0].event = partial;
+                g.feedback.active[0].age = 0.16;
+                let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all());
+                let mut painter = Painter::begin(&g, &mut mesh);
+                painter.combat(&mut default());
+                painter.ink.finish(&mut mesh);
+                assert_eq!(mesh.count_vertices(), 0);
+            }
+        }
+    }
+
+    #[test]
     fn a_mortar_drops_steeply_and_a_flame_broadens_into_a_cone() {
         let extent = |profile, slot, age| {
             let mesh = firing(profile, slot, Some(Outcome::Unaffected), age, true, 1500.);
@@ -890,7 +1411,7 @@ mod tests {
     }
 
     #[test]
-    fn a_laser_miss_on_a_unit_renders_the_same_beam_and_sparks_as_a_glance() {
+    fn laser_misses_clear_the_hull_and_only_glances_reflect() {
         let render = |id, outcome, age| {
             let mut g = Game::default();
             g.launch(Room::Practice);
@@ -944,15 +1465,20 @@ mod tests {
             for age in [0., 0.16, 0.38] {
                 let glance = render(id, Outcome::Glance, age);
                 assert!(!glance.is_empty());
-                assert!(render(id, Outcome::Miss, age) == glance);
+                let miss = render(id, Outcome::Miss, age);
+                assert!(miss != glance);
+                assert!(miss.iter().all(|v| v.x < 60.));
+                if age == 0. {
+                    assert!(miss.iter().any(|v| v.x > 30. && v.z.abs() > 8.));
+                }
             }
         }
-        let sky = render(133, Outcome::Miss, 0.);
+        let sky = render(133, Outcome::Glance, 0.);
         assert!(
             sky.iter().any(|v| v.x > 70. && v.y > 50.),
             "beam stopped at the hull"
         );
-        let ground = render(163, Outcome::Miss, 0.);
+        let ground = render(163, Outcome::Glance, 0.);
         let g = Game::default();
         assert!(
             ground
@@ -1059,6 +1585,159 @@ mod tests {
     }
 
     #[test]
+    fn impact_rubble_dust_reaches_all_four_walls_before_settling() {
+        let half = vec2(22., 10.);
+        assert!(collapse_bank(half, 0, 0.20, 0.31).is_none());
+        assert!(collapse_bank(half, 0, 0.88, 0.31).is_none());
+        for bank in 0..16 {
+            let (offset, radius, opacity) = collapse_bank(half, bank, 0.49, 0.31).unwrap();
+            let wall = offset.abs() - half;
+            assert!(wall.max_element() > 0. && wall.min_element() < 0.);
+            assert!(radius < 12. && (0.1..1.).contains(&opacity));
+        }
+    }
+
+    #[test]
+    fn a_helicopter_shot_during_landing_flashes_at_the_recorded_height() {
+        let mut g = Game::default();
+        g.launch(Room::Practice);
+        g.view.state.phase = Phase::Playing;
+        g.zoom = g.zoom_for_width(300.);
+        let fall = isle_rules::AircraftFall::new(2, g.state().tick, [-3460., 812.], [5., 0.], 8.);
+        g.focus_point(fall.origin);
+        let kind = catalog().units.iter().position(|u| u.helicopter).unwrap();
+        g.view.state.falls.push(fall);
+        g.view.state.combat.push(CombatEvent {
+            id: 71,
+            tick: fall.start,
+            source: None,
+            impact: Some(Impact {
+                pos: fall.origin,
+                unit: Some(CombatUnit {
+                    id: fall.id,
+                    kind,
+                    owner: 1,
+                    airborne: true,
+                    pos: fall.origin,
+                }),
+                outcome: Outcome::Destroyed,
+            }),
+        });
+        g.feedback.update(&g.view.state, 0, 0.);
+        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all());
+        let mut painter = Painter::begin(&g, &mut mesh);
+        let centre = wrecks::airframe(&g, fall, 0.).unwrap()
+            + Vec3::Y * (models::Kind::Lift.metres() * g.scale())
+            + painter.eye * 1.02;
+        painter.combat(&mut default());
+        painter.ink.finish(&mut mesh);
+        let points = mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap();
+        assert!(points.len() > 50);
+        assert!(
+            points
+                .iter()
+                .all(|v| (v[1] - centre.y).abs() < 10. * g.scale())
+        );
+    }
+
+    #[test]
+    fn impact_airborne_loss_leaves_falling_debris_after_the_flash() {
+        let mut g = Game::default();
+        g.launch(Room::Practice);
+        g.view.state.phase = Phase::Playing;
+        g.zoom = g.zoom_for_width(300.);
+        let target = CombatUnit {
+            id: 2,
+            kind: catalog()
+                .units
+                .iter()
+                .position(|u| u.id == "vanguard_raven_hunter")
+                .unwrap(),
+            owner: 1,
+            airborne: true,
+            pos: [0., 0.],
+        };
+        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all());
+        let mut painter = Painter::begin(&g, &mut mesh);
+        let contact = painter.contact(target.pos, Some(target));
+        let hit = Impact {
+            pos: target.pos,
+            unit: Some(target),
+            outcome: Outcome::Destroyed,
+        };
+        painter.impact(hit, contact, 0.8, 0.42, FIRE, &mut default());
+        painter.ink.finish(&mut mesh);
+        let points = mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap();
+        assert!(points.len() >= 12);
+        assert!(points.iter().any(|p| p[1] < contact.0.y - 8. * g.scale()));
+        assert!(points.iter().all(|p| p[1] > contact.0.y - 42. * g.scale()));
+    }
+
+    #[test]
+    fn impact_keeps_mortar_and_heavy_salvo_distinct_at_map_scale() {
+        let mut g = Game::default();
+        g.launch(Room::Practice);
+        g.view.state.phase = Phase::Playing;
+        g.zoom = 1.;
+        let pos = [0., 0.];
+        g.focus_point(pos);
+        let extent = |g: &mut Game, radius, age| {
+            let hit = Impact {
+                unit: None,
+                pos,
+                outcome: Outcome::Detonation {
+                    kind: ShellKind::Howitzer,
+                    radius,
+                },
+            };
+            g.feedback.active = vec![Effect {
+                event: CombatEvent {
+                    id: 3,
+                    tick: 1,
+                    source: None,
+                    impact: Some(hit),
+                },
+                age,
+                flight: Default::default(),
+            }];
+            let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all());
+            let mut painter = Painter::begin(g, &mut mesh);
+            let centre = painter.ground(Vec2::ZERO) + painter.eye * 1.02;
+            let pixel = painter.pixel;
+            painter.combat(&mut default());
+            painter.ink.finish(&mut mesh);
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+                .unwrap()
+                .as_float3()
+                .unwrap()
+                .iter()
+                .map(|&p| {
+                    (Vec3::from(p) - centre)
+                        .reject_from_normalized(OVERLAY)
+                        .length()
+                        / pixel
+                })
+                .fold(0., f32::max)
+        };
+        let light = extent(&mut g, 20, 0.08);
+        let heavy = extent(&mut g, 60, 0.08);
+        assert!(
+            light > 2. && heavy > light * 1.25 && heavy < 16.,
+            "{light} vs {heavy}"
+        );
+        assert!(extent(&mut g, 60, 0.38) > 2.);
+        assert_eq!(extent(&mut g, 60, 1.25), 0.);
+    }
+
+    #[test]
     fn a_miss_kicks_up_dust_and_only_a_confirmed_hit_flashes() {
         assert_eq!(paint(Outcome::Unaffected, true, false, 0.).0, 0);
         let miss = paint(Outcome::Miss, true, false, 0.);
@@ -1095,6 +1774,13 @@ mod tests {
             .iter()
             .map(|&p| (Vec3::from(p) - center) / pixel)
             .collect()
+    }
+
+    #[test]
+    fn close_howitzer_round_stays_visible_without_dwarfing_a_roof() {
+        let points = sighting_pixels(ShellKind::Howitzer, 150., 0., Vec3::X);
+        let length = points.iter().map(|p| p.x.abs()).fold(0., f32::max);
+        assert!((9.0..=34.).contains(&length), "shell length {length} px");
     }
 
     #[test]

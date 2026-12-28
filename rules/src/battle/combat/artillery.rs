@@ -218,7 +218,7 @@ impl State {
         self.pending_shells = shells;
     }
 
-    fn report_impact(&mut self, seen: [bool; 2], impact: Impact) {
+    pub(super) fn report_impact(&mut self, seen: [bool; 2], impact: Impact) {
         if let Some(history) = &mut self.combat_history {
             for (stream, visible) in Arc::make_mut(history).iter_mut().zip(seen) {
                 if visible {
@@ -231,6 +231,52 @@ impl State {
                 }
             }
         }
+    }
+
+    pub(super) fn blast_targets(
+        &self,
+        centre: Point,
+        radius: f32,
+        ground: [bool; 2],
+    ) -> Vec<(Mark, f32, [bool; 2])> {
+        let feedback = self.combat_history.is_some();
+        // Snapshot sight before any casualties. Ground sight alone must
+        // never confirm a concealed occupant or give away a hidden gun.
+        let mut targets = Vec::new();
+        for (j, u) in self.units.iter().enumerate() {
+            if !u.present() || u.airborne() {
+                continue;
+            }
+            let offset = distance(u.pos, centre);
+            if offset >= radius {
+                continue;
+            }
+            let spotted = feedback && self.visible(u);
+            let seen = [0, 1].map(|team| team == u.team || spotted);
+            targets.push((Mark::Unit(j), 1. - offset / radius, seen));
+        }
+        // Occupants receive the protection of intact cover. Apply the
+        // same wave to the nearest wall of each site after its occupants.
+        let map = self.map();
+        let nearby = map.structures_near(centre, radius);
+        for b in nearby
+            .into_iter()
+            .chain(map.site_count()..self.buildings.len())
+        {
+            let Some(site) = self.building(b).filter(|site| site.hp > 0.) else {
+                continue;
+            };
+            let offset = site.distance_to(centre);
+            if offset < radius {
+                let seen = if offset == 0. {
+                    ground
+                } else {
+                    [0, 1].map(|team| feedback && self.observes_ground(team, site.pos))
+                };
+                targets.push((Mark::Structure(b), 1. - offset / radius, seen));
+            }
+        }
+        targets
     }
 
     fn detonate(&mut self, shell: PendingShell) {
@@ -255,45 +301,13 @@ impl State {
         );
 
         let radius = f32::from(radius);
-        // Snapshot sight before any casualties. Ground sight alone must
-        // never confirm a concealed occupant or give away a hidden gun.
-        let mut targets = Vec::new();
-        for (j, u) in self.units.iter().enumerate() {
-            if !u.present() || u.airborne() {
-                continue;
-            }
-            let offset = distance(u.pos, shell.aim);
-            if offset >= radius {
-                continue;
-            }
-            let spotted = feedback && self.visible(u);
-            let seen = [0, 1].map(|team| team == u.team || spotted);
-            targets.push((Mark::Unit(j), 1. - offset / radius, seen));
-        }
-        // Occupants receive the protection of intact cover. Apply the
-        // same wave to the nearest wall of each site after its occupants.
-        let map = self.map();
-        let nearby = map.structures_near(shell.aim, radius);
-        for b in nearby
-            .into_iter()
-            .chain(map.site_count()..self.buildings.len())
-        {
-            let Some(site) = self.building(b).filter(|site| site.hp > 0.) else {
-                continue;
-            };
-            let offset = site.distance_to(shell.aim);
-            if offset < radius {
-                let seen = if offset == 0. {
-                    ground
-                } else {
-                    [0, 1].map(|team| feedback && self.observes_ground(team, site.pos))
-                };
-                targets.push((Mark::Structure(b), 1. - offset / radius, seen));
-            }
-        }
-
+        let excavation = weapon
+            .terrain_destruction
+            .filter(|&r| self.obstructing_hull(shell.aim, r).is_none());
+        let targets = self.blast_targets(shell.aim, radius, ground);
         let rolls: Vec<_> = (0..weapon.count)
             .map(|_| BlastRoll {
+                centre: shell.aim,
                 accuracy: draw(&mut self.rng),
                 penetration: draw(&mut self.rng),
                 critical: draw(&mut self.rng),
@@ -318,7 +332,9 @@ impl State {
                 self.report_impact(seen, Impact { pos, unit, outcome });
             }
         }
-        self.strike_terrain(weapon, shell.aim, ground);
+        if let Some(r) = excavation {
+            self.dig_clear_ground(r, shell.aim, ground);
+        }
     }
 }
 

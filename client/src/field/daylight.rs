@@ -116,6 +116,7 @@ fn daylight_moves_across_the_battlefield_and_peaks_at_midday() {
     let duration = g.state().duration();
     app.init_resource::<Assets<Mesh>>()
         .init_resource::<Assets<StandardMaterial>>()
+        .init_resource::<Assets<finish::Surface>>()
         .init_resource::<Assets<Image>>()
         .insert_resource(g)
         .add_systems(Startup, setup)

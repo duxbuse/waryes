@@ -1,25 +1,43 @@
 # No Sun Tomorrow
 
-Five original instrumental pieces for Stellar Siege. The score, performances and instrument synthesis are in [score.cpp](score.cpp). These are synthesised instruments and wordless vowels. No external recordings or sample libraries are used.
+The five original pieces in Stellar Siege use recorded instruments from [VSCO 2 Community Edition](https://versilian-studios.com/vsco-community/) by Versilian Studios / Sam Gossner and Ivy Audio / Simon Dalzell. The arrangements keep the original tempos, meters and lengths. Players only need the game executable. It embeds [five stereo Vorbis recordings](../../client/music/).
 
-| Track | BPM | Time | Arrangement |
+| Track | Tempo | Length | Arrangement |
 | --- | ---: | ---: | --- |
-| Cold Abbey | 70 | 2:21 | Bell in D, low strings and answering choirs |
-| Iron Procession | 112 | 2:13 | Alternating footsteps, field drums, brass calls and palm-muted chords |
-| Scorched Earth | 168 | 2:10 | Syncopated industrial riffs, double kick and a half-time bass break |
-| Blackwater Vigil | 82 | 2:16 | Hammered strings, cello and voices in three |
-| No Sun Tomorrow | 148 | 2:14 | Choral calls, galloping riffs and a double-time reprise |
+| [Cold Abbey](abbey.py) | 70 BPM | 2:21 | A bell in D opens a hymn for organ, reeds and strings. |
+| [Iron Procession](procession.py) | 112 BPM | 2:13 | The anvil strikes every five beats against a four-beat march. The horns pass the call to the trumpet. |
+| [Scorched Earth](scorch.py) | 168 BPM | 2:10 | Low piano and trembling strings lead into a fast cello riff. Violas take it up an octave after the half-time break. |
+| [Blackwater Vigil](vigil.py) | 82 BPM | 2:16 | The piano and harp trade hands in a waltz. Four bars of woodwinds divide the two string passages. |
+| [No Sun Tomorrow](../../client/music/05-no-sun-tomorrow.ogg) | 148 BPM | 2:14 | Low strings share the gallop. Organ and winds carry the chant, with a one-bar break before the final brass entrance. |
 
-## Tone
+## Render the orchestra
 
-The low register combines a centred bass stop under the choir, plucked roots in the march and waltz, and a separate bass guitar under the fast riffs. The octave, twelfth and fourth harmonic carry the line when a speaker cannot reproduce the fundamental. The attack of the kick stays distinct from the sustained bass. The choir favours its lower voices and the cymbals use less high-frequency noise.
+Run these commands from the workspace root. The offline tools use Python 3 with NumPy, FFmpeg with libsoxr and libvorbis, and FFprobe. For tracks 1–4 the default library is `~/Music/VSCO-2-CE-1.1.0.tar.gz`. To use an extracted copy, pass `--library` with the path to the directory containing the SFZ maps.
 
-A forward and backward low-pass blend narrows the bass while retaining stereo guitars, room reflections and upper voices. That processing runs only during rendering. In the game, the strongest audible shot or warning drives a single reduction in music volume. Faint distant reports leave it unchanged.
+```sh
+# Preview one track and print the individual instrument groups for mixing.
+bash tools/score/render.sh 4 --output .scratch/preview --stems
 
-## Render
+# Update the four arrangements and keep the existing title recording.
+bash tools/score/render.sh
 
-From the workspace root, run `bash tools/score/render.sh` with a C++17 compiler and FFmpeg with libvorbis. Append a track number to rebuild a single piece. The render writes interleaved 48 kHz floating-point masters to `.scratch/game-feel/soundtrack/`, measures integrated loudness and applies a constant gain per track targeting −17 LUFS. The five final stereo Vorbis files live in `client/music/`. Keep those files with the source. A change in encoder version or stream serial can change the file bytes.
+# Update all five with an exported title master from Ardour.
+bash tools/score/render.sh --title-master "/path/to/No Sun Tomorrow - VSCO.wav"
+```
 
-The game embeds the compressed files. It needs neither a compiler for the renderer nor FFmpeg at runtime. [The audio worker](../../client/src/audio/music.rs) decodes one packet at a time. The playlist survives round changes, fades when skipping and pauses while the music or master level is zero. Track selection is session-only. The saved music slider uses the key `score` because older versions already used `music` for ambience.
+The [renderer](render.py) puts working files in `.scratch/orchestra/<number>/`. Each folder contains a 24-bit WAV master and a CSV of the pitched notes, takes and timing. With `--stems`, import the stereo files together at time zero in a 48 kHz session. The hall return is separate. The mix decisions are already in the audio. Leave faders at unity to reproduce the master.
 
-Run `cargo test --locked --release -p stellar-siege -- audio::music hud::preferences` to exercise the player, full-track decoding and settings compatibility.
+Track 5 comes from a separate Ardour session. Its stereo export must include all 80 bars at 148 BPM plus four seconds for the decay. Use `bash tools/score/render.sh 5 --title-master FILE` to update just that recording. A clean checkout includes the finished recording and does not require the production session to build the game.
+
+[The sampler](ensemble.py) reads key ranges, dynamic layers and alternate takes from the instrument maps. [Percussion](percussion.py) uses the original WAV takes for tuned drums, field snare, gong, cymbals and metal. [Mixing](mix.py) places each group in a shared hall and applies the same gain envelope to both channels. The loudness target is −17 LUFS per track.
+
+For comparison, `bash tools/score/render.sh --synth` renders the original [synthesized sketches](score.cpp) to `.scratch/game-feel/soundtrack/` with a C++17 compiler. The game recordings stay in place.
+
+## Verify playback
+
+```sh
+python3 tools/score/check.py
+cargo test --locked --release -p stellar-siege -- audio::music hud::preferences
+```
+
+The first check measures every encoded track, including sample rate, duration, headroom, loudness and the release tail. The game tests cover the [audio worker](../../client/src/audio/music.rs), automatic track changes, looping, fades, alert ducking and saved settings. Rebuild the client after changing the Ogg files.

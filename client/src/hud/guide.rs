@@ -25,7 +25,7 @@ const PAGES: &[Page] = &[
             ),
             (
                 "{Reposition}   /   {Refund}",
-                "Reposition a deployment with {Reposition}. Refund it and its cargo with {Refund} or {RefundAlt}.",
+                "Drag a unit to move it. Use Redeploy ({Reposition}) or Undeploy ({Refund} or {RefundAlt}) for a group.",
             ),
             (
                 "Command units",
@@ -36,7 +36,7 @@ const PAGES: &[Page] = &[
                 "Everyone must ready up. Start empty to save all credits for reinforcements.",
             ),
         ],
-        example: "A unit with a queued route starts moving when the battle begins.",
+        example: "Right-click a unit to refund it with its cargo. Right-click empty ground to plan a route for battle.",
     },
     Page {
         tab: "Objectives",
@@ -79,7 +79,7 @@ const PAGES: &[Page] = &[
             ),
             (
                 "{SelectAll}",
-                "Select all your units. {Cycle} cycles types in a group. {Inspect} inspects a unit.",
+                "Select all units. {Cycle} cycles types in a group. Hold Inspect or {Inspect} to follow a unit.",
             ),
             (
                 "{Save1}   /   {Recall1}",
@@ -95,7 +95,7 @@ const PAGES: &[Page] = &[
             ),
             (
                 "{Pan}   /   Pan",
-                "{Pan} always pans. Middle-drag rotates the camera. {Drag} + middle-drag pans. {ResetView} resets.",
+                "Pan at window edges or with {Pan}. Middle-drag rotates. {Drag} + middle-drag pans. {ResetView} resets.",
             ),
         ],
         example: "Hold {Sight} on a roof for garrison sight. Select a unit for stealth rings. Blue is visible. Red is blocked.",
@@ -110,7 +110,7 @@ const PAGES: &[Page] = &[
             ),
             (
                 "Move and engage",
-                "Right-click to advance and stop to engage. Use {Ground} to target a building with direct fire.",
+                "Right-click to advance and engage. Use {Ground} to target a building. Only heavy hits can break a tier.",
             ),
             (
                 "{Stop}   /   {Fire}",
@@ -122,11 +122,11 @@ const PAGES: &[Page] = &[
             ),
             (
                 "Move   /   {Dig}",
-                "Move infantry to a building to occupy it. {Dig} digs in over {dig} s. {Unload} leaves cover.",
+                "Move infantry into buildings. Walls absorb {wall}% of direct damage. {Dig} digs in over {dig} s. {Unload} exits.",
             ),
             (
                 "Morale",
-                "Even misses lower morale. At {suppressed} or less, units cannot fire. At {route}, they retreat.",
+                "Infantry in cover lose {cover_morale}% less morale, even on misses. Units stop firing at {suppressed} or less and retreat at {route}.",
             ),
         ],
         example: "For a single unit, right-drag from its destination to set facing. Drag from the unit to turn in place.",
@@ -229,16 +229,16 @@ const PAGES: &[Page] = &[
         title: "Play alongside a friend or review a match",
         rows: [
             (
-                "Host",
-                "Choose Play, add friends, then create invites. Share each privately. The host opens deployment.",
+                "Host   /   {Join} to join",
+                "Play → Add friends → Create invites. Share privately. Guests paste an invite with {Join}.",
             ),
             (
-                "{Join}   /   Join",
-                "Paste an invite in the lobby or use {Join} at the main menu. The game picks the connection.",
+                "Team pings",
+                "Point at the field or minimap. {PingEnemy} Enemy spotted · {PingArtillery} Artillery here · {PingAttack} Attack · {PingWatchOut} Watch out",
             ),
             (
-                "{Menu}   /   {Guide}",
-                "{Menu} opens the match menu. {Guide} opens this guide. Online matches continue while you read.",
+                "Match controls",
+                "{Menu} opens the match menu. {Guide} opens this guide. {Diagnostics} shows frame timing.",
             ),
             (
                 "{Pause}   /   {ReplayPause}",
@@ -354,7 +354,7 @@ const PAGES: &[Page] = &[
         rows: [
             (
                 "{Ground}   /   Fire ground",
-                "Aim beyond the red dashes ({minimum}% of range). Guns and mortars fire {guns} rounds, launchers {launchers}.",
+                "Red stripes or a minimum range warning mean too close (under {minimum}%). Cyan marks maximum range. Guns fire {guns} rounds, launchers {launchers}.",
             ),
             (
                 "Counter-battery",

@@ -6,6 +6,9 @@ use glam::Vec2;
 pub(in crate::battle) const DRAWBAR: f32 = 10.5;
 
 impl Unit {
+    /// Centre-to-axle spacing in metres for an attached gun.
+    pub const TOW_SPACING: f32 = DRAWBAR;
+
     pub fn hitched(&self) -> bool {
         self.mounted.is_some() && self.data().towed()
     }

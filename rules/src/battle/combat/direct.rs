@@ -309,9 +309,61 @@ impl State {
         self.pending_shots = shots;
     }
 
+    fn missed_ground(
+        &self,
+        shot: &PendingShot,
+        radius: f32,
+        obstruction: Option<f32>,
+    ) -> Option<Point> {
+        // A dodge can leave the original firing solution on open ground.
+        // Never chase the escaping unit or steer towards its new position.
+        let Some(hull) = obstruction else {
+            return Some(shot.intercept);
+        };
+        // Fall short on the incoming line first. If blocked, search wider
+        // angles in mirrored pairs, favouring the opposite side.
+        // The local seed keeps the match's next accuracy roll untouched.
+        let mut seed = shot.landing ^ shot.gun.id.rotate_left(16);
+        let side = if draw(&mut seed) < 0.5 { -1. } else { 1. };
+        let drift = 0.125 * draw(&mut seed);
+        let near = hull + radius + 2. + 3. * draw(&mut seed);
+        let aim = Vec2::from(shot.intercept);
+        let incoming = aim - Vec2::from(shot.gun.origin);
+        let forward = incoming.normalize_or(Vec2::X);
+        let range = incoming.length();
+        for reach in [near, near + radius + 4.] {
+            for (angle, first) in [
+                (drift, side),
+                (drift + 0.5, -side),
+                (drift + 1., -side),
+                (std::f32::consts::FRAC_PI_2, -side),
+            ] {
+                let (across, short) = angle.sin_cos();
+                if short * reach > range {
+                    continue;
+                }
+                for sign in [first, -first] {
+                    let dir = forward.perp() * (across * sign) - forward * short;
+                    let point = (aim + dir * reach).to_array();
+                    if self.map().ground(point)
+                        && self.map().shore(point) >= 0.
+                        && self.building_at(point).is_none()
+                        && self.obstructing_hull(point, radius).is_none()
+                    {
+                        return Some(point);
+                    }
+                }
+            }
+        }
+        // A packed formation or a blocked map corner can leave no nearby
+        // soil. Never manufacture a second hit or dig through a vehicle.
+        None
+    }
+
     fn land_shot(&mut self, shot: PendingShot, stage: ShotStage) -> Outcome {
         let w = &catalog().units[shot.source.unit.kind].weapons[shot.source.slot];
-        let ground_strike = w.terrain_destruction.is_some() && !shot.airborne_target;
+        let ground_radius = w.terrain_destruction.filter(|_| !shot.airborne_target);
+        let ground_strike = ground_radius.is_some();
         let mark = match shot.aim {
             Aim::Unit(_)
                 if shot.guidance.is_some_and(|g| {
@@ -349,14 +401,55 @@ impl State {
                 .or_else(|| self.building_at(p).map(Mark::Structure))
                 .unwrap_or(Mark::Ground(p)),
         };
-        let reports = self.combat_history.as_ref().map(|_| {
+        let mut impacts = self.combat_history.as_ref().map(|_| {
             let pos = mark.pos(self);
             let target = match mark {
                 Mark::Unit(j) => Some(&self.units[j]),
                 _ => None,
             };
-            let hits = self.observe_impacts(target, pos);
-            [0, 1].map(|team| {
+            self.observe_impacts(target, pos)
+        });
+        // A spotter killed by this impact still witnessed the strike.
+        let excavation =
+            ground_radius.filter(|_| !matches!(mark, Mark::Unit(j) if self.units[j].airborne()));
+        let obstruction = excavation.and_then(|r| self.obstructing_hull(shot.intercept, r));
+        let seen =
+            [0, 1].map(|team| excavation.is_some() && self.observes_ground(team, shot.intercept));
+        let mut outcome = Outcome::Unaffected;
+        for _ in 0..w.count {
+            outcome = outcome.max(self.resolve_impact(shot.gun, mark, shot.range, w, None));
+            if outcome == Outcome::Destroyed {
+                break;
+            }
+        }
+        if let Some(radius) = excavation
+            && outcome == Outcome::Miss
+        {
+            let point = self.missed_ground(&shot, radius, obstruction);
+            // A miss kills no observers. Recheck the displaced point, which
+            // may have crossed a sight line, before changing the terrain.
+            let ground = [0, 1].map(|team| point.filter(|&p| self.observes_ground(team, p)));
+            if let Some(hits) = &mut impacts {
+                // Seeing bare earth may reveal a hole but cannot associate
+                // a hidden intercept with an observed muzzle.
+                for (hit, pos) in hits.iter_mut().zip(ground) {
+                    *hit = hit.and(pos).map(|pos| Impact {
+                        pos,
+                        unit: None,
+                        outcome,
+                    });
+                }
+            }
+            if let Some(pos) = point {
+                self.dig_clear_ground(radius, pos, ground.map(|p| p.is_some()));
+            }
+        } else if let Some(radius) = excavation
+            && obstruction.is_none()
+        {
+            self.dig_clear_ground(radius, shot.intercept, seen);
+        }
+        if let Some(hits) = impacts {
+            let reports = [0, 1].map(|team| {
                 // Only pair an impact with a muzzle this seat saw at launch.
                 let known = team == shot.gun.team || shot.observed;
                 CombatEvent {
@@ -369,24 +462,214 @@ impl State {
                         }),
                     impact: hits[team],
                 }
-            })
-        });
-        // A spotter killed by this impact still witnessed the strike.
-        let excavates = ground_strike && !matches!(mark, Mark::Unit(j) if self.units[j].airborne());
-        let seen = [0, 1].map(|team| excavates && self.observes_ground(team, shot.intercept));
-        let mut outcome = Outcome::Unaffected;
-        for _ in 0..w.count {
-            outcome = outcome.max(self.resolve_impact(shot.gun, mark, shot.range, w, None));
-            if outcome == Outcome::Destroyed {
-                break;
-            }
-        }
-        if excavates {
-            self.strike_terrain(w, shot.intercept, seen);
-        }
-        if let Some(reports) = reports {
+            });
             self.record_discharge(reports, outcome);
         }
         outcome
     }
+}
+
+#[cfg(test)]
+fn incoming_round() -> State {
+    let mut s = State::default();
+    s.enable_combat_feedback();
+    s.phase = Phase::Playing;
+    s.tick = 300 * HZ;
+    s.rng = 4;
+    for (team, name, x) in [
+        (0, "sdf_behemoth", -3555.),
+        (1, "vanguard_hunter_tank", -3460.),
+    ] {
+        let kind = catalog().units.iter().position(|u| u.id == name).unwrap();
+        s.units.push(Unit {
+            id: team as u32 + 1,
+            team,
+            owner: team,
+            kind,
+            pos: [x, 812.],
+            hp: catalog().units[kind].hp,
+            morale: if team == 0 { 52. } else { 100. },
+            ..Default::default()
+        });
+    }
+    s.fire_direct(0, 0, Mark::Unit(1), false);
+    assert!(s.for_seat(0).combat.last().unwrap().impact.is_none());
+    s.tick = s.pending_shots[0].landing;
+    s
+}
+
+#[test]
+fn an_excavating_miss_reports_the_ground_contact_instead_of_a_second_hull_strike() {
+    let mut s = incoming_round();
+    let health = s.units[1].hp;
+    let mut expected = s.rng;
+    draw(&mut expected);
+    let mut unobserved = s.clone();
+    unobserved.combat_history = None;
+    for state in [&mut s, &mut unobserved] {
+        state.land_shots();
+        assert_eq!(state.rng, expected, "scatter must not reroll the match");
+        assert_eq!(state.units[1].hp, health);
+        assert_eq!(state.terrain.craters().len(), 1);
+    }
+    let crater = s.terrain.craters()[0];
+    assert!(
+        distance(crater.pos, s.units[1].pos) > crater.radius + movement::hull_radius(&s.units[1]),
+        "a miss must clear the Hunter's tracks"
+    );
+    assert_eq!(unobserved.terrain.craters()[0], crater);
+    for team in [0, 1] {
+        let report = s.for_seat(team);
+        let impact = report.combat.last().unwrap().impact.unwrap();
+        assert_eq!(impact.outcome, Outcome::Miss);
+        assert_eq!(impact.pos, crater.pos);
+        assert_eq!(
+            impact.unit, None,
+            "a unit mark causes secondary scatter away from the crater"
+        );
+    }
+}
+
+#[test]
+fn a_moving_target_can_leave_the_intercept_or_be_replaced_by_another_hull() {
+    let mut clear = incoming_round();
+    let p = clear.pending_shots[0].intercept;
+    clear.units[1].pos[1] += 60.;
+    let mut blocked = clear.clone();
+    blocked.units.push(Unit {
+        id: 3,
+        pos: p,
+        ..blocked.units[1].clone()
+    });
+    clear.land_shots();
+    assert_eq!(clear.terrain.craters()[0].pos, p);
+    blocked.land_shots();
+    let bowl = blocked.terrain.craters()[0];
+    assert!(distance(bowl.pos, p) > bowl.radius + movement::hull_radius(&blocked.units[2]));
+    assert_eq!(blocked.units[2].hp, clear.units[1].hp);
+}
+
+#[test]
+fn an_unobstructed_short_round_stays_on_the_incoming_line() {
+    let mut s = incoming_round();
+    s.land_shots();
+    let [x, z] = s.terrain.craters()[0].pos;
+    assert!(x > s.units[0].pos[0] && x < s.units[1].pos[0]);
+    assert!((z - s.units[1].pos[1]).abs() < 2.);
+}
+
+#[test]
+fn a_point_blank_miss_never_lands_behind_the_gun() {
+    let s = incoming_round();
+    let mut shot = s.pending_shots[0];
+    shot.gun.origin = [shot.intercept[0] - 2., shot.intercept[1]];
+    let point = s.missed_ground(&shot, 6., Some(7.5)).unwrap();
+    assert!(point[0] >= shot.gun.origin[0]);
+}
+
+#[test]
+fn a_neighbour_on_the_preferred_side_forces_a_clear_miss_on_the_other_side() {
+    let mut s = incoming_round();
+    let mut alone = s.clone();
+    alone.land_shots();
+    let first = alone.terrain.craters()[0];
+    s.units.push(Unit {
+        id: 3,
+        pos: first.pos,
+        ..s.units[1].clone()
+    });
+    s.land_shots();
+    let second = s.terrain.craters()[0];
+    assert!((second.pos[1] - s.units[1].pos[1]) * (first.pos[1] - s.units[1].pos[1]) < 0.);
+    for unit in &s.units {
+        assert!(distance(unit.pos, second.pos) > second.radius + movement::hull_radius(unit));
+    }
+}
+
+#[test]
+fn a_packed_formation_leaves_no_safe_place_for_a_near_miss_to_dig() {
+    let mut s = incoming_round();
+    let centre = Vec2::from(s.units[1].pos);
+    for i in 0..8 {
+        let dir = Vec2::from_angle(i as f32 * std::f32::consts::FRAC_PI_4);
+        s.units.push(Unit {
+            id: 3 + i,
+            pos: (centre + dir * 21.).into(),
+            ..s.units[1].clone()
+        });
+    }
+    s.land_shots();
+    assert!(s.terrain.craters().is_empty());
+    assert_eq!(s.units[1].hp, s.units[2].hp);
+}
+
+#[test]
+fn a_dodging_aircraft_does_not_redirect_a_round_into_the_tank_below() {
+    let mut s = incoming_round();
+    s.pending_shots.clear();
+    s.units.push(Unit {
+        id: 3,
+        ..s.units[1].clone()
+    });
+    s.units[1].kind = catalog()
+        .units
+        .iter()
+        .position(|u| u.id == "vanguard_raven_hunter")
+        .unwrap();
+    assert!(s.units[1].airborne());
+    s.fire_direct(0, 0, Mark::Unit(1), false);
+    s.units[1].pos[0] += 60.;
+    s.tick = s.pending_shots[0].landing;
+    s.land_shots();
+    assert!(s.terrain.craters().is_empty());
+    assert_eq!(s.units[2].hp, s.units[2].data().hp);
+}
+
+#[test]
+fn smoke_over_the_displaced_ground_hides_the_new_hole_and_impact() {
+    let mut s = incoming_round();
+    let mut clear = s.clone();
+    clear.land_shots();
+    let pos = clear.terrain.craters()[0].pos;
+    s.smoke.push(SmokeScreen {
+        team: 1,
+        // Only the edge of the cloud covers the shorter shot. Leave the
+        // nearby sight line from the gun to the tank open.
+        pos: [
+            pos[0],
+            pos[1] + 3.95 * (pos[1] - s.units[1].pos[1]).signum(),
+        ],
+        radius: 4.,
+        start: s.tick,
+        end: s.tick + HZ,
+    });
+    assert!(s.observes_ground(0, s.units[1].pos));
+    assert!(!s.observes_ground(0, pos));
+    s.land_shots();
+    assert_eq!(s.terrain, clear.terrain);
+    let view = s.for_seat(0);
+    assert!(view.terrain.craters().is_empty());
+    assert!(view.combat.iter().all(|event| event.impact.is_none()));
+}
+
+#[test]
+fn seeing_the_soil_alone_does_not_pair_a_hidden_intercept_with_a_muzzle() {
+    let mut s = incoming_round();
+    let mut clear = s.clone();
+    clear.land_shots();
+    let pos = clear.terrain.craters()[0].pos;
+    s.smoke.push(SmokeScreen {
+        team: 1,
+        pos: s.units[1].pos,
+        radius: 4.,
+        start: s.tick,
+        end: s.tick + HZ,
+    });
+    assert!(!s.visible(&s.units[1]));
+    assert!(s.observes_ground(0, pos));
+    s.land_shots();
+    let view = s.for_seat(0);
+    assert_eq!(view.units.len(), 1);
+    assert!(view.combat.iter().all(|event| event.impact.is_none()));
+    assert_eq!(view.terrain.craters()[0].pos, pos);
 }

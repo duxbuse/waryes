@@ -1,6 +1,74 @@
 use super::*;
 
 #[test]
+fn team_ping_reaches_the_sender_and_their_ally_only() {
+    let mut s = State::default();
+    assert!(s.add_guest(0, s.decks[0].clone()));
+    let pos = [123., -456.];
+    assert!(s.apply(
+        2,
+        Order::Ping {
+            kind: PingKind::Attack,
+            pos
+        }
+    ));
+    assert_eq!(s.for_seat(0).pings[0].owner, 2);
+    assert_eq!(s.for_seat(2).pings[0].owner, 0);
+    assert_eq!(s.for_seat(2).pings[0].pos, pos);
+    assert!(s.for_seat(1).pings.is_empty());
+}
+
+#[test]
+fn team_ping_cooldown_and_expiry_run_even_after_ready_at_tick_zero() {
+    let mut s = State::default();
+    assert!(s.add_guest(0, s.decks[0].clone()));
+    assert!(s.apply(0, Order::Ready));
+    let mark = |kind| Order::Ping { kind, pos: [0.; 2] };
+    assert!(s.apply(0, mark(PingKind::EnemySpotted)));
+    assert!(s.apply(2, mark(PingKind::ArtilleryHere)));
+    for _ in 1..PING_COOLDOWN {
+        s.step();
+    }
+    assert!(!s.apply(0, mark(PingKind::Attack)));
+    s.step();
+    assert!(s.apply(0, mark(PingKind::WatchOut)));
+    assert_eq!(s.pings.len(), 2);
+    for _ in PING_COOLDOWN..PING_TICKS {
+        s.step();
+    }
+    assert_eq!(s.pings.len(), 1);
+    assert_eq!(s.pings[0].kind, PingKind::WatchOut);
+    assert_eq!(s.tick, 0);
+    assert!(s.apply(1, Order::Ready));
+    assert!(s.apply(2, Order::Ready));
+    for _ in 0..PING_COOLDOWN {
+        s.step();
+    }
+    assert!(s.pings.is_empty());
+}
+
+#[test]
+fn team_pings_reject_bad_positions_and_end_with_the_match() {
+    let mut s = State::default();
+    let ping = |pos| Order::Ping {
+        kind: PingKind::Attack,
+        pos,
+    };
+    for pos in [[f32::NAN, 0.], [1., f32::INFINITY], [-s.map().size, 0.]] {
+        assert!(!s.apply(0, ping(pos)));
+    }
+    assert!(!s.apply(usize::MAX, ping([0.; 2])));
+    assert!(s.apply(0, Order::Ready));
+    assert!(s.apply(1, Order::Ready));
+    let corner = [s.map().size * 0.5; 2];
+    assert!(s.apply(1, ping(corner)));
+    s.tick = s.duration() - 1;
+    s.step();
+    assert!(s.pings.is_empty());
+    assert!(!s.apply(1, ping(corner)));
+}
+
+#[test]
 fn every_playable_map_is_twenty_kilometres_wide() {
     for id in 0..maps::COUNT {
         let map = maps::get(id);

@@ -4,6 +4,8 @@ use super::*;
 use catalog::{AirDefence, Weapon};
 mod artillery;
 pub use artillery::PendingShell;
+mod crashes;
+pub use crashes::{AircraftFall, PendingCrash};
 mod direct;
 pub use direct::PendingShot;
 mod mounts;
@@ -41,6 +43,7 @@ impl Gun {
 // experience the same blast, scaled by their distance to its centre.
 #[derive(Clone, Copy)]
 struct BlastRoll {
+    centre: Point,
     accuracy: f32,
     penetration: f32,
     critical: f32,
@@ -104,6 +107,8 @@ impl Unit {
     pub const ROUT_MORALE: f32 = 0.;
     pub(super) const RALLY_MORALE: f32 = 30.;
     pub const SUPPRESSED_MORALE: f32 = 20.;
+    pub const GARRISON_DAMAGE_FRACTION: f32 = 0.2;
+    pub const COVER_MORALE_LOSS_FRACTION: f32 = 0.4;
 
     /// Suppression blocks firing without clearing the weapon's aim.
     pub fn suppressed(&self) -> bool {
@@ -270,6 +275,18 @@ impl AirDefence {
 }
 
 impl Weapon {
+    /// The projectile or gun determines whether a hit can break a wall.
+    /// A critical hit or a whole burst never upgrades a rifle.
+    pub fn can_breach(&self) -> bool {
+        self.ground
+            && (self.artillery.is_some()
+                || matches!(
+                    Projectile::direct(&self.id),
+                    Projectile::Rocket | Projectile::Missile | Projectile::Bomb
+                )
+                || self.tags.iter().any(|tag| tag == "breaching"))
+    }
+
     fn strength(&self, d: f32) -> f32 {
         self.penetration * (1. + 0.5 * (1. - d / self.range.max(1.)))
     }
@@ -899,6 +916,10 @@ impl State {
         let t = &mut self.units[j];
         t.supply = 0;
         if !t.alive() {
+            if t.airborne() {
+                self.pending_crashes
+                    .push(PendingCrash::new(t, self.tick, source, team));
+            }
             self.bot_memory.record_loss(t, self.tick);
             self.kills[1 - t.team] += 1;
             // A carrier and its passengers each have their own price.
@@ -924,14 +945,78 @@ impl State {
         self.resolve_impact(gun, mark, d, w, None)
     }
 
-    fn strike_terrain(&mut self, weapon: &Weapon, p: Point, seen: [bool; 2]) {
-        if let Some(radius) = weapon.terrain_destruction
-            && self.map().ground(p)
-            && self.map().shore(p) >= 0.
-            && self.building_at(p).is_none()
-        {
+    fn dig_clear_ground(&mut self, radius: f32, p: Point, seen: [bool; 2]) {
+        if self.map().ground(p) && self.map().shore(p) >= 0. && self.building_at(p).is_none() {
             self.terrain.dig(p, radius, seen);
         }
+    }
+
+    // Sample before damage so even a lethal round hits the hull first.
+    // Delay digging until after damage, preserving cover for this strike.
+    fn obstructing_hull(&self, point: Point, radius: f32) -> Option<f32> {
+        let (_, bowl) = self.terrain.excavation(point, radius);
+        self.units
+            .iter()
+            .filter_map(|unit| {
+                if !unit.present() || unit.airborne() || unit.close.flight_ticks > 0 {
+                    return None;
+                }
+                // Include the corners of tracks beyond the traffic radius.
+                // A Behemoth has a four-times-scale hull but shares lane rules.
+                let clearance = if unit.data().id == "sdf_behemoth" {
+                    30.
+                } else if unit.can_fly() || unit.train() {
+                    12.
+                } else {
+                    movement::hull_radius(unit) * 1.5
+                };
+                (distance(unit.pos, point) <= clearance + radius
+                    || distance(unit.pos, bowl.pos) <= clearance + bowl.radius)
+                    .then_some(clearance)
+            })
+            .reduce(f32::max)
+    }
+
+    fn damage_structure(
+        &mut self,
+        b: usize,
+        weapon: &Weapon,
+        damage: f32,
+        source: Point,
+    ) -> Outcome {
+        self.apply_structure_damage(b, weapon.can_breach(), damage, source)
+    }
+
+    fn apply_structure_damage(
+        &mut self,
+        b: usize,
+        breach: bool,
+        damage: f32,
+        source: Point,
+    ) -> Outcome {
+        let mut site = self.building(b).expect("targeted site");
+        let floor = if breach { 0. } else { site.small_arms_floor() };
+        let previous = site.hp;
+        site.hp = (previous - damage).max(floor);
+        self.buildings[b] = site.hp;
+        if !site.defensive && site.hp < previous {
+            let face = site.struck_face(source);
+            self.building_damage.entry(b).or_default()[face] += previous - site.hp;
+        }
+        if site.hp > 0. {
+            return Outcome::StructureHit;
+        }
+        for i in 0..self.units.len() {
+            if self.units[i].building != Some(b) {
+                continue;
+            }
+            self.leave_site(i, site);
+            let occupant = &mut self.units[i];
+            if matches!(occupant.orders.first(), Some(Action::Ungarrison)) {
+                occupant.stop();
+            }
+        }
+        Outcome::Destroyed
     }
 
     fn resolve_impact(
@@ -978,31 +1063,22 @@ impl State {
             Mark::Structure(b) => {
                 if hit || blast.is_some() {
                     let structural = if hit { points } else { points * 0.1 };
-                    self.buildings[b] = (self.buildings[b] - structural * power).max(0.);
-                    if self.buildings[b] == 0. {
-                        let site = self.building(b).unwrap();
-                        for i in 0..self.units.len() {
-                            if self.units[i].building != Some(b) {
-                                continue;
-                            }
-                            self.leave_site(i, site);
-                            let occupant = &mut self.units[i];
-                            if matches!(occupant.orders.first(), Some(Action::Ungarrison)) {
-                                occupant.stop();
-                            }
-                        }
-                        return Outcome::Destroyed;
-                    }
-                    Outcome::StructureHit
+                    let source = blast
+                        .filter(|roll| roll.centre != mark.pos(self))
+                        .map_or(gun.origin, |roll| roll.centre);
+                    self.damage_structure(b, w, structural * power, source)
                 } else {
                     Outcome::Miss
                 }
             }
             Mark::Unit(j) => {
-                let defense = self.units[j]
-                    .building
-                    .and_then(|b| self.building(b))
-                    .map_or(1., |site| if site.heavy { 0.25 } else { 0.5 });
+                let site = self.units[j].building;
+                let (building, defense) = match site.and_then(|b| self.building(b)) {
+                    Some(s) if !s.defensive => (site, 1.),
+                    Some(s) if s.heavy => (None, 0.25),
+                    Some(_) => (None, 0.5),
+                    None => (None, 1.),
+                };
                 let t = &mut self.units[j];
                 if t.return_fire && t.team != gun.team {
                     t.retaliate = Some(gun.id);
@@ -1042,8 +1118,28 @@ impl State {
                     } else {
                         0.15
                     };
-                t.hp = (t.hp - damage).max(0.);
-                t.morale = (t.morale - morale_loss - damage * 0.5).max(0.);
+                // Scale both sources of morale loss before splitting the hit.
+                // The wall's HP protection must not reduce morale a second time.
+                let morale_scale = if cover > maps::WOODLAND_THRESHOLD && t.infantry_target() {
+                    Unit::COVER_MORALE_LOSS_FRACTION
+                } else {
+                    1.
+                };
+                t.morale =
+                    (t.morale - morale_loss * morale_scale - damage * 0.5 * morale_scale).max(0.);
+                let taken = if building.is_some() {
+                    damage * Unit::GARRISON_DAMAGE_FRACTION
+                } else {
+                    damage
+                };
+                t.hp = (t.hp - taken).max(0.);
+                // A blast already strikes each wall once after all occupants.
+                if let Some(b) = building
+                    && blast.is_none()
+                    && damage > 0.
+                {
+                    self.damage_structure(b, w, damage - taken, gun.origin);
+                }
                 if self.finish_damage(j, gun.id, gun.team) {
                     return Outcome::Destroyed;
                 }
@@ -1115,6 +1211,272 @@ mod tests {
             .iter()
             .position(|u| u.id == "vanguard_command_squad")
             .unwrap()
+    }
+
+    fn garrison_target() -> (State, Weapon) {
+        let (mut s, mut shot) = armoured_pair();
+        s.units[1].kind = soft_target();
+        s.units[1].hp = s.units[1].data().hp;
+        s.units[1].pos = s.building(0).unwrap().pos;
+        s.units[1].building = Some(0);
+        s.rng = 7; // Non-critical hit, even through cover.
+        shot.damage = 10.;
+        shot.morale_loss = 20.;
+        (s, shot)
+    }
+
+    #[test]
+    fn opposite_hits_leave_damage_on_both_building_faces() {
+        let (mut s, mut shot) = garrison_target();
+        let [x, z] = s.building(0).unwrap().pos;
+        for offset in [-100., 100., -100.] {
+            s.units[0].pos = [x + offset, z];
+            s.rng = 7;
+            assert_eq!(
+                s.resolve(0, Mark::Structure(0), shot.range, &shot, false),
+                Outcome::StructureHit
+            );
+        }
+        shot.accuracy = 0.;
+        assert_eq!(
+            s.resolve(0, Mark::Structure(0), 0., &shot, false),
+            Outcome::Miss
+        );
+        s.units.clear();
+        for seat in 0..2 {
+            assert_eq!(s.for_seat(seat).building_damage[&0], [0., 10., 0., 20.]);
+        }
+    }
+
+    #[test]
+    fn a_diagonal_shot_hits_the_first_wall_of_a_rectangular_building() {
+        let mut site = State::default().building(0).unwrap();
+        site.size = [40., 10.];
+        let [x, z] = site.pos;
+        assert_eq!(site.struck_face([x + 100., z - 50.]), 2);
+        assert_eq!(site.struck_face([x + 100., z - 10.]), 1);
+    }
+
+    #[test]
+    fn a_garrison_hit_splits_damage_between_the_building_and_the_squad() {
+        let (mut s, shot) = garrison_target();
+        let wall = s.buildings[0];
+        let hp = s.units[1].hp;
+        let [x, z] = s.building(0).unwrap().pos;
+        s.units[0].pos = [x, z + 100.];
+        let gun = Gun::at_launch(&s.units[0], false);
+        s.units[0].pos = [x, z - 100.];
+        assert_eq!(
+            s.resolve_impact(gun, Mark::Unit(1), shot.range, &shot, None),
+            Outcome::Penetration
+        );
+        assert_eq!(s.buildings[0], wall - 8.);
+        assert_eq!(s.building_damage[&0], [8., 0., 0., 0.]);
+        assert_eq!(s.units[1].hp, hp - 2.);
+        assert_eq!(s.units[1].morale, 90.); // 40% of (20 + 10 / 2).
+    }
+
+    #[test]
+    fn small_arms_cannot_finish_a_building() {
+        let (mut s, rifle) = armoured_pair();
+        s.buildings[0] = 1.;
+        s.rng = 7;
+        s.resolve(0, Mark::Structure(0), rifle.range, &rifle, false);
+        assert_eq!(s.buildings[0], 1.);
+        assert!(s.building_damage.is_empty());
+    }
+
+    #[test]
+    fn a_rifle_still_hurts_the_garrison_but_only_the_cannon_can_finish_the_wall() {
+        let (mut s, mut shot) = garrison_target();
+        s.buildings[0] = 0.8;
+        shot.damage = 1.;
+        let hp = s.units[1].hp;
+        s.units.push(Unit {
+            id: 3,
+            orders: vec![Action::Ungarrison],
+            ..s.units[1].clone()
+        });
+        assert_eq!(
+            s.resolve(0, Mark::Unit(1), shot.range, &shot, false),
+            Outcome::Penetration
+        );
+        assert_eq!(s.buildings[0], 0.8);
+        assert!(s.building_damage.is_empty());
+        assert_eq!(s.units[1].hp, hp - 0.2);
+        assert!(s.units[1..].iter().all(|u| u.building == Some(0)));
+
+        let [x, z] = s.building(0).unwrap().pos;
+        s.units[0].pos = [x, z - 100.];
+        let cannon = &s.units[0].data().weapons[0];
+        s.rng = 7;
+        assert_eq!(
+            s.resolve(0, Mark::Unit(1), cannon.range, cannon, false),
+            Outcome::Penetration
+        );
+        assert_eq!(s.buildings[0], 0.);
+        assert_eq!(s.building_damage[&0], [0., 0., 0.8, 0.]);
+        assert!(s.units[1].alive());
+        assert_eq!(s.units[2].hp, hp);
+        assert!(s.units[2].orders.is_empty());
+        assert!(s.units[1..].iter().all(|u| u.building.is_none()));
+        assert_eq!(s.kills, [0, 0]);
+    }
+
+    #[test]
+    fn rifles_stop_at_each_tier_until_a_heavy_hit_breaks_through() {
+        let (mut s, rifle) = armoured_pair();
+        let cannon = &s.units[0].data().weapons[0];
+        let lodge = (0..s.map().site_count())
+            .find(|&b| s.map().facility_name(b) == Some("Park lodge"))
+            .unwrap();
+        for (b, count) in [(0, 4), (lodge, 2)] {
+            let site = s.building(b).unwrap();
+            assert_eq!(site.tier_count(), count);
+            for tier in (1..=count).rev() {
+                let boundary = site.max_hp * f32::from(tier - 1) / f32::from(count);
+                for _ in 0..3 {
+                    s.damage_structure(b, &rifle, site.max_hp, s.units[0].pos);
+                    assert_eq!(s.buildings[b], boundary + 1.);
+                    assert_eq!(s.building(b).unwrap().tiers_left(), tier);
+                }
+                s.damage_structure(b, cannon, 1., s.units[0].pos);
+                assert_eq!(s.buildings[b], boundary);
+                assert_eq!(s.building(b).unwrap().tiers_left(), tier - 1);
+            }
+        }
+    }
+
+    #[test]
+    fn only_explosives_and_heavy_guns_can_breach_building_tiers() {
+        for (id, expected) in [
+            ("sdf_laser_rifle", false),
+            ("sdf_heavy_auto_cannon_hull", false),
+            ("vanguard_sniper_rifle", false),
+            ("sdf_cannon_120mm", true),
+            ("vanguard_heavy_laser_cannon", true),
+            ("sdf_infantry_mortar", true),
+            ("vanguard_at_launcher", true),
+            ("sdf_hellstrike_missile", true),
+            ("sdf_tactical_bomb", true),
+        ] {
+            let weapon = catalog()
+                .units
+                .iter()
+                .flat_map(|u| &u.weapons)
+                .find(|w| w.id == id)
+                .unwrap_or_else(|| panic!("missing weapon {id}"));
+            assert_eq!(weapon.can_breach(), expected, "{id}");
+        }
+    }
+
+    #[test]
+    fn a_garrison_glance_splits_damage_but_a_miss_only_affects_morale() {
+        let (mut s, mut shot) = garrison_target();
+        let wall = s.buildings[0];
+        let hp = s.units[1].hp;
+        shot.penetration = 0.;
+        assert_eq!(
+            s.resolve(0, Mark::Unit(1), shot.range, &shot, false),
+            Outcome::Glance
+        );
+        assert_eq!(s.buildings[0], wall - 0.8);
+        assert_eq!(s.units[1].hp, hp - 0.2);
+        assert_eq!(s.units[1].morale, 97.4);
+        shot.accuracy = 0.;
+        assert_eq!(s.resolve(0, Mark::Unit(1), 0., &shot, false), Outcome::Miss);
+        assert_eq!(s.buildings[0], wall - 0.8);
+        assert_eq!(s.units[1].hp, hp - 0.2);
+        assert!((s.units[1].morale - 96.2).abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_mortar_blast_protects_both_squads_and_hits_the_wall_only_once() {
+        let mut s = ready_gunner("sdf_mortar_team");
+        let pos = s.building(0).unwrap().pos;
+        s.units[0].pos = [pos[0] - 2500., pos[1]];
+        s.units[1].pos = pos;
+        s.units[1].kind = soft_target();
+        s.units[1].building = Some(0);
+        s.units.push(Unit {
+            id: 3,
+            ..s.units[1].clone()
+        });
+        s.launch_shell(0, 0, ShellKind::Mortar, pos, false, false);
+        s.pending_shells[0].aim = pos;
+        s.tick = s.pending_shells[0].landing;
+        s.rng = 7;
+        let mut empty = s.clone();
+        empty.units.truncate(1);
+        empty.land_shells();
+        let damage = s.buildings[0] - empty.buildings[0];
+        assert!(damage > 0.);
+        let hp = s.units[1].hp;
+        s.land_shells();
+        assert_eq!(s.buildings[0], empty.buildings[0]);
+        assert_eq!(s.building_damage[&0], [0., 0., 0., damage]);
+        for squad in &s.units[1..] {
+            assert_eq!(squad.hp, hp - damage * 0.2);
+            assert_eq!(squad.morale, 5.);
+        }
+    }
+
+    #[test]
+    fn an_offset_blast_hits_the_wall_facing_the_explosion() {
+        let mut s = ready_gunner("sdf_mortar_team");
+        let site = s.building(0).unwrap();
+        let [x, z] = site.pos;
+        s.units[0].pos = [x - 2500., z];
+        s.launch_shell(0, 0, ShellKind::Mortar, site.pos, false, false);
+        s.pending_shells[0].aim = [x, z + site.size[1] / 2. + 1.];
+        s.tick = s.pending_shells[0].landing;
+        s.land_shells();
+        let damage = site.hp - s.buildings[0];
+        assert!(damage > 0.);
+        assert_eq!(s.building_damage[&0], [damage, 0., 0., 0.]);
+    }
+
+    #[test]
+    fn cover_reduces_morale_loss_from_misses_only_for_infantry() {
+        let (mut s, mut shot) = armoured_pair();
+        shot.accuracy = 0.;
+        shot.morale_loss = 100.;
+        let woods = s.map().parks[1].centre(s.map().size / 100.);
+        assert!(s.map().cover(woods) > maps::WOODLAND_THRESHOLD);
+        let tank = s.units[1].kind;
+        let open = s.map().entries[0][1];
+        for (kind, pos, morale) in [
+            (tank, woods, 85.),
+            (soft_target(), open, 85.),
+            (soft_target(), woods, 94.),
+        ] {
+            s.units[1].kind = kind;
+            s.units[1].pos = pos;
+            s.units[1].morale = 100.;
+            s.units[1].shot = Some((s.tick, open));
+            assert_eq!(s.resolve(0, Mark::Unit(1), 0., &shot, false), Outcome::Miss);
+            assert_eq!(s.units[1].morale, morale);
+        }
+    }
+
+    #[test]
+    fn field_defences_keep_their_own_armour_and_protect_infantry_morale() {
+        for (heavy, loss) in [(false, 6.), (true, 3.)] {
+            let (mut s, mut shot) = armoured_pair();
+            s.units[1].kind = soft_target();
+            s.dig_in(1);
+            s.defenses[0].heavy = heavy;
+            let b = s.units[1].building.unwrap();
+            let wall = s.buildings[b];
+            let hp = s.units[1].hp;
+            s.rng = 7;
+            shot.damage = 12.;
+            shot.morale_loss = 20.;
+            s.resolve(0, Mark::Unit(1), shot.range, &shot, false);
+            assert_eq!(s.units[1].hp, hp - loss);
+            assert_eq!(s.units[1].morale, 100. - 0.4 * (20. + loss * 0.5));
+            assert_eq!(s.buildings[b], wall);
+        }
     }
 
     #[test]
@@ -1507,27 +1869,84 @@ mod tests {
     }
 
     #[test]
+    fn a_lethal_round_cannot_dig_through_the_vehicle_it_kills() {
+        for name in ["sdf_behemoth", "sdf_tremor_cannon"] {
+            let mut s = ready_gunner(name);
+            let pos = [-8600., -200.];
+            s.units[1].pos = pos;
+            s.units[1].hp = 0.01;
+            s.rng = 2;
+            if name == "sdf_behemoth" {
+                s.units[0].pos = [-8678., -200.];
+                s.fire_direct(0, 0, Mark::Unit(1), false);
+                s.tick = s.pending_shots[0].landing;
+                s.land_shots();
+            } else {
+                s.units[0].pos = [-6700., -200.];
+                s.launch_shell(0, 0, ShellKind::Howitzer, pos, false, false);
+                s.pending_shells[0].aim = pos;
+                s.tick = s.pending_shells[0].landing;
+                s.land_shells();
+            }
+            assert!(!s.units[1].alive(), "{name}");
+            assert!(s.terrain.craters().is_empty(), "{name}");
+        }
+    }
+
+    #[test]
+    fn artillery_damages_a_surviving_tank_without_digging_through_its_hull() {
+        let mut s = ready_gunner("sdf_tremor_cannon");
+        let pos = [-8600., -200.];
+        s.units[0].pos = [-6700., -200.];
+        s.units[1].pos = pos;
+        s.launch_shell(0, 0, ShellKind::Howitzer, pos, false, false);
+        s.pending_shells[0].aim = pos;
+        s.tick = s.pending_shells[0].landing;
+        s.land_shells();
+        assert!(s.units[1].alive() && s.units[1].hp < 1000.);
+        assert!(s.terrain.craters().is_empty());
+    }
+
+    #[test]
+    fn a_repeated_strike_cannot_expand_an_existing_hole_under_tracks() {
+        let mut s = ready_gunner("sdf_tremor_cannon");
+        let p = [-8600., -200.];
+        s.terrain.dig(p, 8., [true; 2]);
+        s.units[0].pos = [-6700., -200.];
+        s.units[1].pos = [-8584., -200.];
+        // The second round would fit alone but the merged bowl would not.
+        let aim = [-8602., -200.];
+        s.launch_shell(0, 0, ShellKind::Howitzer, aim, false, false);
+        s.pending_shells[0].aim = aim;
+        s.tick = s.pending_shells[0].landing;
+        s.land_shells();
+        assert_eq!(s.terrain.craters().len(), 1);
+        assert_eq!(s.terrain.craters()[0].radius, 8.);
+    }
+
+    #[test]
     fn terrain_destruction_cover_only_protects_foot_squads_inside_the_bowl() {
-        let (mut s, mut w) = armoured_pair();
+        let (mut s, _) = armoured_pair();
         let p = [-8600., -200.];
         s.units[0].pos = p;
         s.units[1].pos = p;
         s.units[1].kind = soft_target();
-        w.terrain_destruction = Some(8.);
-        s.strike_terrain(&w, p, [true; 2]);
+        // Place the troops in pre-existing cover. Live rounds would be
+        // intercepted by the tank standing at the centre of this fixture.
+        s.terrain.dig(p, 8., [true; 2]);
         assert_eq!(s.units[0].cover(&s), 0.);
         assert_eq!(s.units[1].cover(&s), 0.4);
         assert_eq!(s.units[1].concealment_delay(&s), Some(0));
         s.units[1].pos[0] += 9.;
         assert_eq!(s.units[1].cover(&s), 0.);
-        s.strike_terrain(&w, p, [true; 2]);
-        s.strike_terrain(&w, p, [true; 2]);
+        s.terrain.dig(p, 8., [true; 2]);
+        s.terrain.dig(p, 8., [true; 2]);
         assert_eq!(s.terrain.craters().len(), 1);
         assert_eq!(s.units[1].cover(&s), 0.4);
         s.units[1].close.flight_ticks = 1;
         assert_eq!(s.units[1].cover(&s), 0.);
         for _ in 0..20 {
-            s.strike_terrain(&w, p, [true; 2]);
+            s.terrain.dig(p, 8., [true; 2]);
         }
         assert_eq!(s.terrain.craters()[0].radius, maps::Crater::MAX_RADIUS);
         assert!(!maps::get(s.map_id).cleared(p));
@@ -1542,8 +1961,7 @@ mod tests {
         s.resolve(0, Mark::Structure(0), 0., &w, false);
         assert!(s.buildings[0] < before);
         assert!(s.terrain.craters().is_empty());
-        w.terrain_destruction = Some(8.);
-        s.strike_terrain(&w, [2200., -2600.], [true; 2]);
+        s.dig_clear_ground(8., [2200., -2600.], [true; 2]);
         assert!(s.terrain.craters().is_empty());
     }
 
@@ -2132,6 +2550,7 @@ mod tests {
         assert!(s.buildings[start] < s.buildings[start + 1]);
         assert!(s.buildings[start + 1] < hp);
         assert_eq!(s.buildings[start + 2], hp);
+        assert!(s.building_damage.keys().all(|&b| b < start));
     }
 
     #[test]
@@ -2488,6 +2907,7 @@ mod tests {
             s.units[1].hp = 0.01;
             let gun = Gun::at_launch(&s.units[0], false);
             let roll = BlastRoll {
+                centre: s.units[1].pos,
                 accuracy: 0.,
                 penetration: 0.,
                 critical: 0.,

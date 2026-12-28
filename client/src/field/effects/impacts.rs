@@ -1,5 +1,5 @@
-//! Cosmetic contact geometry from the filtered discharge alone. The host
-//! decides the outcome but doesn't simulate a missed round's landing point.
+//! Contact geometry from the filtered discharge. Keep the reported landing
+//! point when available and scatter only misses aimed at the unit centre.
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -35,7 +35,7 @@ pub(super) fn landing(
     gun_id: u32,
 ) -> Vec2 {
     let target = Vec2::from(hit.pos);
-    // Fire-ground orders already carry the requested world coordinate.
+    // Excavating misses and ground orders already carry a world coordinate.
     let Some(unit) = hit.unit.filter(|u| u.pos == hit.pos) else {
         return target;
     };
@@ -74,8 +74,7 @@ impl Strike {
     pub(super) fn new(painter: &Painter<'_>, hit: Impact, shot: Option<&Shot>, seed: f32) -> Self {
         let weapon = shot.map(|s| s.kind);
         let axis = approach(hit, shot.map(|s| s.launch), seed);
-        let laser = hit.outcome == Outcome::Glance
-            && shot.is_some_and(|s| crate::feedback::laser(s.launch));
+        let laser = shot.is_some_and(|s| crate::feedback::laser(s.launch));
         let airborne = hit.unit.is_some_and(|u| u.airborne);
         let mut surface = if airborne {
             Surface::Air
@@ -132,6 +131,30 @@ impl Strike {
         matches!(self.weapon, Some(Sound::Energy | Sound::Lance))
     }
 
+    // A compact, irregular patch of incandescent material. It stretches along
+    // the incident ray on terrain and faces the camera on a vehicle.
+    fn glint(self, painter: &mut Painter<'_>, p: Vec3, radius: f32, tint: Vec3, ground: bool) {
+        let (along, across) = if ground {
+            (self.forward, self.forward.cross(Vec3::Y) * 0.42)
+        } else {
+            (
+                painter.screen_direction(self.seed),
+                painter.screen_direction(self.seed + 0.25) * 0.71,
+            )
+        };
+        let ring = std::array::from_fn::<_, 9, _>(|i| {
+            let (s, c) = (i as f32 * std::f32::consts::TAU / 9.).sin_cos();
+            let ripple = (i as f32 * 2.41 + self.seed * 9.).cos();
+            p + (along * (0.2 + c) + across * s) * radius * (0.84 + 0.21 * ripple)
+        });
+        for i in 0..9 {
+            let heat = 0.48 + 0.33 * (i as f32 * 1.57 + self.seed).sin();
+            painter
+                .ink
+                .tri(p, ring[i], ring[(i + 1) % 9], painter.glow(tint * heat));
+        }
+    }
+
     pub(super) fn miss(self, painter: &mut Painter<'_>, air: &mut atmosphere::Air, t: f32) {
         use Sound::*;
         let m = painter.g.scale();
@@ -151,6 +174,34 @@ impl Strike {
             return;
         }
         let water = self.surface == Surface::Water;
+        if self.laser && !water {
+            // The beam heats a narrow patch of earth. Only contact with
+            // armour can throw a reflected ray and a fan of sparks.
+            let heat = (1. - t * 3.6).max(0.);
+            if heat > 0. {
+                self.glint(
+                    painter,
+                    self.pos,
+                    0.43 * r * heat.sqrt(),
+                    PLASMA * heat,
+                    true,
+                );
+                air.flash(self.pos - painter.eye * 1.02, 1.7 * r, PLASMA, 0.35 * heat);
+            }
+            for i in 0..3 {
+                let phase = self.seed + i as f32 * 0.36;
+                let vapour =
+                    self.forward * (0.67 * phase + 0.36 * t) + Vec3::Y * (0.4 + phase.fract()) * t;
+                air.billow(
+                    self.pos + r * vapour,
+                    r * (0.51 + 0.84 * t),
+                    vec3(0.54, 0.68, 0.73),
+                    0.64 * (1. - t).powi(2),
+                    Some(phase * 6. + t),
+                );
+            }
+            return;
+        }
         let energy = self.energy();
         let hot = energy || self.explosive() || self.weapon == Some(Flamer);
         if hot && !water && t < 0.27 {
@@ -159,57 +210,74 @@ impl Strike {
             if !airburst {
                 air.flash(self.pos - painter.eye * 1.02, r * 2.8, tint, 0.5 * fade);
             }
-            painter.burst(self.pos, r * fade, painter.glow(tint), 6, self.seed);
-            painter.burst(
+            self.glint(painter, self.pos, r * 0.67 * fade, tint, false);
+            painter.puff(
                 self.pos + painter.eye * m * 0.1,
-                r * 0.46 * fade,
-                painter.glow(WHITE),
-                5,
+                r * 0.26 * fade,
+                WHITE,
                 self.seed,
             );
         }
-        if !airburst && close {
-            if water {
-                let ring = Base::flat(self.pos, r);
-                ring.arc(
-                    &mut painter.ink,
-                    0.28 + 1.7 * t.sqrt(),
-                    0.1 * (1. - t),
-                    0.0..1.0,
-                    vec3(0.52, 0.8, 0.9) * (1. - t),
-                );
-            } else if self.explosive() && t < 0.38 {
-                // Stagger the pressure front so it breaks into clumps of
-                // soil. Keep the lower centre dark as the ejecta rise.
-                for i in 0..10 {
-                    let phase = i as f32 * 0.1 + self.seed;
-                    let (s, c) = (phase * std::f32::consts::TAU).sin_cos();
-                    let spread = (t / 0.38).sqrt() * (1.1 + (phase * 8.3).fract());
-                    let p = self.pos + vec3(c, t, s) * r * spread;
-                    air.cloud(
-                        p,
-                        r * (0.34 + t * 1.45),
-                        vec3(0.56, 0.36, 0.19),
-                        0.74 * (1. - t / 0.38),
+        if close && self.explosive() && !water {
+            painter.fireball(self.pos, r * 1.38, t, self.seed, FIRE, air);
+            if !airburst {
+                painter.blast_dust(self.pos, r, t, self.seed, Ejecta::Soil, air);
+            }
+            self.spray(painter, r, t, true);
+            return;
+        }
+        if close && water {
+            let ring = Base::flat(self.pos, r);
+            ring.arc(
+                &mut painter.ink,
+                0.28 + 1.7 * t.sqrt(),
+                0.1 * (1. - t),
+                0.0..1.0,
+                vec3(0.52, 0.8, 0.9) * (1. - t),
+            );
+        }
+        // The reported position is the crater centre. Eject soil from
+        // there along the incoming trajectory, without a second offset.
+        if close && !water && self.weapon == Some(Cannon) {
+            let floor = self.pos - painter.eye * 1.02;
+            if painter.g.map().cleared((floor.xz() / m).into()) {
+                let side = Vec3::Y.cross(self.forward);
+                // Only the landing report tells us which side was missed.
+                // Leave the last stretch of the round's wake on that ray,
+                // fading from the tail into the moving soil.
+                if t < 0.18 {
+                    let fade = 1. - t / 0.18;
+                    for i in 0..8 {
+                        let f = (i as f32 + 1.) / 8.;
+                        let wake = -self.forward * (f * 4.1) + Vec3::Y * (0.45 + 0.87 * f);
+                        air.billow(
+                            floor + wake * r,
+                            r * (0.29 + 0.12 * f + 1.31 * t),
+                            vec3(0.66, 0.57, 0.46),
+                            0.52 * (1. - f * 0.9) * fade,
+                            Some(self.seed + 2.4 * f),
+                        );
+                    }
+                }
+                for i in 0..11 {
+                    let n = i as f32;
+                    let a = (self.seed + 0.382 * n) * std::f32::consts::TAU;
+                    let (s, c) = a.sin_cos();
+                    let u = (t / (0.67 + 0.33 * (n * 0.73).fract())).min(1.);
+                    let across =
+                        (self.forward * (0.63 + 1.34 * c) + side * (1.26 * s)) * (0.16 + u.sqrt());
+                    let up = Vec3::Y * (0.56 + (3.9 + 2.9 * c) * u * (1. - u));
+                    let dust = vec3(0.37, 0.25, 0.15) * (0.88 + 0.24 * c + 0.45 * u);
+                    air.billow(
+                        floor + r * (across + up),
+                        r * (1.01 + 1.27 * u),
+                        dust,
+                        0.92 * (1. - u),
+                        Some(a + s * u),
                     );
                 }
-            }
-        }
-        if close && self.explosive() && !water {
-            if !airburst {
-                air.cloud(self.pos, r * 1.22, Vec3::splat(0.012), 0.84 * (1. - t));
-            }
-            // A rolling fireball at the detonation, then dark smoke.
-            if t < 0.46 {
-                let heat = 1. - t / 0.46;
-                for i in 0..6 {
-                    let turn = self.seed + i as f32 * 0.382;
-                    let ray = painter.screen_direction(turn);
-                    let offset = ray * (0.13 + t * 1.6) + Vec3::Y * t * 2.3;
-                    let tint = vec3(4.7, 0.46 + heat * 1.4, 0.03 + heat * 0.2) * heat;
-                    let p = self.pos + r * offset;
-                    painter.puff(p, r * (0.32 + turn.fract() * 0.23) * heat, tint, turn);
-                }
+                self.spray(painter, r, t, true);
+                return;
             }
         }
         self.spray(painter, r, t, close);
@@ -303,7 +371,7 @@ impl Strike {
             let ground = painter.ground((start + run).xz());
             let spot = ground + painter.eye * 1.02;
             let r = (1.05 * m).max(painter.pixel * 3.) * fade;
-            painter.burst(spot, r, painter.glow(PLASMA * fade), 5, self.seed);
+            self.glint(painter, spot, 0.78 * r, PLASMA * fade, true);
             air.flash(ground, r * 3., PLASMA, fade * 0.42);
             spot
         };
@@ -335,12 +403,11 @@ impl Strike {
         let color = if energy { PLASMA } else { FIRE };
         if t < 0.3 {
             let shine = 1. - t / 0.3;
-            painter.burst(self.pos, r * shine, painter.glow(color), 5, self.seed);
-            painter.burst(
+            self.glint(painter, self.pos, 0.46 * r * shine, color, false);
+            painter.puff(
                 self.pos + painter.eye * r * 0.05,
-                r * 0.51 * shine,
-                painter.glow(WHITE),
-                4,
+                r * 0.19 * shine,
+                WHITE,
                 self.seed,
             );
         }

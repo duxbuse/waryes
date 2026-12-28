@@ -10,6 +10,7 @@ use bevy::{
 pub(super) struct Grain {
     pub ground: Handle<Image>,
     pub damage: Handle<Image>,
+    pub trampling: Handle<Image>,
     pub turf: Handle<Image>,
     pub waves: Handle<Image>,
     pub shingle: Handle<Image>,
@@ -22,6 +23,7 @@ impl Grain {
         Self {
             ground: images.add(ground()),
             damage: images.add(damage::mask(&[])),
+            trampling: images.add(trampling::mask()),
             turf: images.add(turf()),
             waves: images.add(water::waves()),
             shingle: images.add(shingle()),
@@ -154,7 +156,7 @@ pub(crate) fn tile<const N: usize>(mut albedo: impl FnMut(Vec2) -> f32) -> Image
     })
 }
 
-pub(super) fn rgba<const N: usize>(mut pixel: impl FnMut(Vec2) -> [u8; 4]) -> Image {
+pub(crate) fn rgba<const N: usize>(mut pixel: impl FnMut(Vec2) -> [u8; 4]) -> Image {
     assert!(N.is_power_of_two());
     let mut data = Vec::with_capacity(N * N * 6);
     for y in 0..N {

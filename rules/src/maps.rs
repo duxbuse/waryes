@@ -5,8 +5,11 @@ use std::sync::{Arc, OnceLock};
 mod damage;
 pub use damage::{Crater, Terrain};
 
+pub mod airfield;
 mod atlas;
+mod landmarks;
 pub use atlas::PLAYABLE_SIZE;
+pub use landmarks::{Landmark, LandmarkKind};
 pub mod districts;
 mod navigation;
 mod noise;
@@ -439,7 +442,7 @@ impl Map {
                     .fold(map.size, f32::min);
                 let shore = shore_at(p);
                 let peak = heights[j * SIDE + i] * scale;
-                let y = peak * smooth(shore / (7. * scale));
+                let mut y = peak * smooth(shore / (7. * scale));
                 let mut cover = map
                     .groves
                     .iter()
@@ -448,6 +451,18 @@ impl Map {
                     .max(parks::cover(map.parks, p, scale))
                     * smooth((road / scale - 0.75) * 1.5)
                     * smooth(shore / scale);
+                if let Some(index) = map_index {
+                    let unit = map.size / PLAYABLE_SIZE as f32;
+                    let metres = p.map(|n| n / unit);
+                    y = relief::grade(index, metres.into(), y, unit, &mut cover);
+                    if index == airfield::BOARD {
+                        // A clear, graded strip inside the perimeter roads,
+                        // feathering back to the cathedral hillside over 400 m.
+                        let outside = airfield::outside(metres);
+                        y *= smooth(outside / 400.);
+                        cover *= smooth(outside / 200.);
+                    }
+                }
                 // Keep gatehouse yards clear of tree trunks and canopy.
                 if map
                     .entries

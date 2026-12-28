@@ -14,5 +14,8 @@
   "supplyCost": 100,
   "id": "vanguard_turbo_laser",
   "isAntiAir": true,
-  "canTargetGround": true
+  "canTargetGround": true,
+  "tags": [
+    "breaching"
+  ]
 }

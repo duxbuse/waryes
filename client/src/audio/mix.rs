@@ -216,7 +216,7 @@ impl Mix {
             let floor = if voice.cue.sound.alert() {
                 duck = 0.56;
                 0.21
-            } else if voice.cue.gain > 0. && !voice.cue.sound.order() && voice.cursor < RATE / 6 {
+            } else if voice.cue.gain > 0. && !voice.cue.sound.ui() && voice.cursor < RATE / 6 {
                 0.48
             } else {
                 continue;

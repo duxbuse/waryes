@@ -22,6 +22,52 @@ impl Defense {
 }
 
 impl Site {
+    /// Use the individual roof, even when several buildings share a town.
+    pub fn tier_count(self) -> u8 {
+        if self.defensive {
+            1
+        } else if self.size[0] * self.size[1] >= 250. {
+            4
+        } else {
+            2
+        }
+    }
+
+    fn tier_hp(self) -> f32 {
+        self.max_hp / f32::from(self.tier_count())
+    }
+
+    pub fn tiers_left(self) -> u8 {
+        (self.hp / self.tier_hp()).ceil() as u8
+    }
+
+    pub fn needs_breach(self) -> bool {
+        self.hp > 0. && self.hp == self.small_arms_floor()
+    }
+
+    /// Reserve the last point in each tier for a breaching hit. A previous
+    /// blast may already have left less than a point above the boundary.
+    pub(super) fn small_arms_floor(self) -> f32 {
+        if self.defensive {
+            return 0.;
+        }
+        let boundary = f32::from(self.tiers_left().saturating_sub(1)) * self.tier_hp();
+        (boundary + 1.).min(self.hp)
+    }
+
+    /// Authored roofs are axis aligned. Trace toward the centre in footprint
+    /// space so a long wall intercepts more diagonal shots than a short one.
+    pub(super) fn struck_face(self, source: Point) -> usize {
+        let [x, z] = [source[0] - self.pos[0], source[1] - self.pos[1]];
+        if x.abs() * self.size[1] > z.abs() * self.size[0] {
+            if x > 0. { 1 } else { 3 }
+        } else if z < 0. {
+            2
+        } else {
+            0
+        }
+    }
+
     /// Distance to the closest point of the rotated footprint, zero inside.
     pub(super) fn distance_to(self, p: Point) -> f32 {
         let [x, z] = [p[0] - self.pos[0], p[1] - self.pos[1]];

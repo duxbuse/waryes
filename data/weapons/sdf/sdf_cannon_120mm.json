@@ -13,5 +13,8 @@
   "supplyCost": 25,
   "id": "sdf_cannon_120mm",
   "isAntiAir": false,
-  "canTargetGround": true
+  "canTargetGround": true,
+  "tags": [
+    "breaching"
+  ]
 }

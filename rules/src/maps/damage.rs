@@ -116,7 +116,9 @@ impl Terrain {
         self.known[i][team] = self.holes[i].radius;
     }
 
-    pub(crate) fn dig(&mut self, p: Point, radius: f32, seen: [bool; 2]) {
+    /// Preview the entire footprint so a widening bowl can be checked
+    /// against occupants before changing the terrain or either team's view.
+    pub(crate) fn excavation(&self, p: Point, radius: f32) -> (Option<usize>, Crater) {
         // Keep the original centre fixed so repeated impacts never restore
         // a fallen tree. Add excavated area, with diminishing radial growth.
         let nearest = self
@@ -126,12 +128,23 @@ impl Terrain {
             .filter(|(_, c)| length(p, c.pos) <= c.radius.min(radius) * 0.8)
             .min_by(|(_, a), (_, b)| length(p, a.pos).total_cmp(&length(p, b.pos)))
             .map(|(i, _)| i);
-        let i = if let Some(i) = nearest {
-            let c = &mut self.holes[i];
+        let hole = if let Some(i) = nearest {
+            let mut c = self.holes[i];
             c.radius = c.radius.hypot(radius).min(Crater::MAX_RADIUS);
+            c
+        } else {
+            Crater { pos: p, radius }
+        };
+        (nearest, hole)
+    }
+
+    pub(crate) fn dig(&mut self, p: Point, radius: f32, seen: [bool; 2]) {
+        let (nearest, hole) = self.excavation(p, radius);
+        let i = if let Some(i) = nearest {
+            self.holes[i] = hole;
             i
         } else {
-            self.holes.push(Crater { pos: p, radius });
+            self.holes.push(hole);
             self.holes.len() - 1
         };
         for (team, visible) in seen.into_iter().enumerate() {

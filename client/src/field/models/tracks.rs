@@ -147,13 +147,18 @@ impl Pod {
     fn hub(self) -> Mesh {
         let mut hub = Hull::default();
         let r = self.wheel_radius();
-        for i in 0..3 {
-            let turn = Quat::from_rotation_z(i as f32 * std::f32::consts::TAU / 3.);
+        hub.add(
+            Cylinder::new(0.82 * r, 0.014).mesh().resolution(12).build(),
+            Transform::from_xyz(0., 0., 0.029).with_rotation(Quat::from_rotation_x(FRAC_PI_2)),
+            DARK,
+        );
+        for i in 0..5 {
+            let turn = Quat::from_rotation_z(i as f32 * std::f32::consts::TAU / 5.);
             hub.plate(
-                turn * vec3(0.63 * r, 0., 0.035),
-                vec3(0.51 * r, 0.23 * r, 0.024),
+                turn * vec3(0.59 * r, 0., 0.044),
+                vec3(0.438 * r, 0.158 * r, 0.022),
                 turn,
-                if i == 0 { 0xd9d6c8 } else { 0x8395a8 },
+                if i == 0 { 0xad9d80 } else { STEEL },
             );
         }
         hub.add(
@@ -165,17 +170,36 @@ impl Pod {
     }
 
     fn shoe(self, worn: bool) -> Mesh {
+        use bevy::mesh::VertexAttributeValues;
         let mut shoe = Hull::default();
-        shoe.panel(
-            [0., -0.055, 0.],
-            [self.pitch() * 0.79, 0.055, self.size.z + 0.075],
-            if worn { 0xb6b5ac } else { 0x607287 },
+        let mut link = Mesh::from(Cuboid::new(self.pitch() * 0.79, 0.055, self.size.z + 0.075));
+        // The inside of the belt follows a smaller radius. Taper the
+        // existing side faces to stay just inside one pitch's angular
+        // sector. The tread pads and the pitch circle stay put.
+        let radius = self.radius();
+        let slope = (0.5 * self.pitch() / radius).tan();
+        let Some(VertexAttributeValues::Float32x3(points)) =
+            link.attribute_mut(Mesh::ATTRIBUTE_POSITION)
+        else {
+            unreachable!()
+        };
+        for [x, y, _] in points {
+            *y -= 0.055;
+            let limit = (radius + *y) * slope - 0.002;
+            *x = x.clamp(-limit, limit);
+        }
+        shoe.add(
+            link.with_computed_smooth_normals(),
+            Transform::IDENTITY,
+            if worn { 0x9fadb7 } else { 0x607287 },
         );
-        shoe.panel(
-            [0., -0.023, 0.],
-            [self.pitch() * 0.37, 0.034, self.size.z + 0.042],
-            if worn { 0xece3cc } else { 0x9fadb7 },
-        );
+        for side in [-1., 1.] {
+            shoe.panel(
+                [0., -0.023, self.size.z * 0.259 * side],
+                [self.pitch() * 0.54, 0.034, self.size.z * 0.415],
+                if worn { 0x807762 } else { 0x303743 },
+            );
+        }
         shoe.0.unwrap()
     }
 
@@ -289,6 +313,10 @@ type Sections = [[usize; REPEAT]; 4];
 pub(in super::super) struct Tracks([Sections; PODS.len()]);
 
 impl Tracks {
+    pub(in super::super) fn fitted(kind: Kind) -> bool {
+        profile(kind).is_some()
+    }
+
     pub(in super::super) fn new(store: &mut impl FnMut(Mesh) -> usize) -> Self {
         Self(PODS.map(|pod| {
             [Section::Run, Section::Bend, Section::End, Section::Hub].map(|section| {
@@ -326,11 +354,48 @@ mod tests {
     use bevy::mesh::VertexAttributeValues;
 
     #[test]
+    fn shoe_edges_clear_each_other_entering_the_tightest_turn() {
+        for pod in PODS {
+            let shoe = pod.shoe(false);
+            let points = shoe
+                .attribute(Mesh::ATTRIBUTE_POSITION)
+                .unwrap()
+                .as_float3()
+                .unwrap();
+            let radius = pod.radius();
+            for sample in 0..=16 {
+                let travel = pod.pitch() * sample as f32 / 16.;
+                // Adjacent shoes straddle the tangent. Project both onto
+                // the bisector of their headings to measure the clearance.
+                let roll = Quat::from_rotation_z(-travel / radius);
+                let direction = (Vec3::X + roll * Vec3::X).normalize();
+                let mut front = f32::NEG_INFINITY;
+                let mut rear = f32::INFINITY;
+                for &point in points {
+                    let p = Vec3::from(point) + Vec3::Y * radius;
+                    let straight = p + Vec3::X * (travel - pod.pitch());
+                    front = front.max(straight.dot(direction));
+                    rear = rear.min((roll * p).dot(direction));
+                }
+                assert!(
+                    rear > front,
+                    "radius {radius}, travel {travel}, gap {}",
+                    rear - front
+                );
+            }
+        }
+    }
+
+    #[test]
     fn turning_a_corner_keeps_the_paint_and_scuffs_on_each_shoe() {
         for pod in PODS {
             let shoe = pod.mesh(Section::End, 0);
             let bend = pod.mesh(Section::Bend, REPEAT + 1 - pod.bend);
-            for attr in [Mesh::ATTRIBUTE_UV_0, Mesh::ATTRIBUTE_COLOR] {
+            for attr in [
+                Mesh::ATTRIBUTE_UV_0,
+                Mesh::ATTRIBUTE_UV_1,
+                Mesh::ATTRIBUTE_COLOR,
+            ] {
                 let marker = shoe.attribute(attr).unwrap().get_bytes();
                 assert!(bend.attribute(attr).unwrap().get_bytes().ends_with(marker));
             }
@@ -399,6 +464,22 @@ mod tests {
             tracks.draw(kind, 2., (0., 0.), Transform::IDENTITY, |_, _| {
                 panic!("distant links")
             });
+        }
+    }
+}
+
+#[test]
+fn paired_tread_pads_leave_a_gap_along_the_centre_of_each_shoe() {
+    for pod in PODS {
+        let shoe = pod.shoe(false);
+        for f in shoe.triangles().unwrap() {
+            let [a, b, c] = f.vertices;
+            if [a, b, c].iter().all(|p| p.y > -0.007) {
+                assert!(
+                    a.z * b.z > 0. && b.z * c.z > 0.,
+                    "continuous ground pad across link"
+                );
+            }
         }
     }
 }

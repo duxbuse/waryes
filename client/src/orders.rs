@@ -886,6 +886,14 @@ impl Game {
         self.point_command_in_plan(pos, contact, self.fire_queued())
     }
 
+    pub(super) fn reposition_command(&self, pos: Point) -> Result<Command, &'static str> {
+        let command = Command::Reposition(pos);
+        self.controlled_selection()
+            .any(|u| self.state().may_order(u, command))
+            .then_some(command)
+            .ok_or("Choose clear ground inside your deployment area.")
+    }
+
     // A queued supply stop can follow a salvo while Shift keeps the
     // targeting mode armed. Resolve it before treating the click as a shot.
     pub(super) fn supply_intent(
@@ -964,7 +972,7 @@ impl Game {
                     .ok_or(reason);
             }
             Mode::UnloadAt => return Ok(Command::UnloadAt(pos)),
-            Mode::Reposition => return Ok(Command::Reposition(pos)),
+            Mode::Reposition => return self.reposition_command(pos),
             _ => {}
         }
         let building = self.building_target(pos);
@@ -1256,7 +1264,9 @@ impl Game {
                     }
                 }
             }
-            Action::Inspect => self.inspect(),
+            Action::Inspect => {
+                self.inspect();
+            }
             Action::ResetView => {
                 self.gestures.zoom = None;
                 self.yaw = 0.;

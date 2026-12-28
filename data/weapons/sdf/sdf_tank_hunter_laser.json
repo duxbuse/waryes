@@ -13,5 +13,8 @@
   "supplyCost": 20,
   "id": "sdf_tank_hunter_laser",
   "isAntiAir": false,
-  "canTargetGround": true
+  "canTargetGround": true,
+  "tags": [
+    "breaching"
+  ]
 }

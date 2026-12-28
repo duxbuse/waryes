@@ -13,6 +13,12 @@ pub(crate) struct Squad {
     march: f32,
     heading: f32,
     inside: bool,
+    // A short-lived copy of the last rendered kit. No muzzle tips,
+    // weapon state or unit references survive a confirmed loss.
+    parts: Vec<(usize, Transform, bool)>,
+    kind: usize,
+    tick: u32,
+    loss: Option<u32>,
 }
 
 struct Soldier {
@@ -20,6 +26,7 @@ struct Soldier {
     slot: Vec2,
     pose: motion::Pose,
     phase: f32,
+    settled: f32,
     show: bool,
     turn: Option<Vec2>,
 }
@@ -43,18 +50,94 @@ impl Squads {
         );
     }
 
-    pub(super) fn update(&mut self, g: &Game, u: &Unit, anchor: Vec2, dt: f32) -> &Squad {
+    pub(super) fn update(&mut self, g: &Game, u: &Unit, anchor: Vec2, dt: f32) -> &mut Squad {
         let mut squad = self
             .previous
             .remove(&u.id)
-            .filter(|s| s.inside || !position_jump(u, anchor - s.anchor))
+            .filter(|s| s.loss.is_none() && (s.inside || !position_jump(u, anchor - s.anchor)))
             .unwrap_or_else(|| Squad {
                 anchor,
                 heading: u.heading,
                 ..default()
             });
         squad.advance(g, u, anchor, dt);
+        squad.kind = u.kind;
+        squad.tick = g.state().tick;
         self.current.entry(u.id).or_insert(squad)
+    }
+
+    pub(super) fn fallen(
+        &mut self,
+        g: &Game,
+        roll: usize,
+        mut place: impl FnMut(usize, Transform, u32),
+    ) {
+        for fx in &g.feedback.active {
+            let Some(hit) = fx
+                .event
+                .impact
+                .filter(|h| h.outcome == isle_rules::Outcome::Destroyed)
+            else {
+                continue;
+            };
+            let Some(unit) = hit.unit.filter(|u| !u.airborne) else {
+                continue;
+            };
+            let Some(mut squad) = self.previous.remove(&unit.id) else {
+                continue;
+            };
+            let age = fx.impact_age();
+            if squad.parts.is_empty()
+                || squad.kind != unit.kind
+                || self.current.contains_key(&unit.id)
+                || !Self::near(g, squad.anchor)
+                || squad.anchor.distance(hit.pos.into()) > 8.
+                || age >= feedback::GROUND_LOSS_DURATION
+                || match squad.loss {
+                    Some(id) => id != fx.event.id,
+                    None => squad.tick.abs_diff(fx.event.tick) > isle_rules::COMBAT_WINDOW,
+                }
+            {
+                continue;
+            }
+            squad.loss = Some(fx.event.id);
+            squad.members.clear();
+            let mut seed = feedback::shot_seed(fx.event.id);
+            let mut fall = Transform::IDENTITY;
+            for &(part, pose, body) in &squad.parts {
+                if body {
+                    // The body starts each articulated figure. Turn the
+                    // whole kit about its own boots, staggered by member.
+                    seed = (seed + 0.618).fract();
+                    let t = (age - seed * 0.095).max(0.);
+                    let u = (t / (0.36 + 0.1 * seed)).min(1.);
+                    let sink = ((age - 0.57) / 0.31).clamp(0., 1.).powi(2);
+                    let k = pose.scale.x;
+                    let dir = Quat::from_rotation_y(TAU * seed) * Vec3::X;
+                    let turn =
+                        Quat::from_axis_angle(Vec3::Y.cross(dir), u * u * (3. - 2. * u) * 1.48);
+                    let lift = k * (0.16 * u * u - 1.15 * sink);
+                    let pivot = pose.translation;
+                    fall = Transform::from_translation(pivot - turn * pivot + Vec3::Y * lift)
+                        .with_rotation(turn);
+                    if t > 0.065 {
+                        let v = ((t - 0.065) / 0.48).min(1.);
+                        let rise = 1.04 + 0.33 * v - 1.25 * v * v - sink;
+                        let scatter = dir.cross(Vec3::Y) * (0.12 + v * (0.6 + seed));
+                        let gear =
+                            Transform::from_translation(pivot + (scatter + Vec3::Y * rise) * k)
+                                .with_rotation(
+                                    Quat::from_rotation_y(TAU * seed)
+                                        * Quat::from_rotation_x(TAU * v),
+                                )
+                                .with_scale(Vec3::splat(k * 0.74));
+                        place(roll, gear, 0);
+                    }
+                }
+                place(part, fall * pose, 0);
+            }
+            self.current.insert(unit.id, squad);
+        }
     }
 }
 
@@ -72,6 +155,13 @@ fn exit_point(map: &maps::Map, from: Vec2, to: Vec2) -> Vec2 {
 struct Approach {
     door: Vec2,
     progress: f32,
+}
+
+/// One file through a shared doorway. Each soldier gets 45% of the
+/// boarding time and the other 55% staggers the ranks.
+pub(super) fn file_progress(progress: f32, i: usize, count: usize) -> f32 {
+    let rank = i as f32 / count as f32;
+    ((progress - rank * 0.55) / 0.45).clamp(0., 1.)
 }
 
 fn approach(g: &Game, u: &Unit, p: Vec2) -> Option<Approach> {
@@ -107,7 +197,7 @@ impl Squad {
     fn advance(&mut self, g: &Game, u: &Unit, anchor: Vec2, dt: f32) {
         let map = g.map();
         let data = &catalog().units[u.kind];
-        let n = data.model_count.max(1) as f32;
+        let n = models::troop_count(data) as f32;
         let count = (u.hp / data.hp * n).ceil().clamp(1., n) as usize;
         let exit = self
             .inside
@@ -125,8 +215,13 @@ impl Squad {
             delta
         };
         let walking = moving.length_squared() > 0.0001;
+        let approach = approach(g, u, anchor);
+        let deployed = !walking && approach.is_none() && infantry::deploys_at_rest(data);
         let direction = if walking {
             moving.to_angle()
+        } else if deployed {
+            // Traverse the gun in place instead of wheeling the whole crew.
+            self.heading
         } else {
             u.heading
         };
@@ -144,15 +239,21 @@ impl Squad {
         if self.inside {
             self.age = 0.;
         }
-        let approach = approach(g, u, anchor);
         let forward = Vec2::from_angle(self.heading);
         self.members.truncate(count);
         for i in 0..count {
             let phase = ((u.id % 127) as f32 * 1.73 + i as f32 * 2.4).rem_euclid(TAU);
-            let local = formation(i, count, phase, self.age, self.march);
+            // Give a deployed crew one fixed destination per member. Idle
+            // half steps would otherwise fold the tripod during a reload.
+            let (age, march) = if deployed {
+                (0., 0.)
+            } else {
+                (self.age, self.march)
+            };
+            let local = formation(i, count, phase, age, march);
             let offset = forward.rotate(local);
             let taken = &self.members[..i];
-            let slot = if self.march > 0.5 && approach.is_none() && i < self.members.len() {
+            let slot = if march > 0.5 && approach.is_none() && i < self.members.len() {
                 self.members[i].march_slot(map, anchor, forward, local, taken)
             } else {
                 None
@@ -161,8 +262,7 @@ impl Squad {
             let mut goal = slot;
             let mut boarded = false;
             if let Some(a) = &approach {
-                let rank = i as f32 / count as f32;
-                let gather = ((a.progress - rank * 0.55) / 0.45).clamp(0., 1.);
+                let gather = file_progress(a.progress, i, count);
                 let file = goal.lerp(a.door, gather);
                 if map.segment_open(anchor.into(), file.into()) {
                     goal = file;
@@ -183,6 +283,7 @@ impl Squad {
                     slot,
                     pose,
                     phase,
+                    settled: f32::from(!walking && !self.inside),
                     show: true,
                     turn: None,
                 });
@@ -207,25 +308,36 @@ impl Squad {
             if boarded && member.pos.distance(goal) < 0.55 {
                 member.show = false;
             }
+            let moving = member.pose.travel().0.abs() > 0.08 || u.close.flight_ticks > 0;
+            member.settled = if moving {
+                (member.settled - dt * 5.3).max(0.)
+            } else {
+                (member.settled + dt * (2.21 + 0.29 * phase.sin())).min(1.)
+            };
         }
         self.anchor = anchor;
         self.inside = false;
     }
 
     pub(super) fn figures<'a>(
-        &'a self,
+        &'a mut self,
         painter: &'a Painter<'_>,
         art: &'a Art,
         u: &'a Unit,
         kind: usize,
-    ) -> impl Iterator<Item = (usize, Transform)> + 'a {
+    ) -> impl Iterator<Item = infantry::Figure> + 'a {
         let scale = painter.g.scale();
         let k = scale * models::Kind::Squad.metres();
+        let action = art.infantry.performance(painter.g, u, |index| {
+            self.members.get(index).is_some_and(|m| m.show)
+        });
+        let parts = &mut self.parts;
+        parts.clear();
         self.members
             .iter()
             .enumerate()
             .filter(|(_, m)| m.show)
-            .map(move |(i, m)| {
+            .flat_map(move |(i, m)| {
                 let rig = if i == 0 {
                     &art.rigs[kind]
                 } else if catalog().units[u.kind].jump_pack() {
@@ -239,10 +351,23 @@ impl Squad {
                 let body = Transform::from_translation(ground)
                     .with_rotation(painter.ground_rotation(pos, k, u.heading))
                     .with_scale(Vec3::splat(k));
-                let time = self.age;
-                let watch = (time * 1.21 + m.phase).sin() * 0.24 + 0.35 * m.phase.cos();
-                let crouch = ((time * 0.72 + m.phase).sin() * 3. - 2.).clamp(0., 1.) * 0.72;
-                m.pose.infantry(u, body, rig, m.phase, watch, crouch)
+                art.infantry.figures(
+                    u,
+                    &action,
+                    infantry::Member {
+                        pose: &m.pose,
+                        phase: m.phase,
+                        body,
+                        rig,
+                        index: i,
+                        settled: m.settled,
+                    },
+                )
+            })
+            .inspect(move |&(part, pose, _, body)| {
+                if u.close.flight_ticks == 0 && art.infantry.solid(part) {
+                    parts.push((part, pose, body));
+                }
             })
     }
 }
@@ -364,6 +489,92 @@ mod tests {
     fn tick<'a>(squads: &'a mut Squads, g: &Game, u: &Unit, p: Vec2) -> &'a Squad {
         let dt = squads.begin(g, 1. / 30.);
         squads.update(g, u, p, dt)
+    }
+
+    #[test]
+    fn a_witnessed_loss_topples_only_last_frame_soldiers_then_releases_them() {
+        use isle_rules::{CombatEvent, CombatUnit, Impact, Outcome};
+        let (mut g, mut u) = scene();
+        g.zoom = g.zoom_for_width(160.);
+        u.pos = [-2193.5, 0.];
+        g.focus_point(u.pos);
+        let event = CombatEvent {
+            tick: 0,
+            id: 31,
+            source: None,
+            impact: Some(Impact {
+                outcome: Outcome::Destroyed,
+                unit: Some(CombatUnit::from(&u)),
+                pos: u.pos,
+            }),
+        };
+        let mut groups = Squads::default();
+        let feet = Transform::from_xyz(1., 0., 2.).with_scale(Vec3::splat(g.scale()));
+        let head = feet * Transform::from_xyz(0., 1.7, 0.);
+        let observe = |groups: &mut Squads| {
+            tick(groups, &g, &u, u.pos.into());
+            groups.current.get_mut(&u.id).unwrap().parts = vec![(1, feet, true), (2, head, false)];
+        };
+        observe(&mut groups);
+        g.feedback.playback(&[event], 0., true);
+        let draw = |groups: &mut Squads, g: &Game| {
+            groups.begin(g, 0.03);
+            let mut poses = vec![];
+            groups.fallen(g, 3, |mesh, pose, _| poses.push((mesh, pose)));
+            poses
+        };
+        assert!(draw(&mut groups, &g).contains(&(2, head)));
+        g.feedback.active[0].age = 0.55;
+        let fell = draw(&mut groups, &g);
+        assert!(fell.iter().any(|(part, _)| *part == 3));
+        assert!(
+            fell.iter()
+                .any(|(part, p)| *part == 2 && p.translation.y < head.translation.y * 0.5)
+        );
+        assert_eq!(draw(&mut groups, &g), fell);
+        g.feedback.active[0].age = 0.9;
+        assert!(draw(&mut groups, &g).is_empty());
+        assert!(groups.current.is_empty());
+        // A frame without sight before a delayed report cannot revive the kit.
+        g.feedback.active[0].age = 0.1;
+        tick(&mut groups, &g, &u, u.pos.into());
+        groups.current.get_mut(&u.id).unwrap().parts = vec![(1, feet, true)];
+        groups.begin(&g, 0.03);
+        assert!(draw(&mut groups, &g).is_empty());
+    }
+
+    #[test]
+    fn deployed_crews_hold_their_ground_between_salvos() {
+        let (g, mut u) = scene();
+        let p = vec2(-2193.5, 0.);
+        for id in [
+            "sdf_hwt_heavy_bolter",
+            "sdf_mortar_team",
+            "vanguard_plasma_mortar",
+            "vanguard_heavy_support_laser",
+            "vanguard_recon_sniper",
+        ] {
+            u.kind = catalog().units.iter().position(|d| d.id == id).unwrap();
+            u.hp = catalog().units[u.kind].hp;
+            let mut groups = Squads::default();
+            let positions = tick(&mut groups, &g, &u, p)
+                .members
+                .iter()
+                .map(|m| m.pos)
+                .collect::<Vec<_>>();
+            for _ in 0..240 {
+                let squad = tick(&mut groups, &g, &u, p);
+                for (m, start) in squad.members.iter().zip(&positions) {
+                    assert_eq!(m.pos, *start, "{id} shifted while deployed");
+                    assert_eq!(m.settled, 1., "{id} folded up at rest");
+                }
+            }
+            for step in 1..=45 {
+                tick(&mut groups, &g, &u, p + Vec2::X * (0.08 * step as f32));
+            }
+            let moved = tick(&mut groups, &g, &u, p + Vec2::X * 3.6);
+            assert!(moved.members[0].pos.x > positions[0].x + 1., "{id}");
+        }
     }
 
     #[test]

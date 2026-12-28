@@ -13,5 +13,8 @@
   "salvoLength": 1,
   "supplyCost": 25,
   "isAntiAir": false,
-  "canTargetGround": true
+  "canTargetGround": true,
+  "tags": [
+    "breaching"
+  ]
 }

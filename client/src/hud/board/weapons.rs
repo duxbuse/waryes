@@ -63,13 +63,20 @@ fn hint(
             "Damage",
             format!("{} HP per hit.\nIgnores armour.", w.damage_at(u.veterancy)),
         ),
-        Icon::Damage => (
-            "Damage",
-            format!(
+        Icon::Damage => {
+            let mut text = format!(
                 "{} base damage per hit.\nClose hits can deal more.",
                 w.damage_at(u.veterancy)
-            ),
-        ),
+            );
+            if w.ground {
+                text.push_str(if w.can_breach() {
+                    "\nCan break building tiers."
+                } else {
+                    "\nCannot break building tiers."
+                });
+            }
+            ("Damage", text)
+        }
         Icon::Penetration if fixed => ("Penetration", "These missiles bypass armour.".into()),
         Icon::Penetration => (
             "Penetration",
@@ -313,8 +320,9 @@ impl Layout {
                 Icon::Accuracy,
                 accuracy.map_or_else(|| "-".into(), |a| format!("{:.0}%", a * 100.)),
             );
-            stat(1, 0., 76., Icon::Range, weapon_range(w));
-            stat(1, 76., 71., Icon::Ammo, ammo.unwrap_or_else(|| "—".into()));
+            // Leave room for artillery intervals such as “2.5–25 km”.
+            stat(1, 0., 84., Icon::Range, weapon_range(w));
+            stat(1, 84., 63., Icon::Ammo, ammo.unwrap_or_else(|| "—".into()));
             stat(
                 1,
                 147.,

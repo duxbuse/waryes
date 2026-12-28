@@ -1,22 +1,80 @@
 use crate::audio::{self, Sound};
 use bevy::math::Vec2;
 use isle_rules::{
-    CombatEvent, HZ, Outcome, Point, Projectile, ShellKind, ShotStage, State, catalog::catalog,
+    AircraftFall, CombatEvent, HZ, Outcome, Point, Projectile, ShellKind, ShotStage, State,
+    TeamPing, catalog::catalog,
 };
 
 use std::collections::{HashMap, VecDeque};
 
 pub(crate) const SMOKE_FADE: f32 = 0.42;
+pub(crate) const TRACER_INTERVAL: f32 = 0.042;
 const MAX_EFFECTS: usize = 96;
 const MAX_BURNS: usize = 48;
 const MAX_WARNINGS: usize = 8;
 pub(super) const BURN_LIFETIME: f32 = 45.;
+pub(super) const AIR_LOSS_DURATION: f32 = 1.5;
+pub(super) const AIR_WRECK_LIFETIME: f32 = 25.;
+pub(super) const GROUND_LOSS_DURATION: f32 = 0.88;
 
-pub(super) struct Burn {
-    pub train_owner: Option<usize>,
+pub(super) const SCORCH_LIFETIME: f32 = 14.;
+pub(super) const BLAST_SMOKE_SECONDS: f32 = 5.8;
+#[derive(Clone, Copy)]
+pub(super) enum Residue {
+    Scorch,
+    Blast { metres: f32 },
+}
+
+pub(super) struct Scorch {
     pub id: u32,
     pub pos: Point,
     pub age: f32,
+    pub residue: Residue,
+}
+
+/// Only the previous filtered snapshot contributes a bearing. No position
+/// or target survives a lost contact. The impact report supplies the site.
+#[derive(Clone, Copy, Default)]
+pub(super) struct HullPose {
+    pub heading: f32,
+    pub turret: f32,
+    pub vanguard: bool,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct Burn {
+    pub train_owner: Option<usize>,
+    pub kind: usize,
+    pub pose: HullPose,
+    pub fall: Option<AircraftFall>,
+    pub id: u32,
+    pub pos: Point,
+    pub age: f32,
+}
+
+impl Burn {
+    fn lifetime(self) -> f32 {
+        if let Some(fall) = self.fall {
+            fall.duration() + AIR_WRECK_LIFETIME
+        } else {
+            BURN_LIFETIME
+        }
+    }
+
+    // Keep the falling wreck on the host clock, smoothing up to one
+    // snapshot. Only the actual landing tick can start the ground fire.
+    fn advance(&mut self, dt: f32, live_tick: Option<u32>) {
+        self.age += dt;
+        if let (Some(fall), Some(tick)) = (self.fall, live_tick) {
+            let elapsed = tick.saturating_sub(fall.start) as f32 / HZ as f32;
+            if tick < fall.landing {
+                let limit = (elapsed + 4. / HZ as f32).min(fall.duration() - 0.5 / HZ as f32);
+                self.age = self.age.clamp(elapsed, limit);
+            } else {
+                self.age = self.age.max(elapsed);
+            }
+        }
+    }
 }
 
 /// The audio mixer consumes one batch. Visuals persist briefly after the
@@ -29,8 +87,12 @@ pub struct Feedback {
     tracer_phase: HashMap<(u32, usize), (u32, u32)>,
     last_tracer_cleanup: u32,
     pub burns: VecDeque<Burn>,
+    hulls: HashMap<(u32, usize), HullPose>,
+    pub scorches: VecDeque<Scorch>,
     /// Only the newly armed primary warning is sent to the mixer.
     pub alerts: Vec<Alert>,
+    pub new_pings: Vec<Point>,
+    previous_pings: Vec<TeamPing>,
     pub horn: bool,
     pub whistle: Option<Point>,
     last_train: Option<u32>,
@@ -208,15 +270,14 @@ impl Effect {
     fn destruction(&self) -> bool {
         self.event
             .impact
-            .is_some_and(|hit| hit.outcome == Outcome::Destroyed)
+            .is_some_and(|hit| matches!(hit.outcome, Outcome::Destroyed | Outcome::Crash { .. }))
     }
     pub fn weapon(&self) -> Option<Sound> {
         let shot = self.event.source?;
         audio::family(&catalog().units[shot.unit.kind].weapons[shot.slot].id)
     }
 
-    // Graze the target with the beam and sparks on a laser miss. Keep
-    // the report intact for damage feedback, sound, and the replay tape.
+    // The beam's endpoint, impact response and sound share one outcome.
     pub fn visual_impact(&self) -> Option<isle_rules::Impact> {
         if let Some(ShotStage::Flying { aim, target, .. }) = self.event.source.map(|s| s.stage) {
             return Some(isle_rules::Impact {
@@ -225,24 +286,48 @@ impl Effect {
                 outcome: Outcome::Unaffected,
             });
         }
-        let mut hit = self.flight.landing(self.event.impact?);
-        if hit.outcome == Outcome::Miss
-            && hit.unit.is_some_and(|u| u.pos == hit.pos)
-            && self.event.source.is_some_and(laser)
-        {
-            hit.outcome = Outcome::Glance;
-        }
-        Some(hit)
+        Some(self.flight.landing(self.event.impact?))
     }
 
     pub fn impact_age(&self) -> f32 {
         self.age - self.flight.travel()
     }
 
+    fn residue(&self, hit: isle_rules::Impact) -> Option<Residue> {
+        match hit.outcome {
+            Outcome::Detonation { radius, .. } | Outcome::Crash { radius } => {
+                Some(Residue::Blast {
+                    metres: (f32::from(radius) * 0.34).clamp(3.5, 26.),
+                })
+            }
+            Outcome::Miss if hit.unit.is_none() => match self.weapon()? {
+                Sound::Artillery | Sound::Bomb => Some(Residue::Blast { metres: 8.5 }),
+                Sound::Missile | Sound::Launcher | Sound::Mortar => {
+                    Some(Residue::Blast { metres: 6.5 })
+                }
+                _ => None,
+            },
+            Outcome::Penetration | Outcome::Destroyed if hit.unit.is_some_and(|u| !u.airborne) => {
+                Some(Residue::Scorch)
+            }
+            _ => None,
+        }
+    }
+
     pub fn impact_duration(&self) -> f32 {
         match self.visual_impact().map(|hit| hit.outcome) {
-            Some(Outcome::Detonation { .. }) => 0.72,
-            Some(Outcome::Destroyed) => 0.88,
+            Some(Outcome::Detonation { .. } | Outcome::Crash { .. }) => 1.24,
+            Some(Outcome::Destroyed) => {
+                if self
+                    .event
+                    .impact
+                    .is_some_and(|hit| hit.unit.is_some_and(|u| u.airborne))
+                {
+                    AIR_LOSS_DURATION
+                } else {
+                    GROUND_LOSS_DURATION
+                }
+            }
             Some(Outcome::Miss) => match self.weapon() {
                 Some(
                     Sound::Artillery
@@ -293,8 +378,18 @@ impl Feedback {
 
     fn age_effects(&mut self, dt: f32, live_tick: Option<u32>) {
         self.active.retain_mut(|fx| {
-            if let Some(ShotStage::Flying { .. }) = fx.event.source.map(|s| s.stage) {
-                // These launches expire on the battle clock, never on a render timer.
+            if let Some(ShotStage::Flying { landing, .. }) = fx.event.source.map(|s| s.stage) {
+                // Advance along the last observed aim between packets, at
+                // most one four-tick snapshot ahead. Only a battle tick can
+                // cross first contact. Replay supplies its own playhead.
+                if let Some(tick) = live_tick {
+                    let elapsed = tick.saturating_sub(fx.event.tick) as f32 / HZ as f32;
+                    let mut limit = elapsed + 4. / HZ as f32;
+                    if tick < landing {
+                        limit = limit.min(fx.flight.travel() - 0.5 / HZ as f32);
+                    }
+                    fx.age = (fx.age + dt).min(limit);
+                }
                 return true;
             }
             let flying = fx.impact_age() < 0.;
@@ -311,6 +406,9 @@ impl Feedback {
                 {
                     burn.age += catch_up;
                 }
+                if let Some(mark) = self.scorches.iter_mut().find(|b| b.id == fx.event.id) {
+                    mark.age += catch_up;
+                }
             }
             fx.age += dt;
             if flying && fx.impact_age() >= 0. {
@@ -326,9 +424,17 @@ impl Feedback {
             );
             fx.impact_age() < fx.impact_duration() || trail && fx.impact_age() < SMOKE_FADE
         });
+        self.scorches.retain_mut(|mark| {
+            mark.age += dt;
+            mark.age
+                < match mark.residue {
+                    Residue::Scorch => SCORCH_LIFETIME,
+                    Residue::Blast { .. } => BLAST_SMOKE_SECONDS,
+                }
+        });
         self.burns.retain_mut(|burn| {
-            burn.age += dt;
-            burn.age < BURN_LIFETIME
+            burn.advance(dt, live_tick);
+            burn.age < burn.lifetime()
         });
     }
 
@@ -342,8 +448,15 @@ impl Feedback {
             if let Some((_, point)) = state.guidance.iter().find(|(id, _)| *id == fx.event.id) {
                 *aim = *point;
             }
-            fx.age = state.tick.saturating_sub(fx.event.tick) as f32 / HZ as f32;
+            fx.age = fx
+                .age
+                .max(state.tick.saturating_sub(fx.event.tick) as f32 / HZ as f32);
+            // The host resolves an entire volley at first contact. Staggered
+            // tracers finish on the original path without a second impact.
             state.tick < *landing
+                || matches!(fx.flight,
+                Flight::Burst { tracers, seconds } if tracers > 1
+                    && fx.age - seconds < (tracers - 1) as f32 * TRACER_INTERVAL)
         });
     }
 
@@ -410,7 +523,72 @@ impl Feedback {
         Flight::Instant
     }
 
-    fn add_effect(&mut self, event: CombatEvent, audible: bool) {
+    pub(super) fn loss(&self, event: CombatEvent, falls: &[AircraftFall]) -> Option<Burn> {
+        let hit = event.impact.filter(|h| h.outcome == Outcome::Destroyed)?;
+        let unit = hit.unit?;
+        let data = &catalog().units[unit.kind];
+        // Transportable IFVs carry passengers themselves. Dismounted troops
+        // never leave a chassis. Airframes have a short, separate lifetime.
+        if unit.airborne && !data.can_fly()
+            || data.can_be_transported && data.capacity == 0 && !data.towed()
+        {
+            return None;
+        }
+        // Match the filtered loss, even when several aircraft fall on
+        // the same tick. Never infer a flight from a missing contact.
+        let fall = if unit.airborne {
+            Some(
+                *falls
+                    .iter()
+                    .find(|f| f.id == unit.id && f.start == event.tick)?,
+            )
+        } else {
+            None
+        };
+        let pose = self
+            .hulls
+            .get(&(unit.id, unit.kind))
+            .copied()
+            .unwrap_or_else(|| {
+                // On first sight use only motion disclosed by the fall.
+                let velocity = fall.map_or(Vec2::ZERO, |f| Vec2::from(f.velocity));
+                HullPose {
+                    heading: if velocity.length_squared() > 1. {
+                        velocity.to_angle()
+                    } else {
+                        shot_seed(event.id) * std::f32::consts::TAU
+                    },
+                    ..Default::default()
+                }
+            });
+        Some(Burn {
+            id: event.id,
+            pos: hit.pos,
+            kind: unit.kind,
+            pose,
+            fall,
+            train_owner: (data.category == "RAIL").then_some(unit.owner),
+            age: 0.,
+        })
+    }
+
+    /// Reconstruct only observed losses, with no sound, alerts or target
+    /// lookups. Crossing the same tick during a seek must not duplicate one.
+    pub(super) fn restore_burns(&mut self, tape: &[(u32, Burn)], playhead: f64) {
+        let end = tape.partition_point(|(tick, _)| f64::from(*tick) <= playhead);
+        self.burns.clear();
+        for &(tick, mut burn) in tape[..end].iter().rev() {
+            burn.age = ((playhead - f64::from(tick)) / f64::from(HZ)) as f32;
+            if burn.age >= BURN_LIFETIME || self.burns.len() == MAX_BURNS {
+                break;
+            }
+            if burn.age < burn.lifetime() {
+                self.burns.push_front(burn);
+            }
+        }
+    }
+
+    fn add_effect(&mut self, event: CombatEvent, audible: bool, live: Option<&State>) {
         // A silent replay jump shows the selected contact immediately.
         let landed = event.source.is_some_and(|s| s.stage == ShotStage::Landed);
         let flying = matches!(
@@ -457,22 +635,26 @@ impl Feedback {
                 });
             }
         }
-        // Only a confirmed, visible ground vehicle loss can leave soot.
-        // Retain the observed strike position, never a live unit handle.
-        if let Some(hit) = event.impact
-            && hit.outcome == Outcome::Destroyed
-            && let Some(unit) = hit.unit
-            && !unit.airborne
-            && !catalog().units[unit.kind].can_be_transported
-        {
+        if let Some(mut burn) = self.loss(event, live.map_or(&[], |s| s.falls.as_slice())) {
             if self.burns.len() == MAX_BURNS {
                 self.burns.pop_front();
             }
-            self.burns.push_back(Burn {
+            burn.age = fx.impact_age();
+            burn.advance(0., live.map(|s| s.tick));
+            self.burns.push_back(burn);
+        } else if let Some(hit) = fx.visual_impact()
+            && let Some(residue) = fx.residue(hit)
+        {
+            // Smoke can outlive the flash without keeping a shot or a unit
+            // reference alive. A flyby uses its final ground contact here.
+            if self.scorches.len() == MAX_EFFECTS {
+                self.scorches.pop_front();
+            }
+            self.scorches.push_back(Scorch {
                 id: event.id,
                 pos: hit.pos,
-                train_owner: (catalog().units[unit.kind].category == "RAIL").then_some(unit.owner),
                 age: fx.impact_age(),
+                residue,
             });
         }
         if self.active.len() == MAX_EFFECTS {
@@ -503,13 +685,31 @@ impl Feedback {
         self.new.clear();
         self.age_effects(dt, None);
         for &event in events {
-            self.add_effect(event, audible);
+            self.add_effect(event, audible, None);
         }
     }
 
     /// Only consume the seat's public reports. Snapshot delivery can skip
     /// frames, or repeat the same frame for several rendered updates.
     pub fn update(&mut self, s: &State, team: usize, dt: f32) {
+        // The filtered view keeps one marker per player. A repeat at the
+        // same spot resets its age even while the deployment clock is stopped.
+        self.new_pings.clear();
+        if !self.disconnected {
+            for ping in &s.pings {
+                if ping.age < HZ
+                    && !self.previous_pings.iter().any(|prev| {
+                        prev.owner == ping.owner
+                            && prev.kind == ping.kind
+                            && prev.pos == ping.pos
+                            && prev.age <= ping.age
+                    })
+                {
+                    self.new_pings.push(ping.pos);
+                }
+            }
+        }
+        self.previous_pings.clone_from(&s.pings);
         if self.disconnected {
             // A recovering connection starts at the live edge.
             self.last_id = s.combat.last().map_or(0, |e| e.id);
@@ -589,9 +789,30 @@ impl Feedback {
                 continue;
             }
             self.warn(event, team);
-            self.add_effect(event, true);
+            self.add_effect(event, true, Some(s));
         }
         self.sync_shots(s);
+        self.hulls.clear();
+        self.hulls.extend(
+            s.units
+                .iter()
+                .filter(|u| u.alive() && (u.mounted.is_none() || u.hitched()))
+                .map(|u| {
+                    (
+                        (u.id, u.kind),
+                        HullPose {
+                            heading: u.heading,
+                            turret: u
+                                .weapons
+                                .first()
+                                .and_then(|w| w.bearing)
+                                .unwrap_or(u.heading)
+                                - u.heading,
+                            vanguard: u.vanguard_supply,
+                        },
+                    )
+                }),
+        );
         // Resolve once per packet. The banner, map and mixer agree even if a
         // later hit on another commander follows a loss in the same batch.
         self.warnings
@@ -760,6 +981,38 @@ mod tests {
     }
 
     #[test]
+    fn direct_flight_smooths_repeated_snapshots_without_anticipating_contact() {
+        let mut shot = armed("sdf_bastion_mbt", 0, 1);
+        let hit = shot.impact.take().unwrap();
+        shot.source.as_mut().unwrap().stage = ShotStage::Flying {
+            aim: hit.pos,
+            target: hit.unit,
+            landing: shot.tick + 8,
+        };
+        let mut s = State {
+            tick: shot.tick,
+            combat: vec![shot],
+            ..Default::default()
+        };
+        let mut f = Feedback::default();
+        f.update(&s, 0, 0.);
+        let tick = 1. / HZ as f32;
+        for i in 1..4 {
+            f.update(&s, 0, tick);
+            assert!((f.active[0].age - i as f32 * tick).abs() < 1e-5);
+            assert!(f.new.is_empty());
+        }
+        f.update(&s, 0, 0.);
+        assert!((f.active[0].age - 3. * tick).abs() < 1e-5);
+        f.update(&s, 0, 1.);
+        assert!(f.active[0].age <= 4. * tick);
+        s.tick += 4;
+        f.update(&s, 0, 1.);
+        assert!(f.active[0].impact_age() < 0.);
+        assert!(f.new.is_empty());
+    }
+
+    #[test]
     fn direct_projectiles_follow_game_ticks_and_do_not_relaunch_on_a_kill() {
         for profile in [
             "sdf_horizon",
@@ -802,8 +1055,9 @@ mod tests {
             shot.source.as_mut().unwrap().stage = ShotStage::Landed;
             s.combat.push(shot);
             f.update(&s, 0, 0.);
-            assert_eq!(f.active.len(), 1);
-            assert_eq!(f.active[0].impact_age(), 0.);
+            let mut impacts = f.active.iter().filter(|fx| fx.event.impact.is_some());
+            assert_eq!(impacts.next().unwrap().impact_age(), 0.);
+            assert!(impacts.next().is_none());
             assert_eq!(
                 f.new,
                 [CombatEvent {
@@ -895,7 +1149,7 @@ mod tests {
     }
 
     #[test]
-    fn a_rapid_laser_has_an_incoming_beam_on_every_glance() {
+    fn a_rapid_laser_has_an_incoming_beam_on_every_miss() {
         let mut f = Feedback::default();
         for id in 1..=3 {
             let mut shot = armed("sdf_scout_walker", 0, id);
@@ -906,12 +1160,12 @@ mod tests {
     }
 
     #[test]
-    fn only_laser_misses_against_a_reported_unit_get_the_grazing_visual() {
-        for (gun, visual) in [
-            ("sdf_trooper_mech", Outcome::Glance),
-            ("vanguard_hunter_tank_laser", Outcome::Glance),
-            ("sdf_centurion_mk3", Outcome::Miss),
-            ("sdf_bastion_mbt", Outcome::Miss),
+    fn laser_misses_keep_the_reported_outcome() {
+        for gun in [
+            "sdf_trooper_mech",
+            "vanguard_hunter_tank_laser",
+            "sdf_centurion_mk3",
+            "sdf_bastion_mbt",
         ] {
             let mut fx = Effect {
                 event: armed(gun, 0, 1),
@@ -920,7 +1174,7 @@ mod tests {
             };
             assert_eq!(fx.visual_impact(), fx.event.impact);
             fx.event.impact.as_mut().unwrap().outcome = Outcome::Miss;
-            assert_eq!(fx.visual_impact().unwrap().outcome, visual);
+            assert_eq!(fx.visual_impact().unwrap().outcome, Outcome::Miss);
             assert_eq!(fx.event.impact.unwrap().outcome, Outcome::Miss);
             fx.event.impact.as_mut().unwrap().unit = None;
             assert_eq!(fx.visual_impact(), fx.event.impact);
@@ -944,6 +1198,44 @@ mod tests {
                 assert!(f.new[0].source.is_none());
             }
         }
+    }
+
+    #[test]
+    fn volley_tracers_finish_after_first_contact_without_repeating_the_hit() {
+        let mut shot = armed("vanguard_command_squad", 0, 1);
+        let hit = shot.impact.take().unwrap();
+        let landing = shot.tick + Projectile::Round.ticks(560.);
+        shot.source.as_mut().unwrap().stage = ShotStage::Flying {
+            aim: hit.pos,
+            target: hit.unit,
+            landing,
+        };
+        let mut f = Feedback::default();
+        let mut s = State {
+            tick: shot.tick,
+            combat: vec![shot],
+            ..Default::default()
+        };
+        f.update(&s, 0, 0.);
+        s.tick = landing;
+        shot.tick = landing;
+        shot.id += 1;
+        shot.source.as_mut().unwrap().stage = ShotStage::Landed;
+        shot.impact = Some(hit);
+        s.combat = vec![shot];
+        f.update(&s, 0, 0.);
+        assert_eq!(f.new.len(), 1);
+        assert_eq!(f.new[0].impact, Some(hit));
+        assert!(
+            f.active
+                .iter()
+                .any(|fx| matches!(fx.flight, Flight::Burst { tracers: 2, .. }))
+        );
+        s.tick += 3;
+        f.update(&s, 0, 0.05);
+        assert!(f.new.is_empty());
+        assert_eq!(f.active.len(), 1);
+        assert_eq!(f.active[0].event, shot);
     }
 
     #[test]
@@ -1078,6 +1370,29 @@ mod tests {
     }
 
     #[test]
+    fn the_explosion_cools_to_a_single_silent_smoke_column() {
+        let mut report = strike(
+            5,
+            60,
+            Outcome::Detonation {
+                kind: ShellKind::Howitzer,
+                radius: 32,
+            },
+        );
+        report.source = None;
+        report.impact.as_mut().unwrap().unit = None;
+        let mut f = Feedback::default();
+        f.playback(&[report], 0., true);
+        f.playback(&[], 3., true);
+        assert!(f.active.is_empty() && f.new.is_empty());
+        assert_eq!(f.scorches.len(), 1);
+        assert_eq!(f.scorches[0].pos, report.impact.unwrap().pos);
+        assert_eq!(f.scorches[0].age, 3.);
+        f.playback(&[], 5., true);
+        assert!(f.scorches.is_empty());
+    }
+
+    #[test]
     fn only_a_confirmed_ground_vehicle_loss_leaves_one_fading_mark() {
         let mut f = Feedback::default();
         let mut s = State {
@@ -1116,8 +1431,73 @@ mod tests {
         f.update(&s, 0, 2.);
         assert!(f.active.is_empty());
         assert_eq!(f.burns[0].age, 2.);
+        assert_eq!(f.scorches.iter().map(|s| s.id).collect::<Vec<_>>(), [2, 3]);
         f.update(&s, 0, 60.);
         assert!(f.burns.is_empty());
+    }
+
+    #[test]
+    fn a_bearing_never_crosses_lost_contact_or_an_unconfirmed_loss() {
+        let report = strike(4, 20, Outcome::Destroyed);
+        let seen = report.impact.unwrap().unit.unwrap();
+        let mut f = Feedback::default();
+        let mut state = State {
+            units: vec![isle_rules::Unit {
+                id: seen.id,
+                kind: seen.kind,
+                heading: -1.87,
+                hp: 8.,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        f.update(&state, 0, 0.);
+        assert_eq!(f.loss(report, &[]).unwrap().pose.heading, -1.87);
+        state.units.clear();
+        f.update(&state, 0, 0.);
+        assert!(f.burns.is_empty());
+        assert_eq!(
+            f.loss(report, &[]).unwrap().pose.heading,
+            Feedback::default().loss(report, &[]).unwrap().pose.heading
+        );
+    }
+
+    #[test]
+    fn only_confirmed_carrier_losses_leave_a_hull_at_the_reported_position() {
+        for id in [
+            "sdf_centurion_apc",
+            "sdf_wheeled_apc_mk2",
+            "vanguard_heavy_ifv_mk2",
+        ] {
+            let mut f = Feedback::default();
+            let mut state = State {
+                tick: 17646,
+                ..State::default()
+            };
+            let kind = catalog().units.iter().position(|u| u.id == id).unwrap();
+            let mut report = strike(1, state.tick, Outcome::Penetration);
+            let hit = report.impact.as_mut().unwrap();
+            hit.pos = [-3506., 3911.];
+            hit.unit.as_mut().unwrap().kind = kind;
+            state.combat.push(report);
+            f.update(&state, 0, 0.);
+            assert!(f.burns.is_empty());
+            report.id = 2;
+            report.impact.as_mut().unwrap().outcome = Outcome::Destroyed;
+            let mut unknown = report;
+            unknown.impact.as_mut().unwrap().unit = None;
+            state.combat.push(unknown);
+            f.update(&state, 0, 0.);
+            assert!(f.burns.is_empty());
+            report.id = 3;
+            state.combat.push(report);
+            f.update(&state, 0, 0.);
+            state.combat.clear();
+            f.update(&state, 0, 5.);
+            assert_eq!(f.burns.len(), 1, "{id}");
+            assert_eq!(f.burns[0].pos, [-3506., 3911.]);
+            assert_eq!(f.burns[0].age, 5.);
+        }
     }
 
     #[test]

@@ -6,23 +6,26 @@ use isle_rules::{Aircraft, Service, Unit};
 pub(super) const SUPPLY_ORANGE: u32 = 0xff902b;
 const EMPTY: u32 = 0xff8179;
 const SECTION: u32 = 100;
-const COLUMN: u32 = 5 * SECTION;
+const MAX_COLUMNS: u32 = 4;
 const HEIGHT: f32 = 12.;
 
-// Wrap every five sections so the separators stay visible at map scale.
-// The FOB's 32 columns use narrower cells than the vehicles.
+// Preserve 100-point ticks on trucks. Group larger stores into a bounded
+// number of columns so a single depot cannot mask an entire convoy.
 pub(super) struct StockBar {
     capacity: u32,
     columns: u32,
+    section: u32,
     pitch: f32,
 }
 
 impl StockBar {
     pub(super) fn new(capacity: u32) -> Self {
-        let columns = capacity.div_ceil(COLUMN);
+        let section = capacity.div_ceil(MAX_COLUMNS * 5 * SECTION).max(1) * SECTION;
+        let columns = capacity.div_ceil(5 * section);
         Self {
             capacity,
             columns,
+            section,
             pitch: if columns > 3 { 3. } else { 5. },
         }
     }
@@ -32,14 +35,15 @@ impl StockBar {
     }
 
     pub(super) fn draw(&self, layout: &mut Layout, origin: Vec2, stock: u32) {
+        let column_size = self.section * 5;
         let bottom = origin.y + 13.;
         let left = origin.x + 1.;
         let width = self.pitch - 1.;
-        let height = |points: u32| HEIGHT * points as f32 / COLUMN as f32;
+        let height = |points: u32| HEIGHT * points as f32 / column_size as f32;
         for column in 0..self.columns {
             let x = left + column as f32 * self.pitch;
-            let start = column * COLUMN;
-            let limit = (self.capacity - start).min(COLUMN);
+            let start = column * column_size;
+            let limit = (self.capacity - start).min(column_size);
             let track = height(limit);
             layout.block([x, bottom - track, width, track], RULE);
             let remaining = stock.saturating_sub(start).min(limit);
@@ -50,8 +54,8 @@ impl StockBar {
         }
         // One divider spans all columns that reach this level. A 750-point
         // truck ends halfway through the third cell of its second column.
-        for mark in (SECTION..COLUMN).step_by(SECTION as usize) {
-            let columns = self.capacity.saturating_sub(mark).div_ceil(COLUMN);
+        for mark in (self.section..column_size).step_by(self.section as usize) {
+            let columns = self.capacity.saturating_sub(mark).div_ceil(column_size);
             if columns > 0 {
                 let y = bottom - height(mark).round();
                 layout.block([left, y, columns as f32 * self.pitch - 1., 1.], INK);

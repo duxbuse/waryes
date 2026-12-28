@@ -160,8 +160,99 @@ impl Parcel {
         batch.quad(p - x - y, p + x - y, p + x + y, p - x + y, colour);
     }
 
+    // The exchange hall addresses the street under an open colonnade.
+    // A clock drum keeps the surveyed height above the lower copper roof.
+    fn exchange_hall(&self, geo: &mut Geometry, height: f32, detail: bool) {
+        let [w, d] = self.half.to_array();
+        let u = self.metre;
+        let r = w.min(d) * 0.41;
+        let copper = 0x49847a;
+        let stone = 0xd4b288;
+        let clock = height - 20.;
+        if detail {
+            for sign in [-1., 1.] {
+                for i in -2..=2 {
+                    let x = 0.28 * w * i as f32;
+                    self.solid(
+                        &mut geo.fire,
+                        [x, 23., sign * 0.64 * d],
+                        [w * 0.18, 9., 0.5],
+                        LIGHT,
+                    );
+                }
+                self.solid(&mut geo.land, [0., clock, sign * r], [r, r, 0.8], stone);
+                self.solid(
+                    &mut geo.land,
+                    [0., clock + 0.15 * r, sign * (r + 0.5)],
+                    [0.85, 0.4 * r, 0.5],
+                    IRON,
+                );
+                self.solid(
+                    &mut geo.land,
+                    [r * 0.17, clock, sign * (r + 0.5)],
+                    [0.4 * r, 0.85, 0.5],
+                    IRON,
+                );
+            }
+            return;
+        }
+        let land = &mut geo.land;
+        self.solid(
+            land,
+            [0., (14. + self.base) * 0.5, 0.],
+            [w * 2., 14. - self.base, d * 2.],
+            MORTAR,
+        );
+        self.solid(land, [0., 23., 0.], [1.65 * w, 18., 1.28 * d], GLASS);
+        for side in [-1., 1.] {
+            for i in -3..=3 {
+                let x = 0.27 * w * i as f32;
+                let z = side * 0.83 * d;
+                self.solid(land, [x, 23., z], [2.8, 18., 2.8], stone);
+                self.solid(land, [x, 17., z], [3.8, 6., 3.8], STONE);
+            }
+        }
+        self.solid(land, [0., 33., 0.], [w * 1.94, 3., d * 1.94], stone);
+        self.solid(land, [0., 35., 0.], [w * 1.90, 2., d * 1.90], copper);
+        for x in [-0.69, 0.69] {
+            self.solid(land, [x * w, 37., 0.], [w * 0.27, 2.4, d * 1.32], GLASS);
+        }
+        land.taper(
+            self.at(0., 36., 0.),
+            r * u,
+            r * u,
+            (height - 47.) * u,
+            8,
+            0x8a5843,
+        );
+        land.taper(
+            self.at(0., height - 12., 0.),
+            1.22 * r * u,
+            1.22 * r * u,
+            2. * u,
+            8,
+            stone,
+        );
+        land.taper(
+            self.at(0., height - 10., 0.),
+            1.22 * r * u,
+            1.4 * u,
+            10. * u,
+            8,
+            copper,
+        );
+    }
+
     fn tower(&self, geo: &mut Geometry, city: City, height: f32, detail: bool) {
         let kind = city.kind;
+        if kind == Settlement::Exchange
+            && city.finish == Finish::Brick
+            && height < 108.
+            && self.variant % 3 == 1
+        {
+            self.exchange_hall(geo, height, detail);
+            return;
+        }
         let landmark = city.landmark == Some(self.origin.xz());
         let low_roof = city.finish == Finish::Slate;
         let [w, d] = self.half.to_array();
@@ -187,7 +278,7 @@ impl Parcel {
         let direction = if v & 1 == 0 { 1. } else { -1. };
         let split = height
             * if low_roof {
-                0.82
+                [0.82, 0.59, 0.73, 0.66][(v / 3) % 4]
             } else if city.finish == Finish::Copper {
                 [0.41, 0.54, 0.68][v % 3]
             } else {
@@ -205,12 +296,12 @@ impl Parcel {
                 split,
                 height,
                 w * if low_roof {
-                    0.68
+                    [0.68, 0.39, 0.55, 0.62][(v / 3) % 4]
                 } else {
                     [0.50, 0.60, 0.38][v % 3]
                 },
                 d * if low_roof {
-                    0.65
+                    [0.54, 0.70, 0.39, 0.64][(v / 3) % 4]
                 } else {
                     [0.55, 0.42, 0.69][v % 3]
                 },
@@ -1321,6 +1412,38 @@ mod tests {
     }
 
     #[test]
+    fn slate_offices_have_individual_setbacks_under_the_clerestory() {
+        let mut roofs = std::collections::BTreeSet::new();
+        for variant in 0..12 {
+            let parcel = Parcel {
+                origin: Vec3::ZERO,
+                base: -1.,
+                metre: 1.,
+                half: vec2(30., 23.),
+                variant,
+            };
+            let city = City {
+                finish: Finish::Slate,
+                ..City::sample(Settlement::Exchange)
+            };
+            let mut geo = Geometry::default();
+            parcel.tower(&mut geo, city, 150., false);
+            let extents = geo
+                .land
+                .points
+                .iter()
+                .filter(|p| p[1] > 145.)
+                .map(|p| Vec3::from(*p).xz().abs())
+                .fold(Vec2::ZERO, Vec2::max);
+            roofs.insert(extents.round().as_ivec2().to_array());
+        }
+        assert!(
+            roofs.len() >= 3,
+            "repeated upper tier dimensions: {roofs:?}"
+        );
+    }
+
+    #[test]
     fn office_glazing_wraps_around_to_the_opposite_player() {
         let site = Parcel {
             metre: 1.,
@@ -1477,4 +1600,28 @@ fn ruined_city_blocks_remain_low_even_on_hillsides() {
             board.map.name
         );
     }
+}
+
+#[test]
+fn regent_exchange_has_a_low_public_arcade_below_the_clock_drum() {
+    let hall = Parcel {
+        metre: 1.,
+        origin: Vec3::ZERO,
+        base: -1.,
+        half: vec2(36., 32.),
+        variant: 7,
+    };
+    let city = City {
+        finish: Finish::Brick,
+        ..City::sample(Settlement::Exchange)
+    };
+    let mut geo = Geometry::default();
+    hall.tower(&mut geo, city, 93., false);
+    let mut columns = std::collections::HashSet::new();
+    for [x, y, z] in geo.land.points {
+        if z > 24. && (16. ..33.).contains(&y) {
+            columns.insert(x.round() as i32);
+        }
+    }
+    assert!(columns.len() >= 10, "missing colonnade {columns:?}");
 }

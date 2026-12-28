@@ -1,6 +1,7 @@
 //! Non-residential buildings. At district scale the roofline carries the
 //! silhouette. The near tile adds entrances, roof lights and working yards.
 use super::*;
+mod freight;
 
 const COPPER: u32 = 0x49766e;
 const GLASS: u32 = 0x344552;
@@ -34,38 +35,103 @@ impl Board {
         let half = lot * 0.5;
         let edge = (p - plot.centre + half).dot(front);
         let depth = plot.footprint.dot(front) * 0.5;
-        let long = ((half - (p - plot.centre).abs()).dot(along.abs()) / u).min(57.);
+        // A covered produce arcade, a short fair, a double market or a
+        // single row of round pavilions. The Sound trades under cover.
+        let plan = if self.id == 3 {
+            0
+        } else {
+            (plot.variant + self.id) % 4
+        };
+        let long =
+            ((half - (p - plot.centre).abs()).dot(along.abs()) / u).min([48., 32., 57., 41.][plan]);
         let count = ((long - 10.) / 9.).floor() as i32;
-        for row in 0..2 {
-            let offset = depth + (11. + row as f32 * 13.) * u;
-            if offset + 9. * u > edge {
+        if matches!(plan, 1 | 2) && long > 17. && edge - depth > 23. * u {
+            self.bunting(
+                &mut g.land,
+                plot.centre + front * (depth + 16. * u),
+                along * (long - 7.) * u,
+                plot.variant,
+            );
+        }
+        let narrow = (edge - depth) < 21. * u;
+        let first = if narrow { 7. } else { 11. };
+        let dye = [0x38827a, 0x318c85, 0xcb7631, 0x9c4237, 0x833854][self.id];
+        for row in 0..if matches!(plan, 1 | 2) { 2 } else { 1 } {
+            let offset = depth + (first + row as f32 * 13.) * u;
+            if offset + 8. * u > edge {
                 break;
             }
             for i in -count..=count {
                 let v = plot.variant + (i + count) as usize + row * 3;
-                if i == 0 || v.is_multiple_of(5) {
+                if i == 0 || (plan != 0 && v.is_multiple_of(5)) {
                     continue;
                 }
                 let at = plot.centre + along * (i as f32 * 9. * u) + front * offset;
                 let base = point(at, self.surface(at));
-                let paint = [0xb27945, 0x56837b, 0xa24b42, 0xc8a87e][v % 4];
+                let paint = [0xd39f45, dye, 0xb54b36, 0xe7d6b7][v % 4];
                 let extent = (along.abs() * 3.5 + front * 2.55) * u;
-                let top = base + Vec3::Y * 3.4 * u;
-                let corners = [(-1., -1.), (-1., 1.), (1., 1.), (1., -1.)]
-                    .map(|(x, z)| top + point(extent * vec2(x, z), 0.));
-                for j in 0..4 {
-                    g.land.tri(
-                        corners[j],
-                        corners[(j + 1) % 4],
-                        top + Vec3::Y * 1.85 * u,
-                        paint,
+                let top = base + Vec3::Y * 4.1 * u;
+                if plan == 0 {
+                    // A continuous pitched awning sheltering the stalls.
+                    let rib = |x: f32, z: f32| {
+                        let q = at + along * x * u;
+                        point(
+                            q + front * z * u,
+                            self.surface(q) + (7. - z.abs() * 0.55) * u,
+                        )
+                    };
+                    for sign in [-1., 1.] {
+                        let x = sign * 4.5;
+                        let z = sign * 3.8;
+                        let tile = if self.id == 3 { 0xb6cbd2 } else { dye };
+                        g.land
+                            .quad(rib(-x, 0.), rib(-x, z), rib(x, z), rib(x, 0.), tile);
+                        g.land.quad(
+                            rib(-x, z),
+                            rib(-x, z) - Vec3::Y * u,
+                            rib(x, z) - Vec3::Y * u,
+                            rib(x, z),
+                            dye,
+                        );
+                    }
+                    g.land.block(top, point(extent * 0.22, 5.4 * u), IRON);
+                } else if plan == 3 {
+                    g.land.taper(
+                        top,
+                        3.9 * u,
+                        0.5 * u,
+                        3.9 * u,
+                        8,
+                        if i % 2 == 0 { dye } else { 0xeac886 },
                     );
+                    g.land
+                        .taper(top + Vec3::Y * 3.9 * u, 0.55 * u, 0., 1.8 * u, 5, BRASS);
+                } else {
+                    let corners = [(-1., -1.), (-1., 1.), (1., 1.), (1., -1.)]
+                        .map(|(x, z)| top + point(extent * vec2(x, z), 0.));
+                    for j in 0..4 {
+                        g.land.tri(
+                            corners[j],
+                            corners[(j + 1) % 4],
+                            top + Vec3::Y * 1.85 * u,
+                            paint,
+                        );
+                    }
                 }
+                // Sloped canopy and a separate counter let goods catch the light.
                 g.land.block(
-                    base + Vec3::Y * 1.45 * u,
-                    point(extent * 1.67, 3.9 * u),
+                    base + Vec3::Y * 1.28 * u,
+                    point(extent * 1.60, 4.2 * u),
                     0x655451,
                 );
+                if !narrow {
+                    let apron = at + front * 3.6 * u;
+                    g.land.block(
+                        point(apron, self.surface(apron) + 1.16 * u),
+                        point((along.abs() * 4.8 + front * 1.55) * u, 1.95 * u),
+                        tint(paint, 0.78),
+                    );
+                }
             }
         }
     }
@@ -90,12 +156,18 @@ impl Board {
             d: half.min_element() * self.scale,
             h: plot.height * self.scale,
             variant: plot.variant,
-            roof: if self.id == 3 {
-                0xbfc9ce
-            } else {
-                [self.paint.roof, 0x894f48, 0x6a6158, COPPER][plot.variant % 4]
-            },
+            roof: rooflines::StreetPaint::for_plot(self, plot).roof,
         };
+        if detail && site.base < -8. {
+            let front = match plot.kind {
+                b'm' => Some(0.58),
+                b's' => Some(-0.24),
+                _ => None,
+            };
+            if let Some(factor) = front {
+                site.lower_arcade(self, g, factor * site.d);
+            }
+        }
         match plot.kind {
             b'm' => site.market(g, detail),
             b'h' => site.hall(g, detail),
@@ -153,17 +225,50 @@ impl Site {
         self.pane(batch, self.at(x, y, z), 1.8, 2.1, paint);
     }
 
+    // A high retaining wall on a sloping market or bus station becomes
+    // a row of shuttered stores. Keep the lintel aligned with the upper hall.
+    fn lower_arcade(&self, board: &Board, g: &mut Geometry, front: f32) {
+        let bays = (self.w / 6.).floor().max(1.) as usize;
+        let step = self.w / bays as f32;
+        for i in 0..bays {
+            let x = (2 * i + 1) as f32 * step - self.w;
+            let lamp = self.at(x, 0., front + 0.3);
+            let curb = (board.surface(lamp.xz()) - lamp.y) / self.metre + 1.;
+            if curb > -6. {
+                continue;
+            }
+            let width = 1.54 * step;
+            let color = [0x314453, 0x793f33, 0x376260][(self.variant + i) % 3];
+            self.pane(
+                &mut g.land,
+                self.at(x, curb + 2.2, front + 0.13),
+                width,
+                4.6,
+                GLASS,
+            );
+            self.block(
+                &mut g.land,
+                [x - step * 0.9, curb + 4.5, front],
+                [x + step * 0.9, curb + 5.4, front + 1.6],
+                color,
+            );
+            if i % 2 == 0 {
+                self.window(g, x, curb + 2.5, front + 0.21, true);
+            }
+            let mut y = -3.;
+            while y > curb + 7. {
+                self.pane(&mut g.land, self.at(x, y, front + 0.17), width, 2.5, GLASS);
+                y -= 5.;
+            }
+        }
+    }
+
     // Markets have symmetrical gables. Freight buildings have steep lights
     // on one face, giving the roof a sawtooth profile.
     fn gables(&self, land: &mut Batch, front: f32, bays: usize, glazed: bool) {
         let pitch = self.w / bays as f32;
         let (offset, rise, roof, side) = if glazed {
-            (
-                pitch * 0.64,
-                4.,
-                [0x727884, 0x7f7170, 0x61717c, 0x727269][self.variant % 4],
-                0x39596a,
-            )
+            (pitch * 0.64, 4., mix(self.roof, 0x829098, 0.40), 0x39596a)
         } else {
             (0., pitch * 0.40, self.roof, tint(self.roof, 0.78))
         };
@@ -189,13 +294,68 @@ impl Site {
     fn market(&self, g: &mut Geometry, detail: bool) {
         let (w, d, h) = (self.w, self.d, self.h);
         let front = 0.58 * d;
+        // Five size bands are set by the street plan. Use a different
+        // cycle for architecture so two equal lots can trade differently.
+        let style = self.variant % 6;
         if !detail {
-            self.block(&mut g.land, [-w, self.base, -d], [w, h, front], MORTAR);
-            let bays = if self.variant.is_multiple_of(3) { 2 } else { 3 };
-            self.gables(&mut g.land, front, bays, false);
+            let facade = [MORTAR, STONE, 0xa86746, 0x887e71][(self.variant / 3) % 4];
+            self.block(&mut g.land, [-w, self.base, -d], [w, h, front], facade);
+            match style {
+                0 => self.vault(&mut g.land, front),
+                1 => {
+                    // Raised clerestory above a low covered arcade.
+                    self.block(&mut g.land, [-w, h, -d], [w, h + 0.85, front], self.roof);
+                    self.block(
+                        &mut g.land,
+                        [-0.79 * w, h + 0.85, -0.64 * d],
+                        [0.79 * w, h + 4.3, 0.14 * d],
+                        GLASS,
+                    );
+                    self.block(
+                        &mut g.land,
+                        [-0.86 * w, h + 4.3, -0.7 * d],
+                        [0.86 * w, h + 5.2, 0.2 * d],
+                        mix(COPPER, self.roof, 0.6),
+                    );
+                }
+                5 => {
+                    // Upstairs shopkeeper's flat set back from the arcade.
+                    self.block(
+                        &mut g.land,
+                        [-w, h, -d],
+                        [w, h + 0.7, front],
+                        tint(self.roof, 0.76),
+                    );
+                    let west = -w * 0.88;
+                    let east = w * 0.26;
+                    self.block(
+                        &mut g.land,
+                        [west, h + 0.7, -d * 0.81],
+                        [east, h + 5.5, d * 0.33],
+                        tint(facade, 1.17),
+                    );
+                    self.block(
+                        &mut g.land,
+                        [west - 0.7, h + 5.5, -d * 0.87],
+                        [east + 0.7, h + 6.4, d * 0.39],
+                        self.roof,
+                    );
+                    for i in 0..3 {
+                        let x = west + (i as f32 + 0.5) * (east - west) / 3.;
+                        self.pane(
+                            &mut g.land,
+                            self.at(x, h + 3.4, d * 0.33 + 0.12),
+                            w * 0.21,
+                            2.3,
+                            GLASS,
+                        );
+                    }
+                }
+                n => self.gables(&mut g.land, front, n, n == 4),
+            }
             return;
         }
-        let n = (w / 3.5).floor() as usize;
+        let n = (w / [3.5, 5., 4.4][style % 3]).floor().max(2.) as usize;
         let r = w / n as f32;
         let stripe = [0xb2644d, 0x568687, BRASS][self.variant % 3];
         for i in 0..n {
@@ -209,22 +369,29 @@ impl Site {
             );
             self.window(g, x, 2.3, front + 0.2, i % 3 != 0);
             let color = if i % 2 == 0 { stripe } else { 0xc2ae8a };
+            // Break the frontage into individual canvas blinds on a row
+            // of shops. Covered halls keep one continuous colonnade.
+            let depth = match style {
+                2 | 3 if i % 3 == 1 => 0.76 * d,
+                4 | 5 => 0.90 * d,
+                _ => d,
+            };
             if i % 2 == 0 {
                 g.fire.block(
-                    self.at(x, 3., d - 0.6),
+                    self.at(x, 3., depth - 0.6),
                     Vec3::splat(0.95 * self.metre),
                     LIGHT,
                 );
             }
             let rear = |x| self.at(x, 4.7, front);
-            let edge = |x| self.at(x, 3.4, d);
+            let edge = |x| self.at(x, 3.4, depth);
             g.land
                 .quad(rear(x - r), edge(x - r), edge(x + r), rear(x + r), color);
-            self.pane(&mut g.land, self.at(x, 3.12, d), 2. * r, 0.56, color);
+            self.pane(&mut g.land, self.at(x, 3.12, depth), 2. * r, 0.56, color);
             self.block(
                 &mut g.land,
-                [x - r, self.base, d - 0.45],
-                [x - r + 0.36, 3.4, d - 0.09],
+                [x - r, self.base, depth - 0.45],
+                [x - r + 0.36, 3.4, depth - 0.09],
                 IRON,
             );
         }
@@ -352,7 +519,27 @@ impl Site {
             } else {
                 (0., 1.55 * w, 0.82 * d)
             };
-            self.pane(&mut g.land, self.at(x, y, z + 0.12), span, 2.6, GLASS);
+            // On corners, carry each strip around the other three faces.
+            // Upper tiers may be offset, so centre their side returns too.
+            let radius = if y > tier { half } else { 0.82 * w };
+            let band = if (floor + self.variant).is_multiple_of(4) {
+                0x536777
+            } else {
+                GLASS
+            };
+            self.pane(&mut g.land, self.at(x, y, z + 0.12), span, 2.6, band);
+            self.pane(&mut g.land, self.at(x, y, -z - 0.12), span, 2.6, band);
+            for sign in [-1., 1.] {
+                let edge = x + sign * (radius + 0.12);
+                let pt = |j, dv| self.at(edge, y + dv, -sign * j * z);
+                g.land.quad(
+                    pt(-0.88, -1.3),
+                    pt(0.88, -1.3),
+                    pt(0.88, 1.3),
+                    pt(-0.88, 1.3),
+                    band,
+                );
+            }
             let lit = SHIFTS[(self.variant / 3 + floor * (1 + self.variant % 5)) % SHIFTS.len()];
             for col in 0..7 {
                 if lit & (1 << col) != 0 {
@@ -570,7 +757,7 @@ impl Site {
     fn depot_ends(&self, land: &mut Batch, front: f32) {
         let span = self.d + front;
         let centre = (front - self.d) * 0.5;
-        let vault = matches!(self.variant % 5, 0 | 3);
+        let vault = matches!(self.variant % 8, 0 | 3);
         let count = if vault { 4 } else { 3 + self.variant % 2 };
         let pitch = span * 0.84 / count as f32;
         let h = self.h;
@@ -638,8 +825,20 @@ impl Site {
     fn depot(&self, b: &Board, g: &mut Geometry, detail: bool) {
         let (w, d, h) = (self.w, self.d, self.h);
         let front = 0.30 * d;
-        let n = (w / 12.).ceil() as usize;
+        let module = [16., 10., 12., 13., 11., 10., 15., 12.][self.variant % 8];
+        let n = (w / module).ceil() as usize;
         let pitch = w / n as f32;
+        // Receiving offices displace one loading bay and come forward
+        // over the apron. Keep the remaining truck lanes clear.
+        let office = match self.variant % 8 {
+            1 | 5 if n >= 3 => Some(0),
+            3 | 7 if n >= 3 => Some(n - 1),
+            _ => None,
+        };
+        if let Some(i) = office {
+            let x = (2 * i + 1) as f32 * pitch - w;
+            self.receiving_office(g, x, pitch, front, detail);
+        }
         if !detail {
             let wall = [0x8f654c, 0x89594c, 0x6a6866][self.variant % 3];
             // Leave a shallow reveal inside the surveyed footprint.
@@ -649,8 +848,10 @@ impl Site {
                 [w - 0.32, h, front],
                 wall,
             );
-            match self.variant % 5 {
+            match self.variant % 8 {
                 0 | 3 => self.vault(&mut g.land, front),
+                5 | 6 => self.monitor_roof(&mut g.land, front),
+                7 => self.gables(&mut g.land, front, 2, false),
                 2 => {
                     self.block(&mut g.land, [-w, h, -d], [w, h + 1., front], IRON);
                     self.block(
@@ -663,7 +864,7 @@ impl Site {
                         &mut g.land,
                         [-w * 0.9, h + 4.7, -d * 0.8],
                         [w * 0.9, h + 5.6, d * 0.1],
-                        COPPER,
+                        mix(COPPER, self.roof, 0.62),
                     );
                 }
                 _ => self.gables(&mut g.land, front, n, true),
@@ -675,7 +876,7 @@ impl Site {
             let x = (2 * i + 1) as f32 * pitch - w;
             // Raised extractor hoods on alternate bays, with the
             // flashing bedded into the shallow pitch.
-            let count = match self.variant % 5 {
+            let count = match self.variant % 8 {
                 1 | 4 => 1 + (self.variant + i) % 2,
                 2 => {
                     self.block(
@@ -710,6 +911,9 @@ impl Site {
                     STONE,
                 );
             }
+            if Some(i) == office {
+                continue;
+            }
             for sign in [-1., 1.] {
                 let a = x + sign * pitch * 0.79;
                 let at = |dx, z| self.at(a + dx, 0., z).xz();
@@ -740,18 +944,30 @@ impl Site {
                 6.4,
                 IRON,
             );
+            let canopy = [COPPER, BRASS, 0x944636, 0x76828b][(self.variant / 2) % 4];
+            let length = (d * 0.32).min(6.5);
+            let span = if self.variant.is_multiple_of(2) {
+                5.5
+            } else {
+                pitch - 0.6
+            };
             self.block(
                 &mut g.land,
-                [x - 5.5, sill + 6.5, front],
-                [x + 5.5, sill + 7., front + 3.5],
-                BRASS,
+                [x - span, sill + 6.5, front],
+                [x + span, sill + 7.2, front + length],
+                canopy,
             );
             self.window(g, x, sill + 7.8, front + 0.1, i % 2 == 0);
             let containers: [_; 3] = std::array::from_fn(|j| {
                 let color = [0x986652, 0x997d4e, 0x48616e][(i + j + self.variant) % 3];
                 (2.8, color)
             });
-            let layers = (i + self.variant / 3) % 4;
+            let layers = if self.variant % 3 == 1 {
+                // Leave the covered express loading lanes free.
+                0
+            } else {
+                (i + self.variant / 3) % 4
+            };
             if layers != 0 {
                 let z = d * 0.72;
                 let base = self.apron(b, vec2(x, z), vec2(5.7, 1.4));
@@ -901,9 +1117,259 @@ pub(super) fn exchange(stone: &mut Batch, lights: &mut Batch, w: f32, d: f32, h:
     stone.taper(roof + Vec3::Y * 1.5, 0.039, 0.001, 0.19, 6, BRASS);
 }
 
+impl Board {
+    // A farm market only occupies part of a full village parcel. Use its
+    // long, empty side for a local amenity. All dimensions follow the
+    // actual setback, leaving the original entrance and shop intact.
+    pub(super) fn fairground(&self, geo: &mut Geometry, p: Vec2, lot: Vec2, plot: Plot) {
+        let u = self.scale.recip();
+        let half = lot * (0.5 * self.scale);
+        let offset = (plot.centre - p) * self.scale;
+        let side = if offset.x > 0. { -1. } else { 1. };
+        let gap = half.x + offset.x.abs() - plot.footprint.x * self.scale * 0.5;
+        let span = vec2((gap - 26.) * 0.5, half.y - 13.);
+        if span.min_element() < 19. || plot.footprint.x < plot.footprint.y {
+            self.stalls(geo, p, lot, plot);
+            return;
+        }
+        let c = p + Vec2::X * side * (half.x - span.x - 10.) * u;
+        let at = |x, z| c + vec2(x, z) * span * u;
+        let land = &mut geo.land;
+        let winter = self.id == 3;
+        let court = self.id == 4;
+        let stock = self.id == 0 && p.y < 0.;
+        let floor = if winter {
+            0x7794a5
+        } else if court {
+            0x365e5a
+        } else if stock {
+            0x967048
+        } else {
+            0x5e733e
+        };
+        let centre = if winter {
+            0x92b4bd
+        } else if court {
+            0x416965
+        } else if stock {
+            0xb19168
+        } else {
+            0x6d8045
+        };
+        let path = |i: usize, size: f32| {
+            let v = Vec2::from_angle(i as f32 * std::f32::consts::TAU / 24.);
+            let v = if winter || court {
+                v / (0.19 + 0.81 * v.abs().max_element())
+            } else {
+                v
+            };
+            c + v * span * u * size
+        };
+        for i in 0..24 {
+            for (inner, outer, shade) in [
+                (0., 0.70, centre),
+                (0.70, 0.84, floor),
+                (0.84, 0.91, 0xb09a76),
+                (0.91, 1., if winter { 0xc3d4d9 } else { 0x405836 }),
+            ] {
+                self.drape(
+                    land,
+                    [
+                        path(i, inner),
+                        path(i, outer),
+                        path(i + 1, outer),
+                        path(i + 1, inner),
+                    ],
+                    1.13,
+                    shade,
+                );
+            }
+            if (stock || winter) && i % 6 != 0 {
+                let a = path(i, 0.88);
+                let b = path(i + 1, 0.88);
+                let ink = if winter { 0xac4437 } else { 0xe0cba2 };
+                let x = point(a, self.surface(a));
+                let y = point(b, self.surface(b));
+                land.block(x + Vec3::Y * 1.8 * u, vec3(0.85, 4.6, 0.85) * u, IRON);
+                for h in [2.1, 3.5] {
+                    let l = x + Vec3::Y * h * u;
+                    let r = y + Vec3::Y * h * u;
+                    let d = Vec3::Y * 0.74 * u;
+                    land.quad(l, r, r + d, l + d, ink);
+                    land.quad(r, l, l + d, r + d, ink);
+                }
+            }
+        }
+        if winter {
+            for z in [-0.42, 0., 0.42] {
+                self.slab_at(
+                    land,
+                    at(0., z),
+                    vec2(span.x * 1.59, 0.95) * u,
+                    1.24,
+                    if z == 0. { 0xa7443b } else { 0x476680 },
+                );
+            }
+        } else if court {
+            for z in [-0.55, 0., 0.55] {
+                let q = at(0., z);
+                let base = point(q, self.surface(q));
+                land.taper(base, 5.5 * u, 5.5 * u, 2.6 * u, 8, STONE);
+                land.taper(
+                    base + Vec3::Y * 2.6 * u,
+                    3.9 * u,
+                    2.8 * u,
+                    3.1 * u,
+                    8,
+                    0x345132,
+                );
+                land.taper(base + Vec3::Y * 5.7 * u, 3. * u, 0., 7. * u, 8, 0x537440);
+            }
+            for side in [-1., 1.] {
+                for z in [-0.42, 0.42] {
+                    let q = at(0.55 * side, z);
+                    self.slab_at(land, q, vec2(5., span.y * 0.47) * u, 1.24, 0xb64c3e);
+                }
+            }
+        } else if stock {
+            for x in [-0.4, 0.4] {
+                for z in [-0.38, 0.38] {
+                    let q = at(x, z);
+                    land.taper(
+                        point(q, self.surface(q) + u),
+                        3.1 * u,
+                        3.1 * u,
+                        3.5 * u,
+                        8,
+                        0xd4a355,
+                    );
+                }
+            }
+        } else {
+            // Annual cricket match on the village green.
+            self.slab_at(land, c, vec2(8., 31.) * u, 1.25, 0xc1a472);
+            for sign in [-1., 1.] {
+                self.slab_at(
+                    land,
+                    c + Vec2::Y * sign * 11. * u,
+                    vec2(10., 0.65) * u,
+                    1.32,
+                    0xf0e1c0,
+                );
+                let q = c + Vec2::Y * sign * 13. * u;
+                land.block(
+                    point(q, self.surface(q) + u * 2.2),
+                    vec3(1.9, 2.7, 0.45) * u,
+                    0xede3b8,
+                );
+            }
+        }
+        if self.id == 0 {
+            // The livestock fair has striped canvas galleries and carts,
+            // while the cricketers use terraced wooden seats overlooking
+            // the pitch. Stay in the setback between shop and kerb.
+            let start = plot.centre + Vec2::Y * plot.footprint.y * 0.5;
+            let space = (p.y + lot.y * 0.5 - start.y) * self.scale;
+            if space > 31. {
+                for side in [-1., 1.] {
+                    let q = start + vec2(side * 14., 14.) * u;
+                    let base = point(q, self.surface(q));
+                    if stock {
+                        for dx in [-6., 6.] {
+                            land.block(base + vec3(dx, 3., 0.) * u, vec3(0.66, 8., 0.66) * u, IRON);
+                        }
+                        for i in -2..=2 {
+                            let roof = base + vec3(i as f32 * 3.2, 6.3, 0.) * u;
+                            let ridge = roof + Vec3::Y * 2.4 * u;
+                            let ink = if i % 2 == 0 { 0xa14332 } else { 0xe7d2a9 };
+                            for sign in [-1., 1.] {
+                                let d = Vec3::X * (sign * 1.6 * u);
+                                let eave = roof + Vec3::Z * (sign * 5. * u);
+                                land.quad(ridge - d, eave - d, eave + d, ridge + d, ink);
+                            }
+                        }
+                        land.block(base + Vec3::Y * 1.9 * u, vec3(12., 2.9, 5.) * u, 0x87674b);
+                    } else {
+                        for row in 0..3 {
+                            let pos = q + Vec2::X * row as f32 * 2.4 * u;
+                            let h = 2.7 + row as f32 * 1.3;
+                            let v = point(pos, self.surface(pos));
+                            land.block(v + Vec3::Y * h * 0.5 * u, vec3(2.35, h, 16.) * u, 0x7e5032);
+                            land.block(v + Vec3::Y * h * u, vec3(2.4, 0.45, 16.) * u, 0xb88b62);
+                        }
+                    }
+                }
+            }
+            let rear = p.y - lot.y * 0.5;
+            if plot.centre.y - plot.footprint.y * 0.5 - rear > 21. * u {
+                let q = vec2(plot.centre.x, rear + 11. * u);
+                self.slab_at(land, q, vec2(45., 10.) * u, 1.15, 0x786e60);
+                for i in 0..3 {
+                    if i == 1 && !stock {
+                        continue;
+                    }
+                    self.parked(
+                        land,
+                        q + Vec2::X * (i as f32 - 1.) * 14. * u,
+                        true,
+                        stock || i == 0,
+                        plot.variant + i,
+                    );
+                }
+            }
+        }
+        let entrance = vec2(plot.centre.x, p.y + lot.y * 0.5);
+        if winter {
+            self.ploughed_lane(
+                land,
+                plot.centre + Vec2::Y * plot.footprint.y * 0.5,
+                entrance,
+            );
+        } else {
+            self.bunting(
+                land,
+                entrance - Vec2::Y * 9. * u,
+                Vec2::X * 16. * u,
+                plot.variant,
+            );
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn freight_aprons_vary_the_count_and_spacing_of_loading_platforms() {
+        let board = Board::new(1);
+        let mut plans = std::collections::HashSet::new();
+        for variant in 0..12 {
+            let site = Site {
+                origin: Vec3::ZERO,
+                rotated: false,
+                metre: 1.,
+                base: -1.,
+                w: 42.,
+                d: 21.,
+                h: 14.,
+                variant,
+                roof: IRON,
+            };
+            let mut g = Geometry::default();
+            site.depot(&board, &mut g, true);
+            // The outer lips of the loading platforms, seen in plan.
+            let mut lips = std::collections::BTreeSet::new();
+            for [x, _, z] in g.land.points {
+                if (z - (site.d * 0.30 + 3.29)).abs() < 0.01 {
+                    lips.insert(x.round() as i32);
+                }
+            }
+            assert!(lips.len() >= 4);
+            plans.insert(lips);
+        }
+        assert!(plans.len() >= 3, "{plans:?}");
+    }
 
     #[test]
     fn depot_door_thresholds_follow_the_grade_down_to_each_loading_bay() {
@@ -1062,7 +1528,7 @@ mod tests {
                 (b'f', 70., 50., 10.),
                 (b'o', 40., 35., 36.),
             ] {
-                for variant in 0..4 {
+                for variant in 0..16 {
                     let footprint = if variant % 2 == 0 {
                         vec2(width, depth)
                     } else {
@@ -1099,6 +1565,59 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn shops_in_the_same_size_band_do_not_share_one_roof() {
+        // Block::plots derives the width from variant % 5.
+        let mut profiles = std::collections::HashSet::new();
+        for variant in (0..40).step_by(5) {
+            let site = Site {
+                origin: Vec3::ZERO,
+                rotated: false,
+                metre: 1.,
+                base: -1.,
+                w: 27.5,
+                d: 15.,
+                h: 5.,
+                variant,
+                roof: IRON,
+            };
+            let mut g = Geometry::default();
+            site.market(&mut g, false);
+            let mut peaks = [0; 8];
+            for [x, y, _] in g.land.points {
+                let i = ((x / site.w + 1.) * 4.).min(7.) as usize;
+                peaks[i] = peaks[i].max(y.round() as i32);
+            }
+            profiles.insert(peaks);
+        }
+        assert!(profiles.len() >= 4, "{profiles:?}");
+    }
+
+    #[test]
+    fn village_fairs_vary_their_street_frontage() {
+        let board = Board::new(0);
+        let mut widths = std::collections::HashSet::new();
+        for variant in 0..12 {
+            let mut g = Geometry::default();
+            let plot = Plot {
+                kind: b'm',
+                centre: Vec2::ZERO,
+                footprint: vec2(36., 21.) / board.scale,
+                height: 6. / board.scale,
+                variant,
+            };
+            board.stalls(&mut g, Vec2::ZERO, vec2(158., 120.) / board.scale, plot);
+            let width = g
+                .land
+                .points
+                .iter()
+                .map(|v| v[0].abs() * board.scale)
+                .fold(0.0_f32, f32::max);
+            widths.insert((width / 5.).round() as i32);
+        }
+        assert!(widths.len() >= 3, "market extents {widths:?}");
     }
 
     #[test]

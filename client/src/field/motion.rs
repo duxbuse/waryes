@@ -11,11 +11,50 @@ impl Poses {
         if g.history.cursor.is_some() {
             return Pose::replay(g, u, p);
         }
-        let mut pose = self
-            .previous
-            .remove(&u.id)
-            .unwrap_or_else(|| Pose::at(u, p));
-        pose.advance(u, p, dt);
+        let backing = backing_axis(g, u, p).map(Vec2::to_angle);
+        let mut pose = self.previous.remove(&u.id).unwrap_or_else(|| {
+            let mut pose = Pose::at(u, p);
+            pose.heading = backing.unwrap_or(u.heading);
+            pose
+        });
+        pose.advance_chassis(u, p, dt, backing);
+        // Contact damage has no visible shooter event. Animate the observed
+        // engagement itself, never a hidden opponent or the rules shot clock.
+        pose.engagement = if u.close.engaged {
+            pose.engagement + dt
+        } else {
+            0.
+        };
+        // Only retain the time of observed launches while the model stays
+        // in sight. Hydraulic recovery can outlast the tracer itself.
+        for fx in &g.feedback.active {
+            if let Some(source) = fx.event.source
+                && source.unit.id == u.id
+                && source.stage != isle_rules::ShotStage::Landed
+                && (0.0..2.).contains(&fx.age)
+                && let Some(launch) = pose.launches.get_mut(source.slot)
+            {
+                *launch = Some((pose.age - fx.age, fx.event.id as usize));
+            }
+        }
+        let mut request = servicing(g, u);
+        if catalog().units[u.kind].capacity > 0 {
+            let passengers = g
+                .state()
+                .units
+                .iter()
+                .filter(|v| v.mounted == Some(u.id))
+                .count();
+            if request >= 0.96 || pose.passengers.is_some_and(|n| n != passengers) {
+                pose.service_hold = 0.65;
+            }
+            pose.passengers = Some(passengers);
+            if pose.service_hold > 0. {
+                request = 1.;
+                pose.service_hold -= dt;
+            }
+        }
+        pose.service += (request - pose.service) * (1. - (-9. * dt).exp());
         // A short damped roll comes from the visible strike alone. It gives
         // no hint of the shooter's bearing and never moves the pick point.
         pose.impact = g
@@ -54,7 +93,109 @@ impl Poses {
     }
 }
 
-fn gap(from: f32, to: f32) -> f32 {
+/// A shot is an observed launch. A late hit report must never start a second
+/// firing animation or reveal the bearing of an unseen contact.
+pub(super) fn action(g: &Game, u: &Unit, slot: usize, heading: f32) -> models::Action {
+    let profile = &catalog().units[u.kind];
+    let gun = profile.weapons.get(slot);
+    let mount = u.weapons.get(slot);
+    let shot = g.feedback.active.iter().rev().find(|fx| {
+        (0.0..2.).contains(&fx.age)
+            && fx.event.source.is_some_and(|s| {
+                s.unit.id == u.id && s.slot == slot && s.stage != isle_rules::ShotStage::Landed
+            })
+    });
+    let age = shot.map_or(1000., |fx| fx.age);
+    let target = mount.and_then(|w| w.target).and_then(|id| g.unit(id));
+    let aim = target
+        .map(|v| {
+            let p = g.displayed.get(&v.id).copied().unwrap_or(v.pos.into());
+            (p, if v.airborne() { role(v).altitude() } else { 0. })
+        })
+        .or_else(|| {
+            let hit = shot?.visual_impact()?;
+            let height = hit.unit.filter(|h| h.airborne).map_or(0., |h| {
+                models::classify(&catalog().units[h.kind]).altitude()
+            });
+            Some((hit.pos.into(), height))
+        });
+    let from = g.displayed.get(&u.id).copied().unwrap_or(u.pos.into());
+    let line = aim
+        .map(|(p, y)| (p - from, y))
+        .filter(|(d, _)| d.length_squared() > 0.01);
+    let bearing = mount
+        .and_then(|w| w.bearing)
+        .or_else(|| line.map(|(d, _)| d.to_angle()));
+    let pitch = line.map_or(0., |(d, y)| {
+        (y - if u.airborne() { role(u).altitude() } else { 0. }).atan2(d.length())
+    });
+    let rounds = gun.zip(u.ammo.get(slot));
+    let load = if u.team != g.team() {
+        1.
+    } else if profile.supply_capacity > 0 {
+        u.supply_points as f32 / profile.supply_capacity as f32
+    } else {
+        rounds.map_or(1., |(w, n)| *n as f32 / w.ammo.max(1) as f32)
+    };
+    let spent = rounds.map_or(0, |(w, n)| w.ammo.saturating_sub(*n));
+    let t = (age / 0.26).min(1.);
+    models::Action {
+        time: if g.history.cursor.is_some() {
+            g.history.seconds()
+        } else {
+            g.state().tick as f32 / HZ as f32
+        },
+        age,
+        aimed: line.is_some() || bearing.is_some(),
+        yaw: bearing.map_or(0., |a| gap(heading, a)),
+        pitch,
+        land: if u.airborne() {
+            (u.landing_ticks as f32 / isle_rules::LANDING_TICKS as f32).min(1.)
+        } else {
+            1.
+        },
+        kick: (1. - t).powi(2) * (t * 12.).min(1.),
+        index: if spent > 0 {
+            (spent - 1) as usize
+        } else {
+            shot.map_or(0, |fx| fx.event.id as usize)
+        },
+        load: load.clamp(0., 1.),
+        ..default()
+    }
+}
+
+fn servicing(g: &Game, u: &Unit) -> f32 {
+    let data = &catalog().units[u.kind];
+    let p = Vec2::from(u.pos);
+    if data.supply_capacity > 0 {
+        return f32::from(
+            u.refill_ticks > 0
+                || g.state().units.iter().any(|other| {
+                    other.team == u.team
+                        && other.id != u.id
+                        && (other.supply > 0 || other.smoke_service > 0 || other.refill_ticks > 0)
+                        && p.distance_squared(other.pos.into()) < data.supply_radius().powi(2)
+                }),
+        );
+    }
+    if data.capacity == 0 {
+        return 0.;
+    }
+    match u.orders.first() {
+        Some(Command::Unload) => return 1.,
+        Some(Command::UnloadAt(at)) => return (1. - p.distance((*at).into()) / 18.).clamp(0., 1.),
+        _ => {}
+    }
+    g.state()
+        .units
+        .iter()
+        .filter(|v| matches!(v.orders.first(), Some(Command::Mount(id)) if *id==u.id))
+        .map(|v| ((16. - p.distance(v.pos.into())) / 10.).clamp(0., 1.))
+        .fold(0., f32::max)
+}
+
+pub(super) fn gap(from: f32, to: f32) -> f32 {
     (to - from + PI).rem_euclid(TAU) - PI
 }
 
@@ -97,7 +238,9 @@ impl Drive {
             self.walk(Vec2::from_angle(-heading).rotate(delta), turn, dt, 1.);
         } else if kind.squad() {
             // Infantry use a finite set of sampled poses. Limit their cadence.
-            let phase = (travel / 1.34).clamp(-2.45 * dt, 2.45 * dt) * TAU;
+            let phase = (travel / (4. * models::HALF_STEP * kind.metres()))
+                .clamp(-2.45 * dt, 2.45 * dt)
+                * TAU;
             self.stride = (self.stride + phase).rem_euclid(TAU);
         }
     }
@@ -148,6 +291,7 @@ pub(super) struct Pose {
     age: f32,
     heading: f32,
     speed: f32,
+    coupling_rate: Option<f32>,
     bank: f32,
     pitch: f32,
     impact: f32,
@@ -158,6 +302,11 @@ pub(super) struct Pose {
     target: Option<u32>,
     hold: f32,
     recoil: f32,
+    service: f32,
+    service_hold: f32,
+    passengers: Option<usize>,
+    launches: [Option<(f32, usize)>; 5],
+    engagement: f32,
 }
 
 impl Pose {
@@ -165,13 +314,18 @@ impl Pose {
     // turret bearing, impulse, or a pose from a previous sighting.
     pub(super) fn replay(g: &Game, u: &Unit, pos: Vec2) -> Self {
         let mut pose = Self::at(u, pos);
+        if let Some(axis) = backing_axis(g, u, pos) {
+            pose.heading = axis.to_angle();
+        }
         let kind = role(u);
         let seconds = g.history.seconds();
         pose.age = seconds;
+        pose.service = servicing(g, u);
+        pose.engagement = if u.close.engaged { seconds } else { 0. };
         pose.rotor = (seconds * rotor_rate(kind, u)).rem_euclid(TAU);
         if let Some((drive, speed, turn_rate)) = g.history.model_motion(u.id) {
             if kind == Kind::Jet {
-                pose.bank = jet_bank(turn_rate);
+                pose.bank = jet_bank(turn_rate) * models::flight(&catalog().units[u.kind]).bank;
             }
             pose.speed = speed;
             pose.drive = drive;
@@ -193,6 +347,10 @@ impl Pose {
     }
 
     pub(super) fn advance(&mut self, u: &Unit, p: Vec2, dt: f32) {
+        self.advance_chassis(u, p, dt, None);
+    }
+
+    fn advance_chassis(&mut self, u: &Unit, p: Vec2, dt: f32, backing: Option<f32>) {
         if dt <= 0. {
             return;
         }
@@ -222,22 +380,41 @@ impl Pose {
         } else {
             u.heading
         };
-        let turning = gap(self.heading, facing)
-            * if facing_target {
-                1.
-            } else {
-                1. - (-22. * dt).exp()
-            };
+        let error = gap(self.heading, backing.unwrap_or(facing));
+        let turning = if backing.is_some() || self.coupling_rate.is_some() {
+            // Ease into the turn, including when Pickup is replaced by a
+            // departure order. Limit both yaw rate and angular acceleration.
+            let rate = self.coupling_rate.unwrap_or_default();
+            let target = (3. * error).clamp(-1.4, 1.4);
+            let rate = rate + (target - rate).clamp(-3.5 * dt, 3.5 * dt);
+            self.coupling_rate = (backing.is_some() || error.abs() > 0.01).then_some(rate);
+            (rate * dt).clamp(-error.abs(), error.abs())
+        } else if facing_target {
+            error
+        } else {
+            error * (1. - (-22. * dt).exp())
+        };
         self.heading += turning;
         let turn = (turning / dt / 4.).clamp(-1., 1.);
-        let bank = match kind {
-            Kind::Jet => jet_bank(turning / dt),
-            Kind::Lift if u.airborne() => turn * 0.21,
-            Kind::Bike => turn * 0.26,
-            Kind::Walker | Kind::JumpSquad | Kind::Squad => 0.,
-            _ => turn * 0.038,
+        let dynamics = models::flight(unit);
+        let (roll_factor, pitch_factor) = match kind {
+            Kind::BastionSiege | Kind::Behemoth => (0.42, 0.61),
+            Kind::BastionHunter => (0.69, 0.71),
+            Kind::BastionRotary => (0.94, 0.93),
+            Kind::Titan | Kind::BastionCommand => (0.76, 0.88),
+            Kind::Hunter | Kind::HunterLaser => (1.21, 1.13),
+            Kind::HunterCommand | Kind::MissileTank => (1.43, 1.09),
+            Kind::Battery => (0.81, 0.73),
+            _ => models::ride(unit),
         };
-        let response = 1. - (-10. * dt).exp();
+        let bank = match kind {
+            Kind::Jet => jet_bank(turning / dt) * dynamics.bank,
+            Kind::Lift if u.airborne() => turn * 0.21 * dynamics.bank,
+            Kind::Bike => turn * 0.26 * roll_factor,
+            Kind::Walker | Kind::JumpSquad | Kind::Squad => 0.,
+            _ => turn * 0.038 * roll_factor,
+        };
+        let response = 1. - (-dynamics.response * dt).exp();
         self.bank += (bank - self.bank) * response;
         let travel = delta.dot(Vec2::from_angle(self.heading));
         let speed = (travel / dt / unit.field_mps().max(1.)).clamp(-1., 1.);
@@ -249,7 +426,7 @@ impl Pose {
         } else {
             response
         };
-        self.pitch += (speed - self.speed) * response * 0.065;
+        self.pitch += (speed - self.speed) * response * 0.065 * pitch_factor;
         self.pitch *= (-8. * dt).exp();
         self.speed += (speed - self.speed) * response;
         if kind.squad() {
@@ -382,8 +559,13 @@ impl Pose {
         let (pitch, roll) = match kind {
             Kind::Lift if u.airborne() => {
                 let height = 1. - u.landing_ticks as f32 / isle_rules::LANDING_TICKS as f32;
-                body.translation.y += body.scale.y * idle * height * 0.13 * (1.91 * t).sin();
-                (0.018 * (1.61 * t).sin(), 0.024 * (1.37 * t).cos())
+                let hover = models::flight(&catalog().units[u.kind]).hover;
+                body.translation.y +=
+                    body.scale.y * idle * hover * height * 0.13 * (1.91 * t).sin();
+                (
+                    hover * 0.018 * (1.61 * t).sin(),
+                    hover * 0.024 * (1.37 * t).cos(),
+                )
             }
             Kind::Jet => (0.009 * (1.36 * t).sin(), 0.019 * (1.17 * t).cos()),
             _ if kind == Kind::Scout || catalog().units[u.kind].skimmer() => {
@@ -408,8 +590,29 @@ impl Pose {
     ) -> impl Iterator<Item = (usize, Transform)> + 'a {
         root.rotation *= Quat::from_rotation_y(u.heading - self.heading);
         let (time, idle) = self.idle(u);
-        let tilt = Quat::from_rotation_z(self.pitch + 0.011 * idle * (1.71 * time).cos())
-            * Quat::from_rotation_x(self.impact + 0.022 * idle * (1.22 * time).sin());
+        let kick = self.launches[0].map_or(0., |(at, _)| {
+            (1. - (self.age - at) / 0.52).clamp(0., 1.).powi(2)
+        });
+        let (lean, roll) = match catalog().units[u.kind].id.as_str() {
+            "sdf_scout_walker" => (-0.122, 0.086),
+            "vanguard_exo_armor_kinetic" => (-0.071, 0.065),
+            "vanguard_exo_armor_shock" => (-0.153, 0.093),
+            "vanguard_iron_walker_assault" => (-0.055, 0.044),
+            _ => (-0.043, 0.034),
+        };
+        let brace = (self.engagement * TAU / 1.5).sin();
+        let tilt = Quat::from_rotation_y(0.189 * brace)
+            * Quat::from_rotation_z(
+                self.pitch
+                    + lean * self.speed.abs()
+                    + 0.056 * kick
+                    + 0.011 * idle * (1.71 * time).cos(),
+            )
+            * Quat::from_rotation_x(
+                self.impact
+                    + roll * self.speed * (self.drive.stride + 0.237).sin()
+                    + 0.022 * idle * (1.22 * time).sin(),
+            );
         let w = self.drive.walk_weight;
         rig.pose(
             root,
@@ -454,13 +657,81 @@ impl Pose {
                 return (base + step - 1, body);
             }
         } else {
-            body.rotation *=
-                Quat::from_rotation_z(self.pitch) * Quat::from_rotation_x(self.bank + self.impact);
+            body.rotation *= Quat::from_rotation_z(
+                self.pitch + models::flight(&catalog().units[u.kind]).tilt * self.speed,
+            ) * Quat::from_rotation_x(self.bank + self.impact);
         }
         if !role(u).squad() {
             self.rest_pose(u, &mut body);
         }
         (rig.body, body)
+    }
+
+    pub(super) fn station(&self, g: &Game, u: &Unit, slot: usize) -> models::Action {
+        let mut state = action(g, u, slot, self.heading);
+        if state.age >= 2.
+            && let Some(&(time, id)) = self.launches.get(slot).and_then(Option::as_ref)
+            && (0.0..2.).contains(&(self.age - time))
+        {
+            state.age = self.age - time;
+            if u.team != g.team() || u.ammo.get(slot).is_none() {
+                state.index = id;
+            }
+        }
+        if u.close.engaged
+            && catalog().units[u.kind]
+                .weapons
+                .get(slot)
+                .is_some_and(|weapon| {
+                    weapon.tags.iter().any(|tag| tag == "melee")
+                        || matches!(
+                            weapon.id.as_str(),
+                            "vanguard_shock_hammer" | "vanguard_walker_fist"
+                        )
+                })
+        {
+            state.age = self.engagement.rem_euclid(1.5);
+        }
+        state.speed = self.speed;
+        state.bank = self.bank;
+        state.time = self.age;
+        state.service = self.service;
+        let (distance, turn) = self.odometry();
+        state.distance = distance / role(u).metres();
+        state.turn = turn;
+        state.turret = gap(self.heading, self.turret);
+        state.stow = if u.hitched() {
+            1.
+        } else {
+            match u.battery.position {
+                isle_rules::Emplacement::Packing(t) => 1. - t as f32 / u.pack_ticks().max(1) as f32,
+                isle_rules::Emplacement::SettingUp(t) => t as f32 / u.setup_ticks().max(1) as f32,
+                _ => 0.,
+            }
+            .clamp(0., 1.)
+        };
+        state
+    }
+
+    pub(super) fn fans(&self, kind: Kind) -> impl Iterator<Item = Transform> {
+        models::fans(kind, self.rotor)
+    }
+
+    pub(super) fn mounted(
+        &self,
+        g: &Game,
+        u: &Unit,
+        kind: Kind,
+        body: Transform,
+    ) -> (Transform, Transform, Vec3) {
+        let (mount, barrel, muzzle) = self.attachments(kind, body);
+        let Some(tip) = kind.tank_muzzle() else {
+            return (mount, barrel, muzzle);
+        };
+        let a = self.station(g, u, 0);
+        let (local, origin) = models::gun_cycle(kind, &a, tip);
+        let gun = mount * local;
+        (mount, gun, gun.transform_point(origin))
     }
 
     pub fn attachments(&self, kind: Kind, body: Transform) -> (Transform, Transform, Vec3) {
@@ -486,17 +757,17 @@ impl Pose {
 }
 
 pub(super) fn dismounted_gun(u: &Unit) -> bool {
-    // Foot mortars, fixed weapons and guns that move at walking speed share
-    // the self-propelled battery mesh but have no engine to idle.
+    // Dismounted guns and stationary uplinks have no engine to idle.
     let gun = &catalog().units[u.kind];
     gun.can_be_transported || gun.road <= 10.
 }
 
 fn rotor_rate(kind: Kind, u: &Unit) -> f32 {
     match kind {
-        Kind::Lift if u.airborne() => 14.,
+        Kind::Lift if u.airborne() => models::flight(&catalog().units[u.kind]).rotor,
         Kind::Lift => 2.,
         Kind::Radar => 1.2,
+        Kind::Scout => 7.2,
         _ => 0.,
     }
 }
@@ -1003,6 +1274,76 @@ mod tests {
     }
 
     #[test]
+    fn truck_backs_onto_the_drawbar_without_spinning_at_the_gun() {
+        let mut g = match_view();
+        let kind = |id: &str| catalog().units.iter().position(|d| d.id == id).unwrap();
+        let gun = Unit {
+            kind: kind("sdf_light_howitzer"),
+            id: 55,
+            hp: 5.,
+            orders: vec![Command::Mount(54)],
+            ..default()
+        };
+        g.view.state.units = vec![gun];
+        let mut truck = Unit {
+            kind: kind("sdf_transport_truck"),
+            id: 54,
+            hp: 5.,
+            ..default()
+        };
+        let mut poses = Poses::default();
+        let mut sample = |truck: &Unit, x: f32, dt: f32| {
+            poses.begin(&g, dt);
+            poses.update(&g, truck, Vec2::X * x, dt)
+        };
+        sample(&truck, 16., 0.05);
+        truck.orders.push(Command::Pickup(55));
+        truck.heading = PI;
+        for x in [15., 14., 13., 12., 12., 12.] {
+            let pose = sample(&truck, x, 0.05);
+            assert!(
+                pose.heading.abs() < 0.01,
+                "the cab turned towards the gun {}",
+                pose.heading
+            );
+            assert!(pose.speed <= 0.);
+        }
+        truck.orders.clear();
+        let after = sample(&truck, 12., 0.05);
+        assert!(after.heading.abs() < 0.1);
+    }
+
+    #[test]
+    fn truck_turns_gradually_during_alignment_and_departure() {
+        let truck = Unit {
+            kind: catalog()
+                .units
+                .iter()
+                .position(|d| d.id == "sdf_transport_truck")
+                .unwrap(),
+            heading: PI / 2.,
+            ..default()
+        };
+        for hz in [20, 60, 120] {
+            let dt = 1. / hz as f32;
+            let mut pose = Pose::at(&truck, Vec2::X * 12.);
+            for target in [Some(0.), None] {
+                let start = pose.heading;
+                for frame in 0..3 * hz {
+                    let before = pose.heading;
+                    pose.advance_chassis(&truck, pose.pos, dt, target);
+                    assert!(gap(before, pose.heading).abs() <= 1.41 * dt);
+                    if frame == 0 {
+                        assert!(gap(start, pose.heading).abs() <= 3.51 * dt * dt);
+                    }
+                }
+                assert!(gap(pose.heading, target.unwrap_or(truck.heading)).abs() < 0.01);
+            }
+            assert!(pose.coupling_rate.is_none());
+        }
+    }
+
+    #[test]
     fn turn_takes_the_short_arc_and_reverse_preserves_orientation() {
         let mut u = tank();
         u.heading = PI - 0.05;
@@ -1138,6 +1479,80 @@ mod tests {
     }
 
     #[test]
+    fn contact_damage_needs_no_target_or_launch_to_animate_the_hammers() {
+        let g = match_view();
+        let mut u = tank();
+        u.kind = catalog()
+            .units
+            .iter()
+            .position(|data| data.id == "vanguard_exo_armor_shock")
+            .unwrap();
+        u.close.engaged = true;
+        let mut poses = Poses::default();
+        let pose = poses.update(&g, &u, Vec2::ZERO, 0.136);
+        let a = pose.station(&g, &u, 0);
+        let arms: Vec<_> = models::outfit(0, &catalog().units[u.kind])
+            .details
+            .into_iter()
+            .filter(|d| d.tip.is_some())
+            .collect();
+        assert_eq!(arms.len(), 2);
+        let swinging = |a: &models::Action| {
+            arms.iter()
+                .map(|d| (d.motion)(a).rotation.angle_between(Quat::IDENTITY) > 0.2)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(swinging(&a), [true, false]);
+        assert_eq!(
+            swinging(&models::Action {
+                age: a.age + 0.66,
+                ..a
+            }),
+            [false, true]
+        );
+        u.close.engaged = false;
+        let idle = poses.update(&g, &u, Vec2::ZERO, 0.01);
+        assert_eq!(swinging(&idle.station(&g, &u, 0)), [false, false]);
+    }
+
+    #[test]
+    fn assault_bike_sweeps_its_saw_in_close_combat_without_firing_the_pistol() {
+        let g = match_view();
+        let mut u = tank();
+        u.kind = catalog()
+            .units
+            .iter()
+            .position(|data| data.id == "vanguard_spur")
+            .unwrap();
+        u.close.engaged = true;
+        let pose = Poses::default().update(&g, &u, Vec2::ZERO, 0.16);
+        let saw = pose.station(&g, &u, 1);
+        let pistol = pose.station(&g, &u, 0);
+        assert!(saw.age < 0.32 && pistol.age > 1.);
+    }
+
+    #[test]
+    fn missile_tank_uses_all_eight_canister_mouths() {
+        let g = match_view();
+        let mut u = tank();
+        u.kind = catalog()
+            .units
+            .iter()
+            .position(|data| data.id == "vanguard_missile_tank")
+            .unwrap();
+        let ammunition = catalog().units[u.kind].weapons[0].ammo;
+        let mut points = Vec::new();
+        for n in 1..=8 {
+            u.ammo = vec![ammunition - n];
+            let (_, _, point) =
+                Pose::default().mounted(&g, &u, Kind::MissileTank, Transform::IDENTITY);
+            assert!((point.x - 1.12).abs() < 0.01 && point.z.abs() > 0.4);
+            assert!(!points.contains(&point));
+            points.push(point);
+        }
+    }
+
+    #[test]
     fn tank_flashes_follow_the_barrel_through_traverse_and_recoil() {
         for kind in models::KINDS {
             if kind.tank_muzzle().is_none() {
@@ -1160,6 +1575,40 @@ mod tests {
             let local = barrel.compute_affine().inverse().transform_point3(flash);
             assert!((front - local.x).abs() < 0.001, "{kind:?} muzzle");
         }
+    }
+
+    #[test]
+    fn recovery_outlasts_the_tracer_but_ends_at_loss_of_sight() {
+        let mut g = match_view();
+        let u = tank();
+        g.feedback.active.push(Effect {
+            flight: Default::default(),
+            age: 0.253,
+            event: CombatEvent {
+                id: 14,
+                tick: 1,
+                source: Some(Launch::new(CombatUnit::from(&u), 0)),
+                impact: None,
+            },
+        });
+        let mut poses = Poses::default();
+        poses.begin(&g, 0.01);
+        poses.update(&g, &u, Vec2::ZERO, 0.01);
+        g.feedback.active.clear();
+        poses.begin(&g, 0.08);
+        let next = poses.update(&g, &u, Vec2::ZERO, 0.08);
+        let a = next.station(&g, &u, 0);
+        assert!((a.age - 0.333).abs() < 0.001);
+        let kick = |k: Kind| {
+            let tip = k.tank_muzzle().unwrap();
+            tip.x - models::gun_cycle(k, &a, tip).0.transform_point(tip).x
+        };
+        assert!(kick(Kind::BastionSiege) > kick(Kind::Hunter) + 0.15);
+        assert!(next.station(&g, &u, 1).age > 2.);
+        poses.begin(&g, 0.08);
+        poses.begin(&g, 0.08);
+        let back = poses.update(&g, &u, Vec2::ZERO, 0.08);
+        assert!(back.station(&g, &u, 0).age > 2.);
     }
 
     #[test]
@@ -1256,6 +1705,7 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<Assets<Mesh>>()
             .init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<Assets<finish::Surface>>()
             .init_resource::<Assets<Image>>()
             .insert_resource(g)
             .add_systems(Startup, setup)
@@ -1270,12 +1720,29 @@ mod tests {
         };
         app.update();
         let initial = count(app.world_mut());
-        assert_eq!(initial.1, 121); // forty hulls, turrets and barrels plus marks
+        // Each Bastion has a hull, turret, barrel, bow gun and paired hydraulic
+        // rods. All forty share the marks and the atmospheric contact shadows.
+        let tanks = 40 * 5;
+        assert_eq!(initial.1, tanks + 2);
+        let haze = app.world().resource::<Art>().haze_entity;
+        assert_ne!(
+            app.world().get::<Visibility>(haze),
+            Some(&Visibility::Hidden)
+        );
         for _ in 0..5 {
             app.update();
         }
         assert_eq!(count(app.world_mut()), initial);
-        app.world_mut().resource_mut::<Game>().zoom = 1.;
+        app.world_mut().resource_mut::<Game>().settings.quality = settings::Quality::Low;
+        app.update();
+        assert_eq!(count(app.world_mut()), (initial.0, tanks + 1));
+        assert_eq!(
+            app.world().get::<Visibility>(haze),
+            Some(&Visibility::Hidden)
+        );
+        let mut game = app.world_mut().resource_mut::<Game>();
+        game.settings.quality = settings::Quality::High;
+        game.zoom = 1.;
         app.update();
         assert_eq!(count(app.world_mut()), (initial.0, 1));
     }

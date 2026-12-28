@@ -152,9 +152,7 @@ impl State {
         // Settle the entire payout before deciding the winner, including the last tick.
         let [a, b] = self.scores;
         if self.tick >= self.duration() || a.max(b) >= self.goal() {
-            self.phase = Phase::Finished;
-            self.clear_votes();
-            self.winner = (a != b).then_some(usize::from(b > a));
+            self.finish((a != b).then_some(usize::from(b > a)));
         }
     }
 

@@ -113,7 +113,12 @@ impl Layout {
         }
 
         let p = g.project(r.pos);
-        let size = vec2(172., 32.);
+        let wide = g.zoom < 1.5 && !r.resolved;
+        let size = if wide {
+            vec2(116., 24.)
+        } else {
+            vec2(172., 32.)
+        };
         let slot = [space.field, safe].into_iter().find_map(|bounds| {
             let bounds = bounds.inflate(-3.);
             if bounds.width() < size.x || bounds.height() < size.y {
@@ -123,8 +128,12 @@ impl Layout {
                 p.x.clamp(bounds.min.x + size.x / 2., bounds.max.x - size.x / 2.);
             // Clear the ring at tactical scale and the raised dish up close.
             let rim = 0.4 * isle_rules::RELAY_SIZE / g.metres_per_pixel();
-            let gap = rim.clamp(32., 0.3 * bounds.height().max(110.));
-            let y = (p.y - gap - 42.).clamp(bounds.min.y, bounds.max.y - size.y);
+            let gap = rim.clamp(
+                if wide { 18. } else { 32. },
+                0.3 * bounds.height().max(110.),
+            );
+            let y = (p.y - gap - size.y - if wide { 4. } else { 10. })
+                .clamp(bounds.min.y, bounds.max.y - size.y);
             space.reserve(
                 vec2(x, y),
                 size,
@@ -173,12 +182,48 @@ impl Layout {
         };
         let item = self.text(
             [rect.min.x, rect.min.y, size.x, size.y],
-            msg,
-            14.,
+            if wide {
+                msg.replace("   •   ", " · ")
+            } else {
+                msg
+            },
+            if wide { 11. } else { 14. },
             tint,
             INK,
         );
         item.edge = GOLD;
         item.action = Some(action);
     }
+}
+
+#[test]
+fn an_open_relay_leaves_the_waterfront_visible_on_the_full_map() {
+    let mut g = Game {
+        board: 3,
+        ..default()
+    };
+    g.launch(Room::Practice);
+    g.perform(Action::Vote);
+    g.zoom = 1.;
+    g.focus_point([0., 0.]);
+    let pos = [-2150., -1200.];
+    g.view.state.tick = 645 * HZ;
+    g.view.state.relay = Some(isle_rules::Relay {
+        pos,
+        opens: 600 * HZ,
+        until: 900 * HZ,
+        ..default()
+    });
+    let label = |g: &Game| {
+        layout(g)
+            .into_iter()
+            .find(|i| i.action == Some(Action::Target(pos)))
+            .unwrap()
+    };
+    let item = label(&g);
+    assert!(item.content.contains("04:15"));
+    assert!(item.rect.width() <= 120. && (22.0..=26.).contains(&item.rect.height()));
+    g.cursor = Some(item.rect.center());
+    assert_eq!(label(&g).rect, item.rect);
+    assert!(hit(&g, item.rect.center()) == item.action);
 }

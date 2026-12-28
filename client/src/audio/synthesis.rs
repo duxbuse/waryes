@@ -31,13 +31,14 @@ pub enum Sound {
     Accept,
     Reject,
     Whistle,
+    Ping,
 }
 
 use Sound::*;
 
-pub const SOUNDS: [Sound; 23] = [
+pub const SOUNDS: [Sound; 24] = [
     Rifle, Hull, Cannon, Energy, Lance, Launcher, Missile, Mortar, Artillery, Bomb, Flamer, Melee,
-    Miss, Glance, Hit, Explosion, Intercept, Horn, Warning, Loss, Accept, Reject, Whistle,
+    Miss, Glance, Hit, Explosion, Intercept, Horn, Warning, Loss, Accept, Reject, Whistle, Ping,
 ];
 
 // Map the actual firing weapon. Several tanks and aircraft use more than
@@ -107,6 +108,10 @@ pub fn family(id: &str) -> Option<Sound> {
 }
 
 impl Sound {
+    pub fn ui(self) -> bool {
+        self.order() || self == Ping
+    }
+
     pub fn order(self) -> bool {
         matches!(self, Accept | Reject)
     }
@@ -190,7 +195,7 @@ impl Clip {
         }
     }
 
-    // Short fixed resonances for struck metal and the two UI signals.
+    // Short fixed resonances for struck metal and UI signals.
     fn tone(&mut self, at: usize, decay: f32, hz: f32, gain: f32) {
         let mut phase: f32 = 0.;
         let mut level = gain;
@@ -271,6 +276,7 @@ fn render(sound: Sound, take: usize) -> Vec<f32> {
         Horn => HORN_SECONDS * 1000,
         Whistle => 1800,
         Accept => 92,
+        Ping => 165,
         Reject => 168,
         Rifle | Hull | Energy | Melee | Hit | Miss => 360,
         Cannon | Artillery | Explosion => 1000,
@@ -279,7 +285,7 @@ fn render(sound: Sound, take: usize) -> Vec<f32> {
     let mut c = Clip {
         pcm: vec![0.; duration * RATE / 1000],
         seed: 337 + take as u32 * 101 + sound as u32,
-        pitch: if sound.alert() || sound.order() {
+        pitch: if sound.alert() || sound.ui() {
             1.
         } else {
             [1., 0.93, 1.08][take]
@@ -393,6 +399,12 @@ fn render(sound: Sound, take: usize) -> Vec<f32> {
                 c.noise(i + 2 * take, 14., 820., 4800., 0.27);
             }
         }
+        Ping => {
+            // A soft radio tick with a brief, glassy resonance.
+            c.noise(0, 5., 820., 4500., 0.28);
+            c.tone(1, 37., 1040., 0.44);
+            c.tone(1, 12., 2370., 0.15);
+        }
         Accept => {
             // Short spring travel, then a light detent seating in its slot.
             c.noise(0, 4., 560., 4050., 0.43);
@@ -437,7 +449,7 @@ fn render(sound: Sound, take: usize) -> Vec<f32> {
             }
         }
     }
-    if !sound.alert() && !sound.order() {
+    if !sound.alert() && !sound.ui() {
         // Filter the returns so a close crack has one distinct leading edge.
         let dry = c.pcm.clone();
         for (delay, amount) in [
@@ -476,7 +488,7 @@ fn render(sound: Sound, take: usize) -> Vec<f32> {
     let peak = c.pcm.iter().map(|x| x.abs()).fold(0., f32::max);
     let target = match sound {
         Horn => 0.94,
-        Accept => 0.25,
+        Accept | Ping => 0.25,
         Reject => 0.31,
         Warning | Loss => 0.38,
         Explosion | Cannon | Artillery => 0.96,

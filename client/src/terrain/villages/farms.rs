@@ -231,6 +231,9 @@ impl Board {
                         0x645957
                     },
                 );
+                if self.id == 3 {
+                    self.ploughed_lane(&mut geo.land, at(-half.x + 8., 0.), at(half.x - 8., 0.));
+                }
             }
             for sign in [-1., 1.] {
                 for (dir, edge, start) in [(Vec2::X, half.x, 74.), (Vec2::Y, half.y, 59.)] {
@@ -290,24 +293,124 @@ impl Board {
         }
         let pos = at(36., -30.);
         match kind {
+            Settlement::Grain if self.map.buildings[id].name == "Barley Cross" => {
+                // Whitewashed flour mill with furled canvas, its two
+                // adjoining bins kept inside the surveyed storage yard.
+                if detail.is_none() {
+                    let root = base(pos);
+                    let at = |x, y, z| root + vec3(x, y, z) * u;
+                    let land = &mut geo.land;
+                    land.taper(at(0., -4., 0.), 12.2 * u, 7.6 * u, 36. * u, 12, 0xd1bf93);
+                    land.taper(at(0., 29., 0.), 10. * u, 9.8 * u, 3.4 * u, 12, 0x804439);
+                    land.taper(at(0., 32.4, 0.), 10. * u, 1.6 * u, 10. * u, 12, 0x3b5d62);
+                    land.taper(at(0., 12., 0.), 13. * u, 13. * u, 1.5 * u, 12, 0x604838);
+                    for sign in [-1., 1.] {
+                        land.taper(
+                            at(sign * 18., -4., -6.),
+                            6. * u,
+                            6. * u,
+                            19. * u,
+                            8,
+                            0x9b8365,
+                        );
+                        land.taper(
+                            at(sign * 18., 15., -6.),
+                            6.6 * u,
+                            0.2 * u,
+                            5. * u,
+                            8,
+                            0x593936,
+                        );
+                    }
+                    land.block(at(0., 29., 10.), vec3(4., 4., 14.) * u, IRON);
+                    let hub = at(0., 29., 16.);
+                    for i in 0..4 {
+                        let along = Vec2::from_angle(0.55 + i as f32 * std::f32::consts::FRAC_PI_2);
+                        let corner =
+                            |x: f32, z: f32| hub + (along * x + along.perp() * z).extend(0.) * u;
+                        for (a, b, ink) in
+                            [(0., 5., IRON), (5., 19., 0xebe1b9), (19., 21., 0xa34a34)]
+                        {
+                            let w = if a == 0. { 0.62 } else { 2.25 };
+                            land.quad(
+                                corner(a, -w),
+                                corner(b, -w),
+                                corner(b, w),
+                                corner(a, w),
+                                ink,
+                            );
+                        }
+                        for x in [6., 10., 14., 18.] {
+                            let d = Vec3::Z * 0.11 * u;
+                            land.quad(
+                                corner(x, -2.25) + d,
+                                corner(x + 0.57, -2.25) + d,
+                                corner(x + 0.57, 2.25) + d,
+                                corner(x, 2.25) + d,
+                                0x8a5d42,
+                            );
+                        }
+                    }
+                }
+            }
             Settlement::Grain => {
-                // A high grain leg with a gallery over six steel silos.
-                self.silos(geo, pos, (3, 7.5, 26.), false, detail.is_some());
+                // Northern and southern co-ops use different elevators:
+                // a boarded granary with a lantern or six open steel bins.
+                let enclosed = self.map.buildings[id].pos[1] > 0.;
+                if enclosed {
+                    shed(geo, 36., -30., 49., 37., 21., 3);
+                } else {
+                    self.silos(geo, pos, (3, 7.5, 26.), false, detail.is_some());
+                }
                 if detail.is_none() {
                     let top = point(pos, self.surface(pos) + 47. * u);
                     geo.land
                         .block(top - Vec3::Y * 29. * u, vec3(7., 58., 8.) * u, 0x918077);
                     geo.land.block(top, vec3(11., 8., 12.) * u, 0x564e4f);
+                    if enclosed {
+                        let rail = top - Vec3::Y * 14. * u;
+                        geo.land.block(rail, vec3(44., 7., 10.) * u, 0x814738);
+                        geo.land.block(rail, vec3(40., 2.6, 10.3) * u, 0x343946);
+                        geo.land
+                            .block(rail + Vec3::Y * 4. * u, vec3(46., 1.5, 12.) * u, 0x4b716c);
+                    }
                 }
             }
             Settlement::Dairy => {
-                self.silos(geo, pos, (2, 5., 13.), false, detail.is_some());
+                if self.id == 4 {
+                    shed(geo, 36., -30., 22., 28., 13., 4);
+                } else {
+                    self.silos(geo, pos, (2, 5., 13.), false, detail.is_some());
+                }
                 if detail.is_none() {
                     // A set of separate collecting pens adjoining the parlour.
                     for z in [15., 30., 45.] {
                         self.wall(&mut geo.land, at(8., z), at(57., z));
                     }
                     self.wall(&mut geo.land, at(57., 15.), at(57., 45.));
+                    for x in [24., 42.] {
+                        self.wall(&mut geo.land, at(x, 15.), at(x, 45.));
+                    }
+                    // Troughs and roofed hay racks, open on the long sides.
+                    for x in [15., 32., 50.] {
+                        let root = base(at(x, 40.));
+                        geo.land
+                            .block(root + Vec3::Y * 1.5 * u, vec3(10., 2.9, 3.) * u, 0x8d663b);
+                        geo.land
+                            .block(root + Vec3::Y * 3.4 * u, vec3(9., 2.6, 2.8) * u, 0xce9948);
+                        for s in [-1., 1.] {
+                            geo.land.block(
+                                root + vec3(s * 5., 2., 0.) * u,
+                                vec3(1., 9., 1.) * u,
+                                IRON,
+                            );
+                        }
+                        geo.land.block(
+                            root + Vec3::Y * 6.3 * u,
+                            vec3(13., 1.1, 6.) * u,
+                            if self.id == 3 { 0xa9bbc8 } else { 0x824539 },
+                        );
+                    }
                 }
             }
             Settlement::Orchard => {
@@ -324,7 +427,70 @@ impl Board {
         for sign in [-1., 1.] {
             self.lamp(geo, at(sign * 63., 8.));
         }
-        if kind != Settlement::Dairy {
+        if kind == Settlement::Grain && seed.is_multiple_of(2) {
+            // Load the trailer from either stack, leaving a ten-metre
+            // aisle back to the weighbridge. A half row is already gone.
+            let side = if seed & 4 == 0 { 1. } else { -1. };
+            let stack = |x, z| at(35. + side * x, z);
+            let land = &mut geo.land;
+            self.slab_at(land, stack(0., 27.), vec2(10., 45.) * u, 0.86, 0x91704f);
+            for sign in [-1., 1.] {
+                let edge = |z| stack(sign * 2.5, z);
+                self.slab_at(land, edge(26.), vec2(1.3, 43.) * u, 0.96, 0x635442);
+            }
+            for (i, (x, z)) in [
+                (-22., 17.),
+                (-14.5, 17.5),
+                (-9., 23.),
+                (-18., 27.),
+                (-22., 35.),
+                (-14.5, 35.),
+                (-10., 43.),
+                (-19., 44.),
+                (10., 18.),
+                (18., 18.),
+                (24., 24.),
+                (11., 27.),
+                (18., 29.),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let key = woods::pattern(ivec2(seed as i32, i as i32));
+                let q = base(stack(x, z + woods::byte(key, 1) - 0.5));
+                let ink = tint(0xb9853b, 0.85 + 0.27 * woods::byte(key, 2));
+                let radius = (2.68 + 0.39 * woods::byte(key, 3)) * u;
+                land.taper(q, radius, radius, 4.1 * u, 9, ink);
+                land.taper(
+                    q + Vec3::Y * 4.1 * u,
+                    radius,
+                    0.83 * radius,
+                    0.48 * u,
+                    9,
+                    tint(ink, 1.25),
+                );
+            }
+            let cart = base(stack(17., 42.));
+            let part = |land: &mut Batch, x, y, z, size: Vec3, paint| {
+                land.block(cart + vec3(x * side, y, z) * u, size * u, paint)
+            };
+            part(land, 0., 2., 0., vec3(15., 1.4, 7.), 0x436361);
+            part(land, -9., 1.3, 0., vec3(4., 0.8, 0.86), IRON);
+            for s in [-1., 1.] {
+                for x in [-5., 5.] {
+                    part(land, x, 1.2, s * 3.6, vec3(2.8, 2.5, 1.15), IRON);
+                }
+                part(land, 0., 3., s * 3., vec3(15., 1.5, 0.65), 0x739391);
+            }
+            land.taper(
+                cart + vec3(4. * side, 2.7, 0.) * u,
+                2.6 * u,
+                2.6 * u,
+                4. * u,
+                9,
+                0xd9aa57,
+            );
+        } else if kind != Settlement::Dairy {
             let shade = if kind == Settlement::Orchard {
                 0x875340
             } else {
@@ -336,11 +502,9 @@ impl Board {
                 let first = if seed & 1 == 0 { 0 } else { 7 - count };
                 for col in first..first + count {
                     let pos = at(14. + col as f32 * 7., 19. + row as f32 * 11.);
-                    geo.land.block(
-                        base(pos) + Vec3::Y * 1.7 * u,
-                        vec3(4., 3., 5.) * u,
-                        tint(shade, 0.85 + 0.15 * (col % 3) as f32),
-                    );
+                    let dye = tint(shade, 0.85 + 0.15 * (col % 3) as f32);
+                    geo.land
+                        .block(base(pos) + Vec3::Y * 1.7 * u, vec3(4., 3., 5.) * u, dye);
                 }
             }
         }
@@ -589,4 +753,42 @@ mod tests {
             }
         }
     }
+}
+
+#[test]
+fn marlfield_round_bales_leave_a_cart_lane_across_the_stack() {
+    let board = Board::new(0);
+    let id = board
+        .map
+        .buildings
+        .iter()
+        .position(|s| s.name == "Marlfield")
+        .unwrap();
+    let layout = board.layout(id);
+    let block = layout.blocks.iter().find(|b| b.kind == b'a').unwrap();
+    let mut g = Geometry::default();
+    board.farmstead(
+        &mut g,
+        id,
+        block,
+        false,
+        Some((block.centre * 0.5).floor().as_ivec2()),
+    );
+    let mut stacks = [false; 2];
+    let mut tracked = false;
+    for [x, y, z] in g.land.points {
+        let p = vec2(x, z);
+        let local = (p - block.centre) * board.scale;
+        let height = (y - board.surface(p)) * board.scale;
+        if (13.0..49.0).contains(&local.y) && (10.0..60.0).contains(&local.x) {
+            if (local.x - 35.).abs() < 5. {
+                assert!(height < 1.3, "blocked by a bale at {local}");
+                tracked |= (height - 0.96).abs() < 0.004;
+            } else if height > 4. {
+                stacks[usize::from(local.x > 35.)] = true;
+            }
+        }
+    }
+    assert_eq!(stacks, [true; 2]);
+    assert!(tracked);
 }

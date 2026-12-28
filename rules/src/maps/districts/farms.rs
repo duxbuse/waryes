@@ -83,7 +83,22 @@ impl Map {
         // On the scenery atlas the road and its shoulders occupy more
         // design metres. Keep the same verge around the wider ribbon.
         let extra = Vec2::splat((self.bridge_radius() - 19.).max(0.));
-        self.water_lane_intersects(centre, half)
+        let unit = self.size / crate::maps::PLAYABLE_SIZE as f32;
+        // Reserve the loading apron too. Otherwise the co-op can plant
+        // a windbreak through a neighbouring warehouse or market hall.
+        let occupied = self.landmarks().iter().any(|site| {
+            let delta = (centre - Vec2::from(site.centre) * unit).abs();
+            delta
+                .cmplt(half + (Vec2::from(site.size) * 0.5 + 20.) * unit)
+                .all()
+        });
+        // Market includes the outdoor loading square between the buildings.
+        let market =
+            lo.x < 310. * unit && hi.x > -340. * unit && lo.y < 5060. * unit && hi.y > 4620. * unit;
+        occupied
+            || (self.index == Some(crate::maps::airfield::BOARD)
+                && (market || crate::maps::airfield::intersects(lo.into(), hi.into(), self.size)))
+            || self.water_lane_intersects(centre, half)
             || self.railway().intersects(centre, half, 22.)
             || self
                 .roads

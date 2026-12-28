@@ -1,5 +1,5 @@
 use isle_net::{Path, Session, View};
-use isle_rules::{Order, Phase, State, catalog::catalog, maps};
+use isle_rules::{Order, Phase, PingKind, State, catalog::catalog, maps};
 use std::{
     thread,
     time::{Duration, Instant},
@@ -551,12 +551,47 @@ fn switching_host_keeps_both_guests_connected_to_their_own_commands() {
         })
         .unwrap();
     wait(&first, 5, |v| v.receipts.result(foreign) == Some(false));
-    for player in [&host, &first, &second] {
-        player.order(Order::Ready);
+
+    // Wire seat 1 now controls the extra allied commander. The sender
+    // sees their own marker in the primary slot, just like their units.
+    let pos = [125., -250.];
+    first.order(Order::Ping {
+        kind: PingKind::ArtilleryHere,
+        pos,
+    });
+    for (player, owner) in [(&host, 2), (&first, 1)] {
+        let view = wait(player, 5, |v| !v.state.pings.is_empty());
+        let ping = &view.state.pings[0];
+        assert_eq!(ping.sender, 1, "keep the original lobby number");
+        assert_eq!(
+            (ping.kind, ping.owner, ping.pos),
+            (PingKind::ArtilleryHere, owner, pos)
+        );
     }
+    // Request a fresh snapshot even though the deployment clock is frozen.
+    let ticket = second.try_order(Order::Ready).unwrap();
+    let enemy = wait(&second, 5, |v| v.receipts.result(ticket) == Some(true));
+    assert!(enemy.state.pings.is_empty());
+
+    first.order(Order::Ready);
+    host.order(Order::Ready);
     wait(&host, 5, |v| v.state.tick > 0);
+    host.order(Order::Ping {
+        kind: PingKind::WatchOut,
+        pos: [-400., 175.],
+    });
+    let ally = wait(&first, 5, |v| {
+        v.state
+            .pings
+            .iter()
+            .any(|p| p.kind == PingKind::WatchOut && p.owner == 2)
+    });
+    let enemy = wait(&second, 5, |v| v.state.tick >= ally.state.tick);
+    assert_eq!(ally.state.pings.last().unwrap().sender, 0);
+    assert!(enemy.state.pings.is_empty());
     second.order(Order::Forfeit);
     for player in [&host, &first, &second] {
-        wait(player, 5, |v| v.state.winner == Some(1));
+        let finished = wait(player, 5, |v| v.state.winner == Some(1));
+        assert!(finished.state.pings.is_empty());
     }
 }

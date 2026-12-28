@@ -1,12 +1,17 @@
 #!/usr/bin/env bash
-# Run from the workspace root. Only the finished Vorbis files ship.
+# The default render updates the embedded orchestra. Preserve the original
+# synth sketches as an optional reference, outside the game.
 set -euo pipefail
+if [[ ${1:-} != --synth ]]; then
+    exec python3 tools/score/render.py "$@"
+fi
+shift
 if (( $# > 1 )) || { (( $# )) && [[ $1 != [1-5] ]]; }; then
-    echo "Usage: bash tools/score/render.sh [1-5]" >&2
+    echo "Usage: bash tools/score/render.sh --synth [1-5]" >&2
     exit 2
 fi
 work=.scratch/game-feel/soundtrack
-mkdir -p "$work" client/music
+mkdir -p "$work"
 c++ -std=c++17 -O3 tools/score/score.cpp -o "$work/score"
 render() {
     local n=$1 title=$2 raw="$work/$1.f32" filename
@@ -19,7 +24,7 @@ render() {
     ffmpeg -y -loglevel error "${input[@]}" -af "volume=${gain}dB" \
         -metadata artist="Stellar Siege" -metadata album="No Sun Tomorrow" \
         -metadata track="$n" -metadata title="$title" \
-        -c:a libvorbis -q:a 5 "client/music/$filename.ogg"
+        -c:a libvorbis -q:a 5 "$work/$filename.ogg"
     echo "Rendered $title ($gain dB)"
 }
 titles=('Cold Abbey' 'Iron Procession' 'Scorched Earth' 'Blackwater Vigil' 'No Sun Tomorrow')

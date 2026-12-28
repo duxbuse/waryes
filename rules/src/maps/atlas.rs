@@ -324,10 +324,10 @@ const ISLE: Plate = Plate {
         (0, 35, Keep, Fortress, "South Bastion"),
     ],
 };
-// A dense canal city. The industrial waterfront flanks the central cathedral.
+// The airfield occupies the flat coastal plain between Cathedral and Market.
 const WARD: Plate = Plate {
-    name: "Cinder Ward",
-    description: "Twin canals cut through terraced factories and the old cathedral square.",
+    name: "Cinder Airport",
+    description: "Take the runway between the hangars and shelters, or flank through the old city and docks.",
     size: PLAYABLE_SIZE,
     flags: &[
         ("Glassworks", -32, -24, 9, 9, 1),
@@ -338,6 +338,7 @@ const WARD: Plate = Plate {
         ("Market", 0, 24, 12, 9, 2),
         ("Bourse", 0, -24, 12, 9, 2),
         ("Dry Dock", 0, 40, 9, 6, 1),
+        ("Airfield", 0, 9, 14, 7, 3),
     ],
     gates: [
         [(-48, -24), (-48, 0), (-48, 24)],
@@ -354,8 +355,13 @@ const WARD: Plate = Plate {
         &[(32, -36), (32, 32)],
         &[(-18, -36), (-18, 40)],
         &[(18, -36), (18, 40)],
-        &[(0, -36), (0, 40)],
-        &[(-6, -6), (6, -6), (6, 6), (-6, 6), (-6, -6)],
+        // The old north-south trunk splits at the airfield perimeter.
+        &[(0, -36), (0, 6)],
+        &[(0, 12), (0, 40)],
+        &[(-18, 6), (-11, 6), (-11, 12)],
+        &[(18, 6), (11, 6), (11, 12)],
+        &[(-6, 6), (-6, -6), (6, -6), (6, 6)],
+        &[(-11, 6), (11, 6)],
         &[(-48, -24), (-36, -36), (36, -36), (48, -24)],
         &[(-48, 24), (-32, 32), (32, 32), (48, 24)],
     ],
@@ -503,12 +509,9 @@ const WARD: Plate = Plate {
             (-3, -16),
             (-3, -3),
             (-3, 3),
-            (-4, 15),
-            (-4, 19),
-            (-4, 27),
-            (-4, 37),
-            (-4, 40),
+            (-3, 6),
         ],
+        &[(-4, 12), (-4, 15), (-4, 19), (-4, 27), (-4, 37), (-4, 40)],
         &[
             (3, -34),
             (3, -28),
@@ -516,12 +519,9 @@ const WARD: Plate = Plate {
             (3, -16),
             (3, -3),
             (3, 3),
-            (4, 15),
-            (4, 19),
-            (4, 27),
-            (4, 37),
-            (4, 40),
+            (3, 6),
         ],
+        &[(4, 12), (4, 15), (4, 19), (4, 27), (4, 37), (4, 40)],
         &[(-3, -28), (3, -28)],
         &[(-3, -20), (3, -20)],
         &[(-3, -16), (3, -16)],
@@ -533,8 +533,11 @@ const WARD: Plate = Plate {
         &[(-4, 37), (4, 37)],
     ],
     water: &[
-        (2.1, &[(-11, -56), (-11, 30), (-8, 41), (-8, 55)]),
-        (2.1, &[(11, -56), (11, 30), (8, 41), (8, 55)]),
+        // One inland canal reaches the northern freight district. Two short
+        // tidal basins open onto the ocean, leaving the airfield on dry land.
+        (2.1, &[(-11, -56), (-11, -16)]),
+        (2.1, &[(-11, 33), (-8, 41), (-8, 55)]),
+        (2.1, &[(11, 22), (11, 30), (8, 41), (8, 55)]),
         (6.1, &[(-39, 51), (-10, 51), (10, 51), (39, 51)]),
     ],
     // A shelving northern escarpment, a long coastal spine and the
@@ -583,7 +586,12 @@ const WARD: Plate = Plate {
         (-23, 32, 4, 4),
         (-40, 38, 12, 6),
         (-46, 30, 3, 5),
-        // Pocket woods along the canals, away from the cathedral square.
+        // Wooded approach to the river terminus and the east ridge above
+        // Bourse. Keep the airfield approaches open on both sides.
+        (-12, -9, 4, 6),
+        (10, -35, 5, 8),
+        (11, -6, 4, 5),
+        (-10, 26, 4, 4),
         (0, -31, 7, 6),
         (-6, -39, 2, 5),
         (7, -17, 2, 5),
@@ -699,10 +707,10 @@ const FORGE: Plate = Plate {
         ("Ore Yard", 28, 9, 10, 8, 1),
         ("Pumps", -19, 16, 8, 10, 2),
         ("Kilns", 19, -16, 8, 10, 2),
-        ("North Pit", 0, -32, 12, 9, 2),
-        ("South Pit", 0, 32, 12, 9, 2),
-        ("Smelter", -7, 0, 8, 10, 3),
-        ("Refinery", 7, 0, 8, 10, 3),
+        ("North Pit", 0, -32, 12, 9, 3),
+        ("South Pit", 0, 32, 12, 9, 3),
+        ("Smelter", -7, 0, 8, 10, 2),
+        ("Refinery", 7, 0, 8, 10, 2),
     ],
     gates: [
         [(-48, -33), (-48, -7), (-48, 22)],
@@ -727,6 +735,10 @@ const FORGE: Plate = Plate {
         &[(32, -10), (19, -16), (0, -32)],
     ],
     lanes: &[
+        // Rim roads lead from the two pit highways straight to the steel
+        // works, allowing a counterattack behind either factory approach.
+        &[(-16, -26), (-14, -18), (-14, -10), (-14, -5), (-8, -3)],
+        &[(16, 26), (14, 18), (14, 10), (14, 5), (8, 3)],
         // Freight loops around the two slag lakes, connected through the
         // smelter and refinery with parallel roads on the central isthmus.
         &[

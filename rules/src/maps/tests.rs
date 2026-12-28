@@ -585,9 +585,12 @@ fn every_roof_has_a_unique_selection_and_walkable_exit() {
 #[test]
 fn crossing_edges_follow_each_highway_even_on_diagonals() {
     use glam::Vec2;
-    let mut inspected = 0;
     let mut overwide = 0;
-    for id in 0..COUNT {
+    // Count each highway that crosses water. Cinder Airport retains five
+    // crossings after the central canal reaches gave way to the airport.
+    let crossing_roads: [usize; COUNT] = [3, 5, 2, 2, 4];
+    for (id, expected) in crossing_roads.into_iter().enumerate() {
+        let mut inspected = 0;
         let map = get(id);
         for &[a, b] in &map.roads {
             let [a, b] = [a, b].map(Vec2::from);
@@ -632,10 +635,64 @@ fn crossing_edges_follow_each_highway_even_on_diagonals() {
                 inspected += 1;
             }
         }
+        assert_eq!(inspected, expected, "crossing roads on {}", map.name);
     }
-    assert!(inspected >= 19);
     assert_eq!(
         overwide, 0,
         "points outside the shoulders still count as dry land"
     );
+}
+
+#[test]
+fn cinder_airport_has_an_open_level_runway_and_an_accessible_apron() {
+    assert_eq!(get(1).name, "Cinder Airport");
+    let ward = get(1);
+    let west = [-2040., 2000.];
+    let east = [2040., 2000.];
+    assert!(ward.segment_open(west, east));
+    assert!(ward.clear_sight(west, east));
+    for z in [1710., 1958., 2000., 2042.] {
+        for i in -20..=20 {
+            let p = [i as f32 * 100., z];
+            assert!(ward.walkable(p), "obstruction on airfield at {p:?}");
+            assert_eq!(ward.height(p), ward.height(west), "grade at {p:?}");
+            assert_eq!(ward.cover(p), 0., "woodland at {p:?}");
+        }
+    }
+    let airfield = ward.zones.iter().find(|z| z.name == "Airfield").unwrap();
+    assert!(ward.walkable(airfield.pos));
+    assert!(ward.paved([0., 2000.]));
+    assert!(ward.paved([0., 1710.]));
+    assert!(ward.paved([700., 1500.]));
+    assert!(ward.paved([985., 2150.]));
+    for [a, b] in airfield::taxiways() {
+        assert!(ward.segment_open(a, b), "blocked access at {a:?} to {b:?}");
+    }
+    assert!(!ward.paved([0., 1850.]));
+}
+
+#[test]
+fn pit_traffic_can_reach_the_factory_belt_without_the_central_highway() {
+    let map = get(2);
+    for sign in [-1., 1.] {
+        for point in [[-2800., -3600.], [-2800., -2000.]] {
+            let p = point.map(|n| n * sign);
+            assert!(map.paved(p) && map.walkable(p), "missing rim road at {p:?}");
+        }
+    }
+}
+
+#[test]
+fn both_iron_basin_flanks_outscore_the_factory_belt_together() {
+    let map = get(2);
+    let points = |name| {
+        map.zones
+            .iter()
+            .find(|zone| zone.name == name)
+            .unwrap()
+            .points
+    };
+    assert_eq!(map.zones.iter().map(|zone| zone.points).sum::<u32>(), 16);
+    assert_eq!(points("North Pit"), points("South Pit"));
+    assert!(points("North Pit") + points("South Pit") > points("Smelter") + points("Refinery"));
 }

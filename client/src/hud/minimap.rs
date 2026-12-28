@@ -94,6 +94,17 @@ pub(super) fn image(id: usize) -> Image {
             stroke(line.map(project), radius, ink);
         }
     }
+    if id == maps::airfield::BOARD {
+        use maps::airfield::*;
+        for lane in taxiways() {
+            stroke(lane.map(project), 0.8, LOCAL);
+        }
+        stroke(
+            [-THRESHOLD, THRESHOLD].map(|x| project([x, RUNWAY])),
+            1.6,
+            HIGHWAY,
+        );
+    }
     let railway = map.railway();
     let links = railway
         .paths()
@@ -124,6 +135,20 @@ pub(super) fn image(id: usize) -> Image {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runway_and_taxiway_are_separate_on_the_minimap() {
+        use maps::airfield::*;
+        let data = image(BOARD).data.unwrap();
+        let project =
+            |coord: f32| ((coord / maps::PLAYABLE_SIZE as f32 + 0.5) * SIDE as f32) as usize;
+        let pixel = |x, z| data.as_chunks::<4>().0[project(z) * SIDE + project(x)];
+        for x in [-1600., 1600.] {
+            assert_eq!(pixel(x, RUNWAY), rgb(HIGHWAY));
+            assert_eq!(pixel(x, TAXIWAY), rgb(LOCAL));
+            assert_eq!(pixel(x, (TAXIWAY + RUNWAY) * 0.5), rgb(NAVY));
+        }
+    }
 
     #[test]
     fn roads_reach_the_town_markers_without_a_gap() {

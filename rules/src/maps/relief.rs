@@ -80,3 +80,48 @@ fn high_ground(ridges: &[Ridge], q: Vec2) -> f32 {
     }
     height
 }
+
+/// Grade the work sites on the same grid that drives fire, movement and
+/// the rendered surface. Local dimensions and levels are in playable metres.
+pub(super) fn grade(board: usize, p: Vec2, y: f32, unit: f32, cover: &mut f32) -> f32 {
+    let (level, outside, transition) = match board {
+        1 => {
+            // A broad processional terrace below the cathedral crest.
+            let d = (p - vec2(0., -300.)).abs() - vec2(400., 200.);
+            (348., d.max_element(), 550.)
+        }
+        2 => {
+            // Work back into the hillside. The exposed rock steps down
+            // toward the machinery while the haul lane exits to the south
+            // (north at the limestone pit).
+            let north = p.y < 0.;
+            let centre = if north {
+                vec2(88., -6660.)
+            } else {
+                vec2(-249., 6640.)
+            };
+            let q = (p - centre)
+                / if north {
+                    vec2(380., 180.)
+                } else {
+                    vec2(440., 195.)
+                };
+            let radius = q.length();
+            let floor = if north { 209. } else { 330. };
+            let bench = 24. * smooth((radius - 0.46) / 0.23) + 29. * smooth((radius - 0.82) / 0.22);
+            *cover *= smooth((radius - 1.24) / 0.65);
+            // Limit the cut where the hill continues to rise above the
+            // final bench. A fixed blend width makes this face too steep.
+            let allowed = (radius - 1.24).max(0.) * 160. * unit;
+            let lip = unit * (floor + bench);
+            return y.clamp(lip - allowed, lip + allowed);
+        }
+        3 => {
+            // Step the ferry landings down towards the narrows.
+            let d = (vec2(p.x.abs(), p.y) - vec2(1880., -800.)).abs() - vec2(270., 180.);
+            (139. + (p.x.abs() - 1800.) * 0.114, d.max_element(), 410.)
+        }
+        _ => return y,
+    };
+    y + (unit * level - y) * (1. - smooth(outside / transition))
+}

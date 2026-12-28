@@ -178,7 +178,7 @@ pub fn read_snapshot(bytes: &[u8]) -> Result<State> {
     Ok(read_view(bytes)?.0)
 }
 fn validate_combat(s: &State, point: impl Fn(&[f32; 2]) -> bool) -> Result<()> {
-    use isle_rules::{COMBAT_WINDOW, CombatUnit, MAX_COMBAT_EVENTS, Outcome};
+    use isle_rules::{AircraftFall, COMBAT_WINDOW, CombatUnit, MAX_COMBAT_EVENTS, Outcome};
     ensure!(
         s.combat.len() <= MAX_COMBAT_EVENTS,
         "Too many combat events"
@@ -223,6 +223,36 @@ fn validate_combat(s: &State, point: impl Fn(&[f32; 2]) -> bool) -> Result<()> {
             }),
         "Invalid flare burst"
     );
+    if !s.falls.is_empty() {
+        // Match the displacement bound in Traffic::record_motion. A wreck
+        // may coast beyond the map, but must have started on the board.
+        let speed = catalog()
+            .units
+            .iter()
+            .filter(|data| data.can_fly())
+            .map(|data| data.road_mps().max(data.field_mps()))
+            .fold(0., f32::max)
+            * 1.5
+            + 1.;
+        ensure!(
+            s.falls.len() <= MAX_COMBAT_EVENTS
+                && s.falls.iter().enumerate().all(|(i, f)| {
+                    f.id > 0
+                        && f.id < s.next_id
+                        && !s.falls[..i].iter().any(|old| old.id == f.id)
+                        && point(&f.origin)
+                        && f.start <= s.tick
+                        && f.start < f.landing
+                        && s.tick.saturating_sub(f.landing) < COMBAT_WINDOW
+                        && f.height > 0.
+                        && f.height <= 64.
+                        && f.velocity[0].hypot(f.velocity[1]) <= speed
+                        && AircraftFall::new(f.id, f.start, f.origin, f.velocity, f.height).landing
+                            == f.landing
+                }),
+            "Invalid aircraft fall"
+        );
+    }
     // A snapshot may legitimately no longer contain the victim or the gun.
     let valid = |u: CombatUnit| {
         u.id > 0
@@ -276,6 +306,9 @@ fn validate_combat(s: &State, point: impl Fn(&[f32; 2]) -> bool) -> Result<()> {
             ensure!(
                 point(&hit.pos)
                     && match (hit.outcome, hit.unit) {
+                        (Outcome::Crash { radius }, unit) => {
+                            e.source.is_none() && unit.is_none() && radius == AircraftFall::RADIUS
+                        }
                         (Outcome::Detonation { kind, radius }, unit) =>
                             e.source.is_none()
                                 && unit.is_none()
@@ -419,7 +452,8 @@ pub fn read_view(bytes: &[u8]) -> Result<(State, Receipts)> {
     );
     let map = &s.map().clone();
     ensure!(s.buildings.len() == s.defenses.len(), "Invalid field works");
-    let mut buildings = State::initial_buildings(s.map_id).to_vec();
+    let intact = State::initial_buildings(s.map_id);
+    let mut buildings = intact.to_vec();
     let mut next = 0;
     for (id, hp) in damaged {
         ensure!(
@@ -428,6 +462,19 @@ pub fn read_view(bytes: &[u8]) -> Result<(State, Receipts)> {
         );
         buildings[id] = hp;
         next = id + 1;
+    }
+    // Only authored roofs have wall damage. Allow for rounding when
+    // accumulating individual hits separately from remaining integrity.
+    for (&id, sides) in &s.building_damage {
+        let total = sides.iter().sum::<f32>();
+        ensure!(
+            id < intact.len()
+                && buildings[id] < intact[id]
+                && sides.iter().all(|&points| points >= 0.)
+                && total > 0.
+                && total <= intact[id] - buildings[id] + 0.05,
+            "Invalid wall damage"
+        );
     }
     buildings.append(&mut s.buildings);
     s.buildings = buildings;
@@ -458,6 +505,29 @@ pub fn read_view(bytes: &[u8]) -> Result<(State, Receipts)> {
     let deck = &s.decks[team];
     let max_orders = validate_rosters(&s, team)?;
     let point = |p: &[f32; 2]| p.iter().all(|v| v.is_finite() && v.abs() <= map.size * 0.5);
+    // A guest's own commander occupies the primary slot in its projection.
+    let allied_player = |owner: usize| {
+        owner == team
+            || owner >= 2
+                && s.cpu
+                    .get(owner - 2)
+                    .is_some_and(|c| c.human && c.team == team)
+    };
+    ensure!(
+        s.pings.len() <= isle_rules::TEAM_LIMIT
+            && s.pings.iter().enumerate().all(|(i, p)| {
+                s.phase != isle_rules::Phase::Finished
+                    && allied_player(p.owner)
+                    && p.sender < s.cpu.len() + 2
+                    && (receipts.present.is_empty() || receipts.present.contains(&p.sender))
+                    && point(&p.pos)
+                    && p.age < isle_rules::PING_TICKS
+                    && !s.pings[..i]
+                        .iter()
+                        .any(|other| other.owner == p.owner || other.sender == p.sender)
+            }),
+        "Invalid team ping"
+    );
     validate_combat(&s, point)?;
     ensure!(
         s.defenses.is_empty() || s.tick >= DIG_IN_TICKS,
@@ -740,6 +810,35 @@ pub fn read_view(bytes: &[u8]) -> Result<(State, Receipts)> {
 mod tests {
     use super::*;
     use isle_rules::Relay;
+
+    #[test]
+    fn guest_pings_round_trip_only_for_allies_and_require_a_valid_sender_and_marker() {
+        let mut s = State::default();
+        assert!(s.add_guest(1, s.decks[1].clone()));
+        assert!(s.add_cpu(1, s.decks[1].clone(), 1));
+        let request = Order::Ping {
+            kind: isle_rules::PingKind::EnemySpotted,
+            pos: [120., -320.],
+        };
+        let bytes = order(s.round, 7, request.clone()).unwrap();
+        let received = read_order(&bytes[4..]).unwrap();
+        assert_eq!(received, (s.round, 7, request));
+        assert!(s.apply(2, received.2));
+        assert!(s.for_seat(0).pings.is_empty());
+        let ally = s.for_seat(1);
+        assert_eq!(ally.pings[0].owner, 2);
+        assert_eq!(read_snapshot(&snapshot(&ally).unwrap()[4..]).unwrap(), ally);
+
+        for owner in [0, 3, usize::MAX] {
+            rejects(&ally, |s| s.pings[0].owner = owner);
+        }
+        rejects(&ally, |s| s.pings.extend_from_within(..));
+        rejects(&ally, |s| s.pings[0].sender = usize::MAX);
+        rejects(&ally, |s| s.pings[0].age = isle_rules::PING_TICKS);
+        rejects(&ally, |s| s.pings[0].pos = [f32::NAN, 0.]);
+        rejects(&ally, |s| s.pings[0].pos = [0., s.map().size]);
+        rejects(&ally, |s| s.phase = isle_rules::Phase::Finished);
+    }
 
     #[test]
     fn contested_roof_and_pack_cooldown_round_trip_in_the_guest_view() {
@@ -1376,6 +1475,41 @@ mod tests {
     }
 
     #[test]
+    fn observed_aircraft_falls_and_ground_blasts_round_trip_with_bounded_motion() {
+        use isle_rules::{AircraftFall, CombatEvent, Impact, Outcome};
+        let mut s = incoming();
+        let fall = AircraftFall::new(s.next_id, HZ, [10., 30.], [-75., 40.], 42.);
+        s.next_id += 1;
+        s.tick = fall.landing;
+        s.falls.push(fall);
+        s.combat.push(CombatEvent {
+            id: 1,
+            tick: fall.landing,
+            source: None,
+            impact: Some(Impact {
+                pos: fall.touchdown(),
+                unit: None,
+                outcome: Outcome::Crash {
+                    radius: AircraftFall::RADIUS,
+                },
+            }),
+        });
+        assert_eq!(read_snapshot(&snapshot(&s).unwrap()[4..]).unwrap(), s);
+        rejects(&s, |s| s.falls[0].id = 0);
+        rejects(&s, |s| s.falls[0].velocity[0] = f32::NAN);
+        rejects(&s, |s| s.falls[0].velocity[1] = 20_000.);
+        rejects(&s, |s| s.falls[0].height = f32::INFINITY);
+        rejects(&s, |s| s.falls[0].landing += 1);
+        rejects(&s, |s| s.falls.push(fall));
+        rejects(&s, |s| {
+            s.combat[0].impact.as_mut().unwrap().outcome = Outcome::Crash { radius: 2000 }
+        });
+        s.combat.clear();
+        rejects(&s, |s| s.tick += isle_rules::COMBAT_WINDOW);
+        rejects(&s, |s| s.tick = fall.start - 1);
+    }
+
+    #[test]
     fn combat_reports_are_bounded_ordered_and_checked_before_playback() {
         use isle_rules::{CombatEvent, CombatUnit, Impact, Launch, MAX_COMBAT_EVENTS, Outcome};
         let mut s = incoming();
@@ -1798,6 +1932,37 @@ mod tests {
         rejects(&s, |s| s.units[0].ammo = vec![u32::MAX; 2]);
         rejects(&s, |s| s.zones[0].progress = 1.5);
         rejects(&s, |s| s.buildings[0] = f32::NAN);
+    }
+
+    #[test]
+    fn building_damage_round_trips_multiple_sides_and_rejects_invalid_points() {
+        let mut host = State::default();
+        let id = host.map().buildings.len() + 1;
+        let sides = [11., 0., 18.25, 0.];
+        host.buildings[id] -= 29.25;
+        host.building_damage.insert(id, sides);
+        let guest = host.for_seat(1);
+        let data = snapshot(&guest).unwrap();
+        assert!(data.len() < 4096);
+        let received = read_snapshot(&data[4..]).unwrap();
+        assert_eq!(received.building_damage[&id], sides);
+        assert_eq!(received, guest);
+
+        rejects(&guest, |s| {
+            s.building_damage.insert(s.map().site_count(), sides);
+        });
+        rejects(&guest, |s| {
+            s.building_damage.insert(0, [0.01; 4]);
+        });
+        rejects(&guest, |s| {
+            s.building_damage.insert(id, [0.; 4]);
+        });
+        // The original two sides already account for every point of HP lost.
+        for invalid in [-1., 1., f32::NAN, f32::INFINITY] {
+            rejects(&guest, |s| {
+                s.building_damage.get_mut(&id).unwrap()[1] = invalid;
+            });
+        }
     }
 
     #[test]

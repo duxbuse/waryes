@@ -27,6 +27,8 @@ pub(super) struct Wind {
     soil: Handle<Image>,
     #[texture(107)]
     crowns: Handle<Image>,
+    #[texture(108, sample_type = "u_int")]
+    trampling: Handle<Image>,
 }
 
 impl MaterialExtension for Wind {
@@ -75,6 +77,7 @@ pub(super) fn surface(
             shingle: grain.shingle.clone(),
             soil: grain.ground.clone(),
             crowns: grain.crowns.clone(),
+            trampling: grain.trampling.clone(),
         },
     }
 }
@@ -86,11 +89,15 @@ pub(super) fn tag(game: &Game, seconds: f32) -> u32 {
     let limit = if low { 0.85 } else { 2.4 };
     let pixel = game.metres_per_pixel();
     let weight = blend((1. - pixel / limit) * 1.5);
-    let strength = (63. * weight).round() as u32;
+    // Wind reaches full strength before individual blades are visible,
+    // even on Low. Use the upper half of its range for the grass fade.
+    // Both the camera and the shadow pass then see identical silhouettes.
+    let width = pixel * game.field_rect().width();
+    let blades = blend((0.28 - pixel) / 0.12).min(blend((420. - width) / 240.));
+    let strength = (31. * weight + 32. * blades).round() as u32;
     // 0..32 raises distant treetops above the resident canopy. 32..63
     // transfers their silhouettes to the full trees. End the wide fade
     // before streaming shuts off, even on high-resolution displays.
-    let width = pixel * game.field_rect().width();
     let distant =
         blend((woods::CROWN_LIMIT - pixel) / 2.7).min(blend((woods::CROWN_SPAN - width) / 3_000.));
     let crown = (32. * distant + 31. * blend((1.04 - pixel) / 0.64)).round() as u32;
@@ -100,6 +107,23 @@ pub(super) fn tag(game: &Game, seconds: f32) -> u32 {
         (seconds * 256.) as u32 & 0x000f_ffff
     };
     (strength << 26) | (crown << 20) | clock
+}
+
+#[test]
+fn blades_fade_before_the_close_tiles_retire_even_on_wide_screens() {
+    let mut game = Game::default();
+    game.launch(crate::Room::Practice);
+    for width in [1280., 3840.] {
+        game.size = vec2(width, width * 0.5625);
+        let mut weight = |metres| {
+            game.zoom = game.zoom_for_width(metres);
+            (tag(&game, 0.) >> 26).saturating_sub(31)
+        };
+        assert_eq!(weight(120.), 32);
+        assert!((1..32).contains(&weight(215.)));
+        assert_eq!(weight(440.), 0);
+        assert_eq!(weight(1_200.), 0);
+    }
 }
 
 #[test]

@@ -69,6 +69,57 @@ fn armoury_returns_to_the_screen_that_opened_it_with_lobby_choices_intact() {
 }
 
 #[test]
+fn dropping_on_a_muster_formation_adds_a_card_and_does_not_replace_the_target() {
+    let mut g = Game::default();
+    g.perform(Action::Editor);
+    g.armoury.change(Edit::Select(0)).unwrap();
+    g.armoury.change(Edit::New).unwrap();
+    g.armoury.change(Edit::Add).unwrap();
+    let first = g.armoury.muster.formations()[0];
+    let source = hud::layout(&g)
+        .into_iter()
+        .find_map(|item| match item.action {
+            Some(Action::Armoury(Edit::Choice(i))) => Some((i, item.rect.center())),
+            _ => None,
+        })
+        .unwrap();
+    let target = button(&g, Action::Armoury(Edit::Formation(0))).center();
+    for cancel in [true, false] {
+        let mut mouse = ButtonInput::default();
+        g.cursor = Some(source.1);
+        mouse.press(Left);
+        assert!(g.pointer(&mouse, false).is_none());
+        mouse.clear();
+        g.cursor = Some(target);
+        if cancel {
+            mouse.press(MouseButton::Right);
+        }
+        mouse.release(Left);
+        let action = g.pointer(&mouse, false);
+        if cancel {
+            assert!(action.is_none());
+            assert_eq!(g.armoury.muster.formations(), &[first]);
+        } else {
+            assert!(action == Some(Action::Armoury(Edit::DropCard(source.0))));
+            g.armoury.change(Edit::DropCard(source.0)).unwrap();
+        }
+    }
+    assert_eq!(g.armoury.muster.formations().len(), 2);
+    assert_eq!(g.armoury.muster.formations()[0], first);
+    for time in [1., 1.2] {
+        let mut mouse = ButtonInput::default();
+        mouse.press(Left);
+        mouse.release(Left);
+        let Some(Action::Armoury(edit)) = g.pointer(&mouse, false) else {
+            panic!("the first formation should still be selectable");
+        };
+        let action = g.armoury.click(edit, time);
+        g.armoury.change(action).unwrap();
+    }
+    assert_eq!(g.armoury.muster_focus(), Some(0));
+}
+
+#[test]
 fn escape_disarms_a_pending_click_before_closing_the_current_overlay() {
     let mut g = Game::default();
     g.perform(Action::Settings);

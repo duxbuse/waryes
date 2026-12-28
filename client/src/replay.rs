@@ -13,6 +13,7 @@ pub(super) struct Frame {
     winner: Option<usize>,
     zones: Vec<Control>,
     buildings: Vec<f32>,
+    building_damage: std::collections::BTreeMap<usize, [f32; 4]>,
     terrain: maps::Terrain,
     defenses: Vec<isle_rules::Defense>,
     smoke: Vec<isle_rules::SmokeScreen>,
@@ -29,6 +30,7 @@ struct Model {
     team: u8,
     owner: u8,
     kind: u16,
+    vanguard_supply: bool,
     pos: Point,
     heading: f32,
     turret: Option<f32>,
@@ -71,6 +73,7 @@ impl Frame {
                 team: u.team as u8,
                 owner: u.owner as u8,
                 kind: u.kind as u16,
+                vanguard_supply: u.vanguard_supply,
                 pos: u.pos,
                 heading: u.heading,
                 turret: u
@@ -111,6 +114,7 @@ impl Frame {
             winner: s.winner,
             zones: s.zones.clone(),
             buildings: s.buildings.clone(),
+            building_damage: s.building_damage.clone(),
             terrain: s.terrain.clone(),
             defenses: s.defenses.clone(),
             smoke: s.smoke.clone(),
@@ -147,6 +151,7 @@ impl Frame {
         s.winner = self.winner;
         s.zones.clone_from(&self.zones);
         s.buildings.clone_from(&self.buildings);
+        s.building_damage.clone_from(&self.building_damage);
         s.terrain.clone_from(&self.terrain);
         s.defenses.clone_from(&self.defenses);
         s.smoke.clone_from(&self.smoke);
@@ -228,6 +233,7 @@ impl Frame {
                 team: m.team as usize,
                 owner: m.owner as usize,
                 kind: m.kind as usize,
+                vanguard_supply: m.vanguard_supply,
                 pos: (Vec2::from(m.pos) + step.delta * fraction).into(),
                 heading: m.heading + step.turn * fraction,
                 weapons,
@@ -309,6 +315,7 @@ pub(super) struct History {
     observed_tick: Option<u32>,
     motion: Vec<Motion>,
     reports: Vec<CombatEvent>,
+    losses: Vec<(u32, feedback::Burn)>,
     // Only store intervals with sightings and the first clear sample after each.
     flight_samples: Vec<FlightSample>,
     pub craters: field::Craters,
@@ -322,7 +329,7 @@ pub(super) struct History {
 }
 
 impl History {
-    fn observe_reports(&mut self, s: &State, resumed: bool) {
+    fn observe_reports(&mut self, s: &State, resumed: bool, previous: &feedback::Feedback) {
         // Snapshots overlap. Rejoining starts at the live edge and cannot
         // reconstruct the missing portion of a disconnected guest's tape.
         if !s.shells.is_empty()
@@ -375,6 +382,9 @@ impl History {
                 self.kills.push(moment);
             }
             self.craters.observe(s, report);
+            if let Some(burn) = previous.loss(report, &s.falls) {
+                self.losses.push((report.tick, burn));
+            }
             self.reports.push(report);
         }
     }
@@ -551,6 +561,8 @@ impl Game {
         self.displayed.clear();
         self.travel.clear();
         self.feedback = Default::default();
+        self.feedback
+            .restore_burns(&self.history.losses, self.history.playhead);
         self.sight = None;
         if self.history.at_end() {
             self.paused = true;
@@ -598,6 +610,8 @@ impl Game {
             let start = reports.partition_point(|e| e.tick < event.tick);
             let end = reports.partition_point(|e| e.tick <= event.tick);
             self.feedback.playback(&reports[start..end], 0., false);
+            self.feedback
+                .restore_burns(&self.history.losses, self.history.playhead);
             self.perform(Action::Focus(event.pos));
         }
     }
@@ -631,6 +645,13 @@ impl Game {
                         active.combat.extend_from_slice(&h.reports[start..end]);
                         let elapsed = (h.playhead - previous) as f32 / HZ as f32;
                         self.feedback.playback(&active.combat, elapsed, true);
+                        if active
+                            .combat
+                            .iter()
+                            .any(|e| e.impact.is_some_and(|h| h.outcome == Outcome::Destroyed))
+                        {
+                            self.feedback.restore_burns(&h.losses, h.playhead);
+                        }
                         self.feedback.sync_shots(active);
                     }
                     self.paused = self.history.at_end();
@@ -644,7 +665,7 @@ impl Game {
         let resumed = self.view.connected && h.frames.last().is_some_and(|frame| frame.interrupted);
         if (resumed || h.observed_tick != Some(s.tick)) && !h.recorded {
             if s.phase != Phase::Lobby && self.view.connected {
-                h.observe_reports(s, resumed);
+                h.observe_reports(s, resumed, &self.feedback);
             }
             if let Some(frame) = h.frames.last_mut() {
                 frame.observe(s);
@@ -718,6 +739,31 @@ mod tests {
         g.view.connected = false;
         g.perform(Action::Replay);
         g
+    }
+
+    #[test]
+    fn replay_seeks_restore_only_the_walls_hit_so_far() {
+        let mut g = Game::default();
+        g.launch(Room::Practice);
+        g.view.state.phase = Phase::Playing;
+        g.history(0.);
+        for (tick, side) in [(HZ, 1), (2 * HZ, 3)] {
+            g.view.state.tick = tick;
+            g.view.state.buildings[0] -= 64.;
+            g.view.state.building_damage.entry(0).or_default()[side] = 64.;
+            g.history(0.);
+        }
+        g.view.connected = false;
+        g.perform(Action::Replay);
+        for (tick, walls) in [
+            (2 * HZ, Some([0., 64., 0., 64.])),
+            (HZ, Some([0., 64., 0., 0.])),
+            (0, None),
+            (2 * HZ, Some([0., 64., 0., 64.])),
+        ] {
+            g.jump_replay(tick.into(), false);
+            assert_eq!(g.state().building_damage.get(&0).copied(), walls);
+        }
     }
 
     #[test]
@@ -804,6 +850,87 @@ mod tests {
         assert!(g.state().guidance.is_empty());
         assert!(g.state().flares.is_empty());
         assert!(g.feedback.new.is_empty());
+    }
+
+    #[test]
+    fn an_observed_shootdown_keeps_its_flight_path_through_a_replay_seek() {
+        use isle_rules::{AircraftFall, CombatUnit, Impact};
+        let mut g = crossing();
+        let s = &mut g.view.state;
+        s.tick += HZ / 2;
+        let fall = AircraftFall::new(23, s.tick, [-8037., 0.], [76., 12.], 42.);
+        s.falls.push(fall);
+        s.combat.push(CombatEvent {
+            id: 31,
+            tick: s.tick,
+            source: None,
+            impact: Some(Impact {
+                pos: fall.origin,
+                unit: Some(CombatUnit {
+                    id: fall.id,
+                    kind: catalog().units.iter().position(|u| u.helicopter).unwrap(),
+                    owner: 1,
+                    pos: fall.origin,
+                    airborne: true,
+                }),
+                outcome: Outcome::Destroyed,
+            }),
+        });
+        g.history(0.);
+        g.view.state.falls.clear();
+        g.view.state.combat.clear();
+        g.view.state.tick = fall.landing + 30 * HZ;
+        g.history(0.);
+        g.view.connected = false;
+        g.perform(Action::Replay);
+        for tick in [fall.landing + 12 * HZ, fall.start + HZ / 2, fall.landing] {
+            g.jump_replay(tick.into(), false);
+            assert!(g.feedback.new.is_empty());
+            assert_eq!(g.feedback.burns.len(), 1);
+            let burn = g.feedback.burns[0];
+            assert_eq!(burn.fall, Some(fall));
+            assert_eq!(burn.age, (tick - fall.start) as f32 / HZ as f32);
+        }
+    }
+
+    #[test]
+    fn replay_wrecks_recover_only_the_observed_pose_and_never_sound_on_seek() {
+        use isle_rules::{CombatUnit, Impact};
+        let mut g = crossing();
+        g.feedback.update(&g.view.state, 0, 0.);
+        let s = &mut g.view.state;
+        let unit = s.units.pop().unwrap();
+        s.tick += HZ / 2;
+        let tick = s.tick;
+        s.combat.push(CombatEvent {
+            id: 31,
+            tick,
+            source: None,
+            impact: Some(Impact {
+                pos: [-8037., 0.],
+                unit: Some(CombatUnit::from(&unit)),
+                outcome: Outcome::Destroyed,
+            }),
+        });
+        g.history(0.);
+        g.view.state.combat.clear();
+        g.view.state.tick += 48 * HZ;
+        g.history(0.);
+        g.view.connected = false;
+        g.perform(Action::Replay);
+        for seconds in [5., 0., 45., -0.25, 7.] {
+            g.jump_replay(f64::from(tick) + seconds * f64::from(HZ), false);
+            assert!(g.feedback.new.is_empty() && g.feedback.alerts.is_empty());
+            if (0.0..45.).contains(&seconds) {
+                assert_eq!(g.feedback.burns.len(), 1);
+                let wreck = g.feedback.burns[0];
+                assert_eq!(wreck.pos, [-8037., 0.]);
+                assert_eq!(wreck.pose.heading, unit.heading);
+                assert_eq!(wreck.age, seconds as f32);
+            } else {
+                assert!(g.feedback.burns.is_empty());
+            }
+        }
     }
 
     #[test]
@@ -921,6 +1048,29 @@ mod tests {
         g.view.connected = false;
         g.perform(Action::Replay);
         g.speed = 1;
+    }
+
+    #[test]
+    fn replay_preserves_both_supply_fittings_on_one_team() {
+        let mut s = State::default();
+        let kind = catalog()
+            .units
+            .iter()
+            .position(|u| u.id == "support_truck")
+            .unwrap();
+        for id in 1..=2 {
+            s.units.push(Unit {
+                id,
+                kind,
+                hp: 8.,
+                vanguard_supply: id == 2,
+                ..default()
+            });
+        }
+        Frame::record(&s, 0).project_models(&mut s, &[], 0.);
+        assert_eq!(s.units.len(), 2);
+        assert!(!s.units[0].vanguard_supply);
+        assert!(s.units[1].vanguard_supply);
     }
 
     #[test]

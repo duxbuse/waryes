@@ -43,6 +43,9 @@ Release on the same menu button to confirm. Drag off or press Esc to cancel.
    Check flag values on the map, then select Deploy. The clock is stopped.
 2. Press P for a starter force or open Unit cards at the top left,
    pick a card and click deployment ground. Reset refunds the opening.
+   Drag a unit to move it now. For groups, choose Redeploy and click.
+   Right-click a unit to get its credits and card stock back. Use Undeploy
+   for a group. Right-click empty ground to plan a route for battle.
    Start empty keeps all your credits for reinforcements.
    You can change decks before your first purchase or after a reset.
 3. Deployment shows at least 7.1 km. Shift+Tab inspects a unit. Press
@@ -79,6 +82,12 @@ A low war horn and banner announce the start. Adjust the horn with
 the Sound effects slider. When selecting several types,
 click a type card or press Tab to focus that type. Gold marks the active
 cards. Check the health bar and ammunition before giving an order.
+
+Zoom in to see selected units outlined in gold. Hover over another
+friendly unit to highlight it in white. A red outline and reticle mark
+a valid attack order. Check the pointer symbol before right-clicking
+to move, board, resupply or enter a building. A barred circle means
+the order is unavailable.
 
 Use Fire ground (T) or Unload at (E) on the bottom command bar.
 Select squads and carriers together and right-click one of the carriers.
@@ -183,7 +192,7 @@ leave on low fuel, empty ammo or below 25% HP. They can be shot down
 on the way out. Airwing shows the longest service job and time left.
 Select one or more ready planes, then click a destination on the map.
 Click a selected plane again to deselect it. Esc cancels the selection.
-Only a loss frees a slot during battle. See Sorties in the F2 guide.
+Only a loss frees a slot during battle. See Sorties in the field guide.
 
 Planes cruise at 600–1,800 km/h. Space cancels their orders and they circle
 at half speed. Helicopters cruise at 150–350 km/h and can hover.
@@ -214,7 +223,7 @@ Hull guns sweep dust across the target’s front. Cannon rounds can
 ricochet. Missed lasers glance skyward or down into the ground.
 Missiles that miss fly on until they crash. Anti-air missiles try to
 turn back before falling. Heavy ground impacts can leave craters for
-the rest of the match. Craters do not change cover or movement.
+the rest of the match. Deep craters give foot squads cover.
 Stereo sound follows your view. A hidden attacker can hit your unit
 without giving away the firing position.
 Click Commander hit or Commander lost to see where it happened. The
@@ -240,7 +249,16 @@ Accepted confirms the order. Rejected by host means it failed. If you
 see No confirmation, check your orders and arrivals before trying again.
 Selecting another unit or clearing selection overrides delayed purchases.
 
-Each building has its own health and garrison.
+Infantry in buildings, trenches, bunkers, woods or crater cover lose
+60% less morale from incoming fire, even on misses.
+Each building has its own health and garrison. When direct fire hits
+a squad inside, the building takes 80% of the damage and the squad
+takes 20%. Artillery hits the wall once and each squad takes 20% of
+its blast damage. Close assault bypasses cover.
+Large buildings have four tiers of health. Smaller ones have two.
+Small arms stop at the last HP of each tier. When you see Heavy hit
+required, use artillery, bombs, rockets, missiles or a heavy gun.
+Hover over Damage to check which weapons can break a tier.
 When a building falls, occupants leave. Rubble blocks movement but
 no longer blocks sight. Trees keep their cover. Field defences have
 their own health. Roads, rail lines and water works do not take damage.
@@ -260,7 +278,7 @@ stock before departure. If the line is cut, retake the flag or refund.
 Each player has a five-minute cooldown from departure. If the locomotive
 is destroyed, the survivors disembark at half health.
 
-Press F2 and choose Map key. Copper lines connect city rail yards and
+Press / and choose Map key. Copper lines connect city rail yards and
 country loading platforms. Two lines continue beyond each map.
 Hover over a line to see where it goes. Only trains use rail bridges.
 Bright blue lakes on the minimap are reservoirs. Hover over a reservoir
@@ -311,6 +329,11 @@ game open. You can play without an account or separate server.
   Both guests and hosts can switch teams before deployment. The host
   can change maps and add bots. Fill both teams to open deployment.
   Pick a deck before buying units. Everyone presses Ready to begin.
+• During deployment or battle, point at the field or minimap and tap
+  F1 for Enemy spotted, F2 for Artillery here, F3 for Attack or F4 for
+  Watch out. Only your team sees and hears the ping. It lasts six
+  seconds. After one second you can replace it. Click the minimap
+  marker to look there. Pings never reveal units or order a strike.
 • The top-right corner shows the worst connection. Hover for each
   guest’s ping and packet loss. Down is traffic to the guest and Up
   is traffic to the host. Match the P numbers to the invite roster.
@@ -330,8 +353,10 @@ Click or drag     Select on press. Drag to see the group as the box moves.
                   comes up before the mouse button.
 Double-click      Select your available units of that type. Ctrl+A selects all.
 Tab / Shift+Tab   Cycle types in a mixed group / inspect the closest selection.
+                  Hold Shift+Tab or the Inspect button to follow a unit.
 Ctrl+digit        Save group. Tap the digit to recall, double-tap to centre.
 Right-click       Preview on press, issue on release. Shift queues the order.
+                  Before Ready, right-click a unit to undeploy it and its cargo.
                   Ground groups gather tightly around the clicked point.
                   The click follows a moving target. Lost contact cancels it.
 Right-drag        One ground unit — press at its destination and drag to face.
@@ -371,24 +396,30 @@ C                 Hold to see line of sight at the pointer, selection optional.
 Alt               Hold to see elevation, slope and contour lines.
 L / Delete        Refund selected deployments before readying up.
 X                 Send an empty unarmed carrier back for a refund in battle.
-J                 Reposition a deployment. Recon has a dotted gold limit.
+J                 Redeploy the selection. Recon has a dotted gold limit.
 T                 Fire at ground. Artillery fires one volley at the point.
+                  Cyan marks maximum range. Red stripes are too close.
                   Direct-fire units can target buildings. Space stops firing.
 Shift+T           Queue fire, then click the target. T then Shift-click also works.
 E                 Fast move and unload. Shift-click to queue after boarding.
 Ctrl+F1–F8        Choose a stocked category in deck order.
-Shift+F1–F12      Pick an available card from this page onward. F4–F12
-                  also work without Shift. Left-click places a card.
+Shift+F1–F12      Pick an available card from this page onward. F5–F12
+                  also work without Shift. Alt+4 also selects card four.
+                  Left-click places a card.
                   Shift repeats placement. Right-click cancels.
 Wheel / trackpad  Zoom towards the pointer, turn pages over the deck
 Home              Return to the whole battlefield
 WASD              Pan the map, even with units selected or during replay.
+Window edges      Pan with the mouse. Adjust Edge pan in Settings.
 Arrows            Pan with or without a selection. Shift + middle drag also pans.
 Middle drag       Rotate. Home resets. Zoom down to 120 m across.
 Minimap           Click to focus, right-click to send the selection.
 P                 Pause solo play. Space pauses a replay.
-F1 / Esc          Match menu. Esc first cancels a drag, order or placement.
-F2 / ? / F3       Field guide / controls / FPS, p95 frame time and GPU
+F1 / F2           Ping Enemy spotted / Artillery here at the pointer.
+F3 / F4           Ping Attack / Watch out at the pointer.
+Backtick / Esc    Match menu. Esc first cancels a drag, order or placement.
+/ or ?            Field guide or controls
+Ctrl+F12          FPS, p95 frame time and GPU
 Replay            Drag the timeline or seek 10 seconds with Left or Right.
                   Dragging to the end and back keeps playback running.
                   CMD+ and SUP show known status at the recorded time.
@@ -399,6 +430,18 @@ Replay            Drag the timeline or seek 10 seconds with Left or Right.
                   Click the speed multiplier to cycle speed. Esc shows results.
 
 THE ARMOURY
+Muster shows your draft at a forward base. Each card has one formation.
+Squads file out when their transport parks or lands. Remove frees the
+card immediately. Foot troops march out and passengers board before
+their vehicle leaves. Any bay can take a helicopter. Reduce flashes
+skips arrivals and departures.
+Click a squad or its transport to select that card. Double-click for a
+close-up. Overview takes you back to the whole base. Drag a unit from
+the roster into the yard or choose its rank and transport and click Add
+card. Replace changes the numbered formation.
+Use Decks for the library, Cards for the list and Inspect for stats.
+The yard stays visible. Expand base brings back the wide view.
+
 Clone a starter to edit it. Double-click the title to rename the deck.
 Choose the division, cards, transports and ranks. The faction name shows
 in mint for SDF or gold for Vanguard. Blue and red mark the Azure and

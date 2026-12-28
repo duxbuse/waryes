@@ -39,7 +39,7 @@ const CORRIDORS: [&[Link]; COUNT] = [
         ),
         (W(7), W(8), "Grain", &[(21., -25.66), (20.7, -21.78)]),
     ],
-    // Cinder Ward. Glass, food and manufactured goods circulate via the
+    // Cinder Airport. Glass, food and manufactured goods circulate via the
     // north exchange. Return freight crosses the canals below the depots.
     &[
         (
@@ -179,7 +179,7 @@ const CORRIDORS: [&[Link]; COUNT] = [
 ];
 
 // The two exits on each board continue past the brass boundary, into
-// the apron beyond play. Cinder Ward has a complete loop with two turnouts.
+// the apron beyond play. Cinder Airport has a complete loop with two turnouts.
 type Exit = (End, &'static str, &'static [(f32, f32)]);
 const EXITS: [[Exit; 2]; COUNT] = [
     [

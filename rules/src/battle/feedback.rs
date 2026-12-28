@@ -183,6 +183,7 @@ impl Projectile {
 pub enum Outcome {
     Unaffected,
     Detonation { kind: ShellKind, radius: u16 },
+    Crash { radius: u16 },
     Miss,
     Glance,
     Penetration,
@@ -210,7 +211,7 @@ pub struct CombatEvent {
 impl CombatEvent {
     fn priority(&self) -> u8 {
         let Some(hit) = self.impact else { return 0 };
-        let loss = hit.outcome == Outcome::Destroyed;
+        let loss = matches!(hit.outcome, Outcome::Destroyed | Outcome::Crash { .. });
         let commander = hit.outcome >= Outcome::Glance
             && hit.unit.is_some_and(|u| catalog().units[u.kind].commander);
         2 * u8::from(commander) + u8::from(loss)
@@ -243,11 +244,14 @@ impl FlareBurst {
 pub struct CombatHistory {
     pub(super) events: Vec<CombatEvent>,
     pub(super) flares: Vec<FlareBurst>,
+    pub(super) falls: Vec<AircraftFall>,
     sequence: u32,
 }
 
 impl CombatHistory {
     pub(super) fn expire(&mut self, tick: u32) {
+        self.falls
+            .retain(|f| tick.saturating_sub(f.landing) < COMBAT_WINDOW);
         self.flares
             .retain(|f| tick.saturating_sub(f.tick) < FlareBurst::DURATION);
         let expired = self
@@ -322,6 +326,21 @@ impl State {
                 }
                 if report.source.is_some() || report.impact.is_some() {
                     ids[team] = stream.push(report);
+                    // Authorise the descent only for the seat that actually
+                    // received the aircraft loss. Never disclose its shooter.
+                    if ids[team] != 0
+                        && outcome == Outcome::Destroyed
+                        && let Some(unit) = report.impact.and_then(|i| i.unit)
+                        && unit.airborne
+                        && let Some(crash) = self.pending_crashes.last()
+                        && crash.fall.id == unit.id
+                        && crash.fall.start == self.tick
+                    {
+                        if stream.falls.len() == MAX_COMBAT_EVENTS {
+                            stream.falls.remove(0);
+                        }
+                        stream.falls.push(crash.fall);
+                    }
                 }
             }
         }

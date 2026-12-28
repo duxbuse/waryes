@@ -14,9 +14,18 @@ fn validation_checks_every_gate_mode_and_terrain_cell() {
             .iter()
             .map(|s| s.segments().count())
             .sum::<usize>();
+        let airfield = if id == maps::airfield::BOARD {
+            1 + maps::airfield::taxiways().count()
+        } else {
+            0
+        };
         assert_eq!(
             report["roadSegmentsChecked"],
-            map.roads.len() + map.secondary_roads.len() + streets + 2 * map.plant_lanes().len()
+            map.roads.len()
+                + map.secondary_roads.len()
+                + streets
+                + 2 * map.plant_lanes().len()
+                + airfield
         );
         assert_eq!(report["roadComponents"], 1);
         let land = report["landSamples"].as_u64().unwrap();

@@ -205,6 +205,12 @@ impl Painter<'_> {
         (10. * self.g.scale()).clamp(12. * self.pixel, 104. * self.pixel)
     }
 
+    // Launch clearance and the rendered nose use the same length. Limit
+    // the magnification of incoming shells beside buildings at close zoom.
+    pub(super) fn shell_length(&self) -> f32 {
+        (3.2 * self.g.scale()).clamp(10. * self.pixel, 30. * self.pixel)
+    }
+
     pub(super) fn artillery_round(
         &mut self,
         kind: ShellKind,
@@ -217,7 +223,7 @@ impl Painter<'_> {
             return;
         }
         // Start near icon size at the transition and grow with the terrain.
-        let length = (8. * self.g.scale()).clamp(10. * self.pixel, 82. * self.pixel);
+        let length = self.shell_length();
         match kind {
             ShellKind::Howitzer => self.shell_model(position, axis, length),
             ShellKind::Mortar => {
@@ -394,20 +400,36 @@ impl Painter<'_> {
         }
     }
 
-    pub(super) fn direct_round(&mut self, position: Vec3, axis: Vec3, kind: Sound, age: f32) {
+    pub(super) fn direct_round(
+        &mut self,
+        position: Vec3,
+        axis: Vec3,
+        kind: Sound,
+        age: f32,
+        clearance: f32,
+    ) {
         match kind {
             Sound::Cannon => self.shell_model(
                 position,
                 axis,
-                (16. * self.pixel + 2. * self.g.scale()).min(42. * self.pixel),
+                (16. * self.pixel + 2. * self.g.scale())
+                    .min(42. * self.pixel)
+                    .min(0.9 * clearance),
             ),
-            Sound::Energy => self.plasma_model(position, axis, 17. * self.pixel, age, false),
+            Sound::Energy => self.plasma_model(
+                position,
+                axis,
+                (17. * self.pixel).min(0.9 * clearance),
+                age,
+                false,
+            ),
             _ => {
                 // Small arms keep the one-in-three tracer cadence.
                 let body = Body::new(
                     position,
                     axis,
-                    if kind == Sound::Hull { 12. } else { 8. } * self.pixel,
+                    ((if kind == Sound::Hull { 12. } else { 8. }) * self.pixel)
+                        .min(0.82 * clearance),
                 );
                 body.casing(
                     self,

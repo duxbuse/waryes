@@ -60,6 +60,8 @@ fn value(game: &Game, name: &str) -> String {
         "landing" => seconds(rules::LANDING_TICKS),
         "save_group" => Hotkey::Save1.title().into(),
         "dig" => seconds(rules::DIG_IN_TICKS),
+        "wall" => compact_number(100. * (1. - Unit::GARRISON_DAMAGE_FRACTION)),
+        "cover_morale" => compact_number(100. * (1. - Unit::COVER_MORALE_LOSS_FRACTION)),
         "suppressed" => Unit::SUPPRESSED_MORALE.to_string(),
         "route" => Unit::ROUT_MORALE.to_string(),
         "service" => seconds(rules::SUPPLY_SERVICE_TICKS),
