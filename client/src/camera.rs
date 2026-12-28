@@ -22,6 +22,10 @@ pub(super) fn edge_direction(cursor: Vec2, size: Vec2) -> Vec2 {
 }
 
 impl Game {
+    pub(super) fn wheel_factor(&self, lines: f32) -> f32 {
+        (lines * self.settings.scroll as f32 * 0.0026).exp()
+    }
+
     pub(super) fn pan_pixels(&mut self, delta: Vec2) {
         self.focus += delta * SCREEN_TO_BOARD * self.span() / self.size.x;
     }
@@ -31,9 +35,8 @@ impl Game {
     pub(super) fn wheel_zoom(&mut self, cursor: Vec2, lines: f32, dt: f32) {
         if lines != 0. {
             let from = self.gestures.zoom.as_ref().map_or(self.zoom, |z| z.target);
-            let factor = (lines * self.settings.scroll as f32 * 0.0026).exp();
             self.gestures.zoom = Some(WheelZoom {
-                target: (from * factor).clamp(1., self.max_zoom()),
+                target: (from * self.wheel_factor(lines)).clamp(1., self.max_zoom()),
                 remaining: 0.10,
                 anchor: cursor,
             });

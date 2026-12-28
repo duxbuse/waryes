@@ -122,7 +122,7 @@ pub(crate) fn faction_style(division: usize) -> (&'static str, u32) {
     }
 }
 
-fn color(hex: u32) -> Color {
+pub(crate) fn color(hex: u32) -> Color {
     if matches!(hex, CLEAR | MENU_SHADE) {
         Color::NONE
     } else {
