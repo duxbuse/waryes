@@ -554,12 +554,32 @@ impl Game {
         .and_then(|(_, action)| self.shortcut(action))
     }
     fn camera(&mut self, c: &Controls, dt: f32) {
-        if !self.field_open()
-            || self.confirm
-            || self.options
-            || self.airwing && self.state().phase != Phase::Playing
-            || self.guide.is_some()
+        let wheel = c
+            .scroll
+            .to_lines(&Default::default())
+            .delta
+            .y
+            .clamp(-4., 4.);
+        let blocked = self.confirm || self.options || self.guide.is_some();
+        let grabbing = c.buttons.pressed(MouseButton::Middle);
+        let pointer_buttons = [MouseButton::Left, MouseButton::Right];
+        let pointing = self.drag.is_some()
+            || self.gestures.stroke.is_some()
+            || c.buttons.any_pressed(pointer_buttons)
+            || c.buttons.any_just_pressed(pointer_buttons);
+        if self.room == Room::Editor
+            && !blocked
+            && !self.airwing
+            && wheel != 0.
+            && self.gestures.ui_press.is_none()
+            && !pointing
+            && !grabbing
+            && let Some(cursor) = self.cursor
         {
+            self.armoury
+                .zoom_muster(self.size, cursor, self.wheel_factor(wheel));
+        }
+        if !self.field_open() || blocked || self.airwing && self.state().phase != Phase::Playing {
             self.gestures.zoom = None;
             self.gestures.roster_lines = 0.;
             self.gestures.following = None;
@@ -577,18 +597,6 @@ impl Game {
             self.gestures.following = None;
         }
         let cursor = self.cursor.unwrap_or_else(|| self.field_rect().center());
-        let wheel = c
-            .scroll
-            .to_lines(&Default::default())
-            .delta
-            .y
-            .clamp(-4., 4.);
-        let grabbing = c.buttons.pressed(MouseButton::Middle);
-        let pointer_buttons = [MouseButton::Left, MouseButton::Right];
-        let pointing = self.drag.is_some()
-            || self.gestures.stroke.is_some()
-            || c.buttons.any_pressed(pointer_buttons)
-            || c.buttons.any_just_pressed(pointer_buttons);
         let roster = !self.airwing && hud::over_roster(self, cursor) && self.can_order();
         // Stop any residual zoom as soon as the player commits to a click.
         if pointing || grabbing {
@@ -702,6 +710,17 @@ pub(super) fn input(
             }
             Action::Armoury(edit) => {
                 let now = g.gestures.now;
+                // Keep the replacement target when browsing another unit
+                // that's already in the draft.
+                let edit = match edit {
+                    Edit::Choice(i)
+                        if c.keys
+                            .any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) =>
+                    {
+                        Edit::Candidate(i)
+                    }
+                    _ => edit,
+                };
                 let edit = g.armoury.click(edit, now);
                 g.armoury.edit(edit, &mut clipboard);
             }

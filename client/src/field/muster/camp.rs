@@ -1,6 +1,6 @@
-//! One static setting per livery and one reusable landing mark per aircraft.
+//! One static setting per livery, with reusable bay and landing markings.
 use super::super::marks::{Base, Marks};
-use crate::hud::armoury::muster::{LANES, ROWS};
+use crate::hud::armoury::muster::{LANES, Mark, ROWS};
 use bevy::{
     asset::RenderAssetUsages,
     mesh::{PrimitiveTopology, VertexAttributeValues},
@@ -12,6 +12,7 @@ const CANVAS: Vec3 = vec3(0.174, 0.191, 0.086);
 const OCHRE: Vec3 = vec3(1., 0.43, 0.038);
 const CHALK: Vec3 = vec3(0.85, 0.79, 0.61);
 const EARTH: Vec3 = vec3(0.25, 0.146, 0.069);
+const CONCRETE: Vec3 = vec3(0.167, 0.159, 0.131);
 
 pub(super) fn build(faction: usize) -> Mesh {
     ground_mesh(|yard| {
@@ -21,13 +22,43 @@ pub(super) fn build(faction: usize) -> Mesh {
 }
 
 /// Centre on the assigned bay and scale X and Z by its width and depth.
-/// Paint stays between the concrete seams and the aircraft skids at y=0.025.
+/// Keep the category paint below the seams and the helicopter pad.
+pub(super) fn marker(rgb: u32, mark: Mark) -> Mesh {
+    let color = crate::hud::color(rgb).to_linear();
+    // Strong sunlight and tone mapping wash out pastel surface paint.
+    let linear = vec3(color.red, color.green, color.blue);
+    let tint = linear * linear * 0.8;
+    ground_mesh(|m| {
+        let floor = Vec3::Y * 0.003;
+        let paint = Base::flat(Vec3::Y * 0.006, 1.);
+        if mark == Mark::Parked {
+            slab(m, floor, 0.96, 0.96, (CONCRETE * 0.78).lerp(tint, 0.19));
+            slab(m, paint.at(0., 0.44), 0.94, 0.074, tint);
+            for side in [-1., 1.] {
+                slab(m, paint.at(side * 0.445, 0.336), 0.05, 0.14, tint);
+            }
+        } else {
+            // Leave a dark centre for the HUD's category label.
+            let ink = if mark == Mark::Open { tint } else { tint * 0.3 };
+            slab(m, floor, 0.96, 0.96, vec3(0.005, 0.009, 0.014) + ink * 0.01);
+            for side in [-0.445, 0.445] {
+                for dash in -2..=2 {
+                    let offset = dash as f32 * 0.18;
+                    slab(m, paint.at(offset, side), 0.13, 0.04, ink);
+                    slab(m, paint.at(side, offset), 0.04, 0.13, ink);
+                }
+            }
+        }
+    })
+}
+
+/// Set the pad back from the category stripe and below the skids at y=0.025.
 pub(super) fn pad() -> Mesh {
     ground_mesh(|m| {
-        let surface = Base::flat(Vec3::Y * 0.013, 1.);
-        surface.arc(m, 0.47, 0.47, 0.0..1., vec3(0.054, 0.058, 0.056));
-        let paint = Base::flat(Vec3::Y * 0.019, 1.);
-        paint.arc(m, 0.443, 0.034, 0.0..1., OCHRE);
+        let surface = Base::flat(vec3(0., 0.013, -0.04), 1.);
+        surface.arc(m, 0.445, 0.445, 0.0..1., vec3(0.054, 0.058, 0.056));
+        let paint = Base::flat(vec3(0., 0.019, -0.04), 1.);
+        paint.arc(m, 0.42, 0.034, 0.0..1., OCHRE);
         // Bias the H toward the camera so the elevated fuselage leaves
         // both legs visible even at the small inspector scale.
         for side in [-1., 1.] {
@@ -134,15 +165,13 @@ fn apron(m: &mut Marks) {
                     vec3(x, 0., z + depth * offset),
                     4.96,
                     depth * 0.5 - 0.04,
-                    vec3(0.167, 0.159, 0.131) * tone,
+                    CONCRETE * tone,
                 );
             }
         }
-        for (z, depth) in [ROWS[1], ROWS[3]] {
-            let seam = vec3(x, 0.008, z + 0.5 * depth);
-            slab(m, seam, 4.96, 0.079, OCHRE);
-            slab(m, seam + vec3(-2.46, 0.002, 0.), 0.09, 0.64, CHALK);
-        }
+    }
+    for (z, depth) in [ROWS[1], ROWS[3]] {
+        slab(m, vec3(0., 0.008, z + 0.5 * depth), 40., 0.079, OCHRE);
     }
     for lane in LANES {
         road(m, lane, lane == LANES[1]);

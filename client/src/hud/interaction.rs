@@ -171,7 +171,10 @@ pub(super) fn highlight(g: &Game, items: &mut [Item], buttons: &ButtonInput<Mous
         } else {
             IVORY
         };
-        if matches!(control.action, Action::Armoury(armoury::Edit::Formation(_))) {
+        if matches!(
+            control.action,
+            Action::Armoury(armoury::Edit::Formation(_) | armoury::Edit::Vacancy(_))
+        ) {
             // Keep the mesh under the pointer visible through its hit target.
             return Pointer.into();
         }

@@ -25,7 +25,7 @@ fn symbol(l: &mut Layout, icon: icons::Icon, x: f32, centre_y: f32, side: f32, i
 const CARDS: usize = 11;
 const DECKS: usize = 8;
 const ROSTER: usize = 6;
-const CATEGORIES: [&str; 8] = ["LOG", "INF", "TNK", "REC", "AA", "ART", "HEL", "AIR"];
+const CATEGORIES: [&str; 9] = ["LOG", "INF", "TNK", "REC", "AA", "ART", "HEL", "AIR", "CMD"];
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Edit {
@@ -46,10 +46,12 @@ pub enum Edit {
     Browse,
     Focus,
     Formation(usize),
+    Vacancy(usize),
     Card(usize),
     Page(usize),
     Category(usize),
     Choice(usize),
+    Candidate(usize),
     DropCard(usize),
     Roster(usize),
     Rank(u32),
@@ -90,7 +92,7 @@ pub struct Armoury {
     deck_page: usize,
     card: usize,
     page: usize,
-    category: usize,
+    category: &'static str,
     roster_page: usize,
     choice: Card,
     enlarged: bool,
@@ -121,7 +123,7 @@ impl Armoury {
         let choice = draft.cards[0];
         let status = library.load_status();
         let mut editor = Self {
-            muster: muster::Muster::new(&draft.cards),
+            muster: muster::Muster::new(&draft),
             pane: Pane::Build,
             close_up: false,
             selected: 0,
@@ -131,7 +133,7 @@ impl Armoury {
             deck_page: 0,
             card: 0,
             page: 0,
-            category: 0,
+            category: CATEGORIES[0],
             roster_page: 0,
             choice,
 
@@ -182,6 +184,8 @@ impl Armoury {
         self.analysis = false;
         self.enlarged = false;
         self.close_up = false;
+        self.muster.view = default();
+        self.muster.vacancy = None;
         self.carrier = false;
     }
 
@@ -199,7 +203,7 @@ impl Armoury {
     fn set_draft(&mut self, deck: Deck) {
         self.status.clear();
         if deck.division != self.draft.division || deck.cards != self.draft.cards {
-            self.muster = muster::Muster::new(&deck.cards);
+            self.muster = muster::Muster::new(&deck);
         }
         self.muster.settle();
         self.build();
@@ -302,7 +306,7 @@ impl Armoury {
             .roster
             .iter()
             .filter(|e| {
-                units[e.unit].category == CATEGORIES[self.category] && units[e.unit].capacity == 0
+                units[e.unit].slot_category() == self.category && units[e.unit].capacity == 0
             })
             .collect()
     }
@@ -316,10 +320,7 @@ impl Armoury {
     fn inspect(&mut self, card: Card) {
         self.carrier = false;
         self.choice = card;
-        self.category = CATEGORIES
-            .iter()
-            .position(|&name| name == catalog().units[card.unit].category)
-            .unwrap_or(0);
+        self.category = catalog().units[card.unit].slot_category();
         self.roster_page = self
             .entries()
             .iter()
@@ -338,6 +339,51 @@ impl Armoury {
         };
     }
 
+    fn browse_vacancy(&mut self, index: usize) {
+        let bay = self.muster.bays()[index];
+        if bay.mark == muster::Mark::Parked {
+            return;
+        }
+        if self.pane != Pane::Build {
+            self.pane = Pane::Browse;
+        }
+        self.muster.vacancy = Some(index);
+        self.category = muster::SLOT_NAMES[bay.category];
+        // A vacancy guarantees at least one card below its copy limit.
+        // Let the player browse even when they have spent all their AP.
+        let (position, entry) = self
+            .entries()
+            .into_iter()
+            .enumerate()
+            .find(|(_, e)| {
+                self.draft.cards.iter().filter(|c| c.unit == e.unit).count() < e.max_cards
+            })
+            .expect("a vacant slot has a matching roster entry");
+        self.roster_page = position / ROSTER;
+        self.choose(entry);
+    }
+
+    fn select_card(&mut self, index: usize) {
+        self.card = index;
+        self.page = index / CARDS;
+        self.inspect(self.draft.cards[index]);
+    }
+
+    fn center_selected(&mut self) {
+        let area = self.muster_area();
+        let bay = self.muster.formations()[self.card];
+        self.muster.view.center_on(area, bay);
+    }
+
+    fn matching_card(&self, unit: usize) -> Option<usize> {
+        let cards = &self.draft.cards;
+        if cards.get(self.card).is_some_and(|card| card.unit == unit) {
+            Some(self.card)
+        } else {
+            cards.iter().position(|card| card.unit == unit)
+        }
+    }
+
     pub(crate) fn faction(&self) -> usize {
         usize::from(self.division().faction != "sdf")
     }
@@ -352,6 +398,20 @@ impl Armoury {
 
     pub(crate) fn muster_focus(&self) -> Option<usize> {
         self.close_up.then_some(self.card)
+    }
+
+    pub(crate) fn zoom_muster(&mut self, size: Vec2, cursor: Vec2, factor: f32) {
+        let pointer = cursor - (size * 0.5 - vec2(600., 340.)).round();
+        let area = self.muster_area();
+        if self.typing.is_some() || self.transports_open || !area.contains(pointer) {
+            return;
+        }
+        if self.close_up {
+            self.muster.view = muster::View::from_close_up(&self.muster.formations()[self.card]);
+            self.close_up = false;
+        }
+        self.muster.view.zoom_at(area, pointer, factor);
+        self.last_click = None;
     }
 
     pub(crate) fn preview(&self) -> Option<(usize, usize)> {
@@ -411,6 +471,7 @@ impl Armoury {
             Enlarge
                 | Carrier
                 | Choice(_)
+                | Candidate(_)
                 | Category(_)
                 | Roster(_)
                 | Rank(_)
@@ -425,7 +486,10 @@ impl Armoury {
         }
         if matches!(action, Card(_) | Weapons)
             || self.pane != Pane::Build
-                && matches!(action, Choice(_) | PickTransport(_) | Rank(_) | Transport)
+                && matches!(
+                    action,
+                    Choice(_) | Candidate(_) | PickTransport(_) | Rank(_) | Transport
+                )
         {
             self.inspecting = true;
             self.analysis = false;
@@ -509,7 +573,8 @@ impl Armoury {
             Cancel => self.typing = None,
             Page(i) => self.page = i,
             Category(index) => {
-                self.category = index;
+                self.muster.vacancy = None;
+                self.category = CATEGORIES[index];
                 self.roster_page = 0;
                 if let Some(entry) = self.entries().first() {
                     self.choose(entry);
@@ -517,26 +582,39 @@ impl Armoury {
             }
             Roster(i) => self.roster_page = i,
             DropCard(index) => {
-                self.change(Choice(index))?;
+                self.change(Candidate(index))?;
                 return self.change(Add);
             }
-            Choice(index) => {
+            Choice(index) | Candidate(index) => {
                 let entry = &self.division().roster[index];
-                if entry.unit != self.choice.unit {
+                self.carrier = false;
+                if matches!(action, Choice(_))
+                    && let Some(id) = self.matching_card(entry.unit)
+                {
+                    // A second copy may already have a different rank or
+                    // transport configured when the double-click starts.
+                    if self.card != id || self.choice.unit != entry.unit {
+                        self.select_card(id);
+                    }
+                    self.center_selected();
+                } else if entry.unit != self.choice.unit {
                     self.choose(entry);
-                } else {
-                    self.carrier = false;
                 }
             }
-            Card(index) | Formation(index) => {
-                if matches!(action, Card(_)) && self.pane == Pane::Build {
+            Card(index) => {
+                self.muster.vacancy = None;
+                if self.pane == Pane::Build {
                     self.pane = Pane::Cards;
                 }
-                self.page = index / CARDS;
                 self.close_up = false;
-                self.card = index;
-                self.inspect(self.draft.cards[index]);
+                self.select_card(index);
+                self.center_selected();
             }
+            Formation(index) => {
+                self.muster.vacancy = None;
+                self.select_card(index);
+            }
+            Vacancy(index) => self.browse_vacancy(index),
             Rank(index) => {
                 let count = self.entry().availability[index as usize];
                 if count == 0 {
@@ -575,7 +653,7 @@ impl Armoury {
                     candidate.cards[self.card] = self.choice;
                     self.card
                 };
-                candidate.validate()?;
+                let points = candidate.points()?;
                 if let Some(old) = self.draft.cards.get(id) {
                     let before = self.muster.formations()[id];
                     self.muster.replace(id, self.choice);
@@ -589,9 +667,11 @@ impl Armoury {
                     self.muster.arrive(id, false);
                 }
                 self.close_up = false;
+                self.muster.view = default();
                 self.card = id;
                 self.page = id / CARDS;
                 self.draft = candidate;
+                self.muster.update_vacancies(points);
                 if self.pane == Pane::Weapons {
                     self.pane = Pane::Cards;
                 }
@@ -599,7 +679,10 @@ impl Armoury {
             Remove if !self.draft.cards.is_empty() => {
                 self.draft.cards.remove(self.card);
                 self.muster.depart(self.card);
+                self.muster
+                    .update_vacancies(self.draft.points().unwrap_or_default());
                 self.close_up = false;
+                self.muster.view = default();
                 if self.pane == Pane::Weapons {
                     self.pane = Pane::Cards;
                 }
@@ -679,6 +762,8 @@ impl Armoury {
                     }
                 } else if self.enlarged {
                     self.enlarged = false;
+                } else if self.muster.view.zoomed() {
+                    self.muster.view = default();
                 } else if self.pane != Pane::Build || self.close_up {
                     self.build();
                 } else {

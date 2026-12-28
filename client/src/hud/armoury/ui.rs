@@ -1,6 +1,7 @@
 use super::*;
 use icons::Icon;
 use isle_rules::catalog::MAX_POINTS;
+use muster::{Mark, SLOT_COLORS, SLOT_NAMES};
 
 pub(super) fn short(name: &str, limit: usize) -> String {
     if name.chars().count() <= limit {
@@ -31,6 +32,10 @@ pub(super) fn button(
         (true, false) => (MUTED, CLEAR),
         (false, true) => (INK, GOLD),
         (false, false) => (IVORY, NAVY),
+    };
+    let ink = match edit {
+        Edit::Category(index) => SLOT_COLORS[muster::category(CATEGORIES[index])],
+        _ => ink,
     };
     l.text(rect, label, 13., ink, fill).action = Some(Action::Armoury(edit));
     if tab && active {
@@ -143,7 +148,7 @@ pub(super) fn draw(l: &mut Layout, g: &Game) {
     l.block([0., 73., 1200., 1.], RULE);
     let points = a.draft.points().unwrap_or_default();
     l.block([756., 74., 1., 546.], RULE);
-    yard_view(l, a, points);
+    yard_view(l, a, points, g.settings.reduced_flashes);
     if building {
         if a.transports_open {
             l.label([770., 74., 416., 32.], "TRANSPORT PREVIEW", 14., IVORY);
@@ -165,13 +170,39 @@ pub(super) fn draw(l: &mut Layout, g: &Game) {
         candidate(l, a, MAX_POINTS.saturating_sub(points), &mut hover);
     }
     l.block([0., 620., 1200., 1.], RULE);
+    slot_key(l, &a.muster, MAX_POINTS - points);
     if !a.status.is_empty() {
-        l.label([16., 621., 766., 39.], short(&a.status, 91), 13., GOLD);
+        l.label([16., 640., 766., 20.], short(&a.status, 91), 13., GOLD);
+    } else if let Some(index) = a.muster.vacancy {
+        let category = a.muster.bays()[index].category;
+        let hint = if a
+            .muster
+            .bays()
+            .iter()
+            .any(|b| b.category == category && b.mark == Mark::Open)
+        {
+            "Choose a unit and click Add card, or double-click its row"
+        } else {
+            "Browse the roster now and free up AP before adding a card"
+        };
+        l.label(
+            [16., 640., 766., 20.],
+            format!("{} bay selected    ·    {hint}", SLOT_NAMES[category]),
+            13.,
+            GOLD,
+        );
     } else if a.modified() {
-        l.label([16., 621., 766., 39.], "Unsaved draft", 13., GOLD);
+        l.label([16., 640., 766., 20.], "Unsaved draft", 13., GOLD);
+    } else {
+        l.label(
+            [16., 640., 766., 20.],
+            "Scroll over Muster to zoom    ·    Shift-click a roster unit to keep the current card selected",
+            13.,
+            MUTED,
+        );
     }
     l.text(
-        [792., 621., 392., 39.],
+        [770., 640., 416., 20.],
         format!(
             "{}    /    {}",
             faction_style(a.draft.division).0,
@@ -297,7 +328,35 @@ fn background(l: &mut Layout, left: f32, right: f32, pane: Option<Rect>) {
     }
 }
 
-fn yard_view(l: &mut Layout, a: &Armoury, points: u32) {
+fn slot_key(l: &mut Layout, yard: &muster::Muster, remaining: u32) {
+    let mut empty = [0; SLOT_NAMES.len()];
+    for bay in yard.bays() {
+        if bay.mark != Mark::Parked {
+            empty[bay.category] += 1;
+        }
+    }
+    l.label([16., 621., 107., 20.], "EMPTY SLOTS", 12., IVORY);
+    for (i, name) in CATEGORIES.into_iter().enumerate() {
+        let category = muster::category(name);
+        let color = SLOT_COLORS[category];
+        let x = 123. + i as f32 * 69.;
+        l.block([x, 626., 4., 10.], color);
+        l.label(
+            [x + 9., 621., 60., 20.],
+            format!("{name}  {}", empty[category]),
+            12.,
+            color,
+        );
+    }
+    let hint = if yard.bays().iter().any(|bay| bay.mark == Mark::Open) {
+        format!("+  Within budget    ·    {remaining} AP shared across categories")
+    } else {
+        format!("{remaining} AP left    ·    Remove a card to free up AP")
+    };
+    l.text([770., 621., 416., 20.], hint, 12., IVORY, CLEAR);
+}
+
+fn yard_view(l: &mut Layout, a: &Armoury, points: u32, skip_motion: bool) {
     let area = a.muster_area();
     let deck = &a.draft;
     let wide = a.pane == Pane::Build;
@@ -339,10 +398,18 @@ fn yard_view(l: &mut Layout, a: &Armoury, points: u32) {
             let units = &catalog().units;
             let unit = &units[card.unit];
             l.text(
-                [17., 573., 40., 38.],
+                [17., 573., 40., 21.],
                 format!("{:02}", a.card + 1),
                 16.,
                 GOLD,
+                RAISED,
+            );
+            let name = unit.slot_category();
+            l.text(
+                [17., 594., 40., 17.],
+                name,
+                12.,
+                SLOT_COLORS[muster::category(name)],
                 RAISED,
             );
             l.label([69., 570., 376., 23.], short(&unit.name, 38), 15., IVORY);
@@ -357,27 +424,34 @@ fn yard_view(l: &mut Layout, a: &Armoury, points: u32) {
                 GOLD,
                 CLEAR,
             );
-            button(
-                l,
-                [601., 575., 138., 35.],
-                if a.close_up { "Overview" } else { "Close-up" },
-                Edit::Focus,
-                false,
-            );
         } else {
             l.label(
-                [17., 572., 722., 42.],
+                [17., 572., 580., 42.],
                 "Double-click a unit or drag it here to add the first card.",
                 14.,
                 MUTED,
             );
         }
+        let rect = [601., 575., 138., 35.];
+        if a.close_up || a.muster.view.zoomed() {
+            button(l, rect, "Overview", Edit::Build, false);
+        } else if !deck.cards.is_empty() {
+            button(l, rect, "Close-up", Edit::Focus, false);
+        }
     } else {
-        l.label([770., 75., 84., 30.], "MUSTER", 14., tint(deck));
+        l.label([770., 75., 78., 30.], "MUSTER", 14., tint(deck));
         if let Some(card) = deck.cards.get(a.card) {
-            let name = short(&catalog().units[card.unit].name, 23);
+            let unit = &catalog().units[card.unit];
+            let name = short(&unit.name, 21);
+            let slot = unit.slot_category();
             l.label(
-                [854., 75., 225., 30.],
+                [848., 75., 36., 30.],
+                slot,
+                12.,
+                SLOT_COLORS[muster::category(slot)],
+            );
+            l.label(
+                [884., 75., 195., 30.],
                 format!("{:02}   {name}", a.card + 1),
                 12.,
                 IVORY,
@@ -394,32 +468,103 @@ fn yard_view(l: &mut Layout, a: &Armoury, points: u32) {
     if a.close_up {
         return;
     }
+    let yard = a.muster.view.projected_yard(area);
+    // Labels sit on the concrete. The unit pick targets are raised to
+    // cover vehicle bodies, which would put text above the slab centre.
+    let scale = yard.width() / muster::WIDTH;
+    for (index, bay) in a.muster.bays().iter().enumerate() {
+        if bay.mark == Mark::Parked
+            || !skip_motion
+                && a.muster
+                    .departures()
+                    .iter()
+                    .any(|d| d.bay.center == bay.center)
+        {
+            continue;
+        }
+        let center = yard.center() + bay.center * vec2(1., muster::ELEVATION.sin()) * scale;
+        let mut target = Rect::from_center_size(
+            center,
+            bay.size * vec2(1., muster::ELEVATION.sin()) * (0.96 * scale),
+        );
+        // A vehicle in the next row can project over the near edge of
+        // this slab. Its original pick rectangle takes priority.
+        for group in a.muster.formations() {
+            let occupied = group.rect(yard);
+            if !target.intersect(occupied).is_empty() {
+                target.max.y = occupied.min.y;
+            }
+        }
+        let target = target.intersect(area);
+        if target.is_empty() {
+            continue;
+        }
+        let [x, y] = target.min.to_array();
+        let [w, h] = target.size().to_array();
+        let hit = l.text([x, y, w, h], "", 1., IVORY, CLEAR);
+        hit.action = Some(Action::Armoury(Edit::Vacancy(index)));
+        let selected = a.muster.vacancy == Some(index);
+        if selected {
+            hit.edge = GOLD;
+        }
+        let size = (bay.size.x * scale * 0.22).clamp(9., 20.);
+        let bounds = Rect::from_center_size(center, vec2(3.8, 1.4) * size);
+        if area.contains(bounds.min) && area.contains(bounds.max) {
+            let name = SLOT_NAMES[bay.category];
+            let label = if bay.mark == Mark::Open {
+                format!("+ {name}")
+            } else {
+                name.into()
+            };
+            l.text(
+                [bounds.min.x, bounds.min.y, bounds.width(), bounds.height()],
+                label,
+                size,
+                if selected {
+                    INK
+                } else {
+                    SLOT_COLORS[bay.category]
+                },
+                if selected { GOLD } else { CLEAR },
+            );
+        }
+    }
     for (index, group) in a.muster.formations().iter().enumerate() {
-        let bay = group.rect(area);
+        let bay = group.rect(yard).intersect(area);
+        if bay.is_empty() {
+            continue;
+        }
         let [x, y] = bay.min.to_array();
         let [w, h] = bay.size().to_array();
         l.text([x, y, w, h], "", 1., IVORY, CLEAR).action =
             Some(Action::Armoury(Edit::Formation(index)));
-        if a.card == index {
-            let length = if wide { 13. } else { 8. };
-            for dx in [0., w - length] {
-                for dy in [0., h - 2.] {
-                    l.block([x + dx, y + dy, length, 2.], GOLD);
+        if a.card == index && w.min(h) >= 8. {
+            let length = (w.min(h) * 0.5).min(if wide { 13. } else { 8. });
+            // Back the gold with dark corners so it stays distinct on
+            // light concrete, including the yellow logistics bays.
+            for (inset, color) in [(0., INK), (1., GOLD)] {
+                let stroke = 4. - 2. * inset;
+                let arm = length - 2. * inset;
+                for dx in [inset, w - length + inset] {
+                    for dy in [inset, h - 4. + inset] {
+                        l.block([x + dx, y + dy, arm, stroke], color);
+                    }
+                }
+                for dx in [inset, w - 4. + inset] {
+                    for dy in [inset, h - length + inset] {
+                        l.block([x + dx, y + dy, stroke, arm], color);
+                    }
                 }
             }
-            for dx in [0., w - 2.] {
-                for dy in [0., h - length] {
-                    l.block([x + dx, y + dy, 2., length], GOLD);
-                }
-            }
-            if wide {
+            if wide && w >= 23. && h >= 17. {
                 l.text(
-                    [x - 3., y - 6., 23., 17.],
+                    [(x - 3.).max(area.min.x), (y - 6.).max(area.min.y), 23., 17.],
                     format!("{:02}", index + 1),
                     11.,
                     INK,
                     GOLD,
-                );
+                )
+                .edge = INK;
             }
         }
     }
@@ -661,13 +806,14 @@ fn roster(l: &mut Layout, a: &Armoury, detailed: bool) {
         Edit::Roster,
     );
     l.block([x, y + 33., 416., 1.], RULE);
+    let tab = 416. / CATEGORIES.len() as f32;
     for (i, cat) in CATEGORIES.iter().enumerate() {
         button(
             l,
-            [x + 52. * i as f32, y + 41., 50., 30.],
+            [x + tab * i as f32, y + 41., tab - 2., 30.],
             *cat,
             Edit::Category(i),
-            a.category == i,
+            a.category == *cat,
         );
     }
     if entries.is_empty() {
@@ -702,6 +848,10 @@ fn roster(l: &mut Layout, a: &Armoury, detailed: bool) {
             .filter(|card| card.unit == entry.unit)
             .count();
         row(l, [x, top, 416., step - 1.], Edit::Choice(id), active);
+        l.block(
+            [x + 5., top + 10., 3., 12.],
+            SLOT_COLORS[muster::category(unit.slot_category())],
+        );
         l.label(
             [x + 12., top, 290., 32.],
             short(&unit.name, 30),
@@ -823,12 +973,7 @@ fn candidate(l: &mut Layout, a: &Armoury, remaining: u32, hover: &mut inspect::H
             l.disabled(bounds, format!("{rank}  —"));
         }
     }
-    let counts = a
-        .division()
-        .slots
-        .get(unit.slot_category())
-        .map(Vec::as_slice)
-        .unwrap_or_default();
+    let counts = a.muster.costs(unit.slot_category());
     let existing = a
         .draft
         .cards

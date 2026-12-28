@@ -1,10 +1,84 @@
 //! Session-local parking positions for the cards in an Armoury draft.
-use bevy::prelude::{Rect, Vec2, vec2};
-use isle_rules::catalog::{Card, MAX_POINTS, catalog};
+use bevy::prelude::{Rect, Vec2, Vec3, vec2, vec3};
+use isle_rules::catalog::{Card, Deck, MAX_POINTS, catalog};
 
 pub(crate) const ELEVATION: f32 = 0.77;
 pub(crate) const WIDTH: f32 = 46.;
 pub(crate) const PICK_HEIGHT: f32 = 0.875;
+pub(crate) const CLOSE_WIDTH: f32 = 10.6;
+pub(crate) const MIN_WIDTH: f32 = WIDTH / 7.;
+
+/// The visible part of the yard, in projected units. Both pane sizes
+/// share an aspect ratio, so resizing never changes the point in view.
+#[derive(Clone, Copy)]
+pub(crate) struct View {
+    pub(crate) width: f32,
+    center: Vec2,
+}
+
+impl Default for View {
+    fn default() -> Self {
+        Self {
+            width: WIDTH,
+            center: Vec2::ZERO,
+        }
+    }
+}
+
+impl View {
+    pub(super) fn zoomed(self) -> bool {
+        self.width < WIDTH
+    }
+
+    pub(super) fn from_close_up(bay: &Formation) -> Self {
+        Self {
+            width: CLOSE_WIDTH,
+            center: bay.projected_center(),
+        }
+    }
+
+    pub(super) fn zoom_at(&mut self, area: Rect, pointer: Vec2, factor: f32) {
+        let width = (self.width / factor).max(MIN_WIDTH);
+        // Opposite turns of the wheel can leave a subpixel rounding error.
+        if width >= WIDTH - 0.0001 {
+            *self = Self::default();
+            return;
+        }
+        // Keep the point under the pointer fixed until we reach an edge.
+        let offset = (pointer - area.center()) / area.width();
+        self.center += offset * (self.width - width);
+        self.width = width;
+        self.clamp_center(area);
+    }
+
+    pub(super) fn center_on(&mut self, area: Rect, bay: Formation) {
+        self.center = bay.projected_center();
+        self.clamp_center(area);
+    }
+
+    fn clamp_center(&mut self, area: Rect) {
+        let limit = area.size() * (0.5 * (WIDTH - self.width) / area.width());
+        self.center = self.center.clamp(-limit, limit);
+    }
+
+    pub(super) fn projected_yard(self, area: Rect) -> Rect {
+        Rect::from_center_size(
+            area.center() - self.center * (area.width() / self.width),
+            area.size() * (WIDTH / self.width),
+        )
+    }
+
+    /// Recenter in depth as well as across the screen. At high zoom the
+    /// front rows would otherwise pass behind the camera.
+    pub(crate) fn target(self) -> Vec3 {
+        let (sin, cos) = ELEVATION.sin_cos();
+        vec3(
+            self.center.x,
+            PICK_HEIGHT,
+            (self.center.y + PICK_HEIGHT * cos) / sin,
+        )
+    }
+}
 
 // Each pair of rows shares a clear route through the side gates.
 pub(crate) const LANES: [f32; 3] = [-9.75, 3.25, 16.25];
@@ -15,7 +89,6 @@ pub(crate) const ROWS: [(f32, f32); 5] = [
     (LANES[1] + 4., 5.),
     (LANES[2] - 4., 5.),
 ];
-const COLUMNS: usize = 8;
 const HARDSTAND: f32 = 40.;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -84,53 +157,180 @@ impl Formation {
             .unwrap()
     }
 
+    fn projected_center(&self) -> Vec2 {
+        let (sin, cos) = ELEVATION.sin_cos();
+        vec2(self.center.x, self.center.y * sin - PICK_HEIGHT * cos)
+    }
+
     /// The same orthographic projection as the scene, centred a little above
     /// ground so the selectable area covers the bodies rather than their feet.
     pub(crate) fn rect(&self, area: Rect) -> Rect {
-        let (sin, cos) = ELEVATION.sin_cos();
         let scale = area.width() / WIDTH;
-        let projected = vec2(self.center.x, self.center.y * sin - PICK_HEIGHT * cos);
         Rect::from_center_size(
-            area.center() + projected * scale,
-            self.size * vec2(1., sin) * (scale * 0.96),
+            area.center() + self.projected_center() * scale,
+            self.size * vec2(1., ELEVATION.sin()) * (scale * 0.96),
         )
     }
 }
 
-/// Preferred row and column, independent of activation slots. A command
-/// squad with an airlift belongs on the apron alongside the other aircraft.
-fn home(card: Card) -> (usize, usize) {
-    let units = &catalog().units;
-    let unit = &units[card.unit];
-    let mover = &units[card.transport.unwrap_or(card.unit)];
-    match unit.category.as_str() {
-        "AIR" => (0, 1),
-        _ if mover.helicopter => (0, 4),
-        "LOG" => (0, 7),
-        _ if unit.can_be_transported && !unit.towed() => (4, 3),
-        "AA" => (1, 1),
-        "ART" => (1, 5),
-        "REC" => (2, 1),
-        "TNK" => (2, 4),
-        _ => (4, 3),
-    }
+// Follow a continuous path through the five rows. Keep aircraft by the
+// apron and infantry by the southern gate, even on an empty draft.
+pub(super) const SLOT_NAMES: [&str; 9] =
+    ["AIR", "HEL", "LOG", "AA", "ART", "REC", "TNK", "CMD", "INF"];
+pub(crate) const SLOT_COLORS: [u32; SLOT_NAMES.len()] = [
+    0x65baff, // AIR
+    0xc194ff, // HEL
+    0xffe962, // LOG
+    0xff7076, // AA
+    0xff91cf, // ART
+    0x43e4d9, // REC
+    0xffa242, // TNK
+    0xdde8f1, // CMD
+    0x8cdc67, // INF
+];
+
+pub(super) fn category(name: &str) -> usize {
+    SLOT_NAMES
+        .iter()
+        .position(|&slot| slot == name)
+        .expect("known slot category")
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Mark {
+    Parked,
+    Open,
+    Blocked,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Bay {
+    pub(crate) center: Vec2,
+    pub(crate) size: Vec2,
+    pub(crate) category: usize,
+    pub(crate) mark: Mark,
+}
+
+fn parking(capacity: [usize; SLOT_NAMES.len()]) -> Vec<Bay> {
+    // A division can have more slots than it can buy with 50 AP.
+    // Size the rows once, so adding a card never moves the other bays.
+    let total = capacity.iter().sum::<usize>();
+    let mut slots = capacity
+        .into_iter()
+        .enumerate()
+        .flat_map(|(category, count)| std::iter::repeat_n(category, count));
+    let mut bays = Vec::with_capacity(total);
+    for (row, (z, depth)) in ROWS.into_iter().enumerate() {
+        let columns = total / ROWS.len() + usize::from(row < total % ROWS.len());
+        let width = HARDSTAND / columns.max(1) as f32;
+        for column in 0..columns {
+            let x = (column as f32 + 0.5) * width - HARDSTAND * 0.5;
+            bays.push(Bay {
+                center: vec2(if row % 2 == 0 { x } else { -x }, z),
+                size: vec2(width, depth),
+                category: slots.next().unwrap(),
+                mark: Mark::Open,
+            });
+        }
+    }
+    // Fill from the front gate outwards. A + should mark the same
+    // ground bay an arriving unit will take when space is limited.
+    bays.sort_by(|a, b| {
+        b.center
+            .y
+            .total_cmp(&a.center.y)
+            .then(a.center.x.abs().total_cmp(&b.center.x.abs()))
+    });
+    bays
+}
+
+fn slot(card: Card) -> usize {
+    category(catalog().units[card.unit].slot_category())
+}
+
+fn airlift(card: Card) -> bool {
+    card.transport
+        .is_some_and(|id| catalog().units[id].helicopter)
+}
+
 pub(crate) struct Muster {
+    pub(crate) view: View,
+    // The next matching addition can use a specific empty bay without
+    // changing which existing card is selected for Replace or Remove.
+    pub(super) vacancy: Option<usize>,
     // One entry per draft index, even for two identical cards.
     formations: Vec<Formation>,
     departures: Vec<Departure>,
-    compact: bool,
+    bays: Vec<Bay>,
+    costs: [&'static [u32]; SLOT_NAMES.len()],
 }
 
 impl Muster {
-    pub(crate) fn new(cards: &[Card]) -> Self {
-        let mut muster = Self::default();
-        for &card in cards {
+    pub(crate) fn new(deck: &Deck) -> Self {
+        let data = catalog();
+        let division = &data.divisions[deck.division];
+        // Don't advertise slots that can never be filled. For instance,
+        // the Siege Regiment has AIR costs but no standalone aircraft.
+        let mut copies = [0; SLOT_NAMES.len()];
+        for entry in &division.roster {
+            let unit = &data.units[entry.unit];
+            if unit.capacity == 0 {
+                copies[category(unit.slot_category())] += entry.max_cards;
+            }
+        }
+        let costs = std::array::from_fn(|i| {
+            let prices = division
+                .slots
+                .get(SLOT_NAMES[i])
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            &prices[..prices.len().min(copies[i])]
+        });
+        let mut muster = Self {
+            view: View::default(),
+            vacancy: None,
+            formations: Vec::with_capacity(deck.cards.len()),
+            departures: Vec::new(),
+            bays: parking(costs.map(<[u32]>::len)),
+            costs,
+        };
+        for &card in &deck.cards {
             muster.add(card);
         }
+        muster.update_vacancies(deck.points().unwrap_or_default());
         muster
+    }
+
+    pub(crate) fn bays(&self) -> &[Bay] {
+        &self.bays
+    }
+
+    pub(super) fn costs(&self, name: &str) -> &[u32] {
+        self.costs[category(name)]
+    }
+
+    // Each category offers a separate way to spend the remaining AP.
+    // Within a category the later slots must also pay for the earlier ones.
+    pub(super) fn update_vacancies(&mut self, spent: u32) {
+        self.vacancy = None;
+        let mut used = [0; SLOT_NAMES.len()];
+        for group in &self.formations {
+            used[slot(group.card)] += 1;
+        }
+        let mut budget = [MAX_POINTS - spent; SLOT_NAMES.len()];
+        for bay in &mut self.bays {
+            if bay.mark != Mark::Parked {
+                let i = bay.category;
+                let cost = self.costs[i][used[i]];
+                used[i] += 1;
+                bay.mark = if budget[i] >= cost {
+                    Mark::Open
+                } else {
+                    Mark::Blocked
+                };
+                budget[i] = budget[i].saturating_sub(cost);
+            }
+        }
     }
 
     pub(crate) fn formations(&self) -> &[Formation] {
@@ -200,29 +400,29 @@ impl Muster {
     }
 
     pub(crate) fn add(&mut self, card: Card) {
-        // Current divisions fit the standard layout. Leave a denser fallback
-        // up to the rules limit, retaining that spacing on subsequent removals.
-        if !self.compact && self.formations.len() == ROWS.len() * COLUMNS {
-            self.compact = true;
-            self.departures.clear();
-            for group in std::mem::take(&mut self.formations) {
-                self.add(group.card);
-            }
-        }
-        self.formations.push(self.place(card));
+        let formation = self.place(card);
+        self.formations.push(formation);
     }
 
     pub(crate) fn replace(&mut self, index: usize, card: Card) {
-        if home(self.formations[index].card) == home(card) {
+        let old = self.formations[index].card;
+        if slot(old) == slot(card) && airlift(old) == airlift(card) {
             self.formations[index].card = card;
         } else {
             self.remove(index);
-            self.formations.insert(index, self.place(card));
+            let formation = self.place(card);
+            self.formations.insert(index, formation);
         }
     }
 
     fn remove(&mut self, index: usize) -> Formation {
-        self.formations.remove(index)
+        let group = self.formations.remove(index);
+        self.bays
+            .iter_mut()
+            .find(|b| b.center == group.center)
+            .unwrap()
+            .mark = Mark::Open;
+        group
     }
 
     pub(crate) fn depart(&mut self, index: usize) {
@@ -236,37 +436,34 @@ impl Muster {
         }
     }
 
-    fn place(&self, card: Card) -> Formation {
-        let columns = if self.compact {
-            (MAX_POINTS as usize).div_ceil(ROWS.len())
-        } else {
-            COLUMNS
-        };
-        let width = HARDSTAND / columns as f32;
-        let (row, column) = home(card);
-        // Find the closest free spot in the preferred row, then overflow
-        // into adjacent rows. Never move another card to make space.
-        (0..ROWS.len() * columns)
-            .map(|slot| {
-                let (r, c) = (slot / columns, slot % columns);
-                let (z, depth) = ROWS[r];
-                let x = (c as f32 + 0.5) * width - HARDSTAND * 0.5;
-                let bay = Formation {
-                    card,
-                    arrival: None,
-                    center: vec2(x, z),
-                    size: vec2(width, depth),
-                };
-                ((r.abs_diff(row), c.abs_diff(column)), bay)
+    fn place(&mut self, card: Card) -> Formation {
+        let category = slot(card);
+        // Use the front of each section for ground vehicles and the rear
+        // for airlifts. Leave a departing group's route clear when possible.
+        let lift = airlift(card);
+        let index = self
+            .bays
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| b.category == category && b.mark != Mark::Parked)
+            .min_by_key(|&(i, b)| {
+                (
+                    self.vacancy != Some(i),
+                    self.clearance(b.center) > 0.,
+                    b.mark == Mark::Blocked,
+                    if lift { self.bays.len() - i } else { i },
+                )
             })
-            .filter(|(_, bay)| {
-                self.formations
-                    .iter()
-                    .all(|other| other.center != bay.center)
-            })
-            .min_by_key(|(distance, bay)| (self.clearance(bay.center) > 0., *distance))
-            .expect("an Armoury draft has at most MAX_POINTS cards")
-            .1
+            .expect("an accepted card has a slot in its category")
+            .0;
+        let bay = &mut self.bays[index];
+        bay.mark = Mark::Parked;
+        Formation {
+            card,
+            arrival: None,
+            center: bay.center,
+            size: bay.size,
+        }
     }
 }
 
@@ -277,6 +474,12 @@ pub(crate) mod capacity;
 mod tests {
     use super::*;
 
+    fn mechanized(cards: &[Card]) -> Muster {
+        let mut deck = catalog().starters[0].clone();
+        deck.cards = cards.to_vec();
+        Muster::new(&deck)
+    }
+
     #[test]
     fn replacing_an_incoming_vehicle_does_not_queue_behind_itself() {
         let data = catalog();
@@ -286,7 +489,7 @@ mod tests {
             quantity: 1,
             veterancy: 0,
         };
-        let mut yard = Muster::new(&[logistics("support_truck")]);
+        let mut yard = mechanized(&[logistics("support_truck")]);
         yard.arrive(0, false);
         yard.advance(0.1);
         yard.replace(0, logistics("support_truck_heavy"));
@@ -300,7 +503,7 @@ mod tests {
     #[test]
     fn an_interrupted_arrival_leaves_from_the_reached_pose_and_never_owns_a_card() {
         let card = catalog().starters[0].cards[0];
-        let mut yard = Muster::new(&[card, card]);
+        let mut yard = mechanized(&[card, card]);
         yard.arrive(0, false);
         yard.advance(PARK + 0.6);
         let first = yard.formations()[0];
@@ -324,7 +527,7 @@ mod tests {
     #[test]
     fn a_waiting_squad_is_picked_up_even_if_its_new_ride_is_en_route() {
         let card = catalog().starters[0].cards[0];
-        let mut yard = Muster::new(&[card]);
+        let mut yard = mechanized(&[card]);
         assert!(yard.formations()[0].passengers());
         yard.arrive(0, true);
         yard.advance(1.);
@@ -338,7 +541,7 @@ mod tests {
     #[test]
     fn cancelling_a_queued_arrival_does_not_spawn_a_departure() {
         let card = catalog().starters[0].cards[0];
-        let mut yard = Muster::new(&[card]);
+        let mut yard = mechanized(&[card]);
         yard.arrive(0, false);
         yard.depart(0);
         assert!(yard.departures().is_empty());
@@ -347,7 +550,7 @@ mod tests {
     #[test]
     fn removing_one_of_two_identical_cards_frees_only_its_bay() {
         let card = catalog().starters[0].cards[0];
-        let mut muster = Muster::new(&[card, card]);
+        let mut muster = mechanized(&[card, card]);
         let first = muster.formations()[0].center;
         let second = muster.formations()[1].center;
         assert_ne!(first, second);
@@ -367,7 +570,7 @@ mod tests {
             quantity: 3,
             veterancy: 0,
         };
-        let mut muster = Muster::new(&[card, card]);
+        let mut muster = mechanized(&[card, card]);
         let bay = muster.formations()[0].center;
         let neighbour = muster.formations()[1];
         card.transport = Some(id("sdf_scout_carrier"));
@@ -377,18 +580,45 @@ mod tests {
         assert_eq!(muster.formations()[0].card, card);
         card.transport = Some(id("sdf_grav_lander"));
         muster.replace(0, card);
-        assert_eq!(muster.formations()[0].center.y, ROWS[0].0);
+        let pad = muster.formations()[0];
+        assert_ne!(pad.center, bay);
+        assert!(pad.helicopter());
+        assert!(
+            muster
+                .bays()
+                .iter()
+                .any(|b| b.center == pad.center && SLOT_NAMES[b.category] == "CMD")
+        );
         assert_eq!(muster.formations()[1], neighbour);
     }
 
-    fn check_layout(cards: &[Card]) {
-        let muster = Muster::new(cards);
+    fn check_layout(deck: &Deck) {
+        let cards = &deck.cards;
+        let muster = Muster::new(deck);
         let groups = muster.formations();
         assert_eq!(cards.len(), groups.len());
-        assert_eq!(groups, Muster::new(cards).formations());
+        assert_eq!(groups, Muster::new(deck).formations());
         let area = Rect::new(14., 129., 736., 569.);
+        assert_eq!(
+            muster
+                .bays()
+                .iter()
+                .filter(|b| b.mark == Mark::Parked)
+                .count(),
+            cards.len()
+        );
         for (i, group) in groups.iter().enumerate() {
             assert_eq!(group.card, cards[i]);
+            let bay = muster
+                .bays()
+                .iter()
+                .find(|b| b.center == group.center)
+                .unwrap();
+            assert_eq!(bay.mark, Mark::Parked);
+            assert_eq!(
+                SLOT_NAMES[bay.category],
+                catalog().units[cards[i].unit].slot_category()
+            );
             let bounds = group.rect(area);
             assert!(area.contains(bounds.min) && area.contains(bounds.max));
             assert!(
@@ -400,14 +630,65 @@ mod tests {
     }
 
     #[test]
-    fn empty_starter_and_maximum_decks_have_distinct_targets() {
-        check_layout(&[]);
-        for deck in &catalog().starters {
-            check_layout(&deck.cards);
+    fn vacant_bays_match_the_cards_the_rules_accept_in_each_category() {
+        let data = catalog();
+        for starter in &data.starters {
+            let division = &data.divisions[starter.division];
+            for len in [
+                0,
+                starter.cards.len() / 2,
+                starter.cards.len() - 1,
+                starter.cards.len(),
+            ] {
+                let mut deck = starter.clone();
+                deck.cards.truncate(len);
+                let yard = Muster::new(&deck);
+                for name in SLOT_NAMES {
+                    // Try spending the same shared AP on each category in turn.
+                    let mut trial = deck.clone();
+                    for entry in &division.roster {
+                        let unit = &data.units[entry.unit];
+                        if unit.capacity > 0 || unit.slot_category() != name {
+                            continue;
+                        }
+                        let rank = entry.availability.iter().position(|&n| n > 0).unwrap();
+                        for _ in 0..entry.max_cards {
+                            trial.cards.push(Card {
+                                unit: entry.unit,
+                                quantity: entry.availability[rank],
+                                veterancy: rank as u32,
+                                transport: entry.transports.first().copied(),
+                            });
+                            if trial.validate().is_err() {
+                                trial.cards.pop();
+                                break;
+                            }
+                        }
+                    }
+                    let open = yard
+                        .bays()
+                        .iter()
+                        .filter(|b| SLOT_NAMES[b.category] == name && b.mark == Mark::Open)
+                        .count();
+                    assert_eq!(open, trial.cards.len() - len, "{} {len} {name}", deck.name);
+                }
+            }
         }
-        let mut limited_stock = catalog().starters[0].cards[0];
-        limited_stock.quantity = 1;
-        check_layout(&[limited_stock; MAX_POINTS as usize]);
+    }
+
+    #[test]
+    fn empty_starter_and_maximum_decks_have_distinct_targets() {
+        check_layout(&Deck::default());
+        for deck in &catalog().starters {
+            check_layout(deck);
+        }
+        let mut counts = [0; SLOT_NAMES.len()];
+        counts[category("INF")] = MAX_POINTS as usize;
+        let bays = parking(counts);
+        assert_eq!(bays.len(), MAX_POINTS as usize);
+        for (i, bay) in bays.iter().enumerate() {
+            assert!(bays[..i].iter().all(|other| other.center != bay.center));
+        }
     }
 
     #[test]
@@ -428,8 +709,8 @@ mod tests {
             let division = data.divisions.iter().position(|d| d.id == id).unwrap();
             let full = capacity::maximum(division, false);
             let airborne = capacity::maximum(division, true);
-            check_layout(&full.cards);
-            check_layout(&airborne.cards);
+            check_layout(&full);
+            check_layout(&airborne);
             assert_eq!(full.cards.len(), max_cards, "{id}");
             let helicopters = airborne
                 .cards
@@ -475,6 +756,6 @@ mod tests {
             }
         }
         assert!(deck.cards.len() >= 30);
-        check_layout(&deck.cards);
+        check_layout(&deck);
     }
 }

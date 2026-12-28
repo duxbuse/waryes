@@ -19,6 +19,66 @@ fn scene() -> (Game, World, SystemState<Controls<'static>>) {
     (g, w, controls)
 }
 
+fn first_formation(g: &Game) -> Rect {
+    hud::layout(g)
+        .into_iter()
+        .find(|item| item.action == Some(Action::Armoury(Edit::Formation(0))))
+        .expect("first Muster formation")
+        .rect
+}
+
+#[test]
+fn scrolling_muster_magnifies_the_formation_under_the_pointer() {
+    for pane in [Edit::Build, Edit::Cards] {
+        let inputs = [(MouseScrollUnit::Line, 1.), (MouseScrollUnit::Pixel, 100.)];
+        let [wheel, trackpad] = inputs.map(|(unit, amount)| {
+            let (mut g, mut w, mut controls) = scene();
+            g.perform(Action::Editor);
+            g.armoury.change(pane).unwrap();
+            let field_view = (g.zoom, g.focus);
+            let before = first_formation(&g);
+            let cursor = before.center();
+            g.cursor = Some(cursor);
+            *w.resource_mut::<AccumulatedMouseScroll>() = AccumulatedMouseScroll {
+                unit,
+                delta: Vec2::Y * amount,
+            };
+            g.camera(&controls.get(&w).unwrap(), 0.2);
+            let after = first_formation(&g);
+            assert!(after.width() > before.width());
+            assert!(after.center().distance(cursor) < 0.01);
+            assert!(hud::hit(&g, cursor) == Some(Action::Armoury(Edit::Formation(0))));
+            assert_eq!((g.zoom, g.focus), field_view);
+            after
+        });
+        assert_eq!(wheel, trackpad);
+    }
+}
+
+#[test]
+fn muster_ignores_scrolling_outside_the_yard_while_dragging_or_renaming() {
+    let (mut g, mut w, mut controls) = scene();
+    g.perform(Action::Editor);
+    let before = first_formation(&g);
+    w.resource_mut::<AccumulatedMouseScroll>().delta = Vec2::Y;
+    g.cursor = Some(Vec2::ZERO);
+    g.camera(&controls.get(&w).unwrap(), 0.2);
+    assert_eq!(first_formation(&g), before);
+
+    g.cursor = Some(before.center());
+    w.resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Left);
+    w.resource_mut::<ButtonInput<MouseButton>>().clear();
+    g.camera(&controls.get(&w).unwrap(), 0.2);
+    assert_eq!(first_formation(&g), before);
+
+    w.insert_resource(ButtonInput::<MouseButton>::default());
+    g.armoury.change(Edit::Rename).unwrap();
+    g.camera(&controls.get(&w).unwrap(), 0.2);
+    g.armoury.change(Edit::Cancel).unwrap();
+    assert_eq!(first_formation(&g), before);
+}
+
 #[test]
 fn scroll_respects_pixel_units_keeps_its_anchor_and_settles() {
     for hz in [30, 60, 144] {

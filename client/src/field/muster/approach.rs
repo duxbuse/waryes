@@ -199,7 +199,9 @@ mod tests {
             .iter()
             .find(|c| catalog().units[c.unit].id == "sdf_bastion_mbt")
             .unwrap();
-        let yard = Muster::new(&[tank]);
+        let mut deck = catalog().starters[0].clone();
+        deck.cards = vec![tank];
+        let yard = Muster::new(&deck);
         let bay = &yard.formations()[0];
         let parked = Transform::from_xyz(bay.center.x, 0.025, bay.center.y)
             .with_rotation(Quat::from_rotation_y(-1.10));
@@ -231,7 +233,7 @@ mod tests {
     #[test]
     fn a_drive_crosses_the_correct_gate_before_turning_and_braking() {
         let deck = crate::hud::armoury::muster::capacity::maximum(0, false);
-        let muster = Muster::new(&deck.cards);
+        let muster = Muster::new(&deck);
         for bay in muster.formations() {
             let parked = Transform::from_xyz(bay.center.x, 0.025, bay.center.y)
                 .with_rotation(Quat::from_rotation_y(-1.1));
@@ -262,7 +264,7 @@ mod tests {
 
     #[test]
     fn wheeled_turns_follow_the_rolling_axis_in_both_directions() {
-        let yard = Muster::new(&crate::hud::armoury::muster::capacity::maximum(0, false).cards);
+        let yard = Muster::new(&crate::hud::armoury::muster::capacity::maximum(0, false));
         for bay in yard.formations() {
             let parked = Transform::from_xyz(bay.center.x, 0.025, bay.center.y)
                 .with_rotation(Quat::from_rotation_y(-1.32));
@@ -283,7 +285,7 @@ mod tests {
     #[test]
     fn infantry_cover_real_ground_and_aircraft_touch_down_before_the_rotors_stop() {
         let deck = catalog().starters[0].clone();
-        let yard = Muster::new(&deck.cards);
+        let yard = Muster::new(&deck);
         let squad = &yard.formations()[0];
         assert_eq!(squad.center.y, ROWS[4].0);
         let parked = Transform::from_xyz(squad.center.x, 0.025, squad.center.y)

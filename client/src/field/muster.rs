@@ -8,7 +8,9 @@ mod running;
 pub(super) use running::Running;
 
 use super::*;
-use crate::hud::armoury::muster::{ELEVATION, Formation, PICK_HEIGHT, WIDTH};
+use crate::hud::armoury::muster::{
+    CLOSE_WIDTH, ELEVATION, Formation, Mark, PICK_HEIGHT, SLOT_COLORS, WIDTH,
+};
 use models::Kind;
 
 // Field damage occupies the lower 24 bits. The studio always has a positive
@@ -16,16 +18,21 @@ use models::Kind;
 pub(super) const TAG: u32 = 1 << 24;
 pub(super) const DEPTH: f32 = 46.;
 const CLOSE_ELEVATION: f32 = 0.58;
-const CLOSE_WIDTH: f32 = 10.6;
 
 pub(super) struct Camp {
     bases: [usize; 2],
+    parked: [usize; SLOT_COLORS.len()],
+    open: [usize; SLOT_COLORS.len()],
+    blocked: [usize; SLOT_COLORS.len()],
     pad: usize,
 }
 
 pub(super) fn camps(mut store: impl FnMut(Mesh) -> usize) -> Camp {
     Camp {
         bases: std::array::from_fn(|faction| store(camp::build(faction))),
+        parked: SLOT_COLORS.map(|rgb| store(camp::marker(rgb, Mark::Parked))),
+        open: SLOT_COLORS.map(|rgb| store(camp::marker(rgb, Mark::Open))),
+        blocked: SLOT_COLORS.map(|rgb| store(camp::marker(rgb, Mark::Blocked))),
         pad: store(camp::pad()),
     }
 }
@@ -171,7 +178,8 @@ pub(super) fn draw(
             vec3(bay.center.x, PICK_HEIGHT, bay.center.y),
         )
     } else {
-        (ELEVATION, WIDTH, Vec3::ZERO)
+        let view = editor.muster.view;
+        (ELEVATION, view.width, view.target())
     };
     let center = area.center() + offset - game.size * 0.5;
     let pixel = game.span() / game.size.x;
@@ -182,6 +190,19 @@ pub(super) fn draw(
         * Transform::from_translation(-target);
     let faction = editor.faction();
     place(art.camps.bases[faction], frame);
+    let on_ground = |center: Vec2, size: Vec2| {
+        frame * Transform::from_xyz(center.x, 0., center.y).with_scale(vec3(size.x, 1., size.y))
+    };
+    // A departure can share its bay with an incoming replacement. Paint
+    // the slot only once and always use its current draft status.
+    for bay in editor.muster.bays() {
+        let markers = match bay.mark {
+            Mark::Parked => &art.camps.parked,
+            Mark::Open => &art.camps.open,
+            Mark::Blocked => &art.camps.blocked,
+        };
+        place(markers[bay.category], on_ground(bay.center, bay.size));
+    }
     let animate = !game.settings.reduced_flashes;
     let leaving = editor.muster.departures().iter().filter(|_| animate);
     let live = groups.iter().map(|bay| (bay, None));
@@ -190,9 +211,7 @@ pub(super) fn draw(
             continue;
         }
         if bay.helicopter() {
-            let pad = Transform::from_xyz(bay.center.x, 0., bay.center.y)
-                .with_scale(vec3(bay.size.x, 1., bay.size.y));
-            place(art.camps.pad, frame * pad);
+            place(art.camps.pad, on_ground(bay.center, bay.size));
         }
         // Looking down a row from the service lane, a hull parked on our
         // side of it would sit between the lens and the selected group.
@@ -231,6 +250,9 @@ fn the_armoury_shows_a_muster_even_before_inspection() {
         .add_systems(Startup, setup)
         .add_systems(Update, animate);
     let starter = &catalog().starters[0];
+    // One base plus one marker per category slot, even on empty drafts.
+    let seventh_yard = 1 + 40;
+    let airborne_yard = 1 + 47;
     let units = starter
         .cards
         .iter()
@@ -244,13 +266,13 @@ fn the_armoury_shows_a_muster_even_before_inspection() {
     let mut warmed = None;
     let views = (0..20).flat_map(|_| {
         [
-            (Some(Edit::Inspect), units + 1, 2),
-            (Some(Edit::Build), units + 1, 0),
+            (Some(Edit::Inspect), units + seventh_yard, 2),
+            (Some(Edit::Build), units + seventh_yard, 0),
         ]
     });
-    for (action, expected, turntable) in std::iter::once((None, units + 1, 0))
+    for (action, expected, turntable) in std::iter::once((None, units + seventh_yard, 0))
         .chain(views)
-        .chain([(Some(Edit::New), 1, 0)])
+        .chain([(Some(Edit::New), seventh_yard, 0)])
     {
         if let Some(edit) = action {
             app.world_mut()
@@ -277,7 +299,7 @@ fn the_armoury_shows_a_muster_even_before_inspection() {
             .count();
         let meshes = world.resource::<Assets<Mesh>>().len();
         if turntable > 0 || warmed.is_some() {
-            assert_eq!(slots, units + 3);
+            assert_eq!(slots, units + seventh_yard + 2);
             assert_eq!(*warmed.get_or_insert(meshes), meshes);
         }
     }
@@ -334,12 +356,12 @@ fn the_armoury_shows_a_muster_even_before_inspection() {
         .muster
         .advance(2.35);
     let loaded = visible(&mut app);
-    assert!(boarding > loaded && loaded > 2);
+    assert!(boarding > loaded && loaded > airborne_yard + 1);
     app.world_mut()
         .resource_mut::<Game>()
         .settings
         .reduced_flashes = true;
-    assert_eq!(visible(&mut app), 1);
+    assert_eq!(visible(&mut app), airborne_yard);
     app.world_mut()
         .resource_mut::<Game>()
         .settings
@@ -349,7 +371,7 @@ fn the_armoury_shows_a_muster_even_before_inspection() {
         .armoury
         .muster
         .advance(3.);
-    assert_eq!(visible(&mut app), 1);
+    assert_eq!(visible(&mut app), airborne_yard);
     app.world_mut().resource_mut::<Game>().room = Room::Home;
     app.update();
     let world = app.world_mut();
@@ -472,6 +494,7 @@ fn an_arrival_has_time_to_reach_the_yard_from_the_gate() {
 
 #[test]
 fn the_entire_yard_stays_between_the_lens_and_the_map() {
+    use crate::hud::armoury::muster::MIN_WIDTH;
     let mut game = Game {
         room: Room::Editor,
         ..default()
@@ -491,7 +514,8 @@ fn the_entire_yard_stays_between_the_lens_and_the_map() {
     ] {
         game.size = window / game.settings.interface.scale(window);
         for (angle, width, height) in [
-            (ELEVATION, WIDTH, 0.),
+            (ELEVATION, WIDTH, PICK_HEIGHT),
+            (ELEVATION, MIN_WIDTH, PICK_HEIGHT),
             (CLOSE_ELEVATION, CLOSE_WIDTH, PICK_HEIGHT),
         ] {
             let (sin, cos) = angle.sin_cos();
