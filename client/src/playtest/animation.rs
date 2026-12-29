@@ -51,13 +51,18 @@ const LAUNCH: i32 = 53;
 // These two scripted scenes supply the outcome at launch. Apply it only
 // when the renderer reports contact to the mixer, including instant beams.
 pub(super) fn resolve_contacts(g: &mut Game, remaining_hp: f32) {
-    let units = &mut g.view.state.units;
+    let state = &mut g.view.state;
     for hit in g.feedback.new.iter().filter_map(|e| e.impact) {
         let Some(target) = hit.unit else { continue };
         match hit.outcome {
-            Outcome::Destroyed => units.retain(|u| u.id != target.id),
+            Outcome::Destroyed => {
+                if let Some(i) = state.units.iter().position(|u| u.id == target.id) {
+                    let unit = state.units.remove(i);
+                    stage_wreck(state, &unit);
+                }
+            }
             Outcome::Penetration => {
-                if let Some(u) = units.iter_mut().find(|u| u.id == target.id) {
+                if let Some(u) = state.units.iter_mut().find(|u| u.id == target.id) {
                     u.hp *= remaining_hp;
                 }
             }
@@ -217,6 +222,7 @@ fn staged_hunter_takes_damage_on_the_fourth_frame_after_launch() {
             resolve_contacts(&mut g, 0.6);
             let target = g.view.state.units.iter().find(|u| u.id == 2);
             assert_eq!(target.is_none(), aftermath && frame >= 57, "frame {frame}");
+            assert_eq!(g.view.state.wrecks.len(), usize::from(target.is_none()));
             if let Some(u) = target {
                 let hp = catalog().units[u.kind].hp;
                 assert_eq!(

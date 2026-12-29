@@ -186,7 +186,9 @@ impl Strike {
                     PLASMA * heat,
                     true,
                 );
-                air.flash(self.pos - painter.eye * 1.02, 1.7 * r, PLASMA, 0.35 * heat);
+                let ground = self.pos - painter.eye * 1.02;
+                air.flash(ground, 1.7 * r, PLASMA, 0.16 * heat);
+                air.spill(ground + Vec3::Y * (0.44 * r), 2. * r, PLASMA, 0.46 * heat);
             }
             for i in 0..3 {
                 let phase = self.seed + i as f32 * 0.36;
@@ -207,9 +209,14 @@ impl Strike {
         if hot && !water && t < 0.27 {
             let fade = 1. - t / 0.27;
             let tint = if energy { PLASMA } else { FIRE };
-            if !airburst {
-                air.flash(self.pos - painter.eye * 1.02, r * 2.8, tint, 0.5 * fade);
-            }
+            let contact = self.pos - painter.eye * 1.02;
+            let light = if airburst {
+                contact
+            } else {
+                air.flash(contact, r * 2.8, tint, 0.21 * fade);
+                contact + Vec3::Y * (0.62 * r)
+            };
+            air.spill(light, 2.8 * r, tint, 0.74 * fade);
             self.glint(painter, self.pos, r * 0.67 * fade, tint, false);
             painter.puff(
                 self.pos + painter.eye * m * 0.1,
@@ -372,7 +379,8 @@ impl Strike {
             let spot = ground + painter.eye * 1.02;
             let r = (1.05 * m).max(painter.pixel * 3.) * fade;
             self.glint(painter, spot, 0.78 * r, PLASMA * fade, true);
-            air.flash(ground, r * 3., PLASMA, fade * 0.42);
+            air.flash(ground, r * 3., PLASMA, fade * 0.19);
+            air.spill(ground + Vec3::Y * (0.66 * r), r * 3., PLASMA, fade * 0.4);
             spot
         };
         let width = painter.pixel
@@ -403,6 +411,9 @@ impl Strike {
         let color = if energy { PLASMA } else { FIRE };
         if t < 0.3 {
             let shine = 1. - t / 0.3;
+            if energy || heavy {
+                air.spill(self.pos - painter.eye * 1.02, r * 2.2, color, 0.32 * shine);
+            }
             self.glint(painter, self.pos, 0.46 * r * shine, color, false);
             painter.puff(
                 self.pos + painter.eye * r * 0.05,

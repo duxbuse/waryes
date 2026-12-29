@@ -284,7 +284,7 @@ fn sources(g: &Game, wanted: &mut Vec<(Source, Vec3)>) {
                 )
             })
         });
-    let fires = g.feedback.burns.iter().rev().filter_map(|burn| {
+    let fires = wrecks::sites(g).rev().filter_map(|(burn, _)| {
         if g.settings.reduced_flashes || burn.age < 0. || burn.train_owner.is_some() {
             return None;
         }
@@ -318,7 +318,7 @@ fn sources(g: &Game, wanted: &mut Vec<(Source, Vec3)>) {
             Source {
                 round,
                 kind,
-                id: burn.id,
+                id: burn.unit_id,
             },
             at,
         ))

@@ -419,6 +419,14 @@ struct PlaceInfo {
     note: String,
 }
 
+fn wreck_status(wreck: &isle_rules::Wreck) -> String {
+    format!(
+        "{:.0}/{:.0} HP · vehicles detour",
+        wreck.hp.ceil(),
+        isle_rules::Wreck::MAX_HP
+    )
+}
+
 fn inspect_ground(g: &Game, p: Vec2, radar: bool) -> Option<PlaceInfo> {
     let map = g.map();
     let scale = map.size / 100.;
@@ -455,6 +463,14 @@ fn inspect_ground(g: &Game, p: Vec2, radar: bool) -> Option<PlaceInfo> {
             } else {
                 "Cannot occupy".into()
             },
+        });
+    }
+    if !radar && let Some(wreck) = g.state().sheltering_wreck(p.into()) {
+        return Some(PlaceInfo {
+            title: "Vehicle wreck",
+            kind: "Infantry cover",
+            detail: wreck_status(wreck),
+            note: "Clear with heavy fire".into(),
         });
     }
     if !radar && let Some((id, homes, fields)) = crate::terrain::farm_at(g.map_id(), p) {
@@ -2734,6 +2750,7 @@ impl Layout {
         };
         self.block([x, y, 216., 96.], INK);
         let map = g.map();
+        let wreck = g.state().sheltering_wreck(p);
         let (text, ink) = if p.iter().any(|n| n.abs() > map.size * 0.5) {
             ("Beyond map edge", MUTED)
         } else if !map.ground(p) {
@@ -2748,6 +2765,8 @@ impl Layout {
             )
         } else if !map.walkable(p) {
             ("Solid obstacle", GOLD)
+        } else if wreck.is_some() {
+            ("Wreck · infantry cover", GREEN)
         } else if map.infantry_cover(p) {
             ("Crater · infantry cover", GREEN)
         } else if map.shore(p) < 0. {
@@ -2774,10 +2793,12 @@ impl Layout {
         );
         self.label(
             [x + 12., y + 60., 198., 26.],
-            if map.walkable(p) {
-                "Ground route"
+            if !map.walkable(p) {
+                "No ground route".into()
+            } else if let Some(wreck) = wreck {
+                wreck_status(wreck)
             } else {
-                "No ground route"
+                "Ground route".into()
             },
             14.,
             ink,
@@ -3775,6 +3796,15 @@ impl Layout {
                 if action.is_some() { GOLD } else { NAVY },
             )
             .action = action;
+        } else if selected == 1 && !u.shelter.is_empty() {
+            let protected = u.shelter.iter().filter(|p| p.cover.is_some()).count();
+            self.metric(
+                [x + 11., 389., 194., 22.],
+                Icon::NatoInfantry,
+                format!("{protected}/{} in cover", u.shelter.len()),
+                if protected > 0 { GREEN } else { MUTED },
+                IVORY,
+            );
         }
     }
 
@@ -5190,6 +5220,45 @@ fn atlas_inspector_identifies_supply_fields_parks_and_freight() {
 }
 
 #[test]
+fn terrain_inspection_marks_the_wreck_and_its_infantry_cover() {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    g.view.state.phase = Phase::Playing;
+    g.view.state.tick = 120 * HZ;
+    let pos = [-8600., -200.];
+    g.view.state.wrecks.push(isle_rules::Wreck {
+        id: 10,
+        kind: catalog()
+            .units
+            .iter()
+            .position(|u| u.id == "sdf_bastion_mbt")
+            .unwrap(),
+        pos,
+        ..default()
+    });
+    g.zoom = g.zoom_for_width(480.);
+    g.focus_point(pos);
+    g.cursor = Some(g.project(pos));
+    let mut hud = Layout::default();
+    hud.terrain_readout(&g);
+    for text in ["Wreck · infantry cover", "64/64 HP · vehicles detour"] {
+        assert!(hud.0.iter().any(|item| item.content == text), "{text}");
+    }
+    let site = inspect_ground(&g, pos.into(), false).unwrap();
+    assert_eq!(site.title, "Vehicle wreck");
+    assert!(site.detail.contains("64/64 HP"));
+    g.view.state.wrecks[0].hp = 6.5;
+    assert!(
+        inspect_ground(&g, pos.into(), false)
+            .unwrap()
+            .detail
+            .contains("7/64 HP")
+    );
+    g.view.state.wrecks.clear();
+    assert!(inspect_ground(&g, pos.into(), false).is_none_or(|p| p.title != site.title));
+}
+
+#[test]
 fn buried_water_mains_do_not_intercept_terrain_inspection() {
     let mut g = Game::default();
     g.launch(Room::Practice);
@@ -6146,6 +6215,47 @@ fn mixed_cards_report_strength_and_respond_to_tab() {
         }
     }
 }
+#[test]
+fn selected_squad_reports_shelter_without_hiding_suppression() {
+    use isle_rules::{CoverKind, SoldierPose};
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    g.perform(Action::Vote);
+    let mut squad = Unit {
+        id: 1,
+        kind: catalog()
+            .units
+            .iter()
+            .position(|u| u.id == "sdf_trooper")
+            .unwrap(),
+        hp: 10.,
+        morale: 15.,
+        pos: [-8600., -200.],
+        ..default()
+    };
+    let count = squad.soldier_count();
+    squad.shelter = vec![
+        SoldierPose {
+            pos: squad.pos,
+            cover: None,
+            low: false
+        };
+        count
+    ];
+    squad.shelter[0].cover = Some(CoverKind::Crater);
+    g.view.state.units = vec![squad];
+    g.selected = vec![1];
+    let items = layout(&g);
+    for text in [
+        format!("1/{count} in cover"),
+        "Suppressed · Cannot fire".into(),
+    ] {
+        assert!(items.iter().any(|i| i.content == text), "{text}");
+    }
+    g.view.state.units[0].shelter.clear();
+    assert!(!layout(&g).iter().any(|i| i.content.ends_with(" in cover")));
+}
+
 #[test]
 fn woods_indicator_shows_when_quiet_stealth_returns() {
     let mut g = Game::default();

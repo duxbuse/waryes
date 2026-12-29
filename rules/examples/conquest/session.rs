@@ -238,7 +238,7 @@ impl Session {
             .collect::<Vec<_>>();
         json!({"type":"snapshot","tick":state.tick,"phase":state.phase,"winner":state.winner.map(|i|SIDES[i]),
             "playerId":SIDES[seat],"credits":state.credits[seat],"remainingByCard":state.remaining[seat],
-            "scores":{"player":state.scores[0],"enemy":state.scores[1]},"units":roster,"zones":state.zones,
+            "scores":{"player":state.scores[0],"enemy":state.scores[1]},"units":roster,"wrecks":state.wrecks,"zones":state.zones,
             "captureZones":capture_zones(state.map(), |p| state.zone_position(p)),"zoneShiftMetres":state.zone_offset_metres(),"zoneShiftTeam":shift_team(state.zone_offset_metres()),
             "relay":state.relay,"hangar":state.hangar,"deliveries":state.deliveries,"trains":state.trains,"buildings":state.buildings,"overtime":false})
     }

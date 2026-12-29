@@ -717,7 +717,7 @@ mod tests {
             .unwrap();
         let unit = shot.launch.unit;
         let muzzle = painter.contact(unit.pos, Some(unit)).0 + vec3(11., 5., 2.) * g.scale();
-        painter.muzzles.insert((unit.id, 0), muzzle);
+        painter.muzzles.insert((unit.id, 0), muzzle.into());
         let mut air = atmosphere::Air::default();
         air.begin(&g, 0.);
         painter.projectile(11, &shot, muzzle + Vec3::X * 180. * g.scale(), &mut air);
@@ -745,7 +745,7 @@ mod tests {
             let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all());
             let mut painter = Painter::begin(&g, &mut mesh);
             let tip = painter.contact([0., 0.], Some(shot.launch.unit)).0;
-            painter.muzzles.insert((shot.launch.unit.id, 0), tip);
+            painter.muzzles.insert((shot.launch.unit.id, 0), tip.into());
             painter.fire(
                 &shot,
                 Some(tip + Vec3::X * g.scale() * 60.),
@@ -787,7 +787,7 @@ mod tests {
         shot.kind = Sound::Missile;
         let unit = shot.launch.unit;
         let tip = painter.contact(unit.pos, Some(unit)).0 + vec3(6., 3., 0.) * g.scale();
-        painter.muzzles.insert((unit.id, 0), tip);
+        painter.muzzles.insert((unit.id, 0), tip.into());
         painter.projectile(1, &shot, tip + Vec3::X * 100. * g.scale(), &mut default());
         painter.ink.finish(&mut mesh);
         let points = mesh
@@ -811,7 +811,7 @@ mod tests {
         let shot = cannon(0.005);
         let unit = shot.launch.unit;
         let muzzle = painter.contact(unit.pos, Some(unit)).0 + vec3(11., 3., 0.) * g.scale();
-        painter.muzzles.insert((unit.id, 0), muzzle);
+        painter.muzzles.insert((unit.id, 0), muzzle.into());
         let mut air = atmosphere::Air::default();
         air.begin(&g, 0.);
         let target = muzzle + Vec3::X * 40. * g.scale();
@@ -855,7 +855,7 @@ mod tests {
         let origin = painter.contact(unit.pos, Some(unit)).0;
         painter
             .muzzles
-            .insert((unit.id, 0), origin + Vec3::X * 11. * g.scale());
+            .insert((unit.id, 0), (origin + Vec3::X * 11. * g.scale()).into());
         painter.projectile(1, &shot, origin + Vec3::X * 8. * g.scale(), &mut default());
         painter.ink.finish(&mut mesh);
         assert_eq!(mesh.count_vertices(), 0);

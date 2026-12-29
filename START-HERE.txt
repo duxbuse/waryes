@@ -90,6 +90,10 @@ to move, board, resupply or enter a building. A barred circle means
 the order is unavailable.
 
 Use Fire ground (T) or Unload at (E) on the bottom command bar.
+Foot squads can shelter within four metres of a wreck. To clear a
+blocked road, select artillery or a heavy gun, press T and click
+the hull. The wreck disappears when it loses all 64 HP.
+
 Select squads and carriers together and right-click one of the carriers.
 Each available carrier gets one squad before any gets a second.
 Pickups use planned route lengths, including detours around obstacles.
@@ -251,8 +255,12 @@ Accepted confirms the order. Rejected by host means it failed. If you
 see No confirmation, check your orders and arrivals before trying again.
 Selecting another unit or clearing selection overrides delayed purchases.
 
-Infantry in buildings, trenches, bunkers, woods or crater cover lose
-60% less morale from incoming fire, even on misses.
+Move a foot squad beside trees or a wall, into a crater or onto a wreck.
+Select the squad to see how many soldiers reached cover. Each rises
+to fire and ducks to reload. Watch them move again if a visible enemy
+flanks them. Shots from the exposed side can bypass their cover.
+Full cover reduces morale loss by 60%, even on misses. A partly exposed
+squad gets less protection.
 Each building has its own health and garrison. When direct fire hits
 a squad inside, the building takes 80% of the damage and the squad
 takes 20%. Artillery hits the wall once and each squad takes 20% of

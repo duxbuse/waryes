@@ -186,7 +186,7 @@ impl State {
             aim: match mark {
                 Mark::Unit(j) => Aim::Unit(self.units[j].id),
                 Mark::Structure(b) => Aim::Structure(b),
-                Mark::Ground(p) => Aim::Ground(p),
+                Mark::Ground(_) | Mark::Wreck(_) => Aim::Ground(pos),
             },
             range,
             airborne_target: target.is_some_and(Unit::airborne),
@@ -389,6 +389,14 @@ impl State {
             Aim::Structure(b) if self.buildings[b] > 0. => Mark::Structure(b),
             Aim::Structure(_) if ground_strike => Mark::Ground(shot.intercept),
             Aim::Structure(_) => return Outcome::Miss,
+            // Resolve a deliberate shot into the hull before looking for a
+            // nearby squad. A missed shot at a moving unit cannot retarget.
+            Aim::Ground(p)
+                if w.can_breach()
+                    && let Some(i) = self.nearest_wreck(p, 0.) =>
+            {
+                Mark::Wreck(i)
+            }
             Aim::Ground(p) => self
                 .units
                 .iter()
@@ -419,6 +427,9 @@ impl State {
         for _ in 0..w.count {
             outcome = outcome.max(self.resolve_impact(shot.gun, mark, shot.range, w, None));
             if outcome == Outcome::Destroyed {
+                if let Mark::Wreck(i) = mark {
+                    self.wrecks.remove(i);
+                }
                 break;
             }
         }

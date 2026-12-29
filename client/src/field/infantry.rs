@@ -1,7 +1,7 @@
 //! Shared infantry kits and shoulder articulation for the field and the Armoury.
 //! Poses only use visible state and slot-specific launch feedback.
 use super::*;
-use isle_rules::catalog::UnitType;
+use isle_rules::{CoverKind, catalog::UnitType};
 use models::assault::{self, Harness, Kit};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -658,7 +658,9 @@ impl Infantry {
             0.
         };
         Performance {
-            shooter: shooters(&self.teams[u.kind], &fire, visible),
+            shooter: shooters(&self.teams[u.kind], &fire, |i| {
+                visible(i) && u.shelter.get(i).is_none_or(|man| !man.low)
+            }),
             fire,
             flight: u.close.flight_ticks as f32 / isle_rules::JUMP_TICKS as f32,
             swing,
@@ -673,6 +675,8 @@ pub(super) struct Member<'a> {
     pub rig: &'a Rig,
     pub index: usize,
     pub settled: f32,
+    pub duck: f32,
+    pub landing: f32,
 }
 
 fn handling(phase: isle_rules::WeaponPhase, shot: models::Action, looseness: f32) -> (f32, f32) {
@@ -744,6 +748,7 @@ impl Infantry {
         }
         let phase = u.weapon_phase(slot);
         let (aim, lower) = handling(phase, shot, loose);
+        let aim = aim * (1. - m.duck);
         let t = shot.time;
         let rate = if loadout.vanguard && (kit == Kit::Observer || kit == Kit::Seeker) {
             1.91
@@ -754,9 +759,10 @@ impl Infantry {
         let watch = (1. - aim) * 0.18 * (loose * scan + m.phase.cos());
         let shift = ((t * 0.72 + m.phase).sin() * 3. - 2.).clamp(0., 1.) * 0.58 * (1. - aim);
         let brace = brace(kit, m.index) * m.settled;
-        let landing = if jump { 0.83 * (1. - m.settled) } else { 0. };
+        let landing = m.landing;
         let crouch = brace
             .max(shift)
+            .max(m.duck)
             .max(landing)
             .max(f32::from(u.close.planting > 0));
         let (mut part, mut body) = m.pose.infantry(u, m.body, m.rig, m.phase, watch, crouch);
@@ -775,9 +781,34 @@ impl Infantry {
             part = m.rig.crouches.unwrap() + ((flight * 3.).round() as usize).min(CROUCH_STEPS - 1);
             body.rotation *= Quat::from_rotation_z(-0.47 * flight)
                 * Quat::from_rotation_x(0.147 * flight * m.phase.cos());
+        } else if landing > 0.18 && part > m.rig.body && part <= m.rig.body + STEPS {
+            // Horizontal speed still includes the approach. Plant the boots
+            // for the compression before returning to the running cycle.
+            let step = (landing * CROUCH_STEPS as f32).round() as usize;
+            part = m.rig.crouches.unwrap() + step - 1;
+        }
+        let walking = part > m.rig.body && part <= m.rig.body + STEPS;
+        if !walking
+            && kit.fires()
+            && !kit.heavy()
+            && !kit.mortar()
+            && aim > 0.
+            && let Some(man) = u.shelter.get(m.index)
+            && !man.low
+            && matches!(
+                man.cover,
+                Some(CoverKind::Wall | CoverKind::Tree | CoverKind::Wreck)
+            )
+        {
+            // Shift onto the outside boot while leaning around hard cover.
+            // The head, weapon and actual muzzle all follow the same pose.
+            let side = if m.index.is_multiple_of(2) { -1. } else { 1. };
+            let boot = Vec3::Z * (0.126 * side);
+            let lean = Quat::from_rotation_x(side * 0.16 * aim * m.settled);
+            body.translation += body.rotation * (body.scale * (boot - lean * boot));
+            body.rotation *= lean;
         }
         let anchor = shoulders(m.rig, part, jump);
-        let walking = part > m.rig.body && part <= m.rig.body + STEPS;
         let breath = (t * 2.6 + m.phase).sin();
         let cycle = if walking {
             let stride = TAU * (part - m.rig.body - 1) as f32 / STEPS as f32;
@@ -904,6 +935,103 @@ mod tests {
 
     fn unit(id: &str) -> &'static UnitType {
         catalog().units.iter().find(|u| u.id == id).unwrap()
+    }
+
+    #[test]
+    fn the_shot_comes_from_the_rifleman_who_has_risen_from_cover() {
+        use isle_rules::SoldierPose;
+        let mut u = Unit {
+            kind: catalog()
+                .units
+                .iter()
+                .position(|d| d.id == "sdf_trooper")
+                .unwrap(),
+            morale: 100.,
+            ..default()
+        };
+        let mut count = 0;
+        let mut store = |_: Mesh| {
+            count += 1;
+            count - 1
+        };
+        let rig = Rig::infantry(0, false, false, &mut store);
+        let gear = Infantry::new(&mut store);
+        let team = &gear.teams[u.kind];
+        let last = team
+            .iter()
+            .rposition(|entry| entry.kit == Kit::Rifle)
+            .unwrap();
+        u.shelter = vec![
+            SoldierPose {
+                pos: u.pos,
+                cover: Some(CoverKind::Tree),
+                low: true,
+            };
+            team.len()
+        ];
+        u.shelter[last].low = false;
+        let mut action = gear.performance(&Game::default(), &u, |_| true);
+        let slot = team[last].slot;
+        assert_eq!(action.shooter[slot], Some(last));
+        action.fire[slot].age = 0.;
+        action.fire[slot].aimed = true;
+        let pose = motion::Pose::at(&u, Vec2::ZERO);
+        let render = |index, duck| {
+            let member = Member {
+                index,
+                duck,
+                settled: 1.,
+                landing: 0.,
+                pose: &pose,
+                phase: 0.,
+                rig: &rig,
+                body: Transform::IDENTITY,
+            };
+            gear.figures(&u, &action, member).collect::<Vec<_>>()
+        };
+        let low = render(last - 1, 1.);
+        let high = render(last, 0.);
+        assert_eq!(low[0].0, rig.crouches.unwrap() + CROUCH_STEPS - 1);
+        assert_eq!(high[0].0, rig.body);
+        assert!(high[2].1.translation.y > low[2].1.translation.y + 0.28);
+        assert!(high[0].1.rotation.x.abs() > 0.05);
+        assert!(low.iter().all(|x| x.2.is_none()));
+        assert!(high.iter().any(|x| x.2.is_some()));
+    }
+
+    #[test]
+    fn jump_touchdown_bends_the_knees_even_after_a_fast_descent() {
+        let mut count = 0;
+        let mut store = |_: Mesh| {
+            count += 1;
+            count - 1
+        };
+        let rig = Rig::infantry(0, true, true, &mut store);
+        let gear = Infantry::new(&mut store);
+        let u = Unit {
+            kind: catalog().units.iter().position(|d| d.jump_pack()).unwrap(),
+            morale: 100.,
+            ..default()
+        };
+        let mut pose = motion::Pose::at(&u, Vec2::ZERO);
+        pose.advance(&u, Vec2::X * 2., 0.05);
+        assert!(pose.travel().0 > 0.08);
+        let action = gear.performance(&Game::default(), &u, |_| true);
+        let body = |landing| {
+            let member = Member {
+                index: 0,
+                settled: 0.,
+                duck: 0.,
+                pose: &pose,
+                phase: 0.,
+                rig: &rig,
+                body: Transform::IDENTITY,
+                landing,
+            };
+            gear.figures(&u, &action, member).next().unwrap().0
+        };
+        assert_eq!(body(1.), rig.crouches.unwrap() + CROUCH_STEPS - 1);
+        assert!(body(0.) < rig.crouches.unwrap());
     }
 
     #[test]
@@ -1168,6 +1296,8 @@ mod tests {
                 let member = Member {
                     index,
                     settled: 1.,
+                    duck: 0.,
+                    landing: 0.,
                     pose: &body,
                     phase: 0.,
                     rig,

@@ -4,7 +4,7 @@ use super::Receipts;
 use anyhow::{Result, ensure};
 use iroh::endpoint::RecvStream;
 use isle_rules::{
-    AIRWING_LIMIT, Action, Aircraft, DIG_IN_TICKS, HZ, Order, State, Unit,
+    AIRWING_LIMIT, Action, Aircraft, DIG_IN_TICKS, HZ, Order, State, Unit, Wreck,
     catalog::{Deck, catalog},
     maps,
 };
@@ -633,6 +633,22 @@ pub fn read_view(bytes: &[u8]) -> Result<(State, Receipts)> {
         );
         last = u.id;
         let c = &u.close;
+        // A guest may not yet know about a cleared tree. Validate the ground
+        // and squad radius without reconstructing the host's cover choices.
+        ensure!(
+            u.shelter.is_empty()
+                || u.mounted.is_none()
+                    && u.building.is_none()
+                    && c.flight_ticks == 0
+                    && u.shelter.len() == u.soldier_count()
+                    && u.shelter.iter().all(|p| {
+                        (!p.low || p.cover.is_some())
+                            && map.ground(p.pos)
+                            && (p.pos[0] - u.pos[0]).hypot(p.pos[1] - u.pos[1])
+                                <= isle_rules::SHELTER_RANGE
+                    }),
+            "Invalid infantry cover"
+        );
         ensure!(
             c.planting < isle_rules::PLANT_TICKS
                 && (c.planting == 0 || u.owner == team && u.sticky_ammo() > 0)
@@ -740,6 +756,28 @@ pub fn read_view(bytes: &[u8]) -> Result<(State, Receipts)> {
                     _ => true,
                 }),
             "Invalid planned order"
+        );
+    }
+    // Wrecks persist long after the combat report expires. Check each hull
+    // independently, including on the first snapshot after reconnecting.
+    let mut wreck_ids = std::collections::HashSet::with_capacity(s.wrecks.len());
+    for w in &s.wrecks {
+        ensure!(
+            w.id > 0
+                && w.id < s.next_id
+                && wreck_ids.insert(w.id)
+                && s.units.binary_search_by_key(&w.id, |u| u.id).is_err()
+                && catalog()
+                    .units
+                    .get(w.kind)
+                    .is_some_and(|d| d.leaves_wreck())
+                && map.ground(w.pos)
+                && w.heading.is_finite()
+                && w.turret.is_finite()
+                && w.hp > 0.
+                && w.hp <= Wreck::MAX_HP
+                && w.tick <= s.tick,
+            "Invalid ground wreck"
         );
     }
     for gun in s.units.iter().filter(|u| u.hitched()) {
@@ -1148,6 +1186,97 @@ mod tests {
         let mut invalid = input.clone();
         change(&mut invalid);
         assert!(read_snapshot(&snapshot(&invalid).unwrap()[4..]).is_err());
+    }
+
+    #[test]
+    fn guest_shelter_poses_belong_to_the_dismounted_squad() {
+        use isle_rules::{CoverKind, SoldierPose};
+        let mut game = State::default();
+        assert!(game.apply(1, Order::Deck(catalog().starters[6].clone())));
+        let pos = game.map().entries[1][1];
+        assert!(game.apply(1, Order::Buy { card: 0, pos }));
+        for seat in 0..2 {
+            assert!(game.apply(seat, Order::Ready));
+        }
+        let mut s = game.for_seat(1);
+        let i = s.units.iter().position(|u| u.mounted.is_some()).unwrap();
+        let squad = &mut s.units[i];
+        let carrier = squad.mounted.take().unwrap();
+        squad.pos = [-8600., -200.];
+        let pose = SoldierPose {
+            pos: [-8598., -200.],
+            cover: Some(CoverKind::Tree),
+            low: true,
+        };
+        squad.shelter = vec![pose; squad.soldier_count()];
+        squad.shelter[0].cover = None;
+        squad.shelter[0].low = false;
+        let j = s.units.iter().position(|u| u.id == carrier).unwrap();
+        assert_eq!(read_snapshot(&snapshot(&s).unwrap()[4..]).unwrap(), s);
+        rejects(&s, |s| s.units[i].shelter.push(pose));
+        rejects(&s, |s| s.units[i].shelter[0].low = true);
+        rejects(&s, |s| s.units[i].mounted = Some(carrier));
+        rejects(&s, |s| s.units[i].building = Some(0));
+        rejects(&s, |s| s.units[i].close.flight_ticks = 1);
+        rejects(&s, |s| s.units[j].shelter.push(pose));
+        for pos in [[f32::NAN, -200.], [-8576., -176.], [0., f32::INFINITY]] {
+            rejects(&s, |s| s.units[i].shelter[0].pos = pos);
+        }
+        rejects(&s, |s| {
+            let edge = s.map().size * 0.5;
+            s.units[i].pos = [edge, 0.];
+            for p in &mut s.units[i].shelter {
+                p.pos = [edge + 1., 0.];
+            }
+        });
+    }
+
+    #[test]
+    fn damaged_ground_wrecks_round_trip_without_a_live_unit_or_combat_report() {
+        let mut game = State::default();
+        let pos = game.map().entries[1][1];
+        assert!(game.apply(1, Order::Buy { card: 0, pos }));
+        for seat in 0..2 {
+            assert!(game.apply(seat, Order::Ready));
+        }
+        let mut s = game.for_seat(1);
+        let wreck = Wreck {
+            id: s.next_id,
+            kind: catalog()
+                .units
+                .iter()
+                .position(|d| d.category == "TNK")
+                .unwrap(),
+            pos: [-8600., -200.],
+            heading: 1.5,
+            turret: -0.6,
+            hp: Wreck::MAX_HP,
+            tick: HZ,
+            ..Default::default()
+        };
+        s.next_id += 1;
+        s.tick = 180 * HZ;
+        s.wrecks.push(wreck);
+        assert_eq!(read_snapshot(&snapshot(&s).unwrap()[4..]).unwrap(), s);
+        s.wrecks[0].hp -= 0.5;
+        assert_eq!(read_snapshot(&snapshot(&s).unwrap()[4..]).unwrap(), s);
+        for hp in [0., -1., Wreck::MAX_HP + 1., f32::NAN, f32::INFINITY] {
+            rejects(&s, |s| s.wrecks[0].hp = hp);
+        }
+        rejects(&s, |s| s.wrecks[0].id = 0);
+        rejects(&s, |s| s.wrecks[0].id = s.next_id);
+        rejects(&s, |s| s.wrecks[0].id = s.units[0].id);
+        rejects(&s, |s| s.wrecks.push(wreck));
+        rejects(&s, |s| s.wrecks[0].kind = usize::MAX);
+        rejects(&s, |s| {
+            s.wrecks[0].kind = catalog().units.iter().position(|d| d.can_fly()).unwrap()
+        });
+        rejects(&s, |s| s.wrecks[0].pos[1] = f32::NAN);
+        rejects(&s, |s| s.wrecks[0].heading = f32::INFINITY);
+        rejects(&s, |s| s.wrecks[0].turret = f32::NAN);
+        rejects(&s, |s| s.wrecks[0].tick = s.tick + 1);
+        s.wrecks.clear();
+        assert_eq!(read_snapshot(&snapshot(&s).unwrap()[4..]).unwrap(), s);
     }
 
     #[test]

@@ -17,6 +17,14 @@ const FIRE: Vec3 = vec3(8., 2.4, 0.36);
 const WHITE: Vec3 = vec3(6., 5.4, 3.2);
 const PLASMA: Vec3 = vec3(0.36, 4.8, 8.);
 
+pub(super) fn dust_colour(map: usize) -> Vec3 {
+    match map {
+        3 => vec3(0.73, 0.79, 0.86),
+        2 => vec3(0.63, 0.32, 0.13),
+        _ => vec3(0.41, 0.28, 0.17),
+    }
+}
+
 // Use the same weapon slot and catalogue mapping as the mixer. Neither
 // direction nor weapon family is available for an unseen discharge.
 struct Shot {
@@ -261,6 +269,42 @@ impl Painter<'_> {
                     self.projectile(e.id, s, end, air);
                 }
                 if age < exposure && s.launch.stage != isle_rules::ShotStage::Landed {
+                    if source_visible
+                        && !s.launch.unit.airborne
+                        && matches!(
+                            s.kind,
+                            Sound::Cannon
+                                | Sound::Artillery
+                                | Sound::Launcher
+                                | Sound::Missile
+                                | Sound::Mortar
+                        )
+                        && let Some(&Muzzle { tip, forward }) =
+                            self.muzzles.get(&(s.launch.unit.id, s.launch.slot))
+                    {
+                        let model = models::classify(&catalog().units[s.launch.unit.kind]);
+                        let tip = (tip - self.eye * 1.02).xz();
+                        let origin = Vec2::from(s.launch.unit.pos) * scale;
+                        // An artillery discharge reports no target. A cell's lateral
+                        // offset is independent of the animated rack's azimuth.
+                        let axis = match (s.kind, impact) {
+                            (Sound::Launcher | Sound::Missile, Some(hit)) => {
+                                Vec2::from(hit.pos) * scale - origin
+                            }
+                            (Sound::Launcher | Sound::Missile, None) if forward != Vec2::ZERO => {
+                                forward
+                            }
+                            _ => tip - origin,
+                        };
+                        air.muzzle_pressure(
+                            e.id,
+                            tip,
+                            axis,
+                            model.metres().min(6.) * scale,
+                            age,
+                            s.kind,
+                        );
+                    }
                     self.fire(s, end, source_visible, air);
                 }
             }
@@ -303,7 +347,12 @@ impl Painter<'_> {
                         let size =
                             (metres * width * scale).max(self.pixel * (4.8 + metres * 0.085));
                         let centre = ground + self.eye * 1.02;
-                        air.flash(ground, metres * scale, tint, (1. - 9. * t).max(0.).powi(2));
+                        air.flash(
+                            ground,
+                            metres * scale,
+                            tint,
+                            0.35 * (1. - 9. * t).max(0.).powi(2),
+                        );
                         self.impact(hit, (centre, size), t, seed, tint, air);
                         continue;
                     }
@@ -326,7 +375,9 @@ impl Painter<'_> {
     }
 
     fn muzzle(&self, launch: Launch) -> Option<Vec3> {
-        self.muzzles.get(&(launch.unit.id, launch.slot)).copied()
+        self.muzzles
+            .get(&(launch.unit.id, launch.slot))
+            .map(|m| m.tip)
     }
 
     // Beams and jets need both observed endpoints. Moving rounds draw
@@ -380,6 +431,15 @@ impl Painter<'_> {
         if shot.kind == Flamer
             && let Some(end) = end
         {
+            if source_visible {
+                let heat = (1. - shot.age / projectiles::FLAME_DURATION).max(0.);
+                air.spill(
+                    muzzle - self.eye * 1.02,
+                    6. * self.g.scale(),
+                    FIRE,
+                    0.34 * heat,
+                );
+            }
             self.flame_stream(shot, muzzle, end, air);
             return;
         }
@@ -391,7 +451,23 @@ impl Painter<'_> {
             0.065
         };
         let fade = 1. - shot.age / life;
-        if fade <= 0. || matches!(shot.kind, Melee | Bomb) {
+        if matches!(shot.kind, Melee | Bomb) {
+            return;
+        }
+        // The source of light stays on the real gun, clear of the camera
+        // bias used for opaque tracers and of their synthetic launch offset.
+        if source_visible && (heavy || energy) {
+            let at = muzzle - self.eye * 1.02;
+            let reach = if heavy { 5.6 } else { 2.6 };
+            let range = (k * reach).min(24. * self.g.scale());
+            let power = if heavy { 1. } else { 0.23 };
+            let pulse = power * (1. - shot.age / 0.115).max(0.);
+            air.spill(at, range, shot.tint(), pulse);
+            if heavy && !src.unit.airborne {
+                air.flash(self.ground(at.xz()), range, shot.tint(), pulse * 0.18);
+            }
+        }
+        if fade <= 0. {
             return;
         }
         let tint = self.glow(shot.tint());
@@ -438,10 +514,6 @@ impl Painter<'_> {
             }
         }
         if source_visible {
-            if heavy && !src.unit.airborne && !energy {
-                let ground = self.ground((muzzle - self.eye * 1.02).xz());
-                air.flash(ground, k * 6., shot.tint(), fade * 0.48);
-            }
             if let Some(end) = end
                 && !rocket
             {
@@ -511,10 +583,34 @@ impl Painter<'_> {
         } else {
             p
         };
-        // A shell already illuminates the terrain at its point of impact.
-        // Masonry breaks into cool dust, even when several roofs give way.
+        // One light at the seat of the fireball. Secondary lobes share
+        // its falloff. The airborne flash follows the recorded altitude.
+        if blast {
+            let range = (radius * 2.9).min(50. * metre);
+            let at = if airborne {
+                centre - self.eye * 1.02
+            } else {
+                floor + Vec3::Y * (range * 0.22)
+            };
+            let duration = if shell {
+                0.28
+            } else if airborne {
+                0.23
+            } else {
+                0.40
+            };
+            air.spill(at, range, tint, (1. - t / duration).max(0.).powi(2));
+        } else if material != Ejecta::Masonry {
+            air.spill(
+                centre - self.eye * 1.02,
+                radius * 2.4,
+                tint,
+                0.32 * (1. - 2.8 * t).max(0.),
+            );
+        }
+        // A shell already leaves a pool of light at its point of impact.
         if !airborne && !shell && material != Ejecta::Masonry {
-            let energy = if blast { 0.83 } else { 0.35 };
+            let energy = if blast { 0.31 } else { 0.15 };
             air.flash(floor, radius * 2.6, tint, (1. - t * 6.).max(0.) * energy);
         }
 
@@ -616,18 +712,25 @@ impl Painter<'_> {
     fn collapse_dust(&self, pos: Point, age: f32, seed: f32, air: &mut atmosphere::Air) {
         let metre = self.g.scale();
         if self.metres_per_pixel < 3.5
-            && let Some(id) = self.g.map().structure_at(pos)
-            && let Some((pos, size, _)) = self.g.map().roof(id)
+            && let Some((half, axis)) = earthworks::footprint(self.g, pos)
         {
-            let half = Vec2::from(size) * 0.5;
             // Sample the ground at each bank. Dust on the back side of
             // the building should be hidden by the walls still standing.
             for bank in 0..16 {
                 if let Some((offset, width, opacity)) = collapse_bank(half, bank, age, seed) {
-                    let ground = self.ground((Vec2::from(pos) + offset) * metre);
+                    let ground = self.ground((Vec2::from(pos) + axis.rotate(offset)) * metre);
                     let r = width * metre;
                     let colour = vec3(0.42, 0.37, 0.31);
-                    air.cloud(ground + Vec3::Y * (r * 0.19), r, colour, opacity);
+                    let roll = seed * std::f32::consts::TAU + bank as f32 * 2.4;
+                    // Let the translucent edge meet the soil. Cutting through
+                    // the dense centre leaves a straight seam on flat ground.
+                    air.billow(
+                        ground + Vec3::Y * (r * 0.60),
+                        r,
+                        colour,
+                        opacity,
+                        Some(roll),
+                    );
                 }
             }
         }
@@ -820,9 +923,7 @@ impl Painter<'_> {
         let dust = match material {
             Ejecta::Water => vec3(0.66, 0.86, 0.98),
             Ejecta::Masonry => vec3(0.42, 0.37, 0.31),
-            _ if self.g.map_id() == 3 => vec3(0.73, 0.79, 0.86),
-            _ if self.g.map_id() == 2 => vec3(0.63, 0.32, 0.13),
-            _ => vec3(0.41, 0.28, 0.17),
+            _ => dust_colour(self.g.map_id()),
         };
         // Break the pressure front up into dust banks, with separate
         // velocities for slow dense clumps and the thin leading edge.
@@ -928,7 +1029,7 @@ fn collapse_bank(half: Vec2, bank: usize, age: f32, seed: f32) -> Option<(Vec2, 
     }
     let along = (bank % 4) as f32 * 0.5 - 0.75 + 0.24 * (jitter - 0.5);
     let sign = if bank % 8 < 4 { -1. } else { 1. };
-    let span = half.max_element().clamp(7., 32.);
+    let span = half.max_element().clamp(3., 32.);
     let drift = span * (0.12 + 0.2 * jitter) * u * (2. - u);
     let offset = if bank < 8 {
         vec2((half.x + drift) * sign, half.y * along)
@@ -992,6 +1093,47 @@ mod tests {
         painter.combat(&mut default());
         painter.ink.finish(&mut mesh);
         mesh
+    }
+
+    #[test]
+    fn a_ground_detonation_has_one_short_light_even_without_a_visible_gun() {
+        let mut g = Game::default();
+        g.launch(Room::Practice);
+        g.view.state.phase = Phase::Playing;
+        g.settings.quality = settings::Quality::High;
+        g.zoom = g.zoom_for_width(160.);
+        g.focus_point([-3480., 812.]);
+        g.feedback.active.push(Effect {
+            event: CombatEvent {
+                id: 1,
+                tick: 1,
+                source: None,
+                impact: Some(Impact {
+                    pos: [-3480., 812.],
+                    unit: None,
+                    outcome: Outcome::Detonation {
+                        kind: ShellKind::Howitzer,
+                        radius: 40,
+                    },
+                }),
+            },
+            flight: Flight::Instant,
+            age: 0.,
+        });
+        let mut air = atmosphere::Air::default();
+        for (age, reduced, expected) in [
+            (0., false, 1),
+            (0.15, false, 1),
+            (0.48, false, 0),
+            (0., true, 0),
+        ] {
+            g.feedback.active[0].age = age;
+            g.settings.reduced_flashes = reduced;
+            air.begin(&g, 0.);
+            let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all());
+            Painter::begin(&g, &mut mesh).combat(&mut air);
+            assert_eq!(air.effect_counts().2, expected);
+        }
     }
 
     #[test]
@@ -1268,7 +1410,7 @@ mod tests {
                 let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all());
                 let mut painter = Painter::begin(&g, &mut mesh);
                 let tip = painter.contact(gun.pos, Some(gun)).0 + Vec3::X * g.scale();
-                painter.muzzles.insert((gun.id, 1), tip);
+                painter.muzzles.insert((gun.id, 1), tip.into());
                 painter.combat(&mut default());
                 painter.ink.finish(&mut mesh);
                 let points = mesh
@@ -1582,6 +1724,16 @@ mod tests {
         let clearing = paint(Outcome::Destroyed, true, false, 0.87);
         assert!(late.0 > clearing.0);
         assert!(late.1 <= 1.);
+    }
+
+    #[test]
+    fn earthwork_dust_stays_small_enough_to_read_the_falling_walls() {
+        for half in [vec2(2., 4.), vec2(3., 3.)] {
+            for bank in 0..16 {
+                let (_, radius, _) = collapse_bank(half, bank, 0.53, 0.31).unwrap();
+                assert!(radius < half.min_element(), "dust obscures site {half:?}");
+            }
+        }
     }
 
     #[test]

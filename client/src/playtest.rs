@@ -22,6 +22,15 @@ use std::{fs, io::Write, path::PathBuf, time::Instant};
 // Stage wide formations on the straight western approach, clear of the bridge.
 const ROAD_X: f32 = -0.42 * maps::PLAYABLE_SIZE as f32;
 
+fn stage_wreck(state: &mut State, unit: &Unit) {
+    if catalog().units[unit.kind].leaves_wreck() {
+        state.wrecks.push(isle_rules::Wreck {
+            seen: [false; 2],
+            ..isle_rules::Wreck::from_unit(unit, state.tick)
+        });
+    }
+}
+
 #[derive(Resource)]
 struct Script {
     scene: String,
@@ -1386,6 +1395,7 @@ fn encounter(g: &mut Game, index: usize) {
     };
     let state = &mut g.view.state;
     state.units.clear();
+    state.wrecks.clear();
     state.combat = vec![CombatEvent {
         id: 1,
         tick: state.tick,
@@ -1399,7 +1409,9 @@ fn encounter(g: &mut Game, index: usize) {
     if !hidden {
         state.units.push(gun);
     }
-    if outcome != Outcome::Destroyed {
+    if outcome == Outcome::Destroyed {
+        stage_wreck(state, &target);
+    } else {
         state.units.push(target);
     }
     g.feedback = default();

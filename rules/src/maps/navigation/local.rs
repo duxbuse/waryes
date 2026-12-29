@@ -12,7 +12,7 @@ struct Node {
 }
 
 impl Map {
-    pub(super) fn refine(&self, from: Point, waypoints: Vec<Point>) -> Vec<Point> {
+    pub(crate) fn refine(&self, from: Point, waypoints: Vec<Point>) -> Vec<Point> {
         let mut path = Vec::new();
         if !self.walkable(from) {
             return path;

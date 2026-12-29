@@ -45,7 +45,7 @@ pub(super) fn draw(
     root: Transform,
     mut action: impl FnMut(usize) -> models::Action,
     mut place: impl FnMut(usize, Transform),
-    mut register: impl FnMut(usize, Vec3),
+    mut register: impl FnMut(usize, Muzzle),
 ) {
     let mut last = None;
     let mut state = models::Action::default();
@@ -67,7 +67,14 @@ pub(super) fn draw(
             } else {
                 pose
             };
-            register(part.slot, (root * socket).transform_point(p));
+            let world = root * socket;
+            register(
+                part.slot,
+                Muzzle {
+                    tip: world.transform_point(p),
+                    forward: (world.rotation * Vec3::X).xz(),
+                },
+            );
         }
         if pose.scale != Vec3::ZERO {
             place(part.mesh, root * pose);
@@ -113,7 +120,7 @@ fn every_fitted_profile_keeps_its_firing_origins_when_animated() {
                     kick: 1. - t,
                 },
                 |_, pose| assert!(pose.is_finite(), "{} {i}", u.id),
-                |slot, tip| {
+                |slot, Muzzle { tip, .. }| {
                     assert!(
                         tip.is_finite() && tip.length() < 15.,
                         "{} {slot}: {tip:?}",
@@ -151,7 +158,7 @@ fn separate_aa_barrels_alternate_recoil_and_emit_from_the_active_bore() {
                 ..default()
             },
             |_, _| {},
-            |_, p| muzzle = p,
+            |_, p| muzzle = p.tip,
         );
         muzzle
     };
@@ -208,7 +215,7 @@ fn a_barrage_cycles_every_rocket_cell_and_has_a_separate_bow() {
             |_, _| {},
             |slot, p| {
                 if slot == 0 {
-                    tips.push(p)
+                    tips.push(p.tip)
                 }
             },
         );

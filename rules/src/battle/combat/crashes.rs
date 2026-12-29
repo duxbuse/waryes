@@ -136,7 +136,7 @@ impl State {
                         Some(site) if !site.defensive => Unit::GARRISON_DAMAGE_FRACTION,
                         Some(site) if site.heavy => 0.25,
                         Some(_) => 0.5,
-                        None => 1. - u.cover(self).min(0.8),
+                        None => 1. - u.cover_from(self, centre).min(0.8),
                     };
                     // The blow comes down through the roof. There is no
                     // accuracy roll, second weapon fire or aim retaliation.
@@ -155,7 +155,9 @@ impl State {
                     )
                 }
                 Mark::Structure(b) => (None, self.apply_structure_damage(b, true, damage, centre)),
-                Mark::Ground(_) => unreachable!("a blast affects only units and sites"),
+                Mark::Ground(_) | Mark::Wreck(_) => {
+                    unreachable!("a crash affects only units and sites")
+                }
             };
             self.report_impact(visible, Impact { pos, unit, outcome });
         }

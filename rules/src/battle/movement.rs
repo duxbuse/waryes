@@ -1827,7 +1827,7 @@ impl State {
         let map = &self.map().clone();
         self.service_units();
         let zone_offset = self.zone_slide_offset();
-        let mut traffic = Traffic::new(&self.units);
+        let mut traffic = Traffic::new(&self.units, &self.wrecks);
         for i in 0..self.units.len() {
             if !self.units[i].present() || self.units[i].train() {
                 continue;
@@ -2279,7 +2279,7 @@ mod tests {
                     ally.path.clear();
                     units.push(ally);
                 }
-                let traffic = Traffic::new(&units);
+                let traffic = Traffic::new(&units, &[]);
                 for _ in 0..=6 * HZ {
                     tank.drive(map, reverse, &traffic);
                     assert!(

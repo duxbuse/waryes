@@ -17,6 +17,7 @@ pub(crate) mod feedback;
 mod movement;
 pub use movement::{DrivePreview, TrackedTurn, WheelRoute};
 pub(crate) mod rail;
+pub(crate) mod shelter;
 mod sites;
 pub(crate) mod smoke;
 mod sorties;
@@ -81,6 +82,9 @@ impl Unit {
     fn on_foot(&self) -> bool {
         self.data().can_be_transported && self.data().capacity == 0 && !self.data().towed()
     }
+    fn leaves_wreck(&self) -> bool {
+        self.data().leaves_wreck() && self.mounted.is_none()
+    }
 }
 
 impl Default for State {
@@ -126,6 +130,7 @@ impl State {
             decks,
             remaining,
             units: Vec::new(),
+            wrecks: Vec::new(),
             pings: Vec::new(),
             combat: Vec::new(),
             shells: Vec::new(),
@@ -540,6 +545,8 @@ impl State {
             }
         }
         self.advance_units();
+        self.survey_wrecks();
+        self.advance_shelter();
         // Stagger discovery as units enter an old bombardment zone.
         if self.combat_history.is_some() {
             for i in (self.tick as usize % HZ as usize..self.terrain.craters().len())
@@ -559,6 +566,53 @@ impl State {
         self.deliver();
     }
 
+    // Check new losses immediately and revisit older sites once a second.
+    // A spotter may have witnessed the kill and died in the same salvo.
+    fn survey_wrecks(&mut self) {
+        // Shells can clear old hulls on the same tick that new ones appear.
+        let previous = self.wrecks.partition_point(|w| w.tick < self.tick);
+        let older = (self.tick as usize % HZ as usize..previous).step_by(HZ as usize);
+        for i in older.chain(previous..self.wrecks.len()) {
+            let wreck = self.wrecks[i];
+            for team in 0..2 {
+                if wreck.seen[team] {
+                    continue;
+                }
+                let witnessed = i >= previous
+                    && self
+                        .combat_history
+                        .as_ref()
+                        .is_some_and(|streams| streams[team].witnessed_loss(wreck));
+                if witnessed || self.observes_ground(team, wreck.pos) {
+                    self.wrecks[i].seen[team] = true;
+                }
+            }
+        }
+    }
+
+    /// A dismounted squad can shelter up to four metres beyond the hull.
+    /// A fresh wreck cannot protect another target from the blast that made it.
+    pub fn wreck_cover(&self, pos: Point) -> bool {
+        self.sheltering_wreck(pos).is_some()
+    }
+
+    pub fn sheltering_wreck(&self, pos: Point) -> Option<&Wreck> {
+        self.nearest_wreck(pos, 4.).map(|i| &self.wrecks[i])
+    }
+
+    fn nearest_wreck(&self, pos: Point, margin: f32) -> Option<usize> {
+        self.wrecks
+            .iter()
+            .enumerate()
+            .filter(|(_, w)| w.tick < self.tick)
+            .filter_map(|(i, w)| {
+                let d = glam::Vec2::from(w.pos).distance_squared(pos.into());
+                (d <= (w.radius() + margin).powi(2)).then_some((d, i))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, i)| i)
+    }
+
     /// Gameplay must not reveal hidden units, their cargo, planned moves,
     /// unreleased purchases or the host's random stream to the remote client.
     pub fn for_seat(&self, seat: usize) -> Self {
@@ -569,6 +623,11 @@ impl State {
         let mut view = self.clone();
         view.pings.retain(|p| self.side(p.owner) == team);
         view.terrain = self.terrain.observed(team);
+        view.wrecks.retain_mut(|wreck| {
+            let known = wreck.seen[team];
+            wreck.seen = [false; 2];
+            known
+        });
         view.pending_shells.clear();
         view.pending_shots.clear();
         view.pending_crashes.clear();
@@ -689,6 +748,7 @@ impl State {
             u.wheel_route = None;
             u.tracked_turn = None;
             u.last_step = [0.; 2];
+            u.cover_plan = None;
             u.hover_station = None;
             u.defense_heading = None;
             u.last_tow = None;

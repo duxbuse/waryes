@@ -791,6 +791,46 @@ fn unarmed_empty_transport_can_be_recalled_or_sold() {
     s.step();
     assert_eq!(s.credits[0], credits + catalog().units[kind].cost);
     assert_eq!(s.units.len(), 1);
+    assert!(s.wrecks.is_empty());
+}
+
+#[test]
+fn wrecks_are_remembered_only_after_discovery_and_reset_on_rematch() {
+    let mut s = tactical_fixture(&["sdf_bastion_mbt", "sdf_trooper"]);
+    s.enable_combat_feedback();
+    let tank = &mut s.units[0];
+    tank.team = 1;
+    tank.owner = 1;
+    tank.pos = [2100., 0.];
+    tank.heading = 0.5;
+    tank.weapons.push(WeaponState {
+        bearing: Some(-0.75),
+        ..Default::default()
+    });
+    tank.hp = 0.;
+    assert!(s.finish_damage(0, 2, 0));
+    advance(&mut s, HZ);
+    assert_eq!(s.units.len(), 1);
+    assert!(s.for_seat(0).wrecks.is_empty());
+    let known = s.for_seat(1).wrecks;
+    assert_eq!(known.len(), 1);
+    assert_eq!(known[0].pos, [2100., 0.]);
+    assert_eq!(known[0].heading, 0.5);
+    assert_eq!(known[0].turret, -1.25);
+    assert_eq!(known[0].seen, [false; 2]);
+    let start = s.units[0].pos;
+    s.units[0].pos = [2093., 0.];
+    advance(&mut s, HZ);
+    assert_eq!(s.for_seat(0).wrecks, known);
+    assert!(s.for_seat(0).wreck_cover(s.units[0].pos));
+    s.units[0].pos = start;
+    advance(&mut s, HZ);
+    assert_eq!(s.for_seat(0).wrecks, known);
+    assert!(s.apply(1, Order::Forfeit));
+    for seat in 0..2 {
+        assert!(s.apply(seat, Order::Rematch));
+    }
+    assert!(s.wrecks.is_empty());
 }
 
 fn autoplay(map: usize, a: usize, b: usize) -> State {
@@ -4982,6 +5022,83 @@ fn tactical_fixture(kinds: &[&str]) -> State {
 }
 
 #[test]
+fn cpu_infantry_rush_to_a_known_wreck_when_exposed() {
+    let mut s = tactical_fixture(&["sdf_trooper", "sdf_bastion_mbt"]);
+    s.tick = 7 * HZ;
+    s.units[0].pos = [-2200., 0.];
+    s.units[0].hp = s.units[0].data().hp;
+    s.units[1].pos = [-2050., 0.];
+    s.units[1].team = 1;
+    s.units[1].owner = 1;
+    s.units[1].ammo.fill(0);
+    s.units[0].return_fire = true;
+    s.wrecks.push(Wreck {
+        id: 3,
+        kind: kind("sdf_bastion_mbt"),
+        pos: [-2225., 0.],
+        seen: [false, true],
+        ..Default::default()
+    });
+    assert!(s.visible(&s.units[1]));
+    assert_eq!(s.units[0].concealment_delay(&s), None);
+    let mut unseen = s.clone();
+    let mut empty = s.clone();
+    empty.wrecks.clear();
+    unseen.bot(0);
+    empty.bot(0);
+    assert_eq!(unseen.units[0].orders, empty.units[0].orders);
+    s.wrecks[0].seen[0] = true;
+    let mut marching = s.clone();
+    let march = Action::Move([-1900., 0.]);
+    assert!(order(&mut marching, 1, march));
+    marching.units[0].target = Some(2);
+    marching.bot(0);
+    s.bot(0);
+    let Some(&Action::Fast(p)) = s.units[0].orders.first() else {
+        panic!("expected a dash to cover, got {:?}", s.units[0].orders);
+    };
+    assert!(s.wreck_cover(p));
+    assert_eq!(marching.units[0].orders, [Action::Fast(p), march]);
+    advance(&mut s, 7 * HZ);
+    assert_eq!(s.units[0].pos, p);
+    // The squad has arrived on the exposed side. Keep its order position
+    // while the soldiers finish moving around the hull.
+    s.bot(0);
+    assert!(s.units[0].orders.is_empty());
+    advance(&mut s, 7 * HZ);
+    assert!(
+        s.units[0]
+            .shelter
+            .iter()
+            .any(|m| m.cover == Some(CoverKind::Wreck))
+    );
+    assert_eq!(s.units[0].concealment_delay(&s), Some(0));
+    s.bot(0);
+    assert!(s.units[0].orders.is_empty(), "hold while exposed");
+    s.wrecks.clear();
+    s.bot(0);
+    assert!(!s.units[0].orders.is_empty(), "the shelter is gone");
+}
+
+#[test]
+fn cpu_flag_guard_uses_a_nearby_wreck_without_waiting_for_contact() {
+    let mut s = tactical_fixture(&["sdf_trooper"]);
+    s.tick = 7 * HZ;
+    s.units[0].pos = [0., 0.];
+    s.units[0].hp = s.units[0].data().hp;
+    s.buildings.fill(0.);
+    s.wrecks.push(Wreck {
+        id: 2,
+        kind: kind("sdf_bastion_mbt"),
+        pos: [20., 0.],
+        seen: [true, false],
+        ..Default::default()
+    });
+    s.bot(0);
+    assert!(s.units[0].path.last().is_some_and(|&p| s.wreck_cover(p)));
+}
+
+#[test]
 fn cpu_screens_suppressed_units_from_a_visible_firing_lane() {
     for (kind, rounds) in [("sdf_trooper", 1), ("sdf_behemoth", 3)] {
         let mut s = tactical_fixture(&[kind, "sdf_bastion_mbt"]);
@@ -6936,3 +7053,5 @@ fn friendly_view_redacts_aim_for_the_entire_exposure_window() {
     s.tick += 1;
     assert_eq!(s.for_seat(0).units[0].shot, None);
 }
+
+mod shelter;

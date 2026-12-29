@@ -15,7 +15,7 @@ mod relay;
 mod scout;
 mod sites;
 pub(super) use relay::relay;
-pub(super) use sites::earthwork;
+pub(super) use sites::{earthwork, earthwork_parts};
 mod tanks;
 mod tracks;
 mod transport;

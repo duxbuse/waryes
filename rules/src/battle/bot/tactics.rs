@@ -124,7 +124,7 @@ impl State {
         })
     }
 
-    fn exposed_to(&self, u: &Unit, enemy: &Contact) -> bool {
+    pub(super) fn exposed_to(&self, u: &Unit, enemy: &Contact) -> bool {
         let d = distance(u.pos, enemy.pos);
         d > 8.
             && d <= enemy.direct_range
@@ -133,6 +133,84 @@ impl State {
             } else {
                 self.clear_sight(enemy.pos, u.pos)
             }
+    }
+
+    // Pick a short approach for the squad. Individual soldiers choose their
+    // own side of the obstacle once they arrive. A guard stays on its flag.
+    pub(super) fn nearby_shelter(
+        &self,
+        u: &Unit,
+        at: Option<usize>,
+        craters: &[maps::Crater],
+    ) -> Option<Point> {
+        if !u.on_foot()
+            || u.indirect()
+            || u.dug_in
+            || u.suppressed()
+            || !matches!(u.orders.as_slice(), [] | [Action::Move(_)])
+            || (!u.orders.is_empty() && u.target.is_none())
+        {
+            return None;
+        }
+        if self.sheltering_wreck(u.pos).is_some_and(|w| w.seen[u.team]) {
+            return Some(u.pos);
+        }
+        let map = self.map();
+        if map.cover(u.pos) > maps::WOODLAND_THRESHOLD || map.infantry_cover(u.pos) {
+            return Some(u.pos);
+        }
+        let reach = u.data().field_mps() * 8.;
+        let from = Vec2::from(u.pos);
+        let mut best = None;
+        let mut nearest = reach * reach;
+        let mut consider = |p: Vec2| {
+            let d = from.distance_squared(p);
+            if d > nearest {
+                return;
+            }
+            if let Some(j) = at {
+                let z = &map.zones[j];
+                if !inside(p.into(), self.zone_position(z.pos), z.size) {
+                    return;
+                }
+            }
+            if map.segment_open(u.pos, p.into()) {
+                nearest = d;
+                best = Some(p.into());
+            }
+        };
+        for w in self.wrecks.iter().filter(|w| w.seen[u.team]) {
+            consider(Vec2::from(w.pos).move_towards(from, w.radius() + 2.));
+        }
+        for c in craters {
+            if c.depth(c.pos) >= 0.45 {
+                consider(c.pos.into());
+            }
+        }
+        // Aim just clear of the collision box, even at a corner.
+        let approach = |centre: Vec2, half: Vec2| {
+            from.clamp(centre - half, centre + half)
+                .move_towards(from, 1.5)
+        };
+        for (pos, half) in map.nearby_trunks(u.pos, reach + 3.) {
+            consider(approach(pos.into(), Vec2::splat(half)));
+        }
+        for b in map.structures_near(u.pos, reach + 2.) {
+            if let Some(site) = self.building(b)
+                && site.hp > 0.
+            {
+                let half = Vec2::from(site.size) * 0.5 + map.wall_clearance();
+                consider(approach(site.pos.into(), half));
+            }
+        }
+        // Keep a squad already moving into cover from continually reforming.
+        best.map(|p| {
+            if !u.shelter.is_empty() || nearest < 1. {
+                u.pos
+            } else {
+                p
+            }
+        })
     }
 
     pub(super) fn screen_exposed(
@@ -483,6 +561,47 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn infantry_seek_surveyed_craters_standing_trees_and_intact_walls() {
+        let mut s = State::default();
+        let mut squad = Unit {
+            kind: catalog()
+                .units
+                .iter()
+                .position(|u| u.id == "sdf_trooper")
+                .unwrap(),
+            pos: [-8600., -200.],
+            hp: 16.,
+            morale: 100.,
+            ..Default::default()
+        };
+        let bowl = [-8580., -200.];
+        s.terrain.dig(bowl, 8., [false, true]);
+        let shelter = |s: &State| s.nearby_shelter(&squad, None, s.terrain.observed(0).craters());
+        assert!(shelter(&s).is_none());
+        s.terrain.reveal(0, 0);
+        let p = shelter(&s).expect("dash to the bowl");
+        assert!(s.map().infantry_cover(p));
+
+        // Two trunks bordering the open western approach on Black Isle.
+        squad.pos = [-8850., -500.];
+        let p = s.nearby_shelter(&squad, None, &[]).expect("tree line");
+        assert!(s.map().segment_open(squad.pos, p));
+        assert!(!s.map().nearby_trunks(p, 3.).is_empty());
+
+        squad.pos = [-7725., -100.];
+        let p = s.nearby_shelter(&squad, None, &[]).expect("near wall");
+        assert!(s.map().segment_open(squad.pos, p));
+        let id = s
+            .map()
+            .structures_near(p, 3.)
+            .into_iter()
+            .find(|&b| s.building(b).unwrap().distance_to(p) < 3.)
+            .unwrap();
+        s.buildings[id] = 0.;
+        assert!(s.nearby_shelter(&squad, None, &[]).is_none());
+    }
 
     #[test]
     fn routes_use_each_aircraft_class_and_reopen_when_aa_is_gone() {

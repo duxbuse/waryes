@@ -304,7 +304,16 @@ impl State {
         let excavation = weapon
             .terrain_destruction
             .filter(|&r| self.obstructing_hull(shell.aim, r).is_none());
-        let targets = self.blast_targets(shell.aim, radius, ground);
+        let mut targets = self.blast_targets(shell.aim, radius, ground);
+        // Sample hulls before casualties and apply the wave after infantry.
+        // All wrecks under the blast share the roll used for nearby walls.
+        for (i, wreck) in self.wrecks.iter().enumerate() {
+            let offset = (distance(wreck.pos, shell.aim) - wreck.radius()).max(0.);
+            if wreck.tick < self.tick && offset < radius {
+                let seen = [0, 1].map(|team| feedback && self.observes_ground(team, wreck.pos));
+                targets.push((Mark::Wreck(i), 1. - offset / radius, seen));
+            }
+        }
         let rolls: Vec<_> = (0..weapon.count)
             .map(|_| BlastRoll {
                 centre: shell.aim,
@@ -332,6 +341,8 @@ impl State {
                 self.report_impact(seen, Impact { pos, unit, outcome });
             }
         }
+        // Keep indices stable until every target in the wave has resolved.
+        self.wrecks.retain(|w| w.hp > 0.);
         if let Some(r) = excavation {
             self.dig_clear_ground(r, shell.aim, ground);
         }

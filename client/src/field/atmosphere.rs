@@ -1,6 +1,8 @@
 //! Near-camera atmosphere. Only current, visible unit poses and confirmed
 //! impact reports contribute. The transparent mesh never participates in picking.
 use super::*;
+mod pressure;
+mod spill;
 use std::collections::VecDeque;
 
 const UP: Vec3 = vec3(0., 0.6, -0.8);
@@ -100,6 +102,7 @@ pub(super) struct Air {
     contrails: Sightings<VecDeque<Exhaust>>,
     ruts: Sightings<VecDeque<TyrePrint>>,
     launch_tips: Sightings<Option<Vec3>>,
+    pressure: Sightings<pressure::Dust>,
     missile_samples: Vec<(Vec3, Vec3, f32)>,
     missile_trails: Vec<std::ops::Range<usize>>,
     contacts: Vec<(models::Kind, Transform, f32)>,
@@ -107,6 +110,7 @@ pub(super) struct Air {
     wakes: Vec<(Transform, f32, f32, u32)>,
     clouds: Vec<(Vec3, f32, Vec3, f32, Option<f32>)>,
     flashes: Vec<(Vec3, f32, Vec3, f32)>,
+    lights: spill::Lights,
     reduced: bool,
 }
 
@@ -128,6 +132,8 @@ impl Air {
         self.flashes.clear();
         self.clouds.clear();
         self.reduced = g.settings.reduced_flashes;
+        self.lights.begin(self.detail, self.reduced);
+        self.advance_pressure(g, dt);
     }
 
     // Keep all missiles in a single reusable buffer, separate from the smoke budget.
@@ -463,7 +469,10 @@ impl Air {
         let title = g.room == Room::Home && g.settings.quality != settings::Quality::Low;
         let burns = wreck_detail(g);
         let mut enabled = title
-            || (burns > 0. && (!g.feedback.burns.is_empty() || !g.feedback.scorches.is_empty()))
+            || (burns > 0.
+                && (!g.state().wrecks.is_empty()
+                    || !g.feedback.burns.is_empty()
+                    || !g.feedback.scorches.is_empty()))
             || arrival.is_some()
             || g.field_open() && !g.state().smoke.is_empty()
             || !self.contacts.is_empty()
@@ -474,6 +483,9 @@ impl Air {
             || (self.detail > 0.
                 && (self.ruts.current.values().any(|p| p.len() > 1) || !self.wakes.is_empty()));
         if enabled {
+            if let Some(a) = &arrival {
+                a.illuminate(g, self);
+            }
             // Reuse two sets of buffers. A frame with only offscreen burns or
             // imperceptible dust must never upload an empty mesh to Bevy.
             let mesh = self.staging.get_or_insert_with(|| {
@@ -535,7 +547,7 @@ impl Air {
                 if burns > 0. {
                     let view =
                         Rect::from_corners(Vec2::ZERO, g.size).inflate(95. / g.metres_per_pixel());
-                    for burn in &g.feedback.burns {
+                    for (burn, persistent) in wrecks::sites(g) {
                         if burn.age < 0. {
                             continue;
                         }
@@ -564,9 +576,11 @@ impl Air {
                                     Vec3::splat(0.01),
                                     0.92 * burns * fade,
                                 );
+                                let vent = site + Vec3::Y * (0.59 * size);
+                                self.lights.burn(vent, size, elapsed, seed);
                                 wreck_fire(
                                     &mut ink,
-                                    site + Vec3::Y * (0.59 * size),
+                                    vent,
                                     size,
                                     elapsed,
                                     seed,
@@ -575,7 +589,13 @@ impl Air {
                                 );
                             }
                         } else if view.contains(g.project(burn.pos)) {
-                            BurnSite::new(g, burn).aftermath(&mut ink, burn.age, seed, burns);
+                            let site = BurnSite::new(g, &burn);
+                            self.lights
+                                .burn(site.vent(), 3. * site.floor.scale.x, burn.age, seed);
+                            site.aftermath(&mut ink, burn.age, seed, burns);
+                            if persistent {
+                                site.smoulder(&mut ink, burn.age, seed, burns);
+                            }
                         }
                     }
                 }
@@ -646,6 +666,7 @@ impl Air {
                 std::mem::swap(mesh, &mut *target);
             }
         }
+        self.lights.sync(commands);
         if enabled != self.visible {
             self.visible = enabled;
             commands.entity(art.haze_entity).insert(if enabled {
@@ -951,6 +972,39 @@ impl BurnSite {
         }
     }
 
+    fn vent(&self) -> Vec3 {
+        self.floor
+            .transform_point(self.rail_vent.unwrap_or(vec3(-2.6, 3.1, 0.)))
+    }
+
+    // As the dense fuel smoke lifts away, leave a few thin wisps drifting
+    // from the engine deck. Battle time freezes them on pause and replay.
+    fn smoulder(&self, ink: &mut Marks, age: f32, seed: f32, detail: f32) {
+        let weight = ((age - 12.) / 5.).clamp(0., 1.) * detail;
+        if weight <= 0. {
+            return;
+        }
+        let right = Vec3::Y.cross(ink.eye).normalize();
+        let up = ink.eye.cross(right);
+        let m = self.floor.scale.x;
+        let vent = self.vent();
+        for i in 0..10 {
+            let t = (age * 0.25 + seed + i as f32 / 10.).fract();
+            let angle = seed + (age - t * 4.) * 0.91;
+            let (s, c) = (angle + t * 2.).sin_cos();
+            let drift = vec3(10. * t + 1.6 * s, 21. + 1.5 * c, 1.5 + c) * t;
+            let r = (1.65 + 3.4 * t) * m;
+            ink.plume(
+                vent + drift * m,
+                right * r,
+                up * r * 1.2,
+                vec3(0.34, 0.34, 0.33),
+                0.29 * weight * (t * 6.).min(1.) * (1. - t * t),
+                angle + t * 1.45,
+            );
+        }
+    }
+
     fn aftermath(&self, ink: &mut Marks, age: f32, seed: f32, detail: f32) {
         let fade = ((feedback::BURN_LIFETIME - age) / 9.).clamp(0., 1.) * detail;
         if fade <= 0. {
@@ -972,10 +1026,7 @@ impl BurnSite {
         if self.rail_vent.is_none() {
             wreck(ink, self.floor, seed, fade * (age * 6.).min(1.), age);
         }
-        let deck = self
-            .floor
-            .transform_point(self.rail_vent.unwrap_or(vec3(-2.6, 3.1, 0.)));
-        wreck_fire(ink, deck, 3. * m, age, seed, detail, self.reduced);
+        wreck_fire(ink, self.vent(), 3. * m, age, seed, detail, self.reduced);
     }
 }
 
@@ -1036,7 +1087,7 @@ fn wreck_fire(
         );
     }
 
-    let heat = ((12. - age) / 7.).clamp(0., 1.) * strength;
+    let heat = spill::flame_heat(age) * strength;
     if heat <= 0. {
         return;
     }
@@ -1212,6 +1263,10 @@ mod tests {
         app.update();
         let g = &mut *app.world_mut().resource_mut::<Game>();
         g.view.state.units.clear();
+        g.view.state.wrecks.push(isle_rules::Wreck {
+            seen: [false; 2],
+            ..isle_rules::Wreck::from_unit(&tank, g.state().tick)
+        });
         g.view.state.combat = vec![CombatEvent {
             id: 1,
             tick: g.state().tick,
@@ -1241,9 +1296,21 @@ mod tests {
                         && (t.rotation * Vec3::X).z > 0.9
                 })
         );
-        // A rewind can immediately return the same hull to the same pool slot.
+        // A second shell can clear the hull while the kill is still fresh.
         let g = &mut *world.resource_mut::<Game>();
         g.view.state.combat.clear();
+        g.view.state.wrecks.clear();
+        assert!(!g.feedback.burns.is_empty());
+        app.update();
+        let world = app.world_mut();
+        assert!(
+            world
+                .query::<(&Mesh3d, &Visibility)>()
+                .iter(world)
+                .all(|(m, v)| m.0 != hull || *v == Visibility::Hidden)
+        );
+        // A rewind can immediately return the same hull to the same pool slot.
+        let g = &mut *world.resource_mut::<Game>();
         g.feedback.burns.clear();
         g.view.state.units.push(tank);
         app.update();
@@ -1254,6 +1321,81 @@ mod tests {
                 .iter(world)
                 .any(|(m, tag, v)| m.0 == hull && tag.value == 0 && *v != Visibility::Hidden)
         );
+    }
+
+    #[test]
+    fn a_known_tank_wreck_keeps_one_hull_and_light_smoke_after_the_burn_expires() {
+        use isle_rules::{CombatEvent, CombatUnit, Impact, Outcome, Wreck};
+        let (mut app, mut tank) = jet_scene();
+        app.register_required_components::<Mesh3d, Visibility>();
+        tank.kind = catalog()
+            .units
+            .iter()
+            .position(|u| u.id == "sdf_bastion_mbt")
+            .unwrap();
+        let g = &mut *app.world_mut().resource_mut::<Game>();
+        g.settings.quality = settings::Quality::Low;
+        g.view.state.wrecks.push(Wreck {
+            id: tank.id,
+            kind: tank.kind,
+            pos: tank.pos,
+            heading: 1.2,
+            ..default()
+        });
+        g.view.state.combat.push(CombatEvent {
+            id: 77,
+            tick: 0,
+            source: None,
+            impact: Some(Impact {
+                pos: tank.pos,
+                unit: Some(CombatUnit::from(&tank)),
+                outcome: Outcome::Destroyed,
+            }),
+        });
+        g.feedback.update(&g.view.state, 0, 0.);
+        let mut settled = None;
+        for second in [3, 600] {
+            let g = &mut *app.world_mut().resource_mut::<Game>();
+            g.view.state.tick = second * HZ;
+            g.view.state.combat.clear();
+            g.feedback.update(&g.view.state, 0, second as f32);
+            app.update();
+            let world = app.world_mut();
+            let art = world.resource::<Art>();
+            let hull = art.chassis[art.rigs[tank.kind].body].clone();
+            let poses: Vec<_> = world
+                .query::<(&Mesh3d, &Transform, &bevy::mesh::MeshTag, &Visibility)>()
+                .iter(world)
+                .filter(|(m, _, tag, v)| m.0 == hull && tag.value != 0 && **v != Visibility::Hidden)
+                .map(|(_, t, _, _)| *t)
+                .collect();
+            assert_eq!(poses.len(), 1);
+            assert_eq!(poses[0], *settled.get_or_insert(poses[0]));
+        }
+        let world = app.world();
+        let art = world.resource::<Art>();
+        assert_eq!(
+            *world.get::<Visibility>(art.haze_entity).unwrap(),
+            Visibility::Visible
+        );
+        let mesh = world.resource::<Assets<Mesh>>().get(&art.haze).unwrap();
+        let bevy::mesh::VertexAttributeValues::Float32x4(colors) =
+            mesh.attribute(Mesh::ATTRIBUTE_COLOR).unwrap()
+        else {
+            panic!()
+        };
+        let bevy::mesh::VertexAttributeValues::Float32x2(uv) =
+            mesh.attribute(Mesh::ATTRIBUTE_UV_0).unwrap()
+        else {
+            panic!()
+        };
+        let peak = colors
+            .iter()
+            .zip(uv)
+            .filter(|(_, uv)| **uv != marks::WHITE_TEXEL)
+            .map(|(c, _)| c[3])
+            .fold(0., f32::max);
+        assert!((0.035..0.3).contains(&peak));
     }
 
     #[test]
@@ -1535,7 +1677,11 @@ mod tests {
         let pos = [-8020., 0.];
         g.focus_point(pos);
         g.feedback.burns.push_back(feedback::Burn {
-            train_owner: None,
+            kind: catalog()
+                .units
+                .iter()
+                .position(|u| u.id == "sdf_light_howitzer")
+                .unwrap(),
             id: 1,
             pos,
             age: 2.,
@@ -1839,7 +1985,9 @@ mod tests {
         let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all());
         let mut painter = Painter::begin(&g, &mut mesh);
         let tip = vec3(8., 4., 1.) * g.scale();
-        painter.muzzles.insert((unit.id, 0), tip + OVERLAY * 1.02);
+        painter
+            .muzzles
+            .insert((unit.id, 0), (tip + OVERLAY * 1.02).into());
         painter.combat(&mut air);
         assert_eq!(air.flashes.len(), 1);
         assert!(air.flashes[0].0.xz().distance(tip.xz()) < 0.00001);

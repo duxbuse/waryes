@@ -249,6 +249,17 @@ pub struct CombatHistory {
 }
 
 impl CombatHistory {
+    pub(super) fn witnessed_loss(&self, wreck: Wreck) -> bool {
+        self.events
+            .iter()
+            .rev()
+            .take_while(|e| e.tick == wreck.tick)
+            .filter_map(|e| e.impact)
+            .any(|hit| {
+                hit.outcome == Outcome::Destroyed && hit.unit.is_some_and(|u| u.id == wreck.id)
+            })
+    }
+
     pub(super) fn expire(&mut self, tick: u32) {
         self.falls
             .retain(|f| tick.saturating_sub(f.landing) < COMBAT_WINDOW);

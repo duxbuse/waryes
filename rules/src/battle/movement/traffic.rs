@@ -1,4 +1,4 @@
-//! Local passing and clearance for allied ground traffic.
+//! Local passing and clearance for allied ground traffic and wrecks.
 
 use super::*;
 use glam::Vec2;
@@ -18,6 +18,12 @@ fn chassis_radius(data: &UnitType) -> f32 {
         "TNK" | "ART" => 5.,
         "AA" => 4.5,
         _ => 4.,
+    }
+}
+
+impl Wreck {
+    pub fn radius(&self) -> f32 {
+        chassis_radius(&catalog().units[self.kind])
     }
 }
 
@@ -43,7 +49,7 @@ impl State {
         let pos = Vec2::from(actor.pos);
         let step = pos.move_towards(goal.into(), pace(&actor) * STEP);
         matches!(
-            Traffic::new(&self.units).steer(&actor, self.map(), goal, step.into()),
+            Traffic::new(&self.units, &self.wrecks).steer(&actor, self.map(), goal, step.into()),
             Step::Arrived
         )
     }
@@ -63,10 +69,26 @@ struct Body {
     end: Vec2,
     destination: Vec2,
     id: u32,
-    team: usize,
+    // Wrecks are neutral and have no corresponding live unit.
+    team: Option<usize>,
     radius: f32,
     boarding: Option<u32>,
     travel: Vec2,
+}
+
+impl Body {
+    fn blocks(&self, u: &Unit) -> bool {
+        match self.team {
+            None => u.leaves_wreck(),
+            Some(team) => {
+                team == u.team
+                    && self.id != u.id
+                    && self.radius > 0.
+                    && boarding(u) != Some(self.id)
+                    && self.boarding != Some(u.id)
+            }
+        }
+    }
 }
 
 fn pace(u: &Unit) -> f32 {
@@ -91,6 +113,9 @@ fn boarding(u: &Unit) -> Option<u32> {
 pub(in crate::battle) struct Traffic {
     bodies: Vec<Body>,
     by_x: Vec<usize>,
+    // The yard fits its models to individual bays. Its driver IDs are
+    // one-based indices into this tick's traffic snapshot.
+    preview: bool,
 }
 
 // A tank may have to turn around, brake for each corner, then line up
@@ -100,11 +125,25 @@ const LOOK: f32 = 40.;
 const PASS_MARGIN: f32 = 0.65;
 
 impl State {
+    fn wreck_space(&self, u: &Unit, p: Point, margin: f32) -> bool {
+        // A transportable vehicle is still mounted during the exit check.
+        !u.data().leaves_wreck()
+            || self.wrecks.iter().all(|w| {
+                Vec2::from(w.pos).distance_squared(p.into())
+                    >= (radius(u) + w.radius() + margin).powi(2)
+            })
+    }
+
     // Reserve separate positions for orders issued together. Ignore hostile
     // bodies here just as we do for steering, even if they are visible.
     pub(super) fn supply_space(&self, u: &Unit, p: Point) -> bool {
         if u.can_fly() {
             return true;
+        }
+        // Recheck the slot on approach. A distant order must not reveal
+        // wrecks in unexplored ground through the route it reserves.
+        if distance(u.pos, p) <= LOOK && !self.wreck_space(u, p, PASS_MARGIN) {
+            return false;
         }
         self.units.iter().all(|other| {
             if other.team != u.team
@@ -233,6 +272,7 @@ impl State {
         let clear = |p| {
             !site.is_some_and(|s| s.defensive && s.contains(p))
                 && map.walkable(p)
+                && self.wreck_space(squad, p, 0.05)
                 && self.units.iter().all(|u| {
                     // Don't let an unseen enemy influence the exit chosen.
                     if u.team != squad.team || !u.present() || u.building.is_some() || u.airborne()
@@ -278,9 +318,9 @@ impl State {
 }
 
 impl Traffic {
-    pub(in crate::battle) fn new(units: &[Unit]) -> Self {
-        let mut bodies = Vec::with_capacity(units.len());
-        let mut by_x = Vec::with_capacity(units.len());
+    pub(in crate::battle) fn new(units: &[Unit], wrecks: &[Wreck]) -> Self {
+        let mut bodies = Vec::with_capacity(units.len() + wrecks.len());
+        let mut by_x = Vec::with_capacity(units.len() + wrecks.len());
         for (i, u) in units.iter().enumerate() {
             let grounded =
                 u.present() && u.close.flight_ticks == 0 && !u.airborne() && u.building.is_none();
@@ -292,12 +332,28 @@ impl Traffic {
                 end: u.pos.into(),
                 destination: u.path.last().copied().unwrap_or(u.pos).into(),
                 id: u.id,
-                team: u.team,
+                team: Some(u.team),
                 radius: if grounded { radius(u) } else { 0. },
                 boarding: boarding(u),
                 travel: u.path.first().map_or(Vec2::ZERO, |&p| {
                     (Vec2::from(p) - Vec2::from(u.pos)).normalize_or_zero() * pace(u)
                 }),
+            });
+        }
+        // Keep unit indices stable for contact resolution. The same sweep
+        // and passing tangents used for parked allies work for either side.
+        for wreck in wrecks {
+            let pos = wreck.pos.into();
+            by_x.push(bodies.len());
+            bodies.push(Body {
+                start: pos,
+                end: pos,
+                destination: pos,
+                id: wreck.id,
+                team: None,
+                radius: wreck.radius(),
+                boarding: None,
+                travel: Vec2::ZERO,
             });
         }
         // Stable ties even if an unobserved opponent is added or removed.
@@ -308,7 +364,30 @@ impl Traffic {
                 .total_cmp(&bodies[b].start.x)
                 .then(a.cmp(&b))
         });
-        Self { bodies, by_x }
+        Self {
+            bodies,
+            by_x,
+            preview: false,
+        }
+    }
+
+    pub(super) fn preview(units: &[Unit], radii: impl Iterator<Item = f32>) -> Self {
+        let mut traffic = Self::new(units, &[]);
+        traffic.preview = true;
+        for (body, radius) in traffic.bodies.iter_mut().zip(radii) {
+            if body.radius > 0. {
+                body.radius = body.radius.max(radius);
+            }
+        }
+        traffic
+    }
+
+    fn actor_radius(&self, u: &Unit) -> f32 {
+        if self.preview {
+            self.bodies[u.id as usize - 1].radius
+        } else {
+            radius(u)
+        }
     }
 
     pub(in crate::battle) fn start(&self, i: usize) -> Vec2 {
@@ -342,7 +421,10 @@ impl Traffic {
             .copied()
             .take_while(move |&j| self.bodies[j].start.x <= b.start.x + range)
             .filter(move |&j| {
-                self.bodies[j].team != b.team && (self.bodies[j].start.y - b.start.y).abs() <= range
+                let other = &self.bodies[j];
+                other.team.is_some()
+                    && other.team != b.team
+                    && (other.start.y - b.start.y).abs() <= range
             })
     }
 
@@ -365,9 +447,7 @@ impl Traffic {
         }
         self.bodies.iter().any(|b| {
             let gap = radius(u) + b.radius;
-            b.team == u.team
-                && b.id != u.id
-                && b.radius > 0.
+            b.blocks(u)
                 && b.travel == Vec2::ZERO
                 && b.start.distance_squared(door) < gap * gap
                 && b.start.distance_squared(pos) <= (gap + pace(u) * STEP + 0.1).powi(2)
@@ -383,14 +463,9 @@ impl Traffic {
     pub(super) fn clear_segment(&self, u: &Unit, from: Point, point: Point) -> bool {
         let pos = Vec2::from(from);
         let motion = Vec2::from(point) - pos;
-        self.bodies.iter().all(|b| {
-            b.id == u.id
-                || b.team != u.team
-                || b.radius == 0.
-                || boarding(u) == Some(b.id)
-                || b.boarding == Some(u.id)
-                || clear(pos, motion, b, radius(u) + b.radius)
-        })
+        self.bodies
+            .iter()
+            .all(|b| !b.blocks(u) || clear(pos, motion, b, self.actor_radius(u) + b.radius))
     }
 
     pub(super) fn steer(&self, u: &Unit, map: &maps::Map, goal: Point, step: Point) -> Step {
@@ -402,32 +477,25 @@ impl Traffic {
             // Occupants share the last metre through the same doorway.
             return Step::Direct;
         }
+        let r = self.actor_radius(u);
+        let look = LOOK.max(r * 5.);
         let lo = self
             .by_x
-            .partition_point(|&i| self.bodies[i].start.x < pos.x - LOOK);
+            .partition_point(|&i| self.bodies[i].start.x < pos.x - look);
         let hi = self
             .by_x
-            .partition_point(|&i| self.bodies[i].start.x <= pos.x + LOOK);
+            .partition_point(|&i| self.bodies[i].start.x <= pos.x + look);
         if hi - lo < 2 {
             return Step::Direct;
         }
-        let target = boarding(u);
         let nearby = self.by_x[lo..hi]
             .iter()
             .map(|&i| &self.bodies[i])
-            .filter(|b| {
-                b.id != u.id
-                    && b.team == u.team
-                    && b.radius > 0.
-                    && b.start.distance_squared(pos) < LOOK * LOOK
-                    && target != Some(b.id)
-                    && b.boarding != Some(u.id)
-            });
+            .filter(|b| b.start.distance_squared(pos) < look * look && b.blocks(u));
         let mut neighbors = nearby.peekable();
         if neighbors.peek().is_none() {
             return Step::Direct;
         }
-        let r = radius(u);
         let goal = Vec2::from(goal);
         let forward = (goal - pos).normalize_or_zero();
         let speed = pace(u);
@@ -452,7 +520,7 @@ impl Traffic {
         } else {
             stride
         };
-        let mut closest = LOOK * LOOK;
+        let mut closest = look * look;
         let mut direct = true;
         let mut covered = false;
         let mut parked_nearby = 0;
@@ -1050,6 +1118,77 @@ mod tests {
         (relative + v * t).length()
     }
 
+    fn road_with_wreck(pos: Point) -> State {
+        let mut s = road(0);
+        add(&mut s, "sdf_bastion_mbt", pos);
+        s.units[0].hp = 0.;
+        assert!(s.finish_damage(0, 0, 1));
+        s.step();
+        s
+    }
+
+    #[test]
+    fn both_sides_drive_around_a_wreck_but_troops_can_cross_it() {
+        let wreck = [-2100., 0.];
+        for (kind, team, gap) in [
+            ("sdf_bastion_mbt", 0, 10.),
+            ("sdf_transport_truck", 1, 9.),
+            ("sdf_scout_walker", 0, 9.),
+            ("vanguard_spur", 1, 9.),
+            ("vanguard_scout_skimmer", 1, 9.),
+            ("sdf_trooper", 1, 0.),
+        ] {
+            let mut s = road_with_wreck(wreck);
+            let id = add(&mut s, kind, [-2200., 0.]);
+            s.units[0].owner = team;
+            s.units[0].team = team;
+            let end = [-2000., 0.];
+            assert!(s.command(team, &[id], Move(end), false));
+            let mut clearance = f32::INFINITY;
+            for _ in 0..60 * HZ {
+                let p = s.units[0].pos;
+                s.step();
+                let q = s.units[0].pos;
+                assert!(s.map().segment_open(p, q));
+                clearance = clearance.min(swept(p, wreck, q, wreck));
+                if s.units[0].orders.is_empty() {
+                    break;
+                }
+            }
+            eprintln!(
+                "{kind}: minimum distance to wreck {clearance:.2} m, {} ticks",
+                s.tick
+            );
+            assert_eq!(s.units[0].pos, end, "{kind}");
+            assert!(clearance >= gap, "{kind} only cleared {clearance} m");
+            if gap == 0. {
+                assert!(clearance < 0.01);
+            }
+        }
+    }
+
+    #[test]
+    fn a_wreck_occupies_a_vehicle_waypoint_without_becoming_a_ram_target() {
+        let wreck = [-2100., 0.];
+        let mut s = road_with_wreck(wreck);
+        let id = add(&mut s, "sdf_transport_truck", [-2200., 0.]);
+        assert!(s.command(0, &[id], Fast(wreck), false));
+        for _ in 0..20 * HZ {
+            s.step();
+            if s.units[0].orders.is_empty() {
+                break;
+            }
+        }
+        let truck = &s.units[0];
+        assert!(truck.orders.is_empty());
+        assert!((9.0..10.).contains(&distance(wreck, truck.pos)));
+        assert!(s.completed_occupied_waypoint(truck, Fast(wreck)));
+        let traffic = Traffic::new(&s.units, &s.wrecks);
+        assert_eq!(traffic.nearby_enemies(0, 18.).count(), 0);
+        assert!(!s.supply_space(truck, wreck));
+        assert_ne!(s.clear_exit(truck, wreck, 0., 0., None), Some(wreck));
+    }
+
     #[test]
     fn traffic_crosses_a_bridge_in_both_directions_without_leaving_the_road() {
         for (board, start, end) in [
@@ -1275,7 +1414,7 @@ mod tests {
         let goal = [-8850., 0.];
         assert!(s.command(0, &[id], Move(goal), false));
         let tank = &s.units[0];
-        let traffic = Traffic::new(&s.units);
+        let traffic = Traffic::new(&s.units, &s.wrecks);
         let tangent = |step| {
             let next = [tank.pos[0] + step, 0.];
             let super::Step::Pass { axis, .. } = traffic.steer(tank, s.map(), goal, next) else {

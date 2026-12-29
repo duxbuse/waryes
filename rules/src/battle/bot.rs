@@ -98,6 +98,7 @@ impl State {
         let style = PlayStyle::from_deck(self.account(owner).0);
         let swift = matches!(style, PlayStyle::Recon | PlayStyle::AirPower);
         let enemies = self.contacts(team);
+        let terrain = self.terrain.observed(team);
         let contact_distance = if swift { 1000. } else { 850. };
         let close_to_enemy = |pos| {
             enemies
@@ -285,6 +286,27 @@ impl State {
                 continue;
             }
             let u = &self.units[i];
+            let exposed = u.on_foot() && enemies.iter().any(|c| self.exposed_to(u, c));
+            let shelter = if exposed || at.is_some() {
+                self.nearby_shelter(u, at, terrain.craters())
+            } else {
+                None
+            };
+            if exposed && let Some(p) = shelter {
+                if p == u.pos {
+                    continue;
+                }
+                // A normal move stops to fire. Dash first, then resume
+                // the squad's original march if the contact breaks.
+                let march = u.orders.first().copied();
+                if self.command(owner, &[id], Action::Fast(p), false) {
+                    if let Some(order) = march {
+                        self.command(owner, &[id], order, true);
+                    }
+                    continue;
+                }
+            }
+            let u = &self.units[i];
             if !loaded
                 && let Some(p) = self.armour_lane(u, &enemies)
                 && self.command(owner, &[id], Action::Move(p), false)
@@ -386,6 +408,11 @@ impl State {
                     || close
                     || (u.on_foot() && flags[j].incoming == 0)
                 {
+                    if let Some(p) = shelter
+                        && p != u.pos
+                    {
+                        self.command(owner, &[id], Action::Fast(p), false);
+                    }
                     flags[j].incoming += 1;
                     continue;
                 }

@@ -33,6 +33,7 @@ pub const TRAIN_CAPACITY: usize = 5;
 pub const TRAIN_COOLDOWN: u32 = 300 * HZ;
 pub const TRAIN_UNLOAD: u32 = 12 * HZ;
 pub use battle::rail::{RailOption, RailStop, freight_line};
+pub use battle::shelter::{CoverKind, CoverPlan, SHELTER_RANGE, SoldierPose};
 
 /// A private manifest. Only the locomotive itself is an observable combat unit.
 /// An empty manifest records the owner's remaining cooldown.
@@ -284,6 +285,12 @@ pub enum WeaponPhase {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Unit {
+    /// Live positions of dismounted troops taking nearby cover, in model order.
+    #[serde(default)]
+    pub shelter: Vec<SoldierPose>,
+    /// Local routes and contacts stay on the host.
+    #[serde(skip)]
+    pub cover_plan: Option<Box<CoverPlan>>,
     #[serde(default)]
     pub close: CloseCombat,
     /// Visible fittings of a shared logistics model. The other side
@@ -502,6 +509,63 @@ pub struct Site {
     pub max_hp: f32,
 }
 
+/// A destroyed ground vehicle. Only the stationary chassis survives the loss.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Wreck {
+    pub id: u32,
+    pub kind: usize,
+    pub pos: Point,
+    pub heading: f32,
+    /// Turret bearing relative to the hull.
+    pub turret: f32,
+    pub vanguard: bool,
+    pub tick: u32,
+    pub hp: f32,
+    /// Host-only memory of which teams have surveyed the wreck.
+    #[serde(skip)]
+    pub seen: [bool; 2],
+}
+
+impl Wreck {
+    /// One of the four integrity tiers of the 256 HP Coldwatch Keep.
+    pub const MAX_HP: f32 = 64.;
+
+    pub fn from_unit(unit: &Unit, tick: u32) -> Self {
+        Self {
+            id: unit.id,
+            kind: unit.kind,
+            pos: unit.pos,
+            heading: unit.heading,
+            turret: unit
+                .weapons
+                .first()
+                .and_then(|w| w.bearing)
+                .unwrap_or(unit.heading)
+                - unit.heading,
+            vanguard: unit.vanguard_supply,
+            tick,
+            hp: Self::MAX_HP,
+            seen: [0, 1].map(|team| team == unit.team),
+        }
+    }
+}
+
+impl Default for Wreck {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            kind: 0,
+            pos: [0.; 2],
+            heading: 0.,
+            turret: 0.,
+            vanguard: false,
+            tick: 0,
+            hp: Self::MAX_HP,
+            seen: [false; 2],
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct State {
     pub round: u32,
@@ -526,6 +590,8 @@ pub struct State {
     pub decks: [Deck; 2],
     pub remaining: [Vec<u32>; 2],
     pub units: Vec<Unit>,
+    #[serde(default)]
+    pub wrecks: Vec<Wreck>,
     /// One transient marker per sender, filtered like friendly units.
     #[serde(default)]
     pub pings: Vec<TeamPing>,

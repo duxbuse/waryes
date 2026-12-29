@@ -73,6 +73,23 @@ impl Arrival {
         self.age < DEPLOY
     }
 
+    pub(super) fn illuminate(&self, g: &Game, air: &mut atmosphere::Air) {
+        let heat = ease((self.age + 0.55) / 0.43) * (1. - ease(self.age / 0.4));
+        if heat <= 0. {
+            return;
+        }
+        let nozzle = self.path(self.age);
+        let view = g.map_viewport().inflate(62. / g.metres_per_pixel());
+        if view.contains(g.project((nozzle.xz() / self.scale).into())) {
+            air.spill(
+                nozzle + Vec3::Y * 9. * self.scale,
+                62. * self.scale,
+                vec3(1., 0.34, 0.075),
+                0.68 * heat,
+            );
+        }
+    }
+
     pub(super) fn draw(&self, g: &Game, camera: &Transform, ink: &mut Marks) {
         let x = *camera.right();
         let y = *camera.up();
@@ -82,10 +99,16 @@ impl Arrival {
         let hot = vec3(3.6, 1.45, 0.25);
         let ember = vec3(1.8, 0.39, 0.055);
         let floor = self.ground + Vec3::Y * (0.8 * self.scale);
-        if age < 0.85 {
+        let slope = if !quiet && (-0.52..0.52).contains(&age) {
+            ground_tilt(g, self.ground.xz(), 22. * self.scale)
+        } else {
+            Quat::IDENTITY
+        };
+        if age < 0.52 {
             // Sample the same trajectory at earlier times. The wake keeps
             // drifting and thinning after the craft has reached the ground.
-            let fade = ease((age + FLIGHT) * 2.) * (1. - ease(age / 0.85));
+            let fade = ease((age + FLIGHT) * 2.) * (1. - ease(age / 0.52));
+            let airborne = ease(-age / 0.52);
             for (size, color, alpha) in [
                 (2.1, ember, 0.52),
                 (0.78, hot, 0.9),
@@ -103,7 +126,7 @@ impl Arrival {
                         let width = (13. * self.scale).max(px * 4.)
                             * size
                             * (1. - t)
-                            * (1. + age.max(0.) * 3.);
+                            * (0.48 + 0.52 * airborne + age.max(0.) * 0.6);
                         (
                             p + Vec3::Y * 12. * self.scale,
                             axis * width,
@@ -113,8 +136,12 @@ impl Arrival {
                 );
             }
             if !quiet {
-                let core = self.path(age) + *camera.back() * 14. * self.scale;
-                let radius = (32. * self.scale).max(11. * px);
+                // Lay the glow onto the landing plane as the engines brake.
+                // An upright disc intersects the terrain in a straight line.
+                let core = self.path(age) + *camera.back() * (2. + 12. * airborne) * self.scale;
+                let radius = ((19. + 13. * airborne) * self.scale).max(11. * px);
+                let across = (slope * x).lerp(x, airborne);
+                let up = (slope * y.with_y(0.).normalize_or_zero()).lerp(y, airborne);
                 for (size, alpha, color) in [
                     (1.9, 0.18, ember),
                     (0.94, 0.43, hot),
@@ -122,8 +149,8 @@ impl Arrival {
                 ] {
                     ink.feather(
                         core,
-                        x * radius * size,
-                        y * radius * size,
+                        across * radius * size,
+                        up * radius * size,
                         color,
                         alpha * fade,
                     );
@@ -133,9 +160,10 @@ impl Arrival {
                 for i in 0..24 {
                     let seed = i as f32 * 2.4;
                     let t = (age * 1.45 + seed).rem_euclid(1.);
-                    let drift = x * seed.cos() + y * seed.sin();
+                    let drift = across * seed.cos() + up * seed.sin();
                     let then = age.min(0.) - 0.56 * t;
-                    let tip = self.path(then) + drift * radius * (0.4 + 2.8 * t);
+                    let tip =
+                        self.path(then) + Vec3::Y * self.scale + drift * radius * (0.4 + 2.8 * t);
                     let tail = self.path(then - 0.025) - self.path(then) + drift * radius * 0.15;
                     let w = (px * 1.15).max(self.scale * 0.6);
                     let side = tail.cross(*camera.back()).normalize_or_zero() * w;
@@ -154,23 +182,25 @@ impl Arrival {
         if !quiet {
             ink.feather(
                 floor,
-                Vec3::X * radius * 2.,
-                Vec3::Z * radius * 2.,
+                slope * Vec3::X * radius,
+                slope * Vec3::Z * radius,
                 hot,
-                (1. - ease(age / 0.46)) * 0.78,
+                (1. - ease(age / 0.32)) * 0.18,
             );
         }
         for i in 0..36 {
             let a = i as f32 * 2.4;
             let dir = vec3(a.cos(), 0., a.sin());
             let p = floor + dir * radius * (0.8 + 0.18 * (a * 5.).sin());
-            let size = (6. + 22. * spread) * self.scale;
-            ink.feather(
-                p + Vec3::Y * size * 0.32,
+            let p = p.with_y(terrain::surface(g, p.xz()) + 0.8 * self.scale);
+            let size = (5. + 18. * spread) * self.scale;
+            ink.plume(
+                p + Vec3::Y * size * 0.5,
                 x * size,
                 y * size * 0.78,
                 vec3(0.66, 0.51, 0.34),
-                fade * 0.56,
+                fade * 0.38,
+                a + age * a.sin(),
             );
             let height = age * (6. + 4. * a.cos() - 7. * age);
             if !quiet && height > 0. {
@@ -209,6 +239,41 @@ impl Painter<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn braking_burn_lights_local_surfaces_only_near_touchdown() {
+        let mut g = Game::default();
+        g.launch(Room::Practice);
+        g.view.state.phase = Phase::Playing;
+        g.size = vec2(1280., 810.);
+        g.zoom = g.zoom_for_width(480.);
+        let pos = [-3480., 812.];
+        g.focus_point(pos);
+        let opens = 600 * HZ;
+        g.view.state.relay = Some(isle_rules::Relay {
+            pos,
+            opens,
+            until: opens + 300 * HZ,
+            ..default()
+        });
+        let land = opens - 3 * HZ / 2;
+        let mut air = atmosphere::Air::default();
+        let mut count = |g: &Game| {
+            air.begin(g, 0.);
+            Arrival::at(g).unwrap().illuminate(g, &mut air);
+            air.effect_counts().2
+        };
+        for (tick, expected) in [(land - HZ, 0), (land - 9, 1), (land, 1), (land + HZ, 0)] {
+            g.view.state.tick = tick;
+            assert_eq!(count(&g), expected, "tick {tick}");
+        }
+        g.view.state.tick = land;
+        g.settings.reduced_flashes = true;
+        assert_eq!(count(&g), 0);
+        g.settings.reduced_flashes = false;
+        g.focus_point([0., 0.]);
+        assert_eq!(count(&g), 0);
+    }
 
     #[test]
     fn moving_zones_rewind_one_pull_and_stay_still_on_denial() {

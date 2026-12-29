@@ -53,6 +53,8 @@ struct BlastRoll {
 enum Mark {
     Unit(usize),
     Structure(usize),
+    // Only resolved at impact. No order can track a wreck by index.
+    Wreck(usize),
     Ground(Point),
 }
 
@@ -69,12 +71,13 @@ impl Mark {
             Self::Ground(p) => p,
             Self::Unit(j) => s.units[j].pos,
             Self::Structure(b) => s.building(b).expect("validated site").pos,
+            Self::Wreck(i) => s.wrecks[i].pos,
         }
     }
     fn class(self, s: &State) -> TargetClass {
         match self {
             Self::Unit(j) => s.units[j].target_class(),
-            Self::Structure(_) | Self::Ground(_) => TargetClass::Ground,
+            Self::Structure(_) | Self::Wreck(_) | Self::Ground(_) => TargetClass::Ground,
         }
     }
 }
@@ -132,15 +135,24 @@ impl Unit {
         })
     }
 
-    fn cover(&self, state: &State) -> f32 {
+    pub(super) fn cover(&self, state: &State) -> f32 {
         if self.close.flight_ticks > 0 {
             0.
         } else if let Some(site) = self.building.and_then(|b| state.building(b)) {
             if site.heavy { 0.8 } else { 0.5 }
-        } else if self.on_foot() && self.mounted.is_none() && state.map().infantry_cover(self.pos) {
-            0.4
         } else {
-            state.map().cover(self.pos)
+            let ground = state.map().cover(self.pos);
+            if !self.shelter.is_empty() {
+                let count = self.shelter.iter().filter(|m| m.cover.is_some()).count();
+                ground.max(0.4 * count as f32 / self.shelter.len() as f32)
+            } else if self.on_foot()
+                && self.mounted.is_none()
+                && (state.map().infantry_cover(self.pos) || state.wreck_cover(self.pos))
+            {
+                ground.max(0.4)
+            } else {
+                ground
+            }
         }
     }
 
@@ -630,7 +642,7 @@ impl State {
 
     #[cfg(test)]
     pub(super) fn engage(&mut self, i: usize, action: Option<Action>) -> bool {
-        let traffic = movement::Traffic::new(&self.units);
+        let traffic = movement::Traffic::new(&self.units, &self.wrecks);
         self.engage_in_traffic(
             i,
             action,
@@ -782,7 +794,7 @@ impl State {
         }
         let target = match mark {
             Mark::Unit(j) => Some(self.units[j].id),
-            Mark::Structure(_) | Mark::Ground(_) => None,
+            Mark::Structure(_) | Mark::Wreck(_) | Mark::Ground(_) => None,
         };
         let u = &mut self.units[i];
         let battery = u.is_battery();
@@ -908,6 +920,7 @@ impl State {
             }
             let u = &mut self.units[i];
             u.discharge(slot);
+            u.shelter_recoil(slot, self.tick);
             pending |= u.weapons[slot].left > 0;
             u.supply = 0;
             u.shot = Some((self.tick, pos));
@@ -946,6 +959,8 @@ impl State {
             if t.airborne() {
                 self.pending_crashes
                     .push(PendingCrash::new(t, self.tick, source, team));
+            } else if t.leaves_wreck() {
+                self.wrecks.push(Wreck::from_unit(t, self.tick));
             }
             self.bot_memory.record_loss(t, self.tick);
             self.kills[1 - t.team] += 1;
@@ -1057,9 +1072,11 @@ impl State {
         let power = gun.power;
         let cover = match mark {
             Mark::Unit(j) if self.units[j].airborne() => 0.,
-            Mark::Unit(j) => self.units[j].cover(self).min(0.8),
+            Mark::Unit(j) => self.units[j]
+                .cover_from(self, blast.map_or(gun.origin, |r| r.centre))
+                .min(0.8),
             Mark::Ground(_) => return Outcome::Miss,
-            Mark::Structure(_) => 0.,
+            Mark::Structure(_) | Mark::Wreck(_) => 0.,
         };
         let ratio = d / w.range.max(1.);
         let aa = gun.aa;
@@ -1085,17 +1102,23 @@ impl State {
         let hit = blast.map_or_else(|| draw(&mut self.rng), |r| r.accuracy) < chance.clamp(0., 1.);
         let scale = if fixed { 1. } else { 1. + 0.5 * (1. - ratio) };
         let points = (w.damage_at(gun.rank) * scale).round();
+        let structural = if hit { points } else { points * 0.1 } * power;
         match mark {
             Mark::Ground(_) => Outcome::Miss,
+            Mark::Structure(_) | Mark::Wreck(_) if !hit && blast.is_none() => Outcome::Miss,
             Mark::Structure(b) => {
-                if hit || blast.is_some() {
-                    let structural = if hit { points } else { points * 0.1 };
-                    let source = blast
-                        .filter(|roll| roll.centre != mark.pos(self))
-                        .map_or(gun.origin, |roll| roll.centre);
-                    self.damage_structure(b, w, structural * power, source)
+                let source = blast
+                    .filter(|roll| roll.centre != mark.pos(self))
+                    .map_or(gun.origin, |roll| roll.centre);
+                self.damage_structure(b, w, structural, source)
+            }
+            Mark::Wreck(i) => {
+                let wreck = &mut self.wrecks[i];
+                wreck.hp -= structural;
+                if wreck.hp <= 0. {
+                    Outcome::Destroyed
                 } else {
-                    Outcome::Miss
+                    Outcome::StructureHit
                 }
             }
             Mark::Unit(j) => {
@@ -1147,7 +1170,9 @@ impl State {
                     };
                 // Scale both sources of morale loss before splitting the hit.
                 // The wall's HP protection must not reduce morale a second time.
-                let morale_scale = if cover > maps::WOODLAND_THRESHOLD && t.infantry_target() {
+                let morale_scale = if !t.shelter.is_empty() {
+                    1. - (1. - Unit::COVER_MORALE_LOSS_FRACTION) * (cover / 0.4).min(1.)
+                } else if cover > maps::WOODLAND_THRESHOLD && t.infantry_target() {
                     Unit::COVER_MORALE_LOSS_FRACTION
                 } else {
                     1.
@@ -1984,6 +2009,169 @@ mod tests {
         s.land_shells();
         assert_eq!(s.terrain.craters().len(), 1);
         assert_eq!(s.terrain.craters()[0].radius, 8.);
+    }
+
+    #[test]
+    fn a_tank_can_clear_a_bridge_wreck_with_attack_ground() {
+        let mut s = ready_gunner("sdf_bastion_mbt");
+        let bridge = [-2100., 0.];
+        assert!(s.map().shore(bridge) < 0. && s.map().walkable(bridge));
+        s.units[0].pos = [-2200., 0.];
+        s.units[1].pos = bridge;
+        s.units[1].hp = 0.;
+        assert!(s.finish_damage(1, 1, 0));
+        s.units.pop();
+        s.tick += 1;
+        let keep = s.building(0).unwrap();
+        assert_eq!(s.wrecks[0].hp, keep.max_hp / f32::from(keep.tier_count()));
+        assert!(s.wreck_cover(bridge));
+        assert!(s.command(0, &[1], Action::AttackGround(bridge), false));
+        for _ in 0..120 * HZ {
+            s.step();
+            if s.wrecks.is_empty() {
+                break;
+            }
+        }
+        assert!(s.wrecks.is_empty(), "the cannon should clear the road");
+        assert!(!s.wreck_cover(bridge));
+        assert_eq!(s.kills, [1, 0]);
+        assert_eq!(s.units[0].kills, 1);
+        assert!(s.command(0, &[1], Action::Fast([-2000., 0.]), false));
+        for _ in 0..30 * HZ {
+            s.step();
+            assert_eq!(s.units[0].pos[1], 0., "the cleared lane should be straight");
+            if s.units[0].orders.is_empty() {
+                break;
+            }
+        }
+        assert_eq!(s.units[0].pos, [-2000., 0.]);
+    }
+
+    #[test]
+    fn rifle_fire_and_smoke_shells_cannot_clear_a_wreck() {
+        let mut s = ready_gunner("sdf_mortar_team");
+        let aim = [-2100., 0.];
+        s.units[0].pos = [-2200., 0.];
+        s.units[1].pos = aim;
+        let wreck = Wreck::from_unit(&s.units.pop().unwrap(), 1);
+        s.wrecks.push(wreck);
+        for _ in 0..100 {
+            s.fire_direct(0, 1, Mark::Ground(aim), false);
+        }
+        s.launch_shell(0, 0, ShellKind::Mortar, aim, false, true);
+        s.pending_shells[0].aim = aim;
+        s.tick = s.pending_shells[0].landing;
+        s.land_shots();
+        s.land_shells();
+        assert_eq!(s.wrecks, [wreck]);
+    }
+
+    #[test]
+    fn artillery_damages_each_old_wreck_once_with_falloff_and_spares_new_losses() {
+        let mut s = ready_gunner("sdf_tremor_cannon");
+        let centre = [-2100., 0.];
+        s.units[0].pos = [-4600., 0.];
+        s.units[1].pos = centre;
+        s.units[1].hp = 0.01;
+        let hull = Wreck::from_unit(&s.units[1], 1);
+        for (id, offset) in [(3, -10.), (4, 29.), (5, 54.)] {
+            s.wrecks.push(Wreck {
+                id,
+                pos: [centre[0] + offset, 0.],
+                ..hull
+            });
+        }
+        s.wrecks[0].hp = 1.;
+        s.next_id = 6;
+        s.launch_shell(0, 0, ShellKind::Howitzer, centre, false, false);
+        s.pending_shells[0].aim = centre;
+        s.tick = s.pending_shells[0].landing;
+        s.rng = 7;
+        s.land_shells();
+        let ids: Vec<_> = s.wrecks.iter().map(|w| w.id).collect();
+        assert_eq!(ids, [4, 5, 2]);
+        assert!(s.wrecks[0].hp > 0. && s.wrecks[0].hp < Wreck::MAX_HP);
+        assert_eq!(s.wrecks[1].hp, Wreck::MAX_HP);
+        assert_eq!(s.wrecks[2].hp, Wreck::MAX_HP);
+        assert_eq!(s.kills, [1, 0]);
+    }
+
+    #[test]
+    fn a_destroyed_tank_shelters_infantry_beside_it_for_the_round() {
+        let (mut s, _) = armoured_pair();
+        s.units[0].pos = [-8600., -200.];
+        s.units[1].pos = [-8593., -200.];
+        s.units[1].kind = soft_target();
+        assert_eq!(s.units[1].cover(&s), 0.);
+        s.units[0].hp = 0.;
+        assert!(s.finish_damage(0, 2, 1));
+        s.units.remove(0);
+        assert_eq!(s.units[0].cover(&s), 0., "same blast");
+        s.tick = s.regulation() - 1;
+        assert_eq!(s.units[0].cover(&s), 0.4);
+        assert_eq!(s.units[0].concealment_delay(&s), Some(0));
+        s.units[0].pos[0] += 3.;
+        assert_eq!(s.units[0].cover(&s), 0.);
+        s.units[0].pos[0] -= 3.;
+        s.units[0].mounted = Some(3);
+        assert_eq!(s.units[0].cover(&s), 0.);
+        s.units[0].mounted = None;
+        s.units[0].close.flight_ticks = 1;
+        assert_eq!(s.units[0].cover(&s), 0.);
+        s.units[0].close.flight_ticks = 0;
+        s.units[0].kind = s.wrecks[0].kind;
+        assert_eq!(s.units[0].cover(&s), 0.);
+    }
+
+    #[test]
+    fn shelter_morale_loss_scales_with_exposure_and_the_side_of_the_shot() {
+        let (mut s, mut shot) = armoured_pair();
+        s.units[1].kind = soft_target();
+        s.units[1].hp = s.units[1].data().hp;
+        s.units[1].pos = [-2107., 0.];
+        s.units[0].pos = [-2000., 0.];
+        s.wrecks.push(Wreck {
+            id: 3,
+            pos: [-2100., 0.],
+            kind: s.units[0].kind,
+            ..Default::default()
+        });
+        for _ in 0..2 * HZ {
+            s.tick += 1;
+            s.advance_shelter();
+        }
+        shot.accuracy = 0.;
+        shot.morale_loss = 100.;
+        for (east, low, expected) in [(true, true, 94.), (true, false, 89.5), (false, true, 85.)] {
+            s.units[0].pos[0] = if east { -2000. } else { -2200. };
+            s.units[1].morale = 100.;
+            for man in &mut s.units[1].shelter {
+                man.low = low;
+            }
+            assert_eq!(s.resolve(0, Mark::Unit(1), 0., &shot, false), Outcome::Miss);
+            assert!((s.units[1].morale - expected).abs() < 0.001);
+        }
+    }
+
+    #[test]
+    fn only_destroyed_ground_vehicles_leave_hulls() {
+        for (name, expected) in [
+            ("sdf_trooper", false),
+            ("sdf_light_howitzer", false),
+            ("support_fob", false),
+            ("sdf_falcon_gunship_at", false),
+            ("works_armoured_train", false),
+            ("sdf_centurion_apc", true),
+            ("vanguard_scout_skimmer", true),
+            ("support_truck", true),
+            ("vanguard_spur", true),
+        ] {
+            let (mut s, _) = armoured_pair();
+            s.units[1].kind = catalog().units.iter().position(|u| u.id == name).unwrap();
+            s.units[1].hp = 0.;
+            assert!(s.finish_damage(1, 1, 0));
+            assert_eq!(s.wrecks.len(), usize::from(expected), "{name}");
+        }
     }
 
     #[test]

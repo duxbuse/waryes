@@ -72,6 +72,7 @@ struct Roof {
 #[derive(Debug, Default)]
 pub(super) struct Obstacles {
     scale: f32,
+    wall_clearance: f32,
     solids: Vec<Solid>,
     roofs: Vec<Roof>,
     ceiling: f32,
@@ -84,6 +85,7 @@ pub(super) struct Obstacles {
 impl Obstacles {
     pub(super) fn resize(&mut self, factor: f32) {
         self.scale /= factor;
+        self.wall_clearance *= factor;
         self.ceiling *= factor;
         for roof in &mut self.roofs {
             roof.centre = roof.centre.map(|v| v * factor);
@@ -232,6 +234,7 @@ impl Obstacles {
         });
         Self {
             scale: SIDE_BINS as f32 / map.size,
+            wall_clearance: CLEARANCE,
             solids,
             ceiling: roofs.iter().map(|r| r.top).fold(0., f32::max),
             roofs,
@@ -715,6 +718,38 @@ impl Map {
         }
     }
 
+    /// Extra movement clearance per side, in the same metres as the roof.
+    pub(crate) fn wall_clearance(&self) -> f32 {
+        self.obstacles.wall_clearance
+    }
+
+    /// Standing trunk centres within the radius, with their square collision
+    /// half-widths. A crown can span many bins, so count only its centre bin.
+    pub(crate) fn nearby_trunks(&self, p: Point, radius: f32) -> Vec<(Point, f32)> {
+        let grid = &self.obstacles;
+        let mut trunks = Vec::new();
+        if grid.starts.is_empty() {
+            return trunks;
+        }
+        let origin = Vec2::from(p);
+        let [left, top] = grid.cell(origin - radius);
+        let [right, bottom] = grid.cell(origin + radius);
+        for z in top..=bottom {
+            for x in left..=right {
+                for tree in grid.items(x, z) {
+                    if tree.foliage_radius().is_some()
+                        && tree.centre.distance_squared(origin) <= radius * radius
+                        && grid.cell(tree.centre) == [x, z]
+                        && self.standing(tree)
+                    {
+                        trunks.push((tree.centre.into(), tree.half.x));
+                    }
+                }
+            }
+        }
+        trunks
+    }
+
     /// Broad phase for an impact. A large roof can occupy several cells.
     pub(crate) fn structures_near(&self, p: Point, radius: f32) -> Vec<usize> {
         let grid = &self.obstacles;
@@ -820,6 +855,42 @@ mod tests {
         }
         .indexed();
         map
+    }
+
+    #[test]
+    fn nearby_trunks_include_planted_trees_once_and_skip_cleared_ground() {
+        let mut map = strip(&[
+            (0., Kind::Pine(1, false)),
+            (6., Kind::Birch(2)),
+            (-10., Kind::Tree),
+            (2., Kind::Fixture),
+            (4., Kind::Structure(0)),
+            (11., Kind::Tree),
+        ]);
+        let mut trunks = map.nearby_trunks([0., 10.], 10.);
+        trunks.sort_by(|a, b| a.0[0].total_cmp(&b.0[0]));
+        assert_eq!(
+            trunks,
+            [([-10., 10.], 1.), ([0., 10.], 1.), ([6., 10.], 1.)]
+        );
+        let mut terrain = Terrain::default();
+        terrain.dig([0., 10.], 8., [true, true]);
+        map.damage = terrain.map_for(0, 0).damage.clone();
+        assert_eq!(map.nearby_trunks([0., 10.], 10.), [([-10., 10.], 1.)]);
+    }
+
+    #[test]
+    fn wall_clearance_matches_the_playable_collision_box() {
+        let map = get(0);
+        let wall = map
+            .obstacles
+            .solids
+            .iter()
+            .find(|b| matches!(b.kind, Kind::Structure(0)))
+            .unwrap();
+        let (_, size, _) = map.roof(0).unwrap();
+        let expanded = Vec2::from(size) * 0.5 + map.wall_clearance();
+        assert!(expanded.abs_diff_eq(wall.half, 0.0001));
     }
 
     #[test]

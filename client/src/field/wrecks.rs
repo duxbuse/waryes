@@ -1,10 +1,39 @@
 //! Reuse the actual chassis, with a separate, unmarked finish. No unit
 //! handles, tactical markers, pose extrapolation or selection proxies.
 use super::*;
-use feedback::{AIR_WRECK_LIFETIME, BURN_LIFETIME, shot_seed};
+use feedback::{AIR_WRECK_LIFETIME, BURN_LIFETIME, Burn, HullPose, shot_seed};
 use models::Kind;
 
 use isle_rules::AircraftFall;
+
+// Only the filtered snapshot can tell us whether a ground chassis still
+// exists. A kill report can outlive a wreck cleared by the next shell.
+pub(super) fn sites(g: &Game) -> impl DoubleEndedIterator<Item = (Burn, bool)> {
+    let s = g.state();
+    let temporary = g
+        .feedback
+        .burns
+        .iter()
+        .filter(|b| !catalog().units[b.kind].leaves_wreck())
+        .map(|&b| (b, false));
+    let hulls = s.wrecks.iter().map(|w| {
+        let burn = Burn {
+            unit_id: w.id,
+            id: w.id,
+            pos: w.pos,
+            kind: w.kind,
+            age: s.tick.saturating_sub(w.tick) as f32 / HZ as f32,
+            pose: HullPose {
+                heading: w.heading,
+                turret: w.turret,
+                vanguard: w.vanguard,
+            },
+            ..default()
+        };
+        (burn, true)
+    });
+    temporary.chain(hulls)
+}
 
 // The same path drives the fuselage, hot trail and final wreck. Cull
 // departures before touching terrain beyond the playable boundary.
@@ -45,7 +74,7 @@ impl Painter<'_> {
         }
         let scale = g.scale();
         let view = self.visible.inflate(90. * scale);
-        for b in &g.feedback.burns {
+        for (b, persistent) in sites(g) {
             let p = Vec2::from(b.fall.map_or(b.pos, |fall| fall.position(b.age))) * scale;
             if b.age < 0. || b.train_owner.is_some() || !view.contains(p) {
                 continue;
@@ -119,7 +148,8 @@ impl Painter<'_> {
                 _ => (0.10 + seed * 0.06, -0.072, -0.17),
             };
             let lift = vehicle_lift(g, p / scale) + 4.905 * t * (0.27 - t).max(0.);
-            let y = lift * scale + k * (drop * settled - 4. * sink(t));
+            let sinking = if persistent { 0. } else { sink(t) };
+            let y = lift * scale + k * (drop * settled - 4. * sinking);
             let tilt = self.ground_rotation(p, k, b.pose.heading)
                 * Quat::from_rotation_x(side * roll * settled)
                 * Quat::from_rotation_z(pitch * settled);
@@ -152,6 +182,33 @@ impl Painter<'_> {
             }
         }
     }
+}
+
+#[test]
+fn clearing_a_fresh_wreck_stops_its_hull_and_smoke_even_with_the_kill_still_on_tape() {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    g.view.state.phase = Phase::Playing;
+    let wreck = isle_rules::Wreck {
+        id: 41,
+        kind: catalog()
+            .units
+            .iter()
+            .position(|u| u.id == "sdf_bastion_mbt")
+            .unwrap(),
+        ..default()
+    };
+    g.view.state.wrecks.push(wreck);
+    g.feedback.burns.push_back(Burn {
+        id: 77,
+        unit_id: wreck.id,
+        kind: wreck.kind,
+        age: 2.,
+        ..default()
+    });
+    assert_eq!(sites(&g).count(), 1);
+    g.view.state.wrecks.clear();
+    assert_eq!(sites(&g).count(), 0);
 }
 
 #[test]

@@ -248,7 +248,7 @@ impl Hull {
         self.collar(foot + Vec3::Y * 2.114, 0.115, 0.196, light);
     }
 
-    fn bunker(&mut self) {
+    fn bunker(&mut self, roof: &mut Hull, lamp: u32) {
         // The roof projects beyond a continuous recessed observation slit,
         // with a battered concrete skirt below the sills.
         for (y, width, height, depth, bevel, tint) in [
@@ -260,7 +260,8 @@ impl Hull {
             (1.696, 3.411, 0.369, 3.829, 0.169, STONE),
             (1.904, 3.012, 0.089, 3.458, 0.039, GUNMETAL),
         ] {
-            self.armour(
+            let slab = if y >= 1.5 { &mut *roof } else { &mut *self };
+            slab.armour(
                 vec3(0., y, 0.),
                 vec3(width, height, depth),
                 Quat::IDENTITY,
@@ -270,7 +271,7 @@ impl Hull {
         }
         for s in [-1., 1.] {
             self.panel([1.397, 1.273, 0.477 * s], [0.215, 0.219, 0.777], GLASS);
-            self.panel([1.505, 1.239, 0.477 * s], [0.028, 0.081, 0.604], EMBER);
+            self.panel([1.505, 1.239, 0.477 * s], [0.028, 0.081, 0.604], lamp);
             self.panel([1.421, 1.127, 0.474 * s], [0.302, 0.067, 0.777], STEEL);
             self.panel([0., 1.272, 1.604 * s], [1.243, 0.219, 0.177], GLASS);
             self.panel([0., 1.229, 1.698 * s], [0.898, 0.057, 0.034], STEEL);
@@ -315,7 +316,7 @@ impl Hull {
         }
         self.panel([1.423, 1.271, 0.], [0.244, 0.379, 0.129], GUNMETAL);
         self.panel([-1.496, 0.774, 0.], [0.31, 1.329, 1.091], DARK);
-        self.panel([-1.667, 1.313, 0.], [0.132, 0.082, 0.494], EMBER);
+        self.panel([-1.667, 1.313, 0.], [0.132, 0.082, 0.494], lamp);
         self.panel([-1.658, 0.167, 0.], [0.247, 0.193, 0.943], 0x736357);
         for z in [-0.692, 0., 0.692] {
             self.plate(
@@ -326,31 +327,31 @@ impl Hull {
             );
         }
         let hatch = vec3(-0.165, 1.982, -0.174);
-        self.collar(hatch, 0.612, 0.119, DARK);
-        self.collar(hatch + Vec3::Y * 0.084, 0.536, 0.102, STEEL);
-        self.collar(hatch + Vec3::Y * 0.142, 0.437, 0.038, GUNMETAL);
-        self.handrail(
+        roof.collar(hatch, 0.612, 0.119, DARK);
+        roof.collar(hatch + Vec3::Y * 0.084, 0.536, 0.102, STEEL);
+        roof.collar(hatch + Vec3::Y * 0.142, 0.437, 0.038, GUNMETAL);
+        roof.handrail(
             hatch + Vec3::Y * 0.148,
             Quat::from_rotation_y(FRAC_PI_2),
             0.411,
             STEEL,
         );
-        self.panel([-0.643, 2.09, -0.174], [0.114, 0.148, 0.488], 0x827e74);
+        roof.panel([-0.643, 2.09, -0.174], [0.114, 0.148, 0.488], 0x827e74);
         for s in [-1., 1.] {
-            self.radiator(vec3(-0.817, 1.962, 0.919 * s), 0.291);
+            roof.radiator(vec3(-0.817, 1.962, 0.919 * s), 0.291);
             let bar = vec3(0.25, 1.957, 1.258 * s);
-            self.handrail(bar, Quat::IDENTITY, 0.912, STEEL);
+            roof.handrail(bar, Quat::IDENTITY, 0.912, STEEL);
         }
         // Recessed periscope under a steel hood and an offset whip aerial.
-        self.armour(
+        roof.armour(
             vec3(0.928, 2.033, 0.),
             vec3(0.569, 0.214, 1.211),
             Quat::IDENTITY,
             0.054,
             DARK,
         );
-        self.panel([1.197, 2.059, 0.], [0.089, 0.101, 0.731], GLASS);
-        self.armour(
+        roof.panel([1.197, 2.059, 0.], [0.089, 0.101, 0.731], GLASS);
+        roof.armour(
             vec3(0.953, 2.158, 0.),
             vec3(0.681, 0.142, 1.245),
             Quat::IDENTITY,
@@ -358,10 +359,15 @@ impl Hull {
             STONE,
         );
         for z in [-0.371, -0.187, 0., 0.187, 0.371] {
-            self.panel([0.963, 2.237, z], [0.378, 0.024, 0.079], 0x766b5c);
+            roof.panel([0.963, 2.237, z], [0.378, 0.024, 0.079], 0x766b5c);
         }
-        self.collar(vec3(-0.387, 2.001, 0.878), 0.119, 0.176, STEEL);
-        self.limb(
+        // The roof overhang hides the slit from above. Repeat its power
+        // signal on the periscope hood so the blackout reads from overhead.
+        for side in [-1., 1.] {
+            roof.panel([1.188, 2.234, 0.32 * side], [0.082, 0.042, 0.42], lamp);
+        }
+        roof.collar(vec3(-0.387, 2.001, 0.878), 0.119, 0.176, STEEL);
+        roof.limb(
             vec3(-0.387, 2.043, 0.878),
             vec3(-0.471, 2.693, 0.972),
             0.036,
@@ -448,7 +454,7 @@ impl Hull {
         }
     }
 
-    fn trench(&mut self) {
+    fn trench(&mut self, parapet: &mut Hull, lamp: u32) {
         // Cross-laid duckboards sit on two runners above the mud. Vary the
         // ends and the grain but keep the walking surface level.
         for x in [-0.452, 0.182] {
@@ -467,16 +473,16 @@ impl Hull {
         for i in 0..6 {
             let z = i as f32 * 0.63 - 1.575;
             let yaw = (z * 6.41).sin() * 0.137;
-            self.sandbag(vec3(0.718, 0.188, z), yaw, 0x917c63);
+            parapet.sandbag(vec3(0.718, 0.188, z), yaw, 0x917c63);
             let top = [0xbda27e, SAND, 0xd1b895, 0xaf987b, SAND, 0xb9a384][i];
-            self.sandbag(vec3(0.697 - yaw * 0.15, 0.722 + yaw * 0.087, z), -yaw, top);
+            parapet.sandbag(vec3(0.697 - yaw * 0.15, 0.722 + yaw * 0.087, z), -yaw, top);
             if i < 5 {
-                self.sandbag(vec3(0.713, 0.454, z + 0.315), yaw * 0.61, 0xab8f69);
+                parapet.sandbag(vec3(0.713, 0.454, z + 0.315), yaw * 0.61, 0xab8f69);
             }
         }
-        self.panel([0.395, 0.583, 0.], [0.084, 0.1, 3.47], 0xb98d62);
+        parapet.panel([0.395, 0.583, 0.], [0.084, 0.1, 3.47], 0xb98d62);
         for z in [-1.53, -0.724, 0.017, 0.794, 1.48] {
-            self.plate(
+            parapet.plate(
                 vec3(0.405, 0.363, z),
                 vec3(0.098, 0.682, 0.102),
                 Quat::from_rotation_z(-0.134),
@@ -505,7 +511,7 @@ impl Hull {
             self.panel([post.x, 0.636, post.z], [0.065, 0.847, 0.065], GUNMETAL);
             for (dy, r, h, tint) in [
                 (-0.076, 0.098, 0.097, STEEL),
-                (0.027, 0.067, 0.141, EMBER),
+                (0.027, 0.067, 0.141, lamp),
                 (0.103, 0.092, 0.042, GUNMETAL),
             ] {
                 self.collar(post + Vec3::Y * dy, r, h, tint);
@@ -594,7 +600,7 @@ impl Hull {
         }
     }
 
-    fn rubble(&mut self, heavy: bool, reach: f32) {
+    fn rubble(&mut self, heavy: bool, reach: f32, loose: &mut Hull) {
         if heavy {
             for (x, z, y, angle) in [
                 (0.237, -1.324, 0.21, -0.23),
@@ -621,7 +627,7 @@ impl Hull {
             }
             // One roof corner and its access hatch remain above
             // the broken concrete. Exposed rods bend away from the break.
-            self.plate(
+            loose.plate(
                 vec3(-0.473, 0.329, 0.357),
                 vec3(1.37, 0.203, 0.756),
                 Quat::from_rotation_y(-0.407) * Quat::from_rotation_z(0.322),
@@ -630,14 +636,14 @@ impl Hull {
             let axis = Quat::from_rotation_y(-0.407) * Quat::from_rotation_z(0.322);
             let hatch = vec3(-0.473, 0.329, 0.357) + axis * vec3(0.109, 0.109, 0.);
             for (offset, radius, tint) in [(0., 0.332, STEEL), (0.037, 0.262, DARK)] {
-                self.add(
+                loose.add(
                     Cylinder::new(radius, 0.061).mesh().resolution(8).build(),
                     Transform::from_translation(hatch + axis * Vec3::Y * offset)
                         .with_rotation(axis),
                     tint,
                 );
             }
-            self.handrail(hatch + axis * Vec3::Y * 0.055, axis, 0.221, STEEL);
+            loose.handrail(hatch + axis * Vec3::Y * 0.055, axis, 0.221, STEEL);
             // Torn rods splay outward from three different fractures.
             // One pillar lost both bars, leaving only a short stump.
             for (x, z, height) in [
@@ -721,7 +727,7 @@ impl Hull {
                 (-0.496, 0.127, 1.414, 1.417, -0.166, 0.53, 0x9d8567),
                 (-0.271, 0.143, -0.529, -0.817, 0.291, 0.59, 0xb99c75),
             ] {
-                self.filled_bag(
+                loose.filled_bag(
                     vec3(x, y, z),
                     Quat::from_rotation_y(yaw) * Quat::from_rotation_z(lean),
                     fill,
@@ -797,23 +803,35 @@ fn scorch(mesh: &mut Mesh, reach: f32) {
     }
 }
 
+// Split on construction joints so the slab keeps its hatch and the
+// sandbag wall keeps its timber rail throughout the fall.
+pub(in crate::field) fn earthwork_parts(heavy: bool, ruined: bool, powered: bool) -> [Mesh; 3] {
+    let [mut floor, mut wall, mut top] = [(); 3].map(|_| Hull::default());
+    let reach = if heavy { 3.42 } else { 2.01 };
+    let lamp = if powered { EMBER } else { DARK };
+    floor.ground(reach, heavy, ruined);
+    if ruined {
+        wall.rubble(heavy, reach, &mut top);
+    } else if heavy {
+        wall.bunker(&mut top, lamp);
+    } else {
+        wall.trench(&mut top, lamp);
+    }
+    [floor, wall, top].map(|part| {
+        let mut mesh = part.0.expect("every earthwork section has geometry");
+        if ruined {
+            scorch(&mut mesh, reach);
+        }
+        mesh
+    })
+}
+
 /// Garrison tint belongs to the occupancy band, never to the masonry.
 pub(in crate::field) fn earthwork(heavy: bool, ruined: bool) -> Mesh {
-    let mut wall = Hull::default();
-    let reach = if heavy { 3.42 } else { 2.01 };
-    wall.ground(reach, heavy, ruined);
-    if ruined {
-        wall.rubble(heavy, reach);
-    } else if heavy {
-        wall.bunker();
-    } else {
-        wall.trench();
-    }
-    let mut mesh = wall.0.expect("every earthwork has a footing");
-    if ruined {
-        scorch(&mut mesh, reach);
-    }
-    mesh
+    let [mut floor, wall, top] = earthwork_parts(heavy, ruined, true);
+    floor.merge(&wall).unwrap();
+    floor.merge(&top).unwrap();
+    floor
 }
 
 #[test]

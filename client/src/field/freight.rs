@@ -2,11 +2,21 @@
 //! Only the owner has a manifest. Other observers get closed coaches.
 use super::*;
 
+const RAIL_HEIGHT: f32 = 0.43;
+const SKID_DURATION: f32 = 0.85;
+
 // A falling locomotive pulls each successive coupling tight. Limit the
 // total delay so a long consist settles within the burn.
+fn skid_age(age: f32, car: usize) -> f32 {
+    age - 0.065 * car.min(8) as f32
+}
+
+fn skid_side(car: usize) -> f32 {
+    if car.is_multiple_of(2) { 1. } else { -1. }
+}
+
 fn derailment(age: f32, car: usize) -> (f32, f32) {
-    let delay = 0.065 * car.min(8) as f32;
-    let t = ((age - delay) / 0.85).clamp(0., 1.);
+    let t = (skid_age(age, car) / SKID_DURATION).clamp(0., 1.);
     let progress = t * t * (3. - 2. * t);
     let lift = 4. * t * (1. - t);
     (progress, 1.3 * progress + 0.66 * lift)
@@ -50,13 +60,13 @@ fn car_pose(
     );
     let normal = Vec2::from_angle(heading).perp();
     let (crash, lift) = age.map_or((0., 0.), |age| derailment(age, car));
-    let side = if car.is_multiple_of(2) { 1. } else { -1. };
+    let side = skid_side(car);
     let offset = 10. * g.map().size / maps::scenery(g.state().map_id).size;
     (
         Vec2::from(centre) + normal * (offset + crash * side * 4.),
         heading + side * crash * 0.38,
         side * crash * 1.1 + (1. - crash) * lean,
-        0.43 + lift,
+        RAIL_HEIGHT + lift,
     )
 }
 
@@ -111,8 +121,162 @@ fn a_curve_reaches_the_front_truck_before_the_car_centre() {
     assert_eq!(rail_frame(Vec2::ZERO, Vec2::X, 0.), (0., 0.));
 }
 
+#[test]
+fn ballast_and_sparks_follow_the_couplers_and_stop_with_the_skid() {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    g.view.state.phase = Phase::Playing;
+    g.settings.quality = settings::Quality::High;
+    for width in [120., 480.] {
+        g.zoom = g.zoom_for_width(width);
+        let sample = |g: &Game, age, car| {
+            let mut air = atmosphere::Air::default();
+            air.begin(g, 0.);
+            let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all());
+            let mut painter = Painter::begin(g, &mut mesh);
+            let pose = Transform::from_scale(Vec3::splat(g.scale()));
+            painter.wheel_slip(&mut air, pose, car, age);
+            painter.ink.finish(&mut mesh);
+            let points = mesh
+                .attribute(Mesh::ATTRIBUTE_POSITION)
+                .unwrap()
+                .as_float3()
+                .unwrap();
+            (air.effect_counts(), points.to_vec())
+        };
+        g.settings.reduced_flashes = false;
+        assert_eq!(sample(&g, 0.18, 3), ((0, 0, 0), vec![]));
+        let ((dust, flash, lights), fragments) = sample(&g, 0.18, 0);
+        assert!(dust > 0 && !fragments.is_empty());
+        assert_eq!((flash, lights), (0, 1));
+        assert!(fragments.iter().all(|p| p[2] > 0.));
+        let (_, following) = sample(&g, 0.245, 1);
+        assert!(!following.is_empty() && following.iter().all(|p| p[2] < 0.));
+        assert_eq!(sample(&g, 1.1, 3), ((0, 0, 0), vec![]));
+        g.settings.reduced_flashes = true;
+        let (effects, stones) = sample(&g, 0.18, 0);
+        assert_eq!(effects, (dust, 0, 0));
+        assert!(!stones.is_empty() && stones.len() < fragments.len());
+        g.settings.reduced_flashes = false;
+        g.history.cursor = Some(0);
+        // Replay controls change the viewport. Match the field width so
+        // the same pixel floors apply to each chip and spark.
+        g.zoom = g.zoom_for_width(width);
+        let (effects, replay) = sample(&g, 0.18, 0);
+        assert_eq!(effects, (dust, 0, 0));
+        assert_eq!(replay.len(), fragments.len());
+        for (a, b) in replay.into_iter().zip(fragments) {
+            assert!(Vec3::from(a).distance(b.into()) < 0.001 * g.scale());
+        }
+        g.history.cursor = None;
+    }
+}
+
 impl Painter<'_> {
-    pub(super) fn trains(&self, art: &Art, mut emit: impl FnMut(usize, Transform, u32)) {
+    // Only the low wheels rake the bed. Project the outer wheel of each
+    // bogie from the rolling chassis, then follow the local ground slope.
+    fn wheel_slip(&mut self, air: &mut atmosphere::Air, pose: Transform, car: usize, age: f32) {
+        let time = skid_age(age, car);
+        if !(0.0..SKID_DURATION).contains(&time)
+            || self.metres_per_pixel > 1.5
+            || atmosphere::wreck_detail(self.g) == 0.
+        {
+            return;
+        }
+        let m = pose.scale.x;
+        let forward = (pose.rotation * Vec3::X).with_y(0.).normalize();
+        let side = skid_side(car);
+        let outward = forward.cross(Vec3::Y) * side;
+        let dust = effects::dust_colour(self.g.map_id()).lerp(Vec3::splat(0.32), 0.46);
+        let spark = vec3(6.4, 4.9, 1.9);
+        for (axle, delay) in [(7.85, 0.06), (-7.85, 0.32)] {
+            let t = time - delay;
+            if !(0.0..0.53).contains(&t) {
+                continue;
+            }
+            let wheel = pose.transform_point(vec3(axle, 0., side * 2.25));
+            let point = |offset: Vec3| {
+                let p = wheel.xz() + offset.xz() * m;
+                vec3(
+                    p.x,
+                    terrain::surface(self.g, p) + (RAIL_HEIGHT + offset.y) * m,
+                    p.y,
+                )
+            };
+            let seed = car as f32 * 0.47 + delay * 1.6;
+            // Keep the reflected light short enough that only one truck per
+            // car lights the rail. The sparks outlive that first contact.
+            if !self.g.settings.reduced_flashes && t < 0.24 {
+                let pulse = t / 0.24;
+                air.spill(
+                    point(Vec3::ZERO) + (outward + Vec3::Y) * m,
+                    5. * m,
+                    spark,
+                    0.82 * pulse * (1. - pulse),
+                );
+            }
+            for i in 0..10 {
+                let speed = (seed + i as f32 * 0.618).fract();
+                let fan = (seed * 1.79 + i as f32 * 0.755).fract();
+                let scatter = outward * (3.2 + 4.8 * speed) - forward * (0.9 + 5.1 * fan);
+                if i < 3 {
+                    let u = t / 0.53;
+                    let spread = u * (2. - u);
+                    let at = point(scatter * (0.78 * spread) + Vec3::Y * (0.5 + u));
+                    air.billow(
+                        at,
+                        m * (1.05 + 0.71 * fan + 1.48 * u),
+                        dust * (0.75 + 0.38 * speed),
+                        0.77 * (1. - u) * (u * 9.).min(1.),
+                        Some(fan * std::f32::consts::TAU + side * spread),
+                    );
+                }
+
+                // Stones tumble in a low arc and fall clear of the finer dust.
+                let elapsed = t - 0.14 * fan;
+                let flight = 0.26 + 0.13 * speed;
+                if (0.0..flight).contains(&elapsed) {
+                    let u = elapsed / flight;
+                    let p = point(scatter * u + Vec3::Y * (4.9 * elapsed * (flight - elapsed)));
+                    let r =
+                        ((0.12 + 0.14 * fan) * m).max(self.pixel * 0.9) * ((1. - u) * 5.).min(1.);
+                    let (s, c) = (fan * 5. + 9. * u).sin_cos();
+                    let a = (forward * c + outward * s) * r;
+                    let b = a.cross(self.eye);
+                    self.ink.tri(p + a, p - b, p - a, dust * 0.29);
+                    self.ink
+                        .tri(p + a, p + b, p - a, dust * (0.55 + 0.48 * speed));
+                }
+
+                // A tapered shaving of hot steel, with a cooler, narrow tail.
+                let life = 0.13 + 0.09 * speed;
+                if self.g.settings.reduced_flashes || !(0.0..life).contains(&elapsed) {
+                    continue;
+                }
+                let u = elapsed / life;
+                let ray = scatter * 1.24 + Vec3::Y * (0.38 + 1.6 * fan);
+                let head = point(ray * u);
+                let tail = point(ray * (u - 0.34).max(0.));
+                let width = (0.078 * m).max(0.61 * self.pixel) * ((1. - u) * 3.).min(1.);
+                let edge = (head - tail).cross(self.eye).normalize_or_zero() * width;
+                let hot = spark * (1. - u * u);
+                let cool = hot * vec3(0.74, 0.31, 0.11);
+                self.ink.colored_quad([
+                    (tail - edge * 0.19, cool),
+                    (head - edge, hot),
+                    (head + edge, hot),
+                    (tail + edge * 0.19, cool),
+                ]);
+            }
+        }
+    }
+
+    pub(super) fn trains(
+        &mut self,
+        art: &Art,
+        air: &mut atmosphere::Air,
+        mut emit: impl FnMut(usize, Transform, u32),
+    ) {
         let g = self.g;
         if g.metres_per_pixel() > 4. {
             return;
@@ -162,6 +326,9 @@ impl Painter<'_> {
                 let pose = Transform::from_translation(pos)
                     .with_rotation(rotation)
                     .with_scale(Vec3::splat(scale));
+                if let Some(age) = age {
+                    self.wheel_slip(air, pose, i, age);
+                }
                 let tag = age.map_or(0, |t| wrecks::tag(if i == 0 { t } else { t + 9. }, 0.));
                 let mut place = |part, transform| emit(part, transform, tag);
                 if i == 0 {

@@ -698,7 +698,7 @@ mod tests {
             let traffic = if cleared {
                 Traffic::default()
             } else {
-                Traffic::new(&[u.clone(), blocker.clone()])
+                Traffic::new(&[u.clone(), blocker.clone()], &[])
             };
             let before = u.drive_speed;
             let direction = u.drive_bearing;

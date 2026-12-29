@@ -74,8 +74,8 @@ impl Terrain {
             let mut map = base.clone();
             let mut cells = HashMap::<_, Vec<_>>::new();
             for &hole in &self.holes {
-                let [x, z] = cell(hole.pos.map(|v| v - hole.radius));
-                let [u, w] = cell(hole.pos.map(|v| v + hole.radius));
+                let [x, z] = cell(hole.pos.map(|v| v - hole.radius - 2.));
+                let [u, w] = cell(hole.pos.map(|v| v + hole.radius + 2.));
                 for j in z..=w {
                     for i in x..=u {
                         cells.entry([i, j]).or_default().push(hole);
@@ -163,7 +163,7 @@ fn cell(p: Point) -> [i32; 2] {
 pub(super) type Cells = HashMap<[i32; 2], Vec<Crater>>;
 
 impl Map {
-    fn local_craters(&self, p: Point) -> &[Crater] {
+    pub(crate) fn local_craters(&self, p: Point) -> &[Crater] {
         self.damage
             .as_ref()
             .and_then(|cells| cells.get(&cell(p)))

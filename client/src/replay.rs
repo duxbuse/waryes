@@ -1,7 +1,7 @@
 //! Sample the public board and visible models each second and on captures or
 //! losses. Preserve the seat's filtered combat reports at their original ticks.
 use super::*;
-use isle_rules::{CombatEvent, Control, Outcome, Relay};
+use isle_rules::{CombatEvent, Control, Outcome, Relay, SoldierPose};
 
 pub(crate) const SEEK_SECONDS: i32 = 10;
 
@@ -15,12 +15,15 @@ pub(super) struct Frame {
     buildings: Vec<f32>,
     building_damage: std::collections::BTreeMap<usize, [f32; 4]>,
     terrain: maps::Terrain,
+    wrecks: Vec<isle_rules::Wreck>,
     defenses: Vec<isle_rules::Defense>,
     smoke: Vec<isle_rules::SmokeScreen>,
     canisters: Vec<isle_rules::SmokeCanister>,
     relay: Option<Relay>,
     zone_shift: i8,
     models: Vec<Model>,
+    // Only squads in cover need extra positions. Keep the common model small.
+    shelter: std::collections::BTreeMap<u32, Box<[SoldierPose]>>,
     command_carriers: Vec<u32>,
     interrupted: bool,
 }
@@ -116,12 +119,19 @@ impl Frame {
             buildings: s.buildings.clone(),
             building_damage: s.building_damage.clone(),
             terrain: s.terrain.clone(),
+            wrecks: s.wrecks.clone(),
             defenses: s.defenses.clone(),
             smoke: s.smoke.clone(),
             canisters: s.canisters.clone(),
             relay: s.relay.clone(),
             zone_shift: s.zone_shift,
             models,
+            shelter: s
+                .units
+                .iter()
+                .filter(|u| u.present() && !u.shelter.is_empty())
+                .map(|u| (u.id, Box::from(u.shelter.as_slice())))
+                .collect(),
             command_carriers: command_carriers(s),
             interrupted: false,
         }
@@ -153,11 +163,16 @@ impl Frame {
         s.buildings.clone_from(&self.buildings);
         s.building_damage.clone_from(&self.building_damage);
         s.terrain.clone_from(&self.terrain);
+        s.wrecks.clone_from(&self.wrecks);
         s.defenses.clone_from(&self.defenses);
         s.smoke.clone_from(&self.smoke);
         s.canisters.clone_from(&self.canisters);
         s.relay.clone_from(&self.relay);
         s.zone_shift = self.zone_shift;
+    }
+
+    fn poses(&self, id: u32) -> &[SoldierPose] {
+        self.shelter.get(&id).map_or(&[], Box::as_ref)
     }
 
     // Network samples allow a little jitter, never a long gap.
@@ -208,17 +223,39 @@ impl Frame {
                     .rem_euclid(TAU)
                     - PI,
                 landing: b.landing as f32 - a.landing as f32,
+                shelter: self
+                    .poses(a.id)
+                    .iter()
+                    .zip(next.poses(b.id))
+                    .map(|(from, to)| {
+                        let delta = Vec2::from(to.pos) - Vec2::from(from.pos);
+                        if delta.length_squared() <= limit * limit
+                            && map.segment_open(from.pos, to.pos)
+                        {
+                            delta
+                        } else {
+                            Vec2::ZERO
+                        }
+                    })
+                    .collect(),
             });
         }
     }
 
     fn project_models(&self, s: &mut State, motion: &[Motion], fraction: f32) {
         s.units.clear();
+        let still = Motion::default();
         for (i, m) in self.models.iter().enumerate() {
             if m.visible_until <= s.tick {
                 continue;
             }
-            let step = motion.get(i).copied().unwrap_or_default();
+            let step = motion.get(i).unwrap_or(&still);
+            // Move feet between samples. Posture and protection change only
+            // when they were actually recorded, just like health and morale.
+            let mut shelter = self.poses(m.id).to_vec();
+            for (pose, delta) in shelter.iter_mut().zip(&step.shelter) {
+                pose.pos = (Vec2::from(pose.pos) + *delta * fraction).into();
+            }
             // Only the displayed bearing is recorded, never a lock or target ID.
             let weapons = m
                 .turret
@@ -235,6 +272,7 @@ impl Frame {
                 kind: m.kind as usize,
                 vanguard_supply: m.vanguard_supply,
                 pos: (Vec2::from(m.pos) + step.delta * fraction).into(),
+                shelter,
                 heading: m.heading + step.turn * fraction,
                 weapons,
                 landing_ticks: (m.landing as f32 + step.landing * fraction).round() as u32,
@@ -255,9 +293,10 @@ impl Frame {
     }
 }
 
-#[derive(Default, Clone, Copy)]
+#[derive(Default)]
 struct Motion {
     next: Option<usize>,
+    shelter: Box<[Vec2]>,
     delta: Vec2,
     travel: f32,
     turn: f32,
@@ -687,6 +726,7 @@ impl Game {
                         || f.kills != s.kills
                         || f.zone_shift != s.zone_shift
                         || f.terrain != s.terrain
+                        || f.wrecks != s.wrecks
                         || f.zones
                             .iter()
                             .zip(&s.zones)
@@ -894,6 +934,49 @@ mod tests {
     }
 
     #[test]
+    fn a_scouted_wreck_appears_on_discovery_and_survives_replay_seeks() {
+        let mut g = Game::default();
+        g.launch(Room::Practice);
+        g.view.state.phase = Phase::Playing;
+        g.history(0.);
+        let wreck = isle_rules::Wreck {
+            id: 17,
+            pos: [-8600., -200.],
+            tick: 1,
+            ..default()
+        };
+        g.view.state.tick = 60 * HZ;
+        g.history(0.);
+        let discovery = g.view.state.tick + 3;
+        g.view.state.tick = discovery;
+        g.view.state.wrecks.push(wreck);
+        g.history(0.);
+        let damaged = isle_rules::Wreck { hp: 12., ..wreck };
+        g.view.state.tick += 4;
+        g.view.state.wrecks[0] = damaged;
+        g.history(0.);
+        let replacement = isle_rules::Wreck { id: 18, ..wreck };
+        g.view.state.tick += 4;
+        g.view.state.wrecks[0] = replacement;
+        g.history(0.);
+        g.view.state.tick += 120 * HZ;
+        g.history(0.);
+        g.view.connected = false;
+        g.perform(Action::Replay);
+        for (tick, expected) in [
+            (discovery + 100 * HZ, Some(&replacement)),
+            (discovery - 1, None),
+            (discovery, Some(&wreck)),
+            (discovery + 4, Some(&damaged)),
+            (discovery + 8, Some(&replacement)),
+        ] {
+            g.jump_replay(tick.into(), false);
+            assert_eq!(g.state().wrecks.first(), expected);
+            assert!(g.feedback.burns.is_empty() && g.feedback.new.is_empty());
+        }
+    }
+
+    #[test]
     fn replay_wrecks_recover_only_the_observed_pose_and_never_sound_on_seek() {
         use isle_rules::{CombatUnit, Impact};
         let mut g = crossing();
@@ -1048,6 +1131,61 @@ mod tests {
         g.view.connected = false;
         g.perform(Action::Replay);
         g.speed = 1;
+    }
+
+    #[test]
+    fn replay_interpolates_shelter_positions_and_steps_cover_on_the_sample() {
+        use isle_rules::CoverKind;
+        let mut s = State::default();
+        let mut squad = Unit {
+            id: 7,
+            kind: catalog()
+                .units
+                .iter()
+                .position(|u| u.id == "sdf_trooper")
+                .unwrap(),
+            hp: 10.,
+            pos: [-8600., -200.],
+            ..default()
+        };
+        let start = SoldierPose {
+            pos: [-8601., -201.],
+            cover: None,
+            low: false,
+        };
+        squad.shelter = vec![start; squad.soldier_count()];
+        s.units.push(squad);
+        let mut h = History::default();
+        h.push(&s, 0);
+        s.tick = HZ;
+        let end = SoldierPose {
+            pos: [-8599., -201.],
+            cover: Some(CoverKind::Wall),
+            low: true,
+        };
+        s.units[0].shelter[0] = end;
+        h.push(&s, 0);
+        s.tick = 2 * HZ;
+        s.units[0].shelter.clear();
+        h.push(&s, 0);
+        for (tick, expected) in [
+            (HZ, Some(end)),
+            (
+                HZ / 2,
+                Some(SoldierPose {
+                    pos: [-8600., -201.],
+                    ..start
+                }),
+            ),
+            (2 * HZ, None),
+            (0, Some(start)),
+        ] {
+            h.show(&s, tick.into(), false);
+            assert_eq!(
+                h.active.as_ref().unwrap().units[0].shelter.first(),
+                expected.as_ref()
+            );
+        }
     }
 
     #[test]

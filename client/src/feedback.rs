@@ -47,6 +47,7 @@ pub(super) struct Burn {
     pub kind: usize,
     pub pose: HullPose,
     pub fall: Option<AircraftFall>,
+    pub unit_id: u32,
     pub id: u32,
     pub pos: Point,
     pub age: f32,
@@ -576,6 +577,7 @@ impl Feedback {
             });
         Some(Burn {
             id: event.id,
+            unit_id: unit.id,
             pos: hit.pos,
             kind: unit.kind,
             pose,

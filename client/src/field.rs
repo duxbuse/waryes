@@ -4,6 +4,7 @@ mod atmosphere;
 mod buildings;
 mod crater;
 mod daylight;
+mod earthworks;
 mod effects;
 pub(crate) mod finish;
 mod freight;
@@ -56,7 +57,7 @@ pub(super) struct Art {
     running: muster::Running,
     freight: [[usize; 3]; 2],
     relay: [usize; 3],
-    earthworks: usize,
+    earthworks: [earthworks::Rig; 2],
     paint: Handle<finish::Surface>,
     markings: Handle<Mesh>,
     haze: Handle<Mesh>,
@@ -224,12 +225,7 @@ pub(super) fn setup(
     let freight =
         std::array::from_fn(|team| models::rolling_stock(team).map(shade).map(&mut store));
     let relay = models::relay().map(shade).map(&mut store);
-    let earthworks = chassis.len();
-    for heavy in [false, true] {
-        for ruined in [false, true] {
-            chassis.push(meshes.add(shade(models::earthwork(heavy, ruined))));
-        }
-    }
+    let earthworks = [false, true].map(|heavy| earthworks::Rig::new(heavy, &mut store));
     // The game can start in a menu. Keep a valid unlit vertex layout even
     // before the first active field frame fills this buffer.
     let mut overlay_mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::all());
@@ -602,6 +598,23 @@ fn clearance(hulls: &[Hull], eye: Vec3, id: u32, team: usize, point: Vec3) -> f3
         .fold(f32::INFINITY, f32::min)
 }
 
+// Most effects need only the point. Multi-cell launchers also supply the
+// direction of the animated tube when a shot has no visible target.
+#[derive(Clone, Copy)]
+struct Muzzle {
+    tip: Vec3,
+    forward: Vec2,
+}
+
+impl From<Vec3> for Muzzle {
+    fn from(tip: Vec3) -> Self {
+        Self {
+            tip,
+            forward: Vec2::ZERO,
+        }
+    }
+}
+
 struct Painter<'a> {
     hulls: Vec<Hull>,
     g: &'a Game,
@@ -611,7 +624,7 @@ struct Painter<'a> {
     pixel: f32,
     metres_per_pixel: f32,
     visible: Rect,
-    muzzles: HashMap<(u32, usize), Vec3>,
+    muzzles: HashMap<(u32, usize), Muzzle>,
 }
 impl<'a> Painter<'a> {
     fn begin(g: &'a Game, mesh: &mut Mesh) -> Self {
@@ -1001,7 +1014,7 @@ pub(super) fn animate(
     (g, clock): (Res<Game>, Option<Res<Time<Real>>>),
     mut commands: Commands,
     (art, mut rigs): (Res<Art>, ResMut<outline::Rigs>),
-    (mut pool, mut squads, tracks): (
+    (mut pool, mut squads, mut tracks): (
         Local<Pool>,
         Local<squads::Squads>,
         Option<ResMut<terrain::trampling::Tracks>>,
@@ -1200,11 +1213,14 @@ pub(super) fn animate(
                 continue;
             }
             let class = role(u);
-            if class.uses_icon(painter.metres_per_pixel) {
+            let icon = class.uses_icon(painter.metres_per_pixel);
+            // Keep jump jets visible just beyond the model cutoff, until
+            // the camera pulls back to a metre or more per pixel.
+            if icon && (class != models::Kind::JumpSquad || painter.metres_per_pixel >= 1.) {
                 continue;
             }
             if u.building.is_some() {
-                if class.squad() {
+                if class.squad() && !icon {
                     squads.inside(u);
                 }
                 continue;
@@ -1212,6 +1228,10 @@ pub(super) fn animate(
             let first = count;
             if class.squad() {
                 let squad = squads.update(&g, u, p / scale, dt);
+                squad.jump_wash(&g, &mut pool.air, tracks.as_deref_mut());
+                if icon {
+                    continue;
+                }
                 let mut tips = [None; 3];
                 for (part, pose, tip, contact) in squad.figures(&painter, &art, u, kind) {
                     if let Some((slot, tip)) = tip {
@@ -1228,7 +1248,7 @@ pub(super) fn animate(
                     if let Some(tip) = tip {
                         painter
                             .muzzles
-                            .insert((u.id, slot), tip + painter.eye * 1.02);
+                            .insert((u.id, slot), (tip + painter.eye * 1.02).into());
                     }
                 }
                 continue;
@@ -1262,8 +1282,9 @@ pub(super) fn animate(
                         pool.place(commands, &art, *count, part, pose);
                         *count += 1;
                     },
-                    |slot, p| {
-                        painter.muzzles.insert((u.id, slot), p + painter.eye * 1.02);
+                    |slot, mut muzzle| {
+                        muzzle.tip += painter.eye * 1.02;
+                        painter.muzzles.insert((u.id, slot), muzzle);
                     },
                 );
             };
@@ -1323,17 +1344,18 @@ pub(super) fn animate(
                 if rig.barrel.is_some() || class == models::Kind::Battery {
                     painter
                         .muzzles
-                        .insert((u.id, 0), muzzle + painter.eye * 1.02);
+                        .insert((u.id, 0), (muzzle + painter.eye * 1.02).into());
                 }
             }
             details(t, &mut pool, &mut commands, &mut painter, &mut count);
             rigs.record(&g, u, &pool.slots[first..count]);
         }
+        let mut air = std::mem::take(&mut pool.air);
         let mut place = |part, transform, tag| {
             pool.place_tagged(&mut commands, &art, count, part, transform, tag);
             count += 1;
         };
-        painter.trains(&art, &mut place);
+        painter.trains(&art, &mut air, &mut place);
         squads.fallen(&g, art.infantry.roll, &mut place);
         painter.wrecks(&art, &mut place);
         if let Some(drop) = &arrival {
@@ -1353,7 +1375,6 @@ pub(super) fn animate(
                 continue;
             }
             let p = Vec2::from(site.pos) * scale;
-            let kind = art.earthworks + 2 * usize::from(site.heavy) + usize::from(site.hp <= 0.);
             if site.size[0] * scale < painter.pixel * 6. {
                 let mut marker = painter.symbol(p, 3.5 * painter.pixel);
                 let rotation = Quat::from_rotation_y(-site.heading - std::f32::consts::FRAC_PI_2);
@@ -1373,10 +1394,10 @@ pub(super) fn animate(
             let t = Transform::from_translation(painter.ground(p))
                 .with_rotation(painter.ground_rotation(p, 2. * scale, site.heading))
                 .with_scale(earthwork_scale(site.size, site.heavy, scale));
-            pool.place(&mut commands, &art, count, kind, t);
-            count += 1;
+            art.earthworks[usize::from(site.heavy)].draw(&g, site, t, &mut place);
         }
-        painter.combat(&mut pool.air);
+        painter.combat(&mut air);
+        pool.air = air;
         if let Some(preview) = g.sight {
             painter.optics(preview);
         }

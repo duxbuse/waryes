@@ -117,18 +117,25 @@ fn fracture(board: &Board, site: usize) -> Vec<(Slab, Geometry)> {
     let half = Vec2::from(size) / (2. * board.scale);
     let pivot = point(centre, board.surface(centre));
     let mut parts: [Batch; 4] = default();
-    let source = geo.land;
-    for i in (0..source.points.len()).step_by(3) {
-        let [a, b, c] = [0, 1, 2].map(|j| Vec3::from(source.points[i + j]));
-        let mid = (a + b + c) / 3. - pivot;
-        if mid.y * board.scale < 0.65 || mid.xz().abs().cmpgt(half * 1.1).any() {
-            continue;
+    for (source, lamp) in [(geo.land, false), (geo.fire, true)] {
+        for i in (0..source.points.len()).step_by(3) {
+            let [a, b, c] = [0, 1, 2].map(|j| Vec3::from(source.points[i + j]));
+            let mid = (a + b + c) / 3. - pivot;
+            if mid.y * board.scale < 0.65 || mid.xz().abs().cmpgt(half * 1.1).any() {
+                continue;
+            }
+            let index = usize::from(mid.x > 0.) + 2 * usize::from(mid.z > 0.);
+            let part = &mut parts[index];
+            if lamp {
+                // Cut power immediately. Keep the panes as dark, opaque
+                // glass attached to the same slab until it hits the ground.
+                part.tri(a, b, c, 0x202631);
+            } else {
+                part.points.extend_from_slice(&source.points[i..i + 3]);
+                part.normals.extend_from_slice(&source.normals[i..i + 3]);
+                part.colors.extend_from_slice(&source.colors[i..i + 3]);
+            }
         }
-        let index = usize::from(mid.x > 0.) + 2 * usize::from(mid.z > 0.);
-        let part = &mut parts[index];
-        part.points.extend_from_slice(&source.points[i..i + 3]);
-        part.normals.extend_from_slice(&source.normals[i..i + 3]);
-        part.colors.extend_from_slice(&source.colors[i..i + 3]);
     }
     parts
         .into_iter()
@@ -171,6 +178,34 @@ fn fracture(board: &Board, site: usize) -> Vec<(Slab, Geometry)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_go_dark_but_stay_attached_to_the_falling_wall() {
+        let board = Board::new(0);
+        let id = board
+            .map
+            .buildings
+            .iter()
+            .position(|site| site.name == "Marlfield")
+            .unwrap();
+        let mut intact = Geometry::default();
+        board.intact_roof(&mut intact, id, id);
+        let pieces = fracture(&board, id);
+        assert!(!intact.fire.points.is_empty());
+        assert!(pieces.iter().all(|(_, geo)| geo.fire.points.is_empty()));
+        let pane = &intact.fire.points[..3];
+        assert!(pieces.iter().any(|(_, geo)| {
+            geo.land
+                .points
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .enumerate()
+                .any(|(i, tri)| {
+                    tri == pane && geo.land.colors[i * 3][..3].iter().all(|&v| v < 0.05)
+                })
+        }));
+    }
 
     #[test]
     fn a_witnessed_collapse_divides_the_original_roof_and_settles_below_the_rubble() {

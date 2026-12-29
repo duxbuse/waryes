@@ -241,6 +241,15 @@ impl UnitType {
         self.helicopter || self.category == "AIR"
     }
 
+    /// Self-propelled ground chassis, including transportable IFVs and bikes.
+    pub fn leaves_wreck(&self) -> bool {
+        self.speed > 0.
+            && !self.can_fly()
+            && self.category != "RAIL"
+            && (!self.can_be_transported || self.capacity > 0)
+            && !self.towed()
+    }
+
     /// Full airborne endurance at a constant burn, including loiter and evacuation.
     pub fn fuel_ticks(&self) -> u32 {
         const FUEL_PER_SECOND: u32 = 5;
