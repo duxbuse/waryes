@@ -27,7 +27,9 @@ fn the_score_has_its_own_slider_and_keeps_old_ambience_values() {
     assert!(shows(&g, "Music"));
     assert!(shows(&g, "01   /   Cold Abbey"));
     g.perform(Action::Track(-1));
-    assert!(shows(&g, "05   /   No Sun Tomorrow"));
+    assert!(shows(&g, "10   /   Names in Stone"));
+    g.perform(Action::Track(1));
+    assert!(shows(&g, "01   /   Cold Abbey"));
     let old = serde_json::to_value(g.settings).unwrap();
     g.perform(Action::Adjust(SCORE, -10));
     let saved = serde_json::to_value(g.settings).unwrap();

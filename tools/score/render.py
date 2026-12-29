@@ -10,23 +10,13 @@ import wave
 
 import numpy as np
 
-import abbey
+from album import SCORES
 import ensemble
-import percussion
-import procession
-import scorch
-import vigil
+from percussion import Battery
 from check import check, measure
 from mix import balance
 
 
-SCORES = {
-    1: ('Cold Abbey', 160, 70, abbey.arrange),
-    2: ('Iron Procession', 240, 112, procession.arrange),
-    3: ('Scorched Earth', 352, 168, scorch.arrange),
-    4: ('Blackwater Vigil', 180, 82, vigil.arrange),
-    5: ('No Sun Tomorrow', 320, 148, None),
-}
 CREDIT = ('VSCO 2 Community Edition by Versilian Studios / Sam Gossner and Ivy Audio / Simon Dalzell. '
           'https://versilian-studios.com/vsco-community/')
 
@@ -69,7 +59,7 @@ def write_wave(path, x):
 
 
 def master(number, parts, work, stems):
-    tracks = balance(number, parts)
+    tracks = balance(SCORES[number], parts)
     mix = sum(tracks.values())
     dest = work / 'master.wav'
     write_wave(dest, mix)
@@ -88,10 +78,10 @@ def master(number, parts, work, stems):
 
 
 def encode(number, source, output):
-    title, beats, bpm, _ = SCORES[number]
-    name = f"{number:02}-{title.lower().replace(' ', '-')}"
+    track = SCORES[number]
+    name = track.filename(number)
     tags = ['-metadata', 'artist=Stellar Siege', '-metadata', 'album=No Sun Tomorrow',
-            '-metadata', f'track={number}', '-metadata', f'title={title}',
+            '-metadata', f'track={number}', '-metadata', f'title={track.title}',
             '-metadata', f'comment={CREDIT}']
     path = output / (name + '.ogg')
     # Check a complete, tagged encode before replacing a playable asset.
@@ -101,7 +91,7 @@ def encode(number, source, output):
             'ffmpeg', '-nostdin', '-v', 'error', '-i', source, *tags,
             '-c:a', 'libvorbis', '-q:a', '6', candidate,
         ], check=True)
-        check(candidate, number, title, beats * 60 / bpm + 4)
+        check(candidate, number, track.title, track.seconds)
         candidate.replace(path)
     return name, tags
 
@@ -116,24 +106,25 @@ def main():
     parser.add_argument('--stems', action='store_true', help='Print aligned stereo WAV parts')
     parser.add_argument('--title-master', type=Path, help='Stereo master from the separate title session')
     args = parser.parse_args()
-    if args.number == 5 and not args.title_master:
-        parser.error('Track 5 needs --title-master with the 48 kHz export from Ardour.')
     args.output.mkdir(parents=True, exist_ok=True)
-    if args.number != 5:
-        with recordings(args.library) as library:
-            for number in [args.number] if args.number else range(1, 5):
-                title, beats, bpm, arrange = SCORES[number]
-                work = args.work / str(number)
-                work.mkdir(exist_ok=True, parents=True)
-                frames = round(ensemble.RATE * (beats * 60 / bpm + 4))
-                print('Performing', title, flush=True)
-                parts = ensemble.perform(number, arrange, library, frames, bpm, work / 'notes.csv')
-                parts.update(percussion.perform(number, library, frames))
-                encode(number, master(number, parts, work, args.stems), args.output)
-    if args.title_master and args.number in (None, 5):
+    numbers = [args.number] if args.number else list(SCORES)
+    if args.title_master and 5 in numbers:
         encode(5, args.title_master, args.output)
-    elif args.number is None:
-        print('Keeping the existing No Sun Tomorrow recording. Use --title-master to update it.')
+        numbers.remove(5)
+    if not numbers:
+        return
+    with recordings(args.library) as library:
+        for number in numbers:
+            track = SCORES[number]
+            work = args.work / str(number)
+            work.mkdir(exist_ok=True, parents=True)
+            frames = round(ensemble.RATE * track.seconds)
+            print('Performing', track.title, flush=True)
+            drums = Battery(library, frames, track.bpm)
+            parts = ensemble.perform(number, lambda note: track.arrange(note, drums),
+                                     library, frames, track.bpm, work / 'notes.csv')
+            parts.update(drums.parts(track))
+            encode(number, master(number, parts, work, args.stems), args.output)
 
 
 if __name__ == '__main__':

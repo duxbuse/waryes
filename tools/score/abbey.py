@@ -1,97 +1,87 @@
-"""Cold Abbey. Forty four-beat bars, with a reed hymn over the D toll."""
+"""Cold Abbey. A passacaglia in C-sharp minor for organ, bassoon and flute."""
 
-CHORDS = (
-    -38, 34, -36, -38, 39, 34, 33, -38,
-    -38, -38, 39, 34, -43, -38, 39, 33,
-    -38, 34, -43, 33, 39, -38, 34, 33,
-    -43, 39, 34, 33, -38, 39, 33, 33,
-    -38, 34, 39, 33, -38, 39, -38, -38,
-)
-HYMN = (62, 65, 63, 62, 67, 65, 61, 62, 69, 70, 67, 65, 67, 62, 63, 61)
+# The four pedal notes outline a descent from C-sharp to G-sharp.
+# On the third descent the inner voices start changing twice as fast.
+GROUND = ((37, 44, 52), (47, 42, 51), (45, 49, 52), (44, 48, 51))
+SHADOW = ((42, 49, 57), (40, 47, 56), (38, 45, 54), (44, 48, 51))
+TURN = ((45, 52, 56), (42, 49, 54), (38, 45, 54), (37, 44, 52))
+# The fifth hangs in the air. The two little steps after it land half
+# a beat early, then the whole tune plunges back beneath its first note.
+BREATH = ((0, 56, 3.08), (3, 59, .56), (3.5, 61, 2.54),
+          (6, 63, .58), (6.5, 64, 2.81), (9.25, 56, 1.92),
+          (11, 54, 1.64), (12.5, 52, 1.03), (13.5, 51, 2.44))
+RESPONSE = ((0, 49, 1.64), (1.5, 52, .64), (2, 54, 2.86),
+            (4.76, 56, 2.79), (7.5, 57, 1.56), (9, 54, 1.02),
+            (10, 50, 2.11), (12, 49, 1.89), (13.75, 48, 2.34))
+ASCENT = ((0, 61, 2.43), (2.33, 59, .74), (3, 57, 1.08), (4, 56, 2.14),
+          (6, 57, 1.64), (7.5, 61, .61), (8, 62, 2.47), (10.33, 66, .75),
+          (11, 64, .59), (11.5, 63, 1.72), (13.12, 61, 2.89))
+RESOLVE = ((0, 56, 3.11), (3, 59, .55), (3.5, 61, 4.02), (7.5, 62, 1.64),
+           (9, 57, 1.93), (10.87, 56, 1.32), (12, 49, 3.91))
 
 
-PICKUPS = {7: (65, 67), 11: (62, 65), 15: (64, 61), 19: (64, 65),
-           23: (64, 69), 27: (69, 67), 31: (64, 61)}
+def _sing(note, voice, start, melody, gain, transpose=0):
+    for off, pitch, span in melody:
+        note(voice, start + off, pitch + transpose, span, 54 if span < 1 else 66,
+             gain - (1.7 if span < 1 else 0), 'swell' if span > 2.3 else 'normal')
 
 
-def arrange(note):
-    for bar, chord in enumerate(CHORDS):
-        t, m = bar * 4, bar % 8
-        root = abs(chord)
-        third = root + 12 + (3 if chord < 0 else 4)
-        fifth = root + 19
-        full = 24 <= bar < 36
-        level = (-3, -2, -1, 0, -1)[bar // 8]
-        if bar % 8 == 0 or bar == 38:
-            # The bell sounds in its natural octave. The piano gives it a
-            # sympathetic low D underneath, shifting to A for the brass entrance.
-            key = 69 if bar == 24 else 62
-            note('TubularBells', t, key, 6.5, 82, -3 if bar == 38 else 0, 'pluck')
-            note('UprightPiano', t + .008, key - 24, 4, 73, -2, 'pluck')
-
-        # Keep the first and last two bars spare. The organ voices successively
-        # enter above the pedal, with the viola taking the inner line at the peak.
-        note('ContrabassSusNV', t, root, 3.82, 69 if full else 51,
-             level - (5 if bar >= 38 else 2), 'swell')
-        if bar == 0:
-            note('CelloEnsSusVib', t + .45, 45, 3.4, 43, -6, 'rise')
+def _ground(note, verse, chords, weight):
+    for bar, (pedal, tenor, alto) in enumerate(chords):
+        at = .12 + 16 * verse + 4 * bar
+        loud = verse in (6, 7) or (verse == 8 and bar < 2)
+        foot = 'OrganLoudPedal' if loud else 'OrganQuietPedal'
+        note(foot, at, pedal, 4.12, 60, weight - 3, 'swell')
+        if verse == 4 and bar < 2:
             continue
-        if bar == 39:
+        note('OrganQuiet', at + .07, alto, 4.06, 62, weight - 4, 'normal')
+        if verse in (0, 9) and bar < 2:
             continue
-        organ = 'OrganLoud' if full else 'OrganQuiet'
-        note(organ, t + .04, root + 12, 3.76, 60, level - 5, 'swell')
-        if bar < 24 or bar >= 36:
-            note(organ, t + .13, third, 3.54, 64, level - 4)
-        else:
-            note('ViolaEnsSusVib', t + .05, third, 3.77, 75, -5, 'swell')
-        if bar < 16 or bar >= 32:
-            note('CelloEnsSusVib', t + .08, root + 7, 3.62, 54, level - 4, 'swell')
-        if bar < 4 or bar >= 36:
-            if bar == 37:
-                note('ClarinetSus', t + .19, 63, 2.82, 46, -4, 'swell')
-                note('ClarinetSus', t + 3.1, 62, 3.49, 39, -6, 'swell')
-            continue
+        note('OrganQuiet', at + .04, tenor, 4.14, 53, weight - 6, 'swell')
+        if verse in (2, 3, 5, 6, 7):
+            # Four contrary suspensions. They resolve just before the bass moves.
+            upper = ((61, 59), (59, 54), (57, 56), (54, 51))[bar]
+            if chords is SHADOW:
+                upper = ((57, 56), (54, 52), (57, 54), (52, 51))[bar]
+            for i, key in enumerate(upper):
+                note('OrganQuiet', at + .11 + 2.58 * i, key, 2.68 if i == 0 else 1.62,
+                     53, weight - 6, 'swell')
 
-        # Answer the hymn from the other side of the room. In the central
-        # variation the strings take the fifth, then the third over the horns.
-        melody = HYMN[bar % 16]
-        if 16 <= bar < 24:
-            melody = fifth
-        elif 24 <= bar < 32:
-            melody = third + 12
-        lead = ('ClarinetSus' if bar < 8 else 'OboeSusVib' if bar < 16 else
-                'ViolaEnsSusVib' if bar < 24 else 'ViolinEnsSusVib')
-        length = (2.58, 3.11, 2.44, 2.03, 2.62, 3.22, 2.29, 2.08)[m]
-        note(lead, t + .17, melody, length, 56 if bar < 16 else 73,
-             -1 if m in (2, 5, 7) else 0, 'normal' if m % 2 else 'swell')
-        if bar < 16:
-            note('BassoonSus', t + .06, melody - 12, 3.31, 55, -6, 'swell')
-        if bar in PICKUPS:
-            # The flute anticipates the next phrase after the reed or bow lifts.
-            a, b = PICKUPS[bar]
-            note('FluteSusNV', t + 2.4, a, .67, 52, -5)
-            note('FluteSusNV', t + 3.12, b, .76, 56, -4)
-        if 9 <= bar < 24:
-            note('Harp', t + 1.51, third + 12, 1.5, 62, -7, 'pluck')
-            if bar % 2 == 0:
-                note('Harp', t + 2, root + 24, 1.35, 57, -8, 'pluck')
-        if m % 2 == 0:
-            reply = melody + (1 if melody == 61 else 3 if melody == 62 else -2)
-            note('SViolinVib' if reply >= 55 else 'CelloEnsSusVib', t + 2.79, reply, 1.11, 50, -3)
-        else:
-            note('Harp', t + 3, fifth, 1.63, 59, -4, 'pluck')
-            if bar >= 16:
-                note('Harp', t + 3.49, root + 24, 1.1, 56, -6, 'pluck')
 
-        if 16 <= bar < 32:
-            for offset, weight in ((0, -2), (1.5, -5), (2, -3), (3, -4)):
-                key = root + (7 if offset == 1.5 else 0)
-                note('CelloEnsSpic', t + offset, key if key >= 36 else key + 12,
-                     .39, 73 if full else 57, weight, 'accent')
-            if m in (3, 7):
-                note('ViolinEnsTrem', t + 1.4, root + 31, 2.46, 61, -6, 'rise')
-        if full:
-            note('FHornSus', t, root + 7, 3.42, 86, -1.5)
-            if bar >= 28:
-                note('FluteSusVib', t + .22, melody + 12, 2.32, 62, -7, 'swell')
-                note('TromboneSus', t + .07, root + 12, 3.06, 77, -5, 'swell')
+def arrange(note, drums):
+    for verse, (chords, gain) in enumerate((
+        (GROUND, -1), (SHADOW, -1), (GROUND, 0), (SHADOW, 0), (TURN, -2),
+        (SHADOW, -1), (GROUND, 0), (SHADOW, 1), (GROUND, 0), (TURN, -1),
+    )):
+        _ground(note, verse, chords, gain)
+
+    _sing(note, 'OrganQuiet', .16, BREATH, 2)
+    _sing(note, 'BassoonVib', 15.95, RESPONSE, 1)
+    _sing(note, 'FluteSusNV', 23.69, ((0, 69, 4.1), (4, 68, 4.27)), -3)
+    _sing(note, 'FluteSusNV', 32.12, BREATH, 1, 12)
+    _sing(note, 'OrganQuiet', 32.2, BREATH, -4)
+    _sing(note, 'BassoonSus', 40.2, ((0, 45, 3.26), (3, 47, 1.17), (4, 48, 4)), -4)
+    _sing(note, 'OrganQuiet', 48.21, RESPONSE, 1, 12)
+    _sing(note, 'BassoonVib', 47.85, ((0, 42, 5.81), (5.67, 44, 2.92),
+                                     (8.46, 45, 3.8), (12, 44, 4.1)), -2)
+
+    # Leave the two soloists on opposite sides of the pedal. The bassoon
+    # climbs through the missing middle voice before the principal enters.
+    _sing(note, 'BassoonVib', 63.92, ASCENT, 1, -12)
+    _sing(note, 'FluteSusNV', 66.16, ((0, 64, 4.32), (4.18, 66, 3.86),
+                                     (8, 62, 2.72), (10.61, 61, 3.6)), -2)
+    _sing(note, 'OrganQuiet', 80.07, RESPONSE, 1, 12)
+    _sing(note, 'BassoonSus', 86.82, ((0, 40, 1.46), (1.3, 42, 1.98),
+                                     (3.14, 45, 2.2), (5.25, 44, 4.88)), -2)
+    note('OrganLoud', 92.08, 51, 5.2, 58, -5, 'rise')
+    _sing(note, 'OrganLoud', 96.14, BREATH, 0)
+    _sing(note, 'FluteExpVib', 96.22, BREATH, -2, 12)
+    _sing(note, 'BassoonVib', 112.13, RESPONSE, 1)
+    _sing(note, 'OrganLoud', 112.23, RESPONSE, -3, 12)
+    _sing(note, 'FluteSusNV', 117.69, ((0, 68, 2.37), (2.23, 69, 3.97),
+                                       (6.11, 66, 2.43), (8.4, 63, 2.17)), -1)
+    _sing(note, 'BassoonVib', 128.18, BREATH, 1)
+    _sing(note, 'OrganQuiet', 128.14, BREATH, -3)
+    _sing(note, 'OrganQuiet', 144.18, RESOLVE, 1)
+    _sing(note, 'FluteSusNV', 147.72, ((0, 61, 3.96), (3.83, 62, 4.41),
+                                       (8.11, 61, 4.04)), -2)

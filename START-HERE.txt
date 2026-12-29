@@ -233,7 +233,7 @@ minimap marks recent threats. Click a flag capture or loss to see the flag.
 Settings > Gameplay > Reduce flashes dims combat effects.
 Up close, moving vehicles raise dust. A confirmed ground vehicle loss
 leaves smoke, debris and a fading wreck. Low quality hides these details.
-Under Settings, the arrows beside the song title cycle through five tracks.
+Under Settings, the arrows beside the song title cycle through ten tracks.
 Music sets the score volume. It dips under nearby fire and commander alerts.
 Under Settings > Audio, Ambience controls the wind. Sound effects controls
 engines, aircraft, gunfire, order sounds and alerts. Zoom in near a fight

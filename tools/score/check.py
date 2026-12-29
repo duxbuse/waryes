@@ -6,6 +6,8 @@ from pathlib import Path
 
 import numpy as np
 
+from album import SCORES
+
 
 def measure(path):
     output = subprocess.run([
@@ -39,9 +41,7 @@ def check(path, track, title, seconds):
 
 if __name__ == '__main__':
     music = Path(__file__).resolve().parents[2] / 'client/music'
-    tracks = [('Cold Abbey', 160, 70), ('Iron Procession', 240, 112),
-              ('Scorched Earth', 352, 168), ('Blackwater Vigil', 180, 82),
-              ('No Sun Tomorrow', 320, 148)]
-    for number, (title, beats, bpm) in enumerate(tracks, 1):
-        check(music / f"{number:02}-{title.lower().replace(' ', '-')}.ogg",
-              number, title, beats * 60 / bpm + 4)
+    expected = {track.filename(i) + '.ogg' for i, track in SCORES.items()}
+    assert {path.name for path in music.glob('*.ogg')} == expected
+    for number, track in SCORES.items():
+        check(music / (track.filename(number) + '.ogg'), number, track.title, track.seconds)

@@ -17,29 +17,16 @@ DESKS = {
     'Clarinets': (111, 13900, .60),
     'Oboe': (156, 13100, .63),
     'Flutes': (195, 14300, .67),
-    'French horns': (64, 12900, .68),
-    'Trumpets': (138, 12600, .71),
-    'Low brass': (42, 11800, .62),
+    'French horns': (64, 8500, .68),
+    'Trumpets': (138, 4900, .46),
+    'Low brass': (42, 8500, .62),
     'Pipe organ': (82, 12400, .61),
     'Harp': (56, 14600, .43),
-    'Upright piano': (39, 15200, .42),
+    'Upright piano': (39, 6200, .42),
     'Bells': (158, 12900, .65),
     'Timpani and drum': (32, 10700, .43),
     'Field snare': (149, 14000, .61),
-    'Cymbals and gong': (94, 15300, .48),
-}
-
-# Room return and linear faders for each cue. Relative dynamics within each
-# desk come from the score. The percussion stems share a peak reference.
-FADERS = {
-    1: (.56, {'Timpani and drum': .70, 'Cymbals and gong': .26, 'Bells': .84,
-              'Pipe organ': .81, 'Double basses': 1.03, 'Violins': 1.13, 'Cellos': 1.14}),
-    2: (.48, {'Timpani and drum': .52, 'Cymbals and gong': .38, 'Field snare': .41,
-              'Double basses': 1.27, 'Cellos': 1.29, 'Violins': 1.21}),
-    3: (.43, {'Timpani and drum': .54, 'Cymbals and gong': .37, 'Field snare': .35,
-              'Double basses': 1.38, 'Cellos': 1.44, 'Violas': 1.26, 'Violins': 1.32}),
-    4: (.55, {'Timpani and drum': .35, 'Harp': .84, 'Upright piano': .93,
-              'Double basses': 1.34, 'Cellos': 1.05, 'Bells': .92, 'Clarinets': .88}),
+    'Cymbals and gong': (94, 4800, .48),
 }
 
 
@@ -89,29 +76,34 @@ def dynamics(audio, size, ceiling, ratio, release, peak=False):
     return np.interp(np.arange(len(audio)) / size, np.arange(len(trim)), trim).astype('f')
 
 
-def balance(number, parts):
-    room, faders = FADERS[number]
+def balance(track, parts):
+    """Shared stage, dark room return and one gain envelope for all desks."""
     send = np.zeros_like(next(iter(parts.values())))
     tracks = {}
-    for name, (low, high, reverb) in DESKS.items():
-        if name not in parts:
-            continue
-        x = parts[name] * faders.get(name, 1.)
-        eq = ''
+    for name, x in parts.items():
+        low, high, depth = DESKS[name]
         if name in ('Timpani and drum', 'Field snare', 'Cymbals and gong'):
-            x = np.tanh(2 * x) / 2
-        if name in ('Cellos', 'Violas', 'Violins', 'Lead violin', 'Trumpets', 'Oboe'):
-            eq = ',equalizer=f=2910:t=o:w=1.3:g=-1.6'
+            x = np.tanh(2.4 * x) / 2.4
+        eq = ''
+        if name in ('Cellos', 'Low brass', 'Pipe organ'):
+            eq = ',equalizer=f=330:t=o:w=1.25:g=-1.7'
+        if name in ('Lead violin', 'Trumpets'):
+            eq = ',equalizer=f=3200:t=o:w=1.3:g=-3'
+        if name == 'Double basses':
+            eq = ',equalizer=f=112:t=o:w=1.1:g=-1.3'
         tracks[name] = filter_audio(x, low, high, eq)
-        send += tracks[name] * reverb
-    if parts.keys() != tracks.keys():
-        raise ValueError(f'Unmixed section: {parts.keys() - tracks.keys()}')
-    tracks['Concert hall'] = hall(send) * room
+        send += tracks[name] * depth
+    wet = hall(send)
+    room = wet * track.hall
+    for delay, gain in [(171, .24), (279, -.16), (416, .12)]:
+        offset = round(delay * RATE / 1000)
+        room[offset:] += wet[:-offset, ::-1] * gain * track.hall
+    tracks['Concert hall'] = room
     total = sum(tracks.values())
-    gain = dynamics(total, 960, .071, 1.65, .39)
-    gain *= dynamics(total, 120, .285, 4, .075, peak=True)
-    gain[:480] *= np.linspace(0, 1, 480)
-    gain[-3*RATE:] *= np.linspace(1, 0, 3*RATE) ** 2
+    gain = dynamics(total, 960, .093, 1.35, .51)
+    gain *= dynamics(total, 144, .27, 5, .092, peak=True)
+    gain[:960] *= np.linspace(0, 1, 960)
+    gain[-3 * RATE:] *= np.linspace(1, 0, 3 * RATE) ** 2
     for part in tracks.values():
         part *= gain[:, None]
     return tracks

@@ -4,7 +4,7 @@ use super::{Arc, Ordering, RATE};
 use lewton::inside_ogg::OggStreamReader;
 use std::{io::Cursor, sync::atomic::AtomicUsize};
 
-const SONGS: [(&str, &[u8]); 5] = [
+const SONGS: [(&str, &[u8]); 10] = [
     (
         "Cold Abbey",
         include_bytes!("../../music/01-cold-abbey.ogg"),
@@ -24,6 +24,20 @@ const SONGS: [(&str, &[u8]); 5] = [
     (
         "No Sun Tomorrow",
         include_bytes!("../../music/05-no-sun-tomorrow.ogg"),
+    ),
+    (
+        "The Hollow City",
+        include_bytes!("../../music/06-the-hollow-city.ogg"),
+    ),
+    (
+        "The Last Convoy",
+        include_bytes!("../../music/07-the-last-convoy.ogg"),
+    ),
+    ("Red Wake", include_bytes!("../../music/08-red-wake.ogg")),
+    ("Ashfall", include_bytes!("../../music/09-ashfall.ogg")),
+    (
+        "Names in Stone",
+        include_bytes!("../../music/10-names-in-stone.ogg"),
     ),
 ];
 
