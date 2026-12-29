@@ -42,6 +42,7 @@
   "voices": {
     "sdf": {
       "accent": "canadian",
+      "speaker": "sdf_skywatch",
       "lines": {
         "copy": [
           "Sky watch, eyes up.",

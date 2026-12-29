@@ -45,6 +45,7 @@
   "voices": {
     "sdf": {
       "accent": "canadian",
+      "speaker": "sdf_nova_aa_ace",
       "lines": {
         "copy": [
           "Nova lead, heard you.",

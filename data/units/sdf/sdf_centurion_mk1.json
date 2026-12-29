@@ -46,6 +46,7 @@
   "voices": {
     "sdf": {
       "accent": "british",
+      "speaker": "sdf_centurion_mk1",
       "lines": {
         "copy": [
           "Old Centurion, orders received.",

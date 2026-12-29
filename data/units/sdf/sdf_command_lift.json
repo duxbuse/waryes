@@ -48,6 +48,7 @@
   "voices": {
     "sdf": {
       "accent": "irish",
+      "speaker": "sdf_command_lift",
       "lines": {
         "copy": [
           "Command flight, message clear.",

@@ -39,6 +39,7 @@
   "voices": {
     "sdf": {
       "accent": "scottish",
+      "speaker": "sdf_scout_carrier",
       "lines": {
         "copy": [
           "Scout transport, message received.",

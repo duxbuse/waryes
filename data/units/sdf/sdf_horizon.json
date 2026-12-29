@@ -52,6 +52,7 @@
   "voices": {
     "sdf": {
       "accent": "australian",
+      "speaker": "sdf_horizon",
       "lines": {
         "copy": [
           "Horizon radar, reading you.",

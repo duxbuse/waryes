@@ -49,6 +49,7 @@
   "voices": {
     "sdf": {
       "accent": "british",
+      "speaker": "sdf_nova_fighter_bomber",
       "lines": {
         "copy": [
           "Nova bomber acknowledges.",

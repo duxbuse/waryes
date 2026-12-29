@@ -53,6 +53,7 @@
   "voices": {
     "sdf": {
       "accent": "scottish",
+      "speaker": "sdf_wheeled_apc_mk2",
       "lines": {
         "copy": [
           "Laser carrier on the net.",

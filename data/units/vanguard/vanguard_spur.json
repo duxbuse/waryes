@@ -61,6 +61,7 @@
   "voices": {
     "vanguard": {
       "accent": "swedish",
+      "speaker": "vanguard_spur",
       "lines": {
         "copy": [
           "Spur bike ready.",

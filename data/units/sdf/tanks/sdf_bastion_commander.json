@@ -45,6 +45,7 @@
   "voices": {
     "sdf": {
       "accent": "scottish",
+      "speaker": "sdf_bastion_commander",
       "lines": {
         "copy": [
           "Bastion command, received.",

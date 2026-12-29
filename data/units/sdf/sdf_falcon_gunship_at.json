@@ -52,6 +52,7 @@
   "voices": {
     "sdf": {
       "accent": "irish",
+      "speaker": "sdf_falcon_gunship_at",
       "lines": {
         "copy": [
           "Falcon hunter has it.",

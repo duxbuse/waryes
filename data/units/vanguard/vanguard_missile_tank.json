@@ -52,6 +52,7 @@
   "voices": {
     "vanguard": {
       "accent": "slavic",
+      "speaker": "vanguard_missile_tank",
       "lines": {
         "copy": [
           "Missile tank on standby.",

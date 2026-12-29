@@ -40,6 +40,7 @@
   "voices": {
     "sdf": {
       "accent": "scottish",
+      "speaker": "sdf_hwt_lascannon",
       "lines": {
         "copy": [
           "Laser team, fully charged.",

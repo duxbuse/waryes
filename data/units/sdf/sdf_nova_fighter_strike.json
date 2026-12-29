@@ -49,6 +49,7 @@
   "voices": {
     "sdf": {
       "accent": "australian",
+      "speaker": "sdf_nova_fighter_strike",
       "lines": {
         "copy": [
           "Strike fighter, copy that.",

@@ -46,6 +46,7 @@
   "voices": {
     "sdf": {
       "accent": "british",
+      "speaker": "sdf_scout_walker",
       "lines": {
         "copy": [
           "Walker here. Go ahead.",

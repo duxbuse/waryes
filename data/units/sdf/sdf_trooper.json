@@ -46,6 +46,7 @@
   "voices": {
     "sdf": {
       "accent": "australian",
+      "speaker": "sdf_trooper",
       "lines": {
         "copy": [
           "Rifle squad, got it.",

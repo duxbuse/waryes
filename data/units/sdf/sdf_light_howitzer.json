@@ -48,6 +48,7 @@
   "voices": {
     "sdf": {
       "accent": "australian",
+      "speaker": "sdf_light_howitzer",
       "lines": {
         "copy": [
           "Light howitzer standing by.",

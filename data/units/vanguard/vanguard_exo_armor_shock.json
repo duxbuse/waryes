@@ -41,6 +41,7 @@
   "voices": {
     "vanguard": {
       "accent": "swedish",
+      "speaker": "vanguard_exo_armor_shock",
       "lines": {
         "copy": [
           "Hammer suit ready.",

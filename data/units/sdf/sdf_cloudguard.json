@@ -50,6 +50,7 @@
   "voices": {
     "sdf": {
       "accent": "australian",
+      "speaker": "sdf_cloudguard",
       "lines": {
         "copy": [
           "Cloud guard, watching the skies.",

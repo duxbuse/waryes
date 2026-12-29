@@ -54,6 +54,7 @@
   "voices": {
     "sdf": {
       "accent": "south_african",
+      "speaker": "sdf_skyfortress_bomber",
       "lines": {
         "copy": [
           "Heavy bomber, understood.",

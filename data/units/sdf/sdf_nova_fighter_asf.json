@@ -49,6 +49,7 @@
   "voices": {
     "sdf": {
       "accent": "scottish",
+      "speaker": "sdf_nova_fighter_asf",
       "lines": {
         "copy": [
           "Nova fighter, reading clear.",

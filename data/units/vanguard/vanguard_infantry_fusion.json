@@ -46,6 +46,7 @@
   "voices": {
     "vanguard": {
       "accent": "slavic",
+      "speaker": "vanguard_infantry_fusion",
       "lines": {
         "copy": [
           "Fusion squad standing by.",

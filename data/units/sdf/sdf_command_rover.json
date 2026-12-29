@@ -46,6 +46,7 @@
   "voices": {
     "sdf": {
       "accent": "canadian",
+      "speaker": "sdf_command_rover",
       "lines": {
         "copy": [
           "Command rover copies.",

@@ -53,6 +53,7 @@
   "voices": {
     "sdf": {
       "accent": "irish",
+      "speaker": "sdf_vortex_missile",
       "lines": {
         "copy": [
           "Vortex crew has the coordinates.",

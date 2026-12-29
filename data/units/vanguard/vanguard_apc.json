@@ -46,6 +46,7 @@
   "voices": {
     "vanguard": {
       "accent": "slavic",
+      "speaker": "vanguard_apc",
       "lines": {
         "copy": [
           "Carrier crew listening.",

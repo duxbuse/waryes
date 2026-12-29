@@ -46,6 +46,7 @@
   "voices": {
     "vanguard": {
       "accent": "russian",
+      "speaker": "vanguard_storm_transport",
       "lines": {
         "copy": [
           "Storm transport copies.",

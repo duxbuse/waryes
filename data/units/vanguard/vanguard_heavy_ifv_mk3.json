@@ -57,6 +57,7 @@
   "voices": {
     "vanguard": {
       "accent": "swedish",
+      "speaker": "vanguard_heavy_ifv_mk3",
       "lines": {
         "copy": [
           "Pike carrier copies.",

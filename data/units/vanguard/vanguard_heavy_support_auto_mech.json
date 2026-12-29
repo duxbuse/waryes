@@ -46,6 +46,7 @@
   "voices": {
     "vanguard": {
       "accent": "russian",
+      "speaker": "vanguard_heavy_support_auto_mech",
       "lines": {
         "copy": [
           "Gun section copies.",

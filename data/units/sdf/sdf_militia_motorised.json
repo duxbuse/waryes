@@ -40,6 +40,7 @@
   "voices": {
     "sdf": {
       "accent": "south_african",
+      "speaker": "sdf_militia_motorised",
       "lines": {
         "copy": [
           "Road militia standing by.",

@@ -54,6 +54,7 @@
   "voices": {
     "sdf": {
       "accent": "australian",
+      "speaker": "sdf_skyfortress_destroyer",
       "lines": {
         "copy": [
           "Flying fortress, orders clear.",

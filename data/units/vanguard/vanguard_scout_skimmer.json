@@ -37,6 +37,7 @@
   "voices": {
     "vanguard": {
       "accent": "russian",
+      "speaker": "vanguard_scout_skimmer",
       "lines": {
         "copy": [
           "Scout shuttle ready.",

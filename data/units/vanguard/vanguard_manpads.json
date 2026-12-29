@@ -39,6 +39,7 @@
   "voices": {
     "vanguard": {
       "accent": "russian",
+      "speaker": "vanguard_manpads",
       "lines": {
         "copy": [
           "Missile team watching the sky.",

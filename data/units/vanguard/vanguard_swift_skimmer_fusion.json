@@ -45,6 +45,7 @@
   "voices": {
     "vanguard": {
       "accent": "slavic",
+      "speaker": "vanguard_swift_skimmer_fusion",
       "lines": {
         "copy": [
           "Swift fusion standing by.",

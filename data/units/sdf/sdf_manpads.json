@@ -39,6 +39,7 @@
   "voices": {
     "sdf": {
       "accent": "irish",
+      "speaker": "sdf_manpads",
       "lines": {
         "copy": [
           "Shoulder launcher, standing by.",

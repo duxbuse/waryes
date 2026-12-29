@@ -46,6 +46,7 @@
   "voices": {
     "sdf": {
       "accent": "canadian",
+      "speaker": "sdf_rocket_team",
       "lines": {
         "copy": [
           "Rocket team with you.",

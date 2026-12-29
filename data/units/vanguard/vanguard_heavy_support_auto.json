@@ -46,6 +46,7 @@
   "voices": {
     "vanguard": {
       "accent": "slavic",
+      "speaker": "vanguard_heavy_support_auto",
       "lines": {
         "copy": [
           "Heavy rifle team ready.",

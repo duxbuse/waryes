@@ -48,6 +48,7 @@
   "voices": {
     "vanguard": {
       "accent": "finnish",
+      "speaker": "vanguard_ion_battery",
       "lines": {
         "copy": [
           "Ion battery ready.",

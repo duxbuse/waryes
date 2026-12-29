@@ -56,6 +56,7 @@
   "voices": {
     "vanguard": {
       "accent": "russian",
+      "speaker": "vanguard_jetpack_assault",
       "lines": {
         "copy": [
           "Assault jumpers ready.",

@@ -39,6 +39,7 @@
   "voices": {
     "sdf": {
       "accent": "irish",
+      "speaker": "sdf_orbital_lance_strike",
       "lines": {
         "copy": [
           "Orbital control has your signal.",

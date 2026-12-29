@@ -46,6 +46,7 @@
   "voices": {
     "vanguard": {
       "accent": "slavic",
+      "speaker": "vanguard_infantry_mech",
       "lines": {
         "copy": [
           "Mechanized rifles here.",

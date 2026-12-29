@@ -52,6 +52,7 @@
   "voices": {
     "sdf": {
       "accent": "irish",
+      "speaker": "sdf_bastion_mbt_siege",
       "lines": {
         "copy": [
           "Siege tank, loud and clear.",

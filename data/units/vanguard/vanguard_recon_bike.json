@@ -45,6 +45,7 @@
   "voices": {
     "vanguard": {
       "accent": "swedish",
+      "speaker": "vanguard_recon_bike",
       "lines": {
         "copy": [
           "Scout bike receiving.",

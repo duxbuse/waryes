@@ -52,6 +52,7 @@
   "voices": {
     "vanguard": {
       "accent": "swedish",
+      "speaker": "vanguard_zenith",
       "lines": {
         "copy": [
           "Zenith radar online.",

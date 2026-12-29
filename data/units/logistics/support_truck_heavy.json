@@ -43,6 +43,7 @@
   "voices": {
     "sdf": {
       "accent": "british",
+      "speaker": "sdf_support_truck_heavy",
       "lines": {
         "copy": [
           "Heavy freight, understood.",
@@ -83,6 +84,7 @@
     },
     "vanguard": {
       "accent": "finnish",
+      "speaker": "vanguard_support_truck_heavy",
       "lines": {
         "copy": [
           "Heavy freight copies.",

@@ -48,6 +48,7 @@
   "voices": {
     "sdf": {
       "accent": "scottish",
+      "speaker": "sdf_field_gun_bombast",
       "lines": {
         "copy": [
           "Field gun, orders clear.",

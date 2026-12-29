@@ -40,6 +40,7 @@
   "voices": {
     "sdf": {
       "accent": "british",
+      "speaker": "sdf_militia",
       "lines": {
         "copy": [
           "Local militia, understood.",

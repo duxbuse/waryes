@@ -56,6 +56,7 @@
   "voices": {
     "vanguard": {
       "accent": "finnish",
+      "speaker": "vanguard_jetpack_squad",
       "lines": {
         "copy": [
           "Jump squad copies.",

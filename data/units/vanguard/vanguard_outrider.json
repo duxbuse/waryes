@@ -44,6 +44,7 @@
   "voices": {
     "vanguard": {
       "accent": "russian",
+      "speaker": "vanguard_outrider",
       "lines": {
         "copy": [
           "Outrider checking in.",

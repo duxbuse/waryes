@@ -40,6 +40,7 @@
   "voices": {
     "sdf": {
       "accent": "british",
+      "speaker": "sdf_stormtrooper",
       "lines": {
         "copy": [
           "Shock troops standing by.",

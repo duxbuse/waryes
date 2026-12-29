@@ -38,6 +38,7 @@
   "voices": {
     "sdf": {
       "accent": "irish",
+      "speaker": "sdf_armored_transport",
       "lines": {
         "copy": [
           "Armoured transport, understood.",

@@ -57,6 +57,7 @@
   "voices": {
     "sdf": {
       "accent": "canadian",
+      "speaker": "sdf_barrage_launcher",
       "lines": {
         "copy": [
           "Barrage has the grid.",

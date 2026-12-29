@@ -39,6 +39,7 @@
   "voices": {
     "sdf": {
       "accent": "canadian",
+      "speaker": "sdf_transport_truck",
       "lines": {
         "copy": [
           "Troop truck, roger that.",

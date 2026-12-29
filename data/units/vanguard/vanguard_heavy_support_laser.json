@@ -45,6 +45,7 @@
   "voices": {
     "vanguard": {
       "accent": "finnish",
+      "speaker": "vanguard_heavy_support_laser",
       "lines": {
         "copy": [
           "Laser team listening.",

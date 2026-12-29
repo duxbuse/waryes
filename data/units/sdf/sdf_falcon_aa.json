@@ -48,6 +48,7 @@
   "voices": {
     "sdf": {
       "accent": "australian",
+      "speaker": "sdf_falcon_aa",
       "lines": {
         "copy": [
           "Falcon air cover, copy.",

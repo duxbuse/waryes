@@ -40,6 +40,7 @@
   "voices": {
     "sdf": {
       "accent": "south_african",
+      "speaker": "sdf_hwt_missile_mech",
       "lines": {
         "copy": [
           "Mobile missile section ready.",

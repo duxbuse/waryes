@@ -48,6 +48,7 @@
   "voices": {
     "vanguard": {
       "accent": "slavic",
+      "speaker": "vanguard_hunter_command",
       "lines": {
         "copy": [
           "Hunter command here.",

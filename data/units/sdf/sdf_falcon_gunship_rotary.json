@@ -51,6 +51,7 @@
   "voices": {
     "sdf": {
       "accent": "canadian",
+      "speaker": "sdf_falcon_gunship_rotary",
       "lines": {
         "copy": [
           "Falcon gun crew ready.",

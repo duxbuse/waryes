@@ -49,6 +49,7 @@
   "voices": {
     "sdf": {
       "accent": "british",
+      "speaker": "sdf_field_gun_heavy_lascannon",
       "lines": {
         "copy": [
           "Heavy laser crew listening.",

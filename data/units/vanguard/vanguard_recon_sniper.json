@@ -45,6 +45,7 @@
   "voices": {
     "vanguard": {
       "accent": "slavic",
+      "speaker": "vanguard_recon_sniper",
       "lines": {
         "copy": [
           "Sniper listening.",

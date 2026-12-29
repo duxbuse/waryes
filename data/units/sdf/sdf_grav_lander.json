@@ -45,6 +45,7 @@
   "voices": {
     "sdf": {
       "accent": "south_african",
+      "speaker": "sdf_grav_lander",
       "lines": {
         "copy": [
           "Lander crew, understood.",

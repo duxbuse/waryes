@@ -46,6 +46,7 @@
   "voices": {
     "sdf": {
       "accent": "british",
+      "speaker": "sdf_engineer",
       "lines": {
         "copy": [
           "Engineers, job understood.",

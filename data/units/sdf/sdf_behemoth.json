@@ -69,6 +69,7 @@
   "voices": {
     "sdf": {
       "accent": "canadian",
+      "speaker": "sdf_behemoth",
       "lines": {
         "copy": [
           "Behemoth copies all.",

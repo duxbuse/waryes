@@ -38,6 +38,7 @@
   "voices": {
     "sdf": {
       "accent": "scottish",
+      "speaker": "sdf_command_squad",
       "lines": {
         "copy": [
           "Command squad standing by.",

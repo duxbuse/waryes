@@ -57,6 +57,7 @@
   "voices": {
     "sdf": {
       "accent": "scottish",
+      "speaker": "sdf_tremor_cannon",
       "lines": {
         "copy": [
           "Tremor battery, grid received.",

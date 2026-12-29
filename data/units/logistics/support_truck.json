@@ -43,6 +43,7 @@
   "voices": {
     "sdf": {
       "accent": "scottish",
+      "speaker": "sdf_support_truck",
       "lines": {
         "copy": [
           "Supply truck, orders received.",
@@ -83,6 +84,7 @@
     },
     "vanguard": {
       "accent": "russian",
+      "speaker": "vanguard_support_truck",
       "lines": {
         "copy": [
           "Supply truck here.",

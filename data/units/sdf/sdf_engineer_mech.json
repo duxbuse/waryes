@@ -46,6 +46,7 @@
   "voices": {
     "sdf": {
       "accent": "south_african",
+      "speaker": "sdf_engineer_mech",
       "lines": {
         "copy": [
           "Mechanised engineers ready.",

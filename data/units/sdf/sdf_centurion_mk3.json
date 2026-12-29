@@ -58,6 +58,7 @@
   "voices": {
     "sdf": {
       "accent": "south_african",
+      "speaker": "sdf_centurion_mk3",
       "lines": {
         "copy": [
           "Centurion assault crew listening.",

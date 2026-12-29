@@ -46,6 +46,7 @@
   "voices": {
     "sdf": {
       "accent": "scottish",
+      "speaker": "sdf_sniper_team",
       "lines": {
         "copy": [
           "Sniper team. Read you.",

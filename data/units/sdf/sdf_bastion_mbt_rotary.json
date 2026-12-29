@@ -52,6 +52,7 @@
   "voices": {
     "sdf": {
       "accent": "australian",
+      "speaker": "sdf_bastion_mbt_rotary",
       "lines": {
         "copy": [
           "Rotary crew, all set.",

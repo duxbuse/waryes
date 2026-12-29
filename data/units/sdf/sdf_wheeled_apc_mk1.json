@@ -47,6 +47,7 @@
   "voices": {
     "sdf": {
       "accent": "canadian",
+      "speaker": "sdf_wheeled_apc_mk1",
       "lines": {
         "copy": [
           "Light carrier, message clear.",

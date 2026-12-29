@@ -45,6 +45,7 @@
   "voices": {
     "vanguard": {
       "accent": "swedish",
+      "speaker": "vanguard_talon_aa_ace",
       "lines": {
         "copy": [
           "Talon ace listening.",

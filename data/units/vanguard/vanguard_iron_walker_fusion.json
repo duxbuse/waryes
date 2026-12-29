@@ -51,6 +51,7 @@
   "voices": {
     "vanguard": {
       "accent": "slavic",
+      "speaker": "vanguard_iron_walker_fusion",
       "lines": {
         "copy": [
           "Fusion walker receiving.",

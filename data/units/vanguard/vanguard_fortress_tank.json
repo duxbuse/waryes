@@ -57,6 +57,7 @@
   "voices": {
     "vanguard": {
       "accent": "slavic",
+      "speaker": "vanguard_fortress_tank",
       "lines": {
         "copy": [
           "Fortress crew here.",

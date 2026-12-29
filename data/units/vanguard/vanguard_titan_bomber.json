@@ -42,6 +42,7 @@
   "voices": {
     "vanguard": {
       "accent": "slavic",
+      "speaker": "vanguard_titan_bomber",
       "lines": {
         "copy": [
           "Titan bomber ready.",

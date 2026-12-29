@@ -59,6 +59,7 @@
   "voices": {
     "sdf": {
       "accent": "british",
+      "speaker": "sdf_wheeled_apc_mk3",
       "lines": {
         "copy": [
           "Heavy wheeled carrier, received.",

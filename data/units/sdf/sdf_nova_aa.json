@@ -45,6 +45,7 @@
   "voices": {
     "sdf": {
       "accent": "irish",
+      "speaker": "sdf_nova_aa",
       "lines": {
         "copy": [
           "Nova air patrol, understood.",

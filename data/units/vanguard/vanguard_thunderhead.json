@@ -57,6 +57,7 @@
   "voices": {
     "vanguard": {
       "accent": "swedish",
+      "speaker": "vanguard_thunderhead",
       "lines": {
         "copy": [
           "Thunderhead battery listening.",

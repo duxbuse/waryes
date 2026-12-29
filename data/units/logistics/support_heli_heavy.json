@@ -42,6 +42,7 @@
   "voices": {
     "sdf": {
       "accent": "irish",
+      "speaker": "sdf_support_heli_heavy",
       "lines": {
         "copy": [
           "Heavy lift, instructions received.",
@@ -82,6 +83,7 @@
     },
     "vanguard": {
       "accent": "swedish",
+      "speaker": "vanguard_support_heli_heavy",
       "lines": {
         "copy": [
           "Heavy lift standing by.",

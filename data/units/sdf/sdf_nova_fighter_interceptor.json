@@ -49,6 +49,7 @@
   "voices": {
     "sdf": {
       "accent": "south_african",
+      "speaker": "sdf_nova_fighter_interceptor",
       "lines": {
         "copy": [
           "Nova here. Reading you clearly.",

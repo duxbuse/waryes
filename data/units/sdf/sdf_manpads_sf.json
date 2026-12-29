@@ -39,6 +39,7 @@
   "voices": {
     "sdf": {
       "accent": "scottish",
+      "speaker": "sdf_manpads_sf",
       "lines": {
         "copy": [
           "Special air team, received.",

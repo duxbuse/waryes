@@ -52,6 +52,7 @@
   "voices": {
     "sdf": {
       "accent": "australian",
+      "speaker": "sdf_mortar_team",
       "lines": {
         "copy": [
           "Mortar team has the grid.",

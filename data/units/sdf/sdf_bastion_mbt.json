@@ -52,6 +52,7 @@
   "voices": {
     "sdf": {
       "accent": "british",
+      "speaker": "sdf_bastion_mbt",
       "lines": {
         "copy": [
           "Bastion here. Understood.",

@@ -49,6 +49,7 @@
   "voices": {
     "sdf": {
       "accent": "irish",
+      "speaker": "sdf_skysweeper",
       "lines": {
         "copy": [
           "Sky sweeper, guns ready.",

@@ -46,6 +46,7 @@
   "voices": {
     "sdf": {
       "accent": "south_african",
+      "speaker": "sdf_trooper_airborne",
       "lines": {
         "copy": [
           "Airborne rifles standing by.",

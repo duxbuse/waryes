@@ -45,6 +45,7 @@
   "voices": {
     "vanguard": {
       "accent": "slavic",
+      "speaker": "vanguard_command_skimmer",
       "lines": {
         "copy": [
           "Mobile command copies.",

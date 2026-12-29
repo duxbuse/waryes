@@ -48,6 +48,7 @@
   "voices": {
     "vanguard": {
       "accent": "swedish",
+      "speaker": "vanguard_raven_aa",
       "lines": {
         "copy": [
           "Raven air guard ready.",

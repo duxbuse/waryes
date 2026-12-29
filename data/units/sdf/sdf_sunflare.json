@@ -48,6 +48,7 @@
   "voices": {
     "sdf": {
       "accent": "irish",
+      "speaker": "sdf_sunflare",
       "lines": {
         "copy": [
           "Heat seekers ready, command.",

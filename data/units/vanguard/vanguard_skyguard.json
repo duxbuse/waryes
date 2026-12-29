@@ -50,6 +50,7 @@
   "voices": {
     "vanguard": {
       "accent": "finnish",
+      "speaker": "vanguard_skyguard",
       "lines": {
         "copy": [
           "Sky guard on watch.",

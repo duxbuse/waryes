@@ -20,6 +20,7 @@
   "voices": {
     "sdf": {
       "accent": "australian",
+      "speaker": "sdf_works_armoured_train",
       "lines": {
         "copy": [
           "Armoured train, signal received.",
@@ -60,6 +61,7 @@
     },
     "vanguard": {
       "accent": "slavic",
+      "speaker": "vanguard_works_armoured_train",
       "lines": {
         "copy": [
           "Armored train copies.",

@@ -52,6 +52,7 @@
   "voices": {
     "sdf": {
       "accent": "scottish",
+      "speaker": "sdf_centurion_apc",
       "lines": {
         "copy": [
           "Centurion pulse crew ready.",

@@ -45,6 +45,7 @@
   "voices": {
     "vanguard": {
       "accent": "swedish",
+      "speaker": "vanguard_swift_skimmer_auto",
       "lines": {
         "copy": [
           "Swift gun crew ready.",
