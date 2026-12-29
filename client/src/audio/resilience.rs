@@ -14,10 +14,10 @@ fn flood(output: &mut Output, g: &Game) {
         .unwrap()
     };
     for _ in 0..QUEUE_DEPTH {
-        output.send(vec![cue(Sound::Cannon)]);
+        output.send(vec![cue(Sound::Cannon)], None);
     }
-    output.send(vec![cue(Sound::Cannon), cue(Sound::Reject)]);
-    output.send(vec![cue(Sound::Loss)]);
+    output.send(vec![cue(Sound::Cannon), cue(Sound::Reject)], None);
+    output.send(vec![cue(Sound::Loss)], None);
     output.worker.as_mut().unwrap().flush(output.generation);
 }
 

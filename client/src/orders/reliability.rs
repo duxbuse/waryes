@@ -95,6 +95,7 @@ fn pending(ticket: u64, deployment: bool) -> PendingOrder {
         destination: None,
         queued: false,
         single: None,
+        voice: None,
         requested: 1,
         dismount: None,
     }
@@ -302,10 +303,17 @@ fn lan_guest_retains_selection_and_queue_after_rejection() {
             .all(|&id| g.view.receipts.count(id) == Some(1))
     );
     assert_eq!(g.unit(carrier).unwrap().return_fire, original);
+    assert!(g.order_feedback.voice.is_none());
+    let carrier_kind = g.unit(carrier).unwrap().kind;
     g.perform(Action::Command(Command::Unload));
     assert_eq!(g.selected, [carrier]);
+    assert!(g.order_feedback.voice.is_none());
     receive(&mut g);
     assert_eq!(g.selected, [squad]);
+    assert_eq!(
+        g.order_feedback.voice,
+        Some((carrier_kind, OrderVoice::Copy))
+    );
     g.perform(Action::Command(Command::DigIn));
     receive(&mut g);
     assert_eq!(g.unit(squad).unwrap().orders, [Command::DigIn]);
@@ -326,6 +334,7 @@ fn lan_guest_retains_selection_and_queue_after_rejection() {
     g.perform(Action::Select(squad));
     receive(&mut g);
     assert!(g.notice.contains("1 of 2 units"), "{}", g.notice);
+    assert!(g.order_feedback.voice.is_none());
     assert_eq!(g.selected, [squad]);
     eprintln!("Partial receipt after selection changed: {}", g.notice);
     let point = g.map().zones[0].pos;

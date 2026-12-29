@@ -1,5 +1,5 @@
 use super::*;
-use crate::settings::{BARS, FOG, INTERFACE, QUALITY, REDUCED_FLASHES, RESET, SCORE};
+use crate::settings::{BARS, FOG, INTERFACE, QUALITY, REDUCED_FLASHES, RESET, SCORE, VOICES};
 use hotkeys::Edit;
 
 pub(super) fn diagnostics_area(g: &Game) -> Rect {
@@ -13,6 +13,60 @@ pub(super) fn diagnostics_area(g: &Game) -> Rect {
         8.
     };
     Rect::new(x, y, x + 500., y + 54.)
+}
+
+#[test]
+fn unit_voices_are_adjustable_from_both_menus() {
+    use crate::settings::InterfaceSize;
+
+    let mut g = Game::default();
+    for room in [Room::Home, Room::Practice] {
+        if room == Room::Practice {
+            g.launch(room);
+            g.perform(Action::Starter);
+            g.perform(Action::Vote);
+            g.perform(Action::Menu);
+        }
+        g.perform(Action::Settings);
+        for (size, interface) in [
+            (vec2(800., 480.), InterfaceSize::Large),
+            (vec2(1265., 1545.), InterfaceSize::Adaptive),
+            (vec2(1920., 1080.), InterfaceSize::Compact),
+        ] {
+            g.settings.interface = interface;
+            g.size = size / interface.scale(size);
+            for (delta, value) in [(-10, "80%"), (10, "70%")] {
+                let items = layout(&g);
+                let row = items
+                    .iter()
+                    .find(|i| i.content == "Unit voices")
+                    .unwrap()
+                    .rect;
+                assert!(
+                    items
+                        .iter()
+                        .any(|i| i.rect.min.y == row.min.y && i.content == value)
+                );
+                let change = Action::Adjust(VOICES, delta);
+                let button = items
+                    .iter()
+                    .find(|i| i.action == Some(change))
+                    .unwrap()
+                    .rect;
+                assert_eq!(button.min.y, row.min.y);
+                assert!(button.max.cmple(g.size).all() && row.min.cmpge(Vec2::ZERO).all());
+                assert!(
+                    items
+                        .iter()
+                        .filter(|i| !i.content.is_empty() && i.action != Some(change))
+                        .all(|i| i.rect.intersect(button).is_empty())
+                );
+                assert!(hit(&g, button.center()) == Some(change));
+                g.perform(change);
+            }
+        }
+        g.perform(Action::Settings);
+    }
 }
 
 #[test]
@@ -50,7 +104,7 @@ impl Layout {
         self.block([x, y, 836., 582.], INK);
         self.block([x, y, 836., 2.], GOLD);
         for dx in [28., 438.] {
-            for dy in [89., 302.] {
+            for dy in [89., 308.] {
                 self.block([x + dx + 102., y + dy, 268., 1.], RULE);
             }
         }
@@ -65,9 +119,9 @@ impl Layout {
         );
         self.small([x + 769., y + 21., 39., 37.], "›", Action::Track(1), false);
         self.label([x + 28., y + 77., 370., 26.], "GRAPHICS", 14., GOLD);
-        self.label([x + 28., y + 290., 370., 26.], "GAMEPLAY", 14., GOLD);
+        self.label([x + 28., y + 296., 370., 26.], "GAMEPLAY", 14., GOLD);
         self.label([x + 438., y + 77., 370., 26.], "AUDIO", 14., GOLD);
-        self.label([x + 438., y + 290., 370., 26.], "CAMERA", 14., GOLD);
+        self.label([x + 438., y + 296., 370., 26.], "CAMERA", 14., GOLD);
         for (key, dy, title, value) in [
             (QUALITY, 104., "Quality", s.quality.name()),
             (INTERFACE, 142., "Interface size", s.interface.name()),
@@ -108,10 +162,11 @@ impl Layout {
             self.block([x + 187., top, 3., 31.], if enabled { GREEN } else { RULE });
         }
         for (key, dy, title, value) in [
-            (5, 108., "Master volume", s.master),
-            (SCORE, 152., "Music", s.score),
-            (6, 196., "Ambience", s.ambience),
-            (7, 240., "Sound effects", s.effects),
+            (5, 104., "Master volume", s.master),
+            (SCORE, 142., "Music", s.score),
+            (6, 180., "Ambience", s.ambience),
+            (7, 218., "Sound effects", s.effects),
+            (VOICES, 256., "Unit voices", s.voices),
             (3, 322., "Edge pan", s.edge),
             (4, 371., "Zoom speed", s.scroll),
         ] {

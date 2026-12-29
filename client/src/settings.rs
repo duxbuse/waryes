@@ -54,6 +54,22 @@ mod tests {
     }
 
     #[test]
+    fn legacy_audio_settings_gain_an_independent_unit_voice_volume() {
+        let mut s: Settings =
+            serde_json::from_str(r#"{"music":60,"score":30,"effects":0}"#).unwrap();
+        assert_eq!(s.voices, 80);
+        s.adjust(VOICES, -90);
+        s.save();
+        let saved = Settings::load();
+        assert_eq!(saved.voices, 0);
+        assert_eq!((saved.ambience, saved.score, saved.effects), (60, 30, 0));
+        s.adjust(VOICES, 110);
+        assert_eq!(s.voices, 100);
+        s.adjust(RESET, 1);
+        assert_eq!(s.voices, 80);
+    }
+
+    #[test]
     fn reset_restores_defaults_including_legacy_preferences() {
         let mut s: Settings =
             serde_json::from_str(r#"{"grid":true,"effects":20,"scroll":80}"#).unwrap();
@@ -205,6 +221,7 @@ pub(super) const RESET: usize = 10;
 pub(super) const FOG: usize = 11;
 pub(super) const REDUCED_FLASHES: usize = 13;
 pub(super) const INTERFACE: usize = 15;
+pub(super) const VOICES: usize = 16;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -256,6 +273,7 @@ pub(super) struct Settings {
     pub ambience: i32,
     pub score: i32,
     pub effects: i32,
+    pub voices: i32,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -275,6 +293,7 @@ impl Default for Settings {
             ambience: 25,
             score: 40,
             effects: 70,
+            voices: 80,
         }
     }
 }
@@ -355,6 +374,7 @@ impl Settings {
             SCORE => self.score = (self.score + d).clamp(0, 100),
             6 => self.ambience = (self.ambience + d).clamp(0, 100),
             7 => self.effects = (self.effects + d).clamp(0, 100),
+            VOICES => self.voices = (self.voices + d).clamp(0, 100),
             QUALITY => {
                 self.quality =
                     Quality::ALL[(self.quality as i32 + d.signum()).rem_euclid(4) as usize]

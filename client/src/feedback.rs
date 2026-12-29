@@ -77,6 +77,15 @@ impl Burn {
     }
 }
 
+/// A single crew speaks per snapshot, with the most urgent call last.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) enum CombatVoice {
+    Kill,
+    Veteran,
+    Elite,
+    UnderFire,
+}
+
 /// The audio mixer consumes one batch. Visuals persist briefly after the
 /// shot, even when the target has already left the filtered model list.
 #[derive(Default)]
@@ -91,6 +100,10 @@ pub struct Feedback {
     pub scorches: VecDeque<Scorch>,
     /// Only the newly armed primary warning is sent to the mixer.
     pub alerts: Vec<Alert>,
+    pub voice: Option<(usize, CombatVoice)>,
+    voice_snapshot: Option<(u32, usize, u32)>,
+    // Only surviving crews in this seat's previous view, keyed by ID and kind.
+    voice_scores: HashMap<(u32, usize), (u32, u32)>,
     pub new_pings: Vec<Point>,
     previous_pings: Vec<TeamPing>,
     pub horn: bool,
@@ -682,6 +695,7 @@ impl Feedback {
     /// Replay supplies exactly the recorded events crossed this frame.
     /// Fast playback may cross several live packet windows at once.
     pub(super) fn playback(&mut self, events: &[CombatEvent], dt: f32, audible: bool) {
+        self.voice = None;
         self.new.clear();
         self.age_effects(dt, None);
         for &event in events {
@@ -826,6 +840,51 @@ impl Feedback {
         {
             self.alerts.push(alert);
         }
+        self.track_voice(s, team);
+    }
+
+    fn track_voice(&mut self, s: &State, team: usize) {
+        self.voice = None;
+        if s.phase != isle_rules::Phase::Playing {
+            self.voice_snapshot = None;
+            self.voice_scores.clear();
+            return;
+        }
+        let snapshot = (s.round, team, s.tick);
+        if self.voice_snapshot == Some(snapshot) {
+            return;
+        }
+        if let Some((round, owner, tick)) = self.voice_snapshot.replace(snapshot)
+            && (round != s.round || owner != team || tick > s.tick)
+        {
+            self.voice_scores.clear();
+        }
+
+        let under_fire = self.alerts.first().filter(|a| !a.lost).map(|a| a.unit);
+        let crews = s.units.iter().filter(|u| u.owner == team && u.alive());
+        self.voice = crews
+            .clone()
+            .filter_map(|u| {
+                let &(kills, rank) = self.voice_scores.get(&(u.id, u.kind))?;
+                let call = if under_fire == Some(u.id) {
+                    CombatVoice::UnderFire
+                } else if u.veterancy > rank {
+                    if u.veterancy == isle_rules::catalog::MAX_VETERANCY {
+                        CombatVoice::Elite
+                    } else {
+                        CombatVoice::Veteran
+                    }
+                } else if u.kills > kills {
+                    CombatVoice::Kill
+                } else {
+                    return None;
+                };
+                Some((u.kind, call))
+            })
+            .max_by_key(|&(_, call)| call);
+        self.voice_scores.clear();
+        self.voice_scores
+            .extend(crews.map(|u| ((u.id, u.kind), (u.kills, u.veterancy))));
     }
 
     fn track_flags(&mut self, s: &State, team: usize, dt: f32) {
@@ -948,6 +1007,106 @@ mod tests {
             slot,
         });
         event
+    }
+
+    fn battle_with_crew() -> State {
+        State {
+            phase: isle_rules::Phase::Playing,
+            units: vec![isle_rules::Unit {
+                id: 1,
+                hp: 10.,
+                kills: 3,
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn combat_voice_announces_only_new_kills_and_prefers_the_earned_rank() {
+        let mut f = Feedback::default();
+        let mut s = battle_with_crew();
+        f.update(&s, 0, 0.);
+        assert_eq!(f.voice, None);
+        for (rank, voice) in [
+            (0, CombatVoice::Kill),
+            (1, CombatVoice::Veteran),
+            (2, CombatVoice::Elite),
+        ] {
+            s.tick += 4;
+            s.units[0].kills += 1;
+            s.units[0].veterancy = rank;
+            f.update(&s, 0, 0.);
+            assert_eq!(f.voice, Some((0, voice)));
+            f.update(&s, 0, 0.);
+            assert_eq!(f.voice, None);
+        }
+    }
+
+    #[test]
+    fn combat_voice_follows_the_primary_warning_once_and_never_speaks_after_loss() {
+        let mut f = Feedback::default();
+        let mut s = battle_with_crew();
+        let hit = strike(1, 4, Outcome::Penetration);
+        let target = hit.impact.unwrap().unit.unwrap();
+        s.units.push(isle_rules::Unit {
+            id: target.id,
+            kind: target.kind,
+            hp: 10.,
+            ..Default::default()
+        });
+        f.update(&s, 0, 0.);
+        s.tick = 4;
+        s.combat.push(hit);
+        s.units[0].kills += 1;
+        s.units[0].veterancy = 1;
+        f.update(&s, 0, 0.);
+        assert_eq!(f.voice, Some((target.kind, CombatVoice::UnderFire)));
+
+        s.tick += 4;
+        s.combat.push(strike(2, s.tick, Outcome::Glance));
+        f.update(&s, 0, 0.);
+        assert_eq!(f.voice, None);
+        s.tick += 4;
+        s.combat.push(strike(3, s.tick, Outcome::Destroyed));
+        s.units[1].kills += 1;
+        s.units[1].hp = 0.;
+        f.update(&s, 0, 0.);
+        assert_eq!(f.voice, None);
+    }
+
+    #[test]
+    fn combat_voice_ignores_allies_returning_crews_and_reconnected_scores() {
+        let mut f = Feedback::default();
+        let mut s = battle_with_crew();
+        s.units.push(isle_rules::Unit {
+            id: 2,
+            owner: 2,
+            hp: 10.,
+            ..Default::default()
+        });
+        f.update(&s, 0, 0.);
+        s.tick += 4;
+        s.units[1].kills += 1;
+        let mut crew = s.units.remove(0);
+        f.update(&s, 0, 0.);
+        assert_eq!(f.voice, None);
+        s.tick += 4;
+        crew.kills += 1;
+        crew.veterancy = 1;
+        s.units.insert(0, crew);
+        f.update(&s, 0, 0.);
+        assert_eq!(f.voice, None);
+        f.disconnect();
+        s.tick += 4;
+        s.units[0].kills += 1;
+        f.update(&s, 0, 0.);
+        assert_eq!(f.voice, None);
+        s.round += 1;
+        s.tick = 0;
+        s.units[0].kills += 1;
+        f.update(&s, 0, 0.);
+        assert_eq!(f.voice, None);
     }
 
     #[test]

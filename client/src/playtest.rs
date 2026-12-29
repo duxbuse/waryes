@@ -1181,7 +1181,7 @@ fn drive(
         | "street" | "woods" | "crossing" | "silos" | "grain" | "orchard" | "dairy" | "hub"
         | "mills" | "suburb" | "yard" | "rail" | "port" | "city" | "tower" | "town"
         | "exchange" | "works" | "links" | "market" | "station" | "civic" | "crown" => secs > 2.6,
-        "settings" | "grove-edge" | "grove-road" | "cards" | "deployment-start" => secs > 2.6,
+        "grove-edge" | "grove-road" | "cards" | "deployment-start" => secs > 2.6,
         "teamplay" => {
             assert_eq!(g.state().cpu.len(), 8);
             g.state().tick > HZ * 4
@@ -1204,8 +1204,9 @@ fn drive(
             }
             false
         }
-        "pings" | "artillery-ranges" | "menu" | "setup" | "swapped" | "teams" | "mapkey"
-        | "guide" | "editor" | "inspection" | "weapons" | "behemoth" | "antiair" | "compare" => {
+        "pings" | "artillery-ranges" | "menu" | "settings" | "setup" | "swapped" | "teams"
+        | "mapkey" | "guide" | "editor" | "inspection" | "weapons" | "behemoth" | "antiair"
+        | "compare" => {
             t.settled_frames += 1;
             t.settled_frames >= 55 && secs > 3.5
         }

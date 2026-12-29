@@ -5,6 +5,7 @@ mod view;
 use view::{Source, View};
 mod mix;
 mod music;
+mod radio;
 pub(super) use music::Playlist;
 mod synthesis;
 #[cfg(windows)]
@@ -196,16 +197,16 @@ impl OfflineMixer {
 
     pub fn frame(&mut self, g: &Game) -> [[i16; 2]; RATE / 30] {
         let epoch = self.output.generation;
-        let audible = self.output.update(g);
+        let (cues, call) = self.output.collect(g);
         if epoch != self.output.generation {
             self.mix.clear();
         }
-        let view = self.output.view();
-        self.mix.follow(view);
-        if audible {
-            for cue in cues(g, view) {
-                self.mix.start(cue);
-            }
+        self.mix.follow(self.output.view());
+        for cue in cues {
+            self.mix.start(cue);
+        }
+        if let Some(call) = call {
+            self.mix.radio.start(call);
         }
         self.mix.listen(mix::Scene::unpack(
             self.output.atmosphere.load(Ordering::Acquire),
@@ -227,6 +228,7 @@ struct Batch {
     when: Instant,
     generation: u8,
     cues: Vec<mix::Cue>,
+    call: Option<radio::Call>,
 }
 
 impl Batch {
@@ -273,6 +275,7 @@ impl Worker {
                         when: batch.when,
                         generation: batch.generation,
                         cues: vec![cue],
+                        call: None,
                     });
                 }
             }
@@ -293,6 +296,14 @@ impl Worker {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct RoundAudio {
+    round: u32,
+    phase: Phase,
+    effects: bool,
+    radio: bool,
+}
+
 #[derive(Default)]
 pub(super) struct Output {
     worker: Option<Worker>,
@@ -302,7 +313,7 @@ pub(super) struct Output {
     atmosphere: Arc<AtomicU64>,
     camera: Arc<AtomicU64>,
     listener: listener::Listener,
-    round: Option<(u32, Phase, bool)>,
+    round: Option<RoundAudio>,
     replay_seek: Option<u32>,
     generation: u8,
 }
@@ -328,7 +339,7 @@ impl Output {
         now: Instant,
         run: impl FnOnce(Inbox, Arc<AtomicU64>, Arc<AtomicU64>, Playlist) + Send + 'static,
     ) {
-        let live = self.update(g);
+        let (cues, call) = self.collect(g);
         if let Some(worker) = &self.worker {
             if worker.thread.is_finished() {
                 // Discard everything from this writer, including its urgent
@@ -373,29 +384,36 @@ impl Output {
             });
             self.retry_at = None;
         }
-        if live
-            && (g.feedback.horn
-                || g.order_feedback.new.is_some()
-                || !g.feedback.new_pings.is_empty()
-                || !g.feedback.new.is_empty()
-                || !g.feedback.alerts.is_empty())
-        {
-            self.send(cues(g, self.view()));
+        if !cues.is_empty() || call.is_some() {
+            self.send(cues, call);
         }
         if let Some(worker) = &mut self.worker {
             worker.flush(self.generation);
         }
     }
 
-    fn send(&mut self, cues: Vec<mix::Cue>) {
+    fn collect(&mut self, g: &Game) -> (Vec<mix::Cue>, Option<radio::Call>) {
+        let effects = if self.update(g) {
+            cues(g, self.view())
+        } else {
+            Vec::new()
+        };
+        let call = if self.round.is_some_and(|round| round.radio) {
+            radio::Call::current(g)
+        } else {
+            None
+        };
+        (effects, call)
+    }
+
+    fn send(&mut self, cues: Vec<mix::Cue>, call: Option<radio::Call>) {
         let batch = Batch {
             when: Instant::now(),
             generation: self.generation,
             cues,
+            call,
         };
-        if !batch.cues.is_empty()
-            && let Some(worker) = &mut self.worker
-        {
+        if let Some(worker) = &mut self.worker {
             worker.send(batch);
         }
     }
@@ -417,11 +435,18 @@ impl Output {
                 && g.view.connected
                 && matches!(g.state().phase, Phase::Lobby | Phase::Playing)
         };
+        let radio =
+            replay_seek.is_none() && g.state().phase == Phase::Playing && settings.voices > 0;
         let live = g.field_open()
             && playing
             && settings.master > 0
-            && (settings.effects > 0 || settings.ambience > 0);
-        let round = live.then_some((g.state().round, g.state().phase, settings.effects > 0));
+            && (settings.effects > 0 || settings.ambience > 0 || radio);
+        let round = live.then_some(RoundAudio {
+            round: g.state().round,
+            phase: g.state().phase,
+            effects: settings.effects > 0,
+            radio,
+        });
         if self.round != round || self.replay_seek != replay_seek {
             self.generation = self.generation.wrapping_add(1);
             self.round = round;
@@ -449,7 +474,11 @@ impl Output {
                 volume(settings.effects),
                 self.generation,
                 volume(settings.score),
-                0,
+                if live && radio {
+                    volume(settings.voices)
+                } else {
+                    0
+                },
                 0,
                 0,
             ]),
@@ -500,7 +529,8 @@ fn render(
     levels: [u8; 8],
     block: &mut [[i16; 2]],
 ) {
-    let [master, ambience, effects, _, score, ..] = levels;
+    let [master, ambience, effects, _, score, voices, ..] = levels;
+    mix.radio.volume(voices);
     let levels = [master, ambience, effects];
     if let Some(player) = player
         && master > 0
@@ -552,6 +582,9 @@ fn stream(
             if batch.fresh(generation) {
                 for cue in batch.cues {
                     mix.start(cue);
+                }
+                if let Some(call) = batch.call {
+                    mix.radio.start(call);
                 }
             }
         }
@@ -887,6 +920,7 @@ mod tests {
                     self.tx.try_send(Batch {
                         when: Instant::now(),
                         generation: 1,
+                        call: None,
                         cues: vec![mix::Cue {
                             source: None,
                             sound: Sound::Cannon,
@@ -947,6 +981,7 @@ mod tests {
         let mut batch = Batch {
             when: Instant::now(),
             generation: 1,
+            call: None,
             cues: vec![],
         };
         assert!(batch.fresh(1));

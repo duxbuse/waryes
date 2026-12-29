@@ -2,7 +2,7 @@
 mod reliability;
 
 use super::*;
-use order_feedback::Response;
+use order_feedback::{OrderVoice, Response};
 use std::time::{Duration, Instant};
 
 #[test]
@@ -41,6 +41,144 @@ fn a_queued_move_reports_its_position_in_the_selected_units_plan() {
 }
 
 #[test]
+fn order_voice_follows_the_accepted_lead_unit_for_one_frame() {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    g.perform(Action::Starter);
+    assert!(g.order_feedback.voice.is_none());
+    g.selected.truncate(2);
+    assert_eq!(g.selected.len(), 2);
+    let kind = g.unit(g.selected[0]).unwrap().kind;
+    let dest = g.map().zones[0].pos;
+    g.issue(Command::Move(dest), false);
+    assert!(g.order_feedback.voice.is_none());
+    g.perform(Action::Vote);
+    g.issue(Command::Move(dest), false);
+    assert_eq!(g.order_feedback.voice, Some((kind, OrderVoice::Move)));
+    g.order_feedback.advance(0.01);
+    assert!(g.order_feedback.voice.is_none());
+    g.issue(Command::Move(dest), true);
+    assert_eq!(g.order_feedback.voice, Some((kind, OrderVoice::Move)));
+    g.issue(Command::Stop, false);
+    assert_eq!(g.order_feedback.voice, Some((kind, OrderVoice::Copy)));
+    g.issue_selection(Order::ToggleFire(g.selected.clone()));
+    assert!(g.order_feedback.voice.is_none());
+
+    // A formation preview dropped one unreachable slot.
+    assert!(g.order(Order::Formation {
+        movement: Travel::Fast,
+        queue: false,
+        slots: vec![(g.selected[0], dest)],
+    }));
+    assert!(g.order_feedback.voice.is_none());
+}
+
+#[test]
+fn sortie_voice_uses_the_lead_pilot_before_the_hangar_empties() {
+    for group in [false, true] {
+        let mut g = Game::default();
+        g.launch(Room::Practice);
+        let cards = g
+            .deck()
+            .cards
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| catalog().units[c.unit].category == "AIR")
+            .map(|(i, _)| i)
+            .take(if group { 2 } else { 1 })
+            .collect::<Vec<_>>();
+        for &card in &cards {
+            assert!(g.order(Order::BuyPlane(card)));
+            assert!(g.order_feedback.voice.is_none());
+        }
+        g.perform(Action::Vote);
+        let mut ids: Vec<_> = g.state().hangar.iter().rev().map(|a| a.id).collect();
+        let kind = g.deck().cards[*cards.last().unwrap()].unit;
+        let pos = [0., 0.];
+        let movement = Travel::Fast;
+        let order = if group {
+            assert_eq!(ids.len(), 2);
+            Order::LaunchPlanes {
+                ids,
+                pos,
+                gate: None,
+                movement,
+            }
+        } else {
+            Order::Relaunch {
+                id: ids.pop().unwrap(),
+                pos,
+                gate: None,
+                movement,
+            }
+        };
+        assert!(g.order(order.clone()));
+        assert!(g.state().hangar.is_empty());
+        assert_eq!(g.order_feedback.voice, Some((kind, OrderVoice::Move)));
+        assert!(!g.order(order));
+        assert!(g.order_feedback.voice.is_none());
+    }
+}
+
+#[test]
+fn freight_voice_confirms_booking_then_moves_only_on_dispatch() {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    g.perform(Action::Vote);
+    let stop = &isle_rules::freight_line(g.state().map_id, g.team())
+        .unwrap()
+        .stops[0];
+    g.sim.as_mut().unwrap().zones[stop.flag].owner = Some(g.team());
+    g.sync();
+    let item = Reinforcement {
+        card: 0,
+        pos: stop.exit,
+        gate: None,
+        movement: Travel::Fast,
+    };
+    let kind = catalog()
+        .units
+        .iter()
+        .position(|u| u.id == "works_armoured_train")
+        .unwrap();
+    assert!(g.order(Order::RailTo {
+        station: 0,
+        batch: vec![item],
+    }));
+    assert_eq!(g.order_feedback.voice, Some((kind, OrderVoice::Copy)));
+    assert!(g.order(Order::RefundTrain));
+    assert!(g.order_feedback.voice.is_none());
+    assert!(g.order(Order::Rail(vec![item])));
+    assert_eq!(g.order_feedback.voice, Some((kind, OrderVoice::Copy)));
+    assert!(g.order(Order::SendTrain));
+    assert_eq!(g.order_feedback.voice, Some((kind, OrderVoice::Move)));
+    assert!(!g.order(Order::SendTrain));
+    assert!(g.order_feedback.voice.is_none());
+}
+
+#[test]
+fn attack_voice_comes_from_the_shooter_and_a_refusal_silences_it() {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    g.perform(Action::Starter);
+    g.perform(Action::Vote);
+    let action = Command::AttackGround(g.map().zones[0].pos);
+    let (id, kind) = g
+        .controlled_selection()
+        .find(|u| g.state().may_order(u, action))
+        .map(|u| (u.id, u.kind))
+        .unwrap();
+    g.selected = vec![id];
+    g.issue(action, false);
+    assert_eq!(g.order_feedback.voice, Some((kind, OrderVoice::Attack)));
+    g.issue(Command::Attack(id), false);
+    assert_eq!(g.order_feedback.new, Some(Response::Rejected));
+    assert!(g.order_feedback.voice.is_none());
+    g.issue(Command::Stop, false);
+    assert!(g.order_feedback.voice.is_none());
+}
+
+#[test]
 fn an_unanswered_ticket_never_confirms_or_claims_a_host_refusal() {
     let mut g = Game::default();
     g.launch(Room::Practice);
@@ -54,6 +192,7 @@ fn an_unanswered_ticket_never_confirms_or_claims_a_host_refusal() {
         destination,
         queued: false,
         single: Some(9),
+        voice: Some((2, OrderVoice::Move)),
         requested: 1,
         dismount: None,
     });
@@ -63,6 +202,7 @@ fn an_unanswered_ticket_never_confirms_or_claims_a_host_refusal() {
     g.pending_orders[0].sent -= Duration::from_secs(4);
     g.confirm_orders();
     assert_eq!(g.order_feedback.new, Some(Response::Unconfirmed));
+    assert!(g.order_feedback.voice.is_none());
     assert_eq!(g.order_feedback.pulse.map(|p| p.pos), destination);
     assert!(g.pending_orders.is_empty());
     assert!(g.notice.contains("No confirmation"));
@@ -82,6 +222,7 @@ fn host_receipts_confirm_once_and_coalesced_refusals_take_priority() {
         destination: Some([ticket as f32, 0.]),
         queued: false,
         single: Some(9),
+        voice: Some((2, OrderVoice::Move)),
         requested: 1,
         dismount: None,
     };
@@ -91,6 +232,7 @@ fn host_receipts_confirm_once_and_coalesced_refusals_take_priority() {
     g.view.receipts = serde_json::from_str(r#"{"newest":1,"seen":1,"accepted":1}"#).unwrap();
     g.confirm_orders();
     assert_eq!(g.order_feedback.new, Some(Response::Accepted));
+    assert_eq!(g.order_feedback.voice, Some((2, OrderVoice::Move)));
     g.order_feedback.advance(1. / 60.);
     g.confirm_orders();
     assert!(g.order_feedback.new.is_none());
@@ -98,6 +240,7 @@ fn host_receipts_confirm_once_and_coalesced_refusals_take_priority() {
     g.view.receipts = serde_json::from_str(r#"{"newest":3,"seen":7,"accepted":5}"#).unwrap();
     g.confirm_orders();
     assert_eq!(g.order_feedback.new, Some(Response::Rejected));
+    assert!(g.order_feedback.voice.is_none());
     assert_eq!(g.order_feedback.pulse.unwrap().pos, [2., 0.]);
     assert!(g.notice.contains("Rejected by host"));
     g.order_feedback.advance(1. / 60.);
@@ -113,6 +256,7 @@ fn host_receipts_confirm_once_and_coalesced_refusals_take_priority() {
         serde_json::from_str(r#"{"newest":5,"seen":31,"accepted":23,"groups":[[4,2]]}"#).unwrap();
     g.confirm_orders();
     assert!(g.notice.contains("2 of 3 units"), "{}", g.notice);
+    assert!(g.order_feedback.voice.is_none());
     assert_eq!(g.order_feedback.pulse.unwrap().pos, [4., 0.]);
 }
 
@@ -125,6 +269,7 @@ pub(super) struct PendingOrder {
     pub(super) destination: Option<Point>,
     queued: bool,
     single: Option<u32>,
+    voice: Option<(usize, OrderVoice)>,
     requested: usize,
     dismount: Option<Dismount>,
 }
@@ -388,6 +533,7 @@ impl Game {
             _ => 1,
         };
         let dismount = Dismount::capture(self, &order);
+        let voice = OrderVoice::capture(self, &order);
         let label = order_label(&order);
         let tactical = matches!(
             order,
@@ -478,6 +624,7 @@ impl Game {
                     destination,
                     queued,
                     single,
+                    voice,
                     requested,
                     dismount,
                 });
@@ -514,13 +661,14 @@ impl Game {
                 .and_then(|id| self.unit(id))
                 .and_then(|u| u.orders.last())
                 .and_then(|c| waypoint(*c));
-            self.order_feedback.record(
+            self.order_feedback.record_with_voice(
                 if queued {
                     Response::Queued
                 } else {
                     Response::Accepted
                 },
                 actual.or(destination),
+                voice.filter(|_| accepted == requested),
             );
             if !deployment {
                 self.message(&acceptance(
@@ -564,13 +712,14 @@ impl Game {
                 // success cannot hide a partial result in the same update.
                 if !failed && (!partial || accepted < pending.requested) {
                     partial = accepted < pending.requested;
-                    self.order_feedback.record(
+                    self.order_feedback.record_with_voice(
                         if pending.queued {
                             Response::Queued
                         } else {
                             Response::Accepted
                         },
                         pending.destination,
+                        pending.voice.filter(|_| !partial),
                     );
                     let mut status = acceptance(
                         label,

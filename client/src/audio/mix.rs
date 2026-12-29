@@ -58,6 +58,7 @@ struct Voice {
 
 #[derive(Default)]
 pub struct Mix {
+    pub(super) radio: super::radio::Radio,
     bank: Bank,
     view: View,
     voices: Vec<Voice>,
@@ -68,6 +69,7 @@ pub struct Mix {
 
 impl Mix {
     pub fn clear(&mut self) {
+        self.radio = Default::default();
         self.voices.clear();
         self.atmosphere = atmosphere::Atmosphere::default();
         self.alert_hold = None;
@@ -205,7 +207,7 @@ impl Mix {
         }
         let level = |v: u8| v.min(100) as f32 * 0.01;
         let (volume, bed, fx) = (level(master), level(ambience), level(effects));
-        let mut duck = 1.;
+        let mut duck = 1_f32;
         let mut background = 1_f32;
         let mut music_gain = 1_f32;
         if self.voices.iter().any(|v| v.cursor == 0) {
@@ -229,6 +231,9 @@ impl Mix {
             let depth = t * t * (3. - 2. * t);
             music_gain = music_gain.min(floor + (1. - floor) * (1. - depth));
         }
+        let speech = self.radio.level();
+        music_gain = music_gain.min(1. - 0.68 * speech);
+        duck = duck.min(1. - 0.32 * speech);
         // A camera jump must not cut a live pressure wave mid-sample.
         // Ramp from the last stereo levels over at most five milliseconds.
         let ramp = out.len().min(RATE / 200);
@@ -236,8 +241,9 @@ impl Mix {
             let previous = (1. - (index + 1) as f32 / ramp as f32).max(0.);
             let mut stereo = self.atmosphere.sample(bed, fx, background);
             let music = score(music_gain);
-            stereo[0] += music[0];
-            stereo[1] += music[1];
+            let line = self.radio.sample();
+            stereo[0] += music[0] + line;
+            stereo[1] += music[1] + line;
             for voice in &mut self.voices {
                 let c = voice.cue;
                 let pcm = self.bank.clip(c.sound, c.seed);
