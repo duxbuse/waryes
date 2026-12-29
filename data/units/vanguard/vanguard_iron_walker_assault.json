@@ -45,5 +45,47 @@
   "transportCapacity": 0,
   "canBeTransported": false,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "vanguard": {
+      "accent": "swedish",
+      "lines": {
+        "copy": [
+          "Assault walker online.",
+          "Loud and clear.",
+          "Orders received."
+        ],
+        "move": [
+          "Assault walker striding out.",
+          "Heading there now.",
+          "Lovely day for it."
+        ],
+        "attack": [
+          "Spin up the cannons.",
+          "We'll take them.",
+          "Taking the shot."
+        ],
+        "underFire": [
+          "They're hitting my legs!",
+          "They've got our range!",
+          "Get them off our backs!"
+        ],
+        "kill": [
+          "Swept that mess away.",
+          "Target down.",
+          "Scratch one."
+        ],
+        "veteran": [
+          "Assault walker reached veteran rank.",
+          "Veteran status confirmed.",
+          "Veteran. Where's the pay rise?"
+        ],
+        "elite": [
+          "Elite pilot. Still hate stairs.",
+          "Elite crew reporting.",
+          "Elite. Well earned."
+        ]
+      }
+    }
+  }
 }

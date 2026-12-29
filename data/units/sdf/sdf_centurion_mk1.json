@@ -40,5 +40,47 @@
   "transportCapacity": 2,
   "canBeTransported": true,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "sdf": {
+      "accent": "british",
+      "lines": {
+        "copy": [
+          "Old Centurion, orders received.",
+          "We've got it.",
+          "You're the boss."
+        ],
+        "move": [
+          "Old girl, get us moving.",
+          "Here we go.",
+          "Changing position."
+        ],
+        "attack": [
+          "Top gun, pick them off.",
+          "Opening fire.",
+          "Wake the neighbours."
+        ],
+        "underFire": [
+          "Get down behind the hatch!",
+          "Contact! Taking fire!",
+          "Incoming!"
+        ],
+        "kill": [
+          "Still works, apparently.",
+          "They're out of action.",
+          "Good bloody riddance."
+        ],
+        "veteran": [
+          "Veteran carrier reporting in.",
+          "We're veterans now.",
+          "Made veteran."
+        ],
+        "elite": [
+          "Old Centurion just made elite.",
+          "We've made elite.",
+          "Elite. Still no leave."
+        ]
+      }
+    }
+  }
 }

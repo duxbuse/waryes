@@ -45,5 +45,47 @@
   "transportCapacity": 0,
   "canBeTransported": false,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "sdf": {
+      "accent": "british",
+      "lines": {
+        "copy": [
+          "Nova bomber acknowledges.",
+          "Understood.",
+          "Copy that."
+        ],
+        "move": [
+          "Bomber turning for the run.",
+          "Moving out.",
+          "Last one buys."
+        ],
+        "attack": [
+          "Opening the bomb bay.",
+          "Target in sight.",
+          "Weapons hot."
+        ],
+        "underFire": [
+          "Flak's getting bloody thick!",
+          "We need cover!",
+          "Too damn close!"
+        ],
+        "kill": [
+          "Good hits. Target destroyed.",
+          "Target destroyed.",
+          "That's one less."
+        ],
+        "veteran": [
+          "Nova bomber rated veteran.",
+          "Promoted to veteran.",
+          "Veteran stripes. About damn time."
+        ],
+        "elite": [
+          "Elite bomber. Keep the receipt.",
+          "Elite status confirmed.",
+          "Elite rank achieved."
+        ]
+      }
+    }
+  }
 }

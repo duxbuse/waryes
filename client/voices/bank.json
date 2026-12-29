@@ -1,0 +1,5762 @@
+[
+  {
+    "id": "sdf_armored_transport",
+    "faction": "sdf",
+    "accent": "irish",
+    "copy": [
+      "irish/a3a80464dd56",
+      "irish/ec988709fd92",
+      "irish/69fd7a93f2d1"
+    ],
+    "move": [
+      "irish/0bab544e5e26",
+      "irish/a07ee2a4a302",
+      "irish/e77dc3148db8"
+    ],
+    "attack": [
+      "irish/b646e8a2e955",
+      "irish/0dd16fa3ea4c",
+      "irish/553082c849e3"
+    ],
+    "under_fire": [
+      "irish/b052b7cb8601",
+      "irish/f365ea7deef9",
+      "irish/4e140ec0bafc"
+    ],
+    "kill": [
+      "irish/326ecffef982",
+      "irish/99a7a7fca8b1",
+      "irish/a0315cf9ef0c"
+    ],
+    "veteran": [
+      "irish/bc3e0bfcbe55",
+      "irish/b20e6d966a6d",
+      "irish/1a1bbf851e8a"
+    ],
+    "elite": [
+      "irish/2e454a7aaa6e",
+      "irish/21492ab062ed",
+      "irish/86ba2b23ce4a"
+    ]
+  },
+  {
+    "id": "sdf_barrage_launcher",
+    "faction": "sdf",
+    "accent": "canadian",
+    "copy": [
+      "canadian/0366dd6bf620",
+      "canadian/ec988709fd92",
+      "canadian/69fd7a93f2d1"
+    ],
+    "move": [
+      "canadian/529added676e",
+      "canadian/a07ee2a4a302",
+      "canadian/e77dc3148db8"
+    ],
+    "attack": [
+      "canadian/d1ada06dcd35",
+      "canadian/0dd16fa3ea4c",
+      "canadian/553082c849e3"
+    ],
+    "under_fire": [
+      "canadian/63a7ec8af9e0",
+      "canadian/f365ea7deef9",
+      "canadian/4e140ec0bafc"
+    ],
+    "kill": [
+      "canadian/7a00cc551884",
+      "canadian/99a7a7fca8b1",
+      "canadian/a0315cf9ef0c"
+    ],
+    "veteran": [
+      "canadian/15a2d8196f52",
+      "canadian/b20e6d966a6d",
+      "canadian/1a1bbf851e8a"
+    ],
+    "elite": [
+      "canadian/b374b7caa79d",
+      "canadian/21492ab062ed",
+      "canadian/86ba2b23ce4a"
+    ]
+  },
+  {
+    "id": "sdf_bastion_commander",
+    "faction": "sdf",
+    "accent": "scottish",
+    "copy": [
+      "scottish/4bb91cd257a4",
+      "scottish/ec988709fd92",
+      "scottish/69fd7a93f2d1"
+    ],
+    "move": [
+      "scottish/506e282ca75b",
+      "scottish/a07ee2a4a302",
+      "scottish/e77dc3148db8"
+    ],
+    "attack": [
+      "scottish/6a5d009830d7",
+      "scottish/0dd16fa3ea4c",
+      "scottish/553082c849e3"
+    ],
+    "under_fire": [
+      "scottish/7dbe6b568460",
+      "scottish/f365ea7deef9",
+      "scottish/4e140ec0bafc"
+    ],
+    "kill": [
+      "scottish/d12eee1331fd",
+      "scottish/99a7a7fca8b1",
+      "scottish/a0315cf9ef0c"
+    ],
+    "veteran": [
+      "scottish/5bfb9bf91278",
+      "scottish/b20e6d966a6d",
+      "scottish/1a1bbf851e8a"
+    ],
+    "elite": [
+      "scottish/d874644e8d9c",
+      "scottish/21492ab062ed",
+      "scottish/86ba2b23ce4a"
+    ]
+  },
+  {
+    "id": "sdf_bastion_mbt",
+    "faction": "sdf",
+    "accent": "british",
+    "copy": [
+      "british/b54287f8f3e6",
+      "british/ec988709fd92",
+      "british/69fd7a93f2d1"
+    ],
+    "move": [
+      "british/04fb953b349b",
+      "british/a07ee2a4a302",
+      "british/e77dc3148db8"
+    ],
+    "attack": [
+      "british/ba3d99d70e55",
+      "british/0dd16fa3ea4c",
+      "british/553082c849e3"
+    ],
+    "under_fire": [
+      "british/eb9c96191661",
+      "british/f365ea7deef9",
+      "british/4e140ec0bafc"
+    ],
+    "kill": [
+      "british/690aa78d98a2",
+      "british/99a7a7fca8b1",
+      "british/a0315cf9ef0c"
+    ],
+    "veteran": [
+      "british/9d2c36985136",
+      "british/b20e6d966a6d",
+      "british/1a1bbf851e8a"
+    ],
+    "elite": [
+      "british/7bb41face656",
+      "british/21492ab062ed",
+      "british/86ba2b23ce4a"
+    ]
+  },
+  {
+    "id": "sdf_bastion_mbt_hunter",
+    "faction": "sdf",
+    "accent": "south_african",
+    "copy": [
+      "south_african/6a3b7dbe3448",
+      "south_african/ec988709fd92",
+      "south_african/69fd7a93f2d1"
+    ],
+    "move": [
+      "south_african/f951955693ac",
+      "south_african/a07ee2a4a302",
+      "south_african/e77dc3148db8"
+    ],
+    "attack": [
+      "south_african/bc31638ed7c0",
+      "south_african/0dd16fa3ea4c",
+      "south_african/553082c849e3"
+    ],
+    "under_fire": [
+      "south_african/25749121e201",
+      "south_african/f365ea7deef9",
+      "south_african/4e140ec0bafc"
+    ],
+    "kill": [
+      "south_african/b5c92604dadb",
+      "south_african/99a7a7fca8b1",
+      "south_african/a0315cf9ef0c"
+    ],
+    "veteran": [
+      "south_african/576c54b96951",
+      "south_african/b20e6d966a6d",
+      "south_african/1a1bbf851e8a"
+    ],
+    "elite": [
+      "south_african/b2865b2a7cbf",
+      "south_african/21492ab062ed",
+      "south_african/86ba2b23ce4a"
+    ]
+  },
+  {
+    "id": "sdf_bastion_mbt_rotary",
+    "faction": "sdf",
+    "accent": "australian",
+    "copy": [
+      "australian/ba2f5e515068",
+      "australian/ec988709fd92",
+      "australian/69fd7a93f2d1"
+    ],
+    "move": [
+      "australian/c156e6b6a377",
+      "australian/a07ee2a4a302",
+      "australian/e77dc3148db8"
+    ],
+    "attack": [
+      "australian/c8e71f656694",
+      "australian/0dd16fa3ea4c",
+      "australian/553082c849e3"
+    ],
+    "under_fire": [
+      "australian/4d0b3a0581a2",
+      "australian/f365ea7deef9",
+      "australian/4e140ec0bafc"
+    ],
+    "kill": [
+      "australian/a977361321b7",
+      "australian/99a7a7fca8b1",
+      "australian/a0315cf9ef0c"
+    ],
+    "veteran": [
+      "australian/d05704e3e264",
+      "australian/b20e6d966a6d",
+      "australian/1a1bbf851e8a"
+    ],
+    "elite": [
+      "australian/273c449d2928",
+      "australian/21492ab062ed",
+      "australian/86ba2b23ce4a"
+    ]
+  },
+  {
+    "id": "sdf_bastion_mbt_siege",
+    "faction": "sdf",
+    "accent": "irish",
+    "copy": [
+      "irish/c2bb87370c7b",
+      "irish/344116992920",
+      "irish/7b1e0e81bce9"
+    ],
+    "move": [
+      "irish/64e8f1b84d7f",
+      "irish/2201db1c05fd",
+      "irish/22b1996d96eb"
+    ],
+    "attack": [
+      "irish/9ae4c46da300",
+      "irish/cca42807c1f5",
+      "irish/81a55dbeb87a"
+    ],
+    "under_fire": [
+      "irish/931d6ae3cb67",
+      "irish/0ff1c0e4ec64",
+      "irish/dff384484e87"
+    ],
+    "kill": [
+      "irish/22ea259b430f",
+      "irish/dc88065e0a07",
+      "irish/c430efa633e4"
+    ],
+    "veteran": [
+      "irish/fbe90e9d8a70",
+      "irish/00b35e51139c",
+      "irish/642732509c4e"
+    ],
+    "elite": [
+      "irish/167b41a64724",
+      "irish/ecf42855ca9c",
+      "irish/cec7409848be"
+    ]
+  },
+  {
+    "id": "sdf_behemoth",
+    "faction": "sdf",
+    "accent": "canadian",
+    "copy": [
+      "canadian/08c70f986caf",
+      "canadian/344116992920",
+      "canadian/7b1e0e81bce9"
+    ],
+    "move": [
+      "canadian/1a72f264b473",
+      "canadian/2201db1c05fd",
+      "canadian/22b1996d96eb"
+    ],
+    "attack": [
+      "canadian/0eb6670c5d57",
+      "canadian/cca42807c1f5",
+      "canadian/81a55dbeb87a"
+    ],
+    "under_fire": [
+      "canadian/b3670d1d2686",
+      "canadian/0ff1c0e4ec64",
+      "canadian/dff384484e87"
+    ],
+    "kill": [
+      "canadian/1c26c05278d8",
+      "canadian/dc88065e0a07",
+      "canadian/c430efa633e4"
+    ],
+    "veteran": [
+      "canadian/e361a31cefe7",
+      "canadian/00b35e51139c",
+      "canadian/642732509c4e"
+    ],
+    "elite": [
+      "canadian/a1954a7d464c",
+      "canadian/ecf42855ca9c",
+      "canadian/cec7409848be"
+    ]
+  },
+  {
+    "id": "sdf_centurion_apc",
+    "faction": "sdf",
+    "accent": "scottish",
+    "copy": [
+      "scottish/1fe94b668d32",
+      "scottish/344116992920",
+      "scottish/7b1e0e81bce9"
+    ],
+    "move": [
+      "scottish/e19835d03cad",
+      "scottish/2201db1c05fd",
+      "scottish/22b1996d96eb"
+    ],
+    "attack": [
+      "scottish/d3fce37aae62",
+      "scottish/cca42807c1f5",
+      "scottish/81a55dbeb87a"
+    ],
+    "under_fire": [
+      "scottish/f07bb3048f3c",
+      "scottish/0ff1c0e4ec64",
+      "scottish/dff384484e87"
+    ],
+    "kill": [
+      "scottish/eea4f6724b18",
+      "scottish/dc88065e0a07",
+      "scottish/c430efa633e4"
+    ],
+    "veteran": [
+      "scottish/a25389a9ff68",
+      "scottish/00b35e51139c",
+      "scottish/642732509c4e"
+    ],
+    "elite": [
+      "scottish/270b91c4b928",
+      "scottish/ecf42855ca9c",
+      "scottish/cec7409848be"
+    ]
+  },
+  {
+    "id": "sdf_centurion_mk1",
+    "faction": "sdf",
+    "accent": "british",
+    "copy": [
+      "british/a395a1cb8553",
+      "british/344116992920",
+      "british/7b1e0e81bce9"
+    ],
+    "move": [
+      "british/9bd638cb12b9",
+      "british/2201db1c05fd",
+      "british/22b1996d96eb"
+    ],
+    "attack": [
+      "british/9a39aa285df6",
+      "british/cca42807c1f5",
+      "british/81a55dbeb87a"
+    ],
+    "under_fire": [
+      "british/41da1e173675",
+      "british/0ff1c0e4ec64",
+      "british/dff384484e87"
+    ],
+    "kill": [
+      "british/833e47ddf2cb",
+      "british/dc88065e0a07",
+      "british/c430efa633e4"
+    ],
+    "veteran": [
+      "british/ac79e3fb27a7",
+      "british/00b35e51139c",
+      "british/642732509c4e"
+    ],
+    "elite": [
+      "british/3b63fa9ec676",
+      "british/ecf42855ca9c",
+      "british/cec7409848be"
+    ]
+  },
+  {
+    "id": "sdf_centurion_mk3",
+    "faction": "sdf",
+    "accent": "south_african",
+    "copy": [
+      "south_african/2153d00ad9c7",
+      "south_african/344116992920",
+      "south_african/7b1e0e81bce9"
+    ],
+    "move": [
+      "south_african/d1a467937dfe",
+      "south_african/2201db1c05fd",
+      "south_african/22b1996d96eb"
+    ],
+    "attack": [
+      "south_african/cb5b5abe1646",
+      "south_african/cca42807c1f5",
+      "south_african/81a55dbeb87a"
+    ],
+    "under_fire": [
+      "south_african/feebc26f14cf",
+      "south_african/0ff1c0e4ec64",
+      "south_african/dff384484e87"
+    ],
+    "kill": [
+      "south_african/92c218b8ecca",
+      "south_african/dc88065e0a07",
+      "south_african/c430efa633e4"
+    ],
+    "veteran": [
+      "south_african/758cd2059158",
+      "south_african/00b35e51139c",
+      "south_african/642732509c4e"
+    ],
+    "elite": [
+      "south_african/e1693d2216ba",
+      "south_african/ecf42855ca9c",
+      "south_african/cec7409848be"
+    ]
+  },
+  {
+    "id": "sdf_cloudguard",
+    "faction": "sdf",
+    "accent": "australian",
+    "copy": [
+      "australian/9420bb9349b3",
+      "australian/344116992920",
+      "australian/7b1e0e81bce9"
+    ],
+    "move": [
+      "australian/38c0f3cd82a3",
+      "australian/2201db1c05fd",
+      "australian/22b1996d96eb"
+    ],
+    "attack": [
+      "australian/78751e9f0631",
+      "australian/cca42807c1f5",
+      "australian/81a55dbeb87a"
+    ],
+    "under_fire": [
+      "australian/f9d0c7ade6eb",
+      "australian/0ff1c0e4ec64",
+      "australian/dff384484e87"
+    ],
+    "kill": [
+      "australian/13f9e3b11072",
+      "australian/dc88065e0a07",
+      "australian/c430efa633e4"
+    ],
+    "veteran": [
+      "australian/5939e1e13b5c",
+      "australian/00b35e51139c",
+      "australian/642732509c4e"
+    ],
+    "elite": [
+      "australian/23017c3e3a08",
+      "australian/ecf42855ca9c",
+      "australian/cec7409848be"
+    ]
+  },
+  {
+    "id": "sdf_command_lift",
+    "faction": "sdf",
+    "accent": "irish",
+    "copy": [
+      "irish/8d90389a9211",
+      "irish/d40315c95b15",
+      "irish/8702f4561116"
+    ],
+    "move": [
+      "irish/6efe6ee6c737",
+      "irish/8a888eb54865",
+      "irish/16e3b3a660b1"
+    ],
+    "attack": [
+      "irish/bab35d915fcc",
+      "irish/c5fe3a8553d1",
+      "irish/ca65f4ac3c27"
+    ],
+    "under_fire": [
+      "irish/44de5cddb04a",
+      "irish/b0542e5cde74",
+      "irish/11f126438d27"
+    ],
+    "kill": [
+      "irish/25555ed5bbf7",
+      "irish/9135980d0ad7",
+      "irish/2c687c8c4ce7"
+    ],
+    "veteran": [
+      "irish/7071bfabc927",
+      "irish/7f8ed07e21ac",
+      "irish/0d8a95af3d4e"
+    ],
+    "elite": [
+      "irish/1bf6c72a5d37",
+      "irish/754a6d4f9490",
+      "irish/0a477ffbf50c"
+    ]
+  },
+  {
+    "id": "sdf_command_rover",
+    "faction": "sdf",
+    "accent": "canadian",
+    "copy": [
+      "canadian/ce80e98eb556",
+      "canadian/d40315c95b15",
+      "canadian/8702f4561116"
+    ],
+    "move": [
+      "canadian/9f63c3f03f0c",
+      "canadian/8a888eb54865",
+      "canadian/16e3b3a660b1"
+    ],
+    "attack": [
+      "canadian/dd5a69d73274",
+      "canadian/c5fe3a8553d1",
+      "canadian/ca65f4ac3c27"
+    ],
+    "under_fire": [
+      "canadian/67de18bfed2e",
+      "canadian/b0542e5cde74",
+      "canadian/11f126438d27"
+    ],
+    "kill": [
+      "canadian/dcf74a861693",
+      "canadian/9135980d0ad7",
+      "canadian/2c687c8c4ce7"
+    ],
+    "veteran": [
+      "canadian/6b26990abd75",
+      "canadian/7f8ed07e21ac",
+      "canadian/0d8a95af3d4e"
+    ],
+    "elite": [
+      "canadian/b08494655fa2",
+      "canadian/754a6d4f9490",
+      "canadian/0a477ffbf50c"
+    ]
+  },
+  {
+    "id": "sdf_command_squad",
+    "faction": "sdf",
+    "accent": "scottish",
+    "copy": [
+      "scottish/f8ac6ceb4cc9",
+      "scottish/d40315c95b15",
+      "scottish/8702f4561116"
+    ],
+    "move": [
+      "scottish/5f2192c64b85",
+      "scottish/8a888eb54865",
+      "scottish/16e3b3a660b1"
+    ],
+    "attack": [
+      "scottish/0132a66dd9fb",
+      "scottish/c5fe3a8553d1",
+      "scottish/ca65f4ac3c27"
+    ],
+    "under_fire": [
+      "scottish/eab640710b87",
+      "scottish/b0542e5cde74",
+      "scottish/11f126438d27"
+    ],
+    "kill": [
+      "scottish/ace250278027",
+      "scottish/9135980d0ad7",
+      "scottish/2c687c8c4ce7"
+    ],
+    "veteran": [
+      "scottish/0c973fc9fa62",
+      "scottish/7f8ed07e21ac",
+      "scottish/0d8a95af3d4e"
+    ],
+    "elite": [
+      "scottish/2151cb644497",
+      "scottish/754a6d4f9490",
+      "scottish/0a477ffbf50c"
+    ]
+  },
+  {
+    "id": "sdf_engineer",
+    "faction": "sdf",
+    "accent": "british",
+    "copy": [
+      "british/cf334b1eb00e",
+      "british/d40315c95b15",
+      "british/8702f4561116"
+    ],
+    "move": [
+      "british/dc12357f917c",
+      "british/8a888eb54865",
+      "british/16e3b3a660b1"
+    ],
+    "attack": [
+      "british/2bcf5c431901",
+      "british/c5fe3a8553d1",
+      "british/ca65f4ac3c27"
+    ],
+    "under_fire": [
+      "british/3015df8cc2b1",
+      "british/b0542e5cde74",
+      "british/11f126438d27"
+    ],
+    "kill": [
+      "british/84fff1f3a7da",
+      "british/9135980d0ad7",
+      "british/2c687c8c4ce7"
+    ],
+    "veteran": [
+      "british/25fef4af7b46",
+      "british/7f8ed07e21ac",
+      "british/0d8a95af3d4e"
+    ],
+    "elite": [
+      "british/36e1d8cc747f",
+      "british/754a6d4f9490",
+      "british/0a477ffbf50c"
+    ]
+  },
+  {
+    "id": "sdf_engineer_mech",
+    "faction": "sdf",
+    "accent": "south_african",
+    "copy": [
+      "south_african/7620c46c090f",
+      "south_african/d40315c95b15",
+      "south_african/8702f4561116"
+    ],
+    "move": [
+      "south_african/c103e9103db6",
+      "south_african/8a888eb54865",
+      "south_african/16e3b3a660b1"
+    ],
+    "attack": [
+      "south_african/9ee6a7ca0771",
+      "south_african/c5fe3a8553d1",
+      "south_african/ca65f4ac3c27"
+    ],
+    "under_fire": [
+      "south_african/6d9122fdbcec",
+      "south_african/b0542e5cde74",
+      "south_african/11f126438d27"
+    ],
+    "kill": [
+      "south_african/e434673ba94c",
+      "south_african/9135980d0ad7",
+      "south_african/2c687c8c4ce7"
+    ],
+    "veteran": [
+      "south_african/4af48ea4aca6",
+      "south_african/7f8ed07e21ac",
+      "south_african/0d8a95af3d4e"
+    ],
+    "elite": [
+      "south_african/55e15ce89818",
+      "south_african/754a6d4f9490",
+      "south_african/0a477ffbf50c"
+    ]
+  },
+  {
+    "id": "sdf_falcon_aa",
+    "faction": "sdf",
+    "accent": "australian",
+    "copy": [
+      "australian/11a96f314de9",
+      "australian/d40315c95b15",
+      "australian/8702f4561116"
+    ],
+    "move": [
+      "australian/3a4f084219eb",
+      "australian/8a888eb54865",
+      "australian/16e3b3a660b1"
+    ],
+    "attack": [
+      "australian/903e544f3099",
+      "australian/c5fe3a8553d1",
+      "australian/ca65f4ac3c27"
+    ],
+    "under_fire": [
+      "australian/ea52b974189f",
+      "australian/b0542e5cde74",
+      "australian/11f126438d27"
+    ],
+    "kill": [
+      "australian/a5f940df351d",
+      "australian/9135980d0ad7",
+      "australian/2c687c8c4ce7"
+    ],
+    "veteran": [
+      "australian/17c9ee7e066d",
+      "australian/7f8ed07e21ac",
+      "australian/0d8a95af3d4e"
+    ],
+    "elite": [
+      "australian/887406f640e9",
+      "australian/754a6d4f9490",
+      "australian/0a477ffbf50c"
+    ]
+  },
+  {
+    "id": "sdf_falcon_gunship_at",
+    "faction": "sdf",
+    "accent": "irish",
+    "copy": [
+      "irish/979bb67b05f4",
+      "irish/69fd7a93f2d1",
+      "irish/3cb316ed5adb"
+    ],
+    "move": [
+      "irish/8331fc8ec28f",
+      "irish/4bfe41b2357b",
+      "irish/a07ee2a4a302"
+    ],
+    "attack": [
+      "irish/fdecdfd7d8dc",
+      "irish/553082c849e3",
+      "irish/a178d61c63e6"
+    ],
+    "under_fire": [
+      "irish/d2f4f5f3a660",
+      "irish/8a82479fe78e",
+      "irish/f365ea7deef9"
+    ],
+    "kill": [
+      "irish/d19a5c46f28d",
+      "irish/a0315cf9ef0c",
+      "irish/56cc2fc35229"
+    ],
+    "veteran": [
+      "irish/4d7bcc0eaa32",
+      "irish/aaa4422abf75",
+      "irish/b20e6d966a6d"
+    ],
+    "elite": [
+      "irish/2718eb1f4c06",
+      "irish/86ba2b23ce4a",
+      "irish/4d4ab026f539"
+    ]
+  },
+  {
+    "id": "sdf_falcon_gunship_rotary",
+    "faction": "sdf",
+    "accent": "canadian",
+    "copy": [
+      "canadian/040dc41d4102",
+      "canadian/69fd7a93f2d1",
+      "canadian/3cb316ed5adb"
+    ],
+    "move": [
+      "canadian/42e2b923e8a4",
+      "canadian/4bfe41b2357b",
+      "canadian/a07ee2a4a302"
+    ],
+    "attack": [
+      "canadian/45bb428b592f",
+      "canadian/553082c849e3",
+      "canadian/a178d61c63e6"
+    ],
+    "under_fire": [
+      "canadian/70fe9fb1bf74",
+      "canadian/8a82479fe78e",
+      "canadian/f365ea7deef9"
+    ],
+    "kill": [
+      "canadian/ef717f813945",
+      "canadian/a0315cf9ef0c",
+      "canadian/56cc2fc35229"
+    ],
+    "veteran": [
+      "canadian/d3b48628d64a",
+      "canadian/aaa4422abf75",
+      "canadian/b20e6d966a6d"
+    ],
+    "elite": [
+      "canadian/5342343cb0bf",
+      "canadian/86ba2b23ce4a",
+      "canadian/4d4ab026f539"
+    ]
+  },
+  {
+    "id": "sdf_field_gun_bombast",
+    "faction": "sdf",
+    "accent": "scottish",
+    "copy": [
+      "scottish/011da1542c72",
+      "scottish/69fd7a93f2d1",
+      "scottish/3cb316ed5adb"
+    ],
+    "move": [
+      "scottish/b078411c7e27",
+      "scottish/4bfe41b2357b",
+      "scottish/a07ee2a4a302"
+    ],
+    "attack": [
+      "scottish/beaeefeb4d87",
+      "scottish/553082c849e3",
+      "scottish/a178d61c63e6"
+    ],
+    "under_fire": [
+      "scottish/50f4773061cf",
+      "scottish/8a82479fe78e",
+      "scottish/f365ea7deef9"
+    ],
+    "kill": [
+      "scottish/85b5a5aec7bb",
+      "scottish/a0315cf9ef0c",
+      "scottish/56cc2fc35229"
+    ],
+    "veteran": [
+      "scottish/bb3b21c7b169",
+      "scottish/aaa4422abf75",
+      "scottish/b20e6d966a6d"
+    ],
+    "elite": [
+      "scottish/398cc16564b5",
+      "scottish/86ba2b23ce4a",
+      "scottish/4d4ab026f539"
+    ]
+  },
+  {
+    "id": "sdf_field_gun_heavy_lascannon",
+    "faction": "sdf",
+    "accent": "british",
+    "copy": [
+      "british/e79c0825bfec",
+      "british/69fd7a93f2d1",
+      "british/3cb316ed5adb"
+    ],
+    "move": [
+      "british/2f2f758973c0",
+      "british/4bfe41b2357b",
+      "british/a07ee2a4a302"
+    ],
+    "attack": [
+      "british/20e67f0faf44",
+      "british/553082c849e3",
+      "british/a178d61c63e6"
+    ],
+    "under_fire": [
+      "british/675bdc11e97e",
+      "british/8a82479fe78e",
+      "british/f365ea7deef9"
+    ],
+    "kill": [
+      "british/dc4787a2e10e",
+      "british/a0315cf9ef0c",
+      "british/56cc2fc35229"
+    ],
+    "veteran": [
+      "british/ea1f3e254685",
+      "british/aaa4422abf75",
+      "british/b20e6d966a6d"
+    ],
+    "elite": [
+      "british/07933f4be460",
+      "british/86ba2b23ce4a",
+      "british/4d4ab026f539"
+    ]
+  },
+  {
+    "id": "sdf_grav_lander",
+    "faction": "sdf",
+    "accent": "south_african",
+    "copy": [
+      "south_african/b7f7cdf491cc",
+      "south_african/69fd7a93f2d1",
+      "south_african/3cb316ed5adb"
+    ],
+    "move": [
+      "south_african/4cf76989a871",
+      "south_african/4bfe41b2357b",
+      "south_african/a07ee2a4a302"
+    ],
+    "attack": [
+      "south_african/d63e7314cd2f",
+      "south_african/553082c849e3",
+      "south_african/a178d61c63e6"
+    ],
+    "under_fire": [
+      "south_african/155c20882395",
+      "south_african/8a82479fe78e",
+      "south_african/f365ea7deef9"
+    ],
+    "kill": [
+      "south_african/937b8f00a8d5",
+      "south_african/a0315cf9ef0c",
+      "south_african/56cc2fc35229"
+    ],
+    "veteran": [
+      "south_african/0f59716ac9eb",
+      "south_african/aaa4422abf75",
+      "south_african/b20e6d966a6d"
+    ],
+    "elite": [
+      "south_african/d241dbf35773",
+      "south_african/86ba2b23ce4a",
+      "south_african/4d4ab026f539"
+    ]
+  },
+  {
+    "id": "sdf_horizon",
+    "faction": "sdf",
+    "accent": "australian",
+    "copy": [
+      "australian/3cf6b7b25e28",
+      "australian/69fd7a93f2d1",
+      "australian/3cb316ed5adb"
+    ],
+    "move": [
+      "australian/7b4b51539bcb",
+      "australian/4bfe41b2357b",
+      "australian/a07ee2a4a302"
+    ],
+    "attack": [
+      "australian/65533115b7cf",
+      "australian/553082c849e3",
+      "australian/a178d61c63e6"
+    ],
+    "under_fire": [
+      "australian/817271c918cf",
+      "australian/8a82479fe78e",
+      "australian/f365ea7deef9"
+    ],
+    "kill": [
+      "australian/29baeb7a54f7",
+      "australian/a0315cf9ef0c",
+      "australian/56cc2fc35229"
+    ],
+    "veteran": [
+      "australian/e50e8c25d68d",
+      "australian/aaa4422abf75",
+      "australian/b20e6d966a6d"
+    ],
+    "elite": [
+      "australian/6b8f2fd6fbc8",
+      "australian/86ba2b23ce4a",
+      "australian/4d4ab026f539"
+    ]
+  },
+  {
+    "id": "sdf_hwt_heavy_bolter",
+    "faction": "sdf",
+    "accent": "irish",
+    "copy": [
+      "irish/5b581ee5dac7",
+      "irish/22e0223dc0bd",
+      "irish/344116992920"
+    ],
+    "move": [
+      "irish/d3dfd55cd2bb",
+      "irish/22b1996d96eb",
+      "irish/6fc735ea1828"
+    ],
+    "attack": [
+      "irish/d9fafaef2796",
+      "irish/4db0e7f69c0a",
+      "irish/cca42807c1f5"
+    ],
+    "under_fire": [
+      "irish/4cc9ad2f9893",
+      "irish/dff384484e87",
+      "irish/c270537462aa"
+    ],
+    "kill": [
+      "irish/a01af2d7162d",
+      "irish/a6d7a89dd1f0",
+      "irish/dc88065e0a07"
+    ],
+    "veteran": [
+      "irish/03a4e7db1772",
+      "irish/642732509c4e",
+      "irish/98f07ffb544d"
+    ],
+    "elite": [
+      "irish/58f5ea3bf2bc",
+      "irish/3b79b0cd5db2",
+      "irish/ecf42855ca9c"
+    ]
+  },
+  {
+    "id": "sdf_hwt_heavy_bolter_mech",
+    "faction": "sdf",
+    "accent": "canadian",
+    "copy": [
+      "canadian/1d9811faa19e",
+      "canadian/22e0223dc0bd",
+      "canadian/344116992920"
+    ],
+    "move": [
+      "canadian/8973be1461d5",
+      "canadian/22b1996d96eb",
+      "canadian/6fc735ea1828"
+    ],
+    "attack": [
+      "canadian/cd5fe2f8db2f",
+      "canadian/4db0e7f69c0a",
+      "canadian/cca42807c1f5"
+    ],
+    "under_fire": [
+      "canadian/3c0ca9171cd7",
+      "canadian/dff384484e87",
+      "canadian/c270537462aa"
+    ],
+    "kill": [
+      "canadian/574eab1eab51",
+      "canadian/a6d7a89dd1f0",
+      "canadian/dc88065e0a07"
+    ],
+    "veteran": [
+      "canadian/77e3ea453b3e",
+      "canadian/642732509c4e",
+      "canadian/98f07ffb544d"
+    ],
+    "elite": [
+      "canadian/6028ff986503",
+      "canadian/3b79b0cd5db2",
+      "canadian/ecf42855ca9c"
+    ]
+  },
+  {
+    "id": "sdf_hwt_lascannon",
+    "faction": "sdf",
+    "accent": "scottish",
+    "copy": [
+      "scottish/5d791e3ec169",
+      "scottish/22e0223dc0bd",
+      "scottish/344116992920"
+    ],
+    "move": [
+      "scottish/d43e3a5f3b0a",
+      "scottish/22b1996d96eb",
+      "scottish/6fc735ea1828"
+    ],
+    "attack": [
+      "scottish/161e8eb126e9",
+      "scottish/4db0e7f69c0a",
+      "scottish/cca42807c1f5"
+    ],
+    "under_fire": [
+      "scottish/80f9a4b190a9",
+      "scottish/dff384484e87",
+      "scottish/c270537462aa"
+    ],
+    "kill": [
+      "scottish/cc71b2a1fe4a",
+      "scottish/a6d7a89dd1f0",
+      "scottish/dc88065e0a07"
+    ],
+    "veteran": [
+      "scottish/03ebfe858075",
+      "scottish/642732509c4e",
+      "scottish/98f07ffb544d"
+    ],
+    "elite": [
+      "scottish/b94ee864b9cf",
+      "scottish/3b79b0cd5db2",
+      "scottish/ecf42855ca9c"
+    ]
+  },
+  {
+    "id": "sdf_hwt_missile",
+    "faction": "sdf",
+    "accent": "british",
+    "copy": [
+      "british/5084883b1ab3",
+      "british/22e0223dc0bd",
+      "british/344116992920"
+    ],
+    "move": [
+      "british/81882c10163b",
+      "british/22b1996d96eb",
+      "british/6fc735ea1828"
+    ],
+    "attack": [
+      "british/396960bdc2e0",
+      "british/4db0e7f69c0a",
+      "british/cca42807c1f5"
+    ],
+    "under_fire": [
+      "british/f74733145e9b",
+      "british/dff384484e87",
+      "british/c270537462aa"
+    ],
+    "kill": [
+      "british/a723f224ba04",
+      "british/a6d7a89dd1f0",
+      "british/dc88065e0a07"
+    ],
+    "veteran": [
+      "british/1240235cdadf",
+      "british/642732509c4e",
+      "british/98f07ffb544d"
+    ],
+    "elite": [
+      "british/aa0de10b8b36",
+      "british/3b79b0cd5db2",
+      "british/ecf42855ca9c"
+    ]
+  },
+  {
+    "id": "sdf_hwt_missile_mech",
+    "faction": "sdf",
+    "accent": "south_african",
+    "copy": [
+      "south_african/441b0c7693c1",
+      "south_african/22e0223dc0bd",
+      "south_african/344116992920"
+    ],
+    "move": [
+      "south_african/456d55b45a97",
+      "south_african/22b1996d96eb",
+      "south_african/6fc735ea1828"
+    ],
+    "attack": [
+      "south_african/a97c178ab66a",
+      "south_african/4db0e7f69c0a",
+      "south_african/cca42807c1f5"
+    ],
+    "under_fire": [
+      "south_african/55ccc2be0c9d",
+      "south_african/dff384484e87",
+      "south_african/c270537462aa"
+    ],
+    "kill": [
+      "south_african/d336e1a32db4",
+      "south_african/a6d7a89dd1f0",
+      "south_african/dc88065e0a07"
+    ],
+    "veteran": [
+      "south_african/fe0870b65b1c",
+      "south_african/642732509c4e",
+      "south_african/98f07ffb544d"
+    ],
+    "elite": [
+      "south_african/96e4796bf689",
+      "south_african/3b79b0cd5db2",
+      "south_african/ecf42855ca9c"
+    ]
+  },
+  {
+    "id": "sdf_light_howitzer",
+    "faction": "sdf",
+    "accent": "australian",
+    "copy": [
+      "australian/d7b73aa475de",
+      "australian/22e0223dc0bd",
+      "australian/344116992920"
+    ],
+    "move": [
+      "australian/4fba46d46584",
+      "australian/22b1996d96eb",
+      "australian/6fc735ea1828"
+    ],
+    "attack": [
+      "australian/9e8136833100",
+      "australian/4db0e7f69c0a",
+      "australian/cca42807c1f5"
+    ],
+    "under_fire": [
+      "australian/0ccb86f618c1",
+      "australian/dff384484e87",
+      "australian/c270537462aa"
+    ],
+    "kill": [
+      "australian/7cd645ec33c2",
+      "australian/a6d7a89dd1f0",
+      "australian/dc88065e0a07"
+    ],
+    "veteran": [
+      "australian/aa7b24fe0cd6",
+      "australian/642732509c4e",
+      "australian/98f07ffb544d"
+    ],
+    "elite": [
+      "australian/a3af8f0d0ffc",
+      "australian/3b79b0cd5db2",
+      "australian/ecf42855ca9c"
+    ]
+  },
+  {
+    "id": "sdf_manpads",
+    "faction": "sdf",
+    "accent": "irish",
+    "copy": [
+      "irish/491dd36fff21",
+      "irish/8702f4561116",
+      "irish/47b35309d3dd"
+    ],
+    "move": [
+      "irish/377c7cbe3c03",
+      "irish/44afec52b112",
+      "irish/8a888eb54865"
+    ],
+    "attack": [
+      "irish/fc600ae63a15",
+      "irish/ca65f4ac3c27",
+      "irish/b781dda8b698"
+    ],
+    "under_fire": [
+      "irish/d013a958dbe9",
+      "irish/449fac280d90",
+      "irish/b0542e5cde74"
+    ],
+    "kill": [
+      "irish/1e64d5cf1d95",
+      "irish/2c687c8c4ce7",
+      "irish/f755b2c32d44"
+    ],
+    "veteran": [
+      "irish/164cc8a4db8f",
+      "irish/cb85cd527a0e",
+      "irish/7f8ed07e21ac"
+    ],
+    "elite": [
+      "irish/320f70825d06",
+      "irish/0a477ffbf50c",
+      "irish/70950c69e048"
+    ]
+  },
+  {
+    "id": "sdf_manpads_reserve",
+    "faction": "sdf",
+    "accent": "canadian",
+    "copy": [
+      "canadian/4664656af274",
+      "canadian/8702f4561116",
+      "canadian/47b35309d3dd"
+    ],
+    "move": [
+      "canadian/2a615f0307ce",
+      "canadian/44afec52b112",
+      "canadian/8a888eb54865"
+    ],
+    "attack": [
+      "canadian/18778ddd6522",
+      "canadian/ca65f4ac3c27",
+      "canadian/b781dda8b698"
+    ],
+    "under_fire": [
+      "canadian/c0f9292d497a",
+      "canadian/449fac280d90",
+      "canadian/b0542e5cde74"
+    ],
+    "kill": [
+      "canadian/b8c1a9392843",
+      "canadian/2c687c8c4ce7",
+      "canadian/f755b2c32d44"
+    ],
+    "veteran": [
+      "canadian/6ba25280860b",
+      "canadian/cb85cd527a0e",
+      "canadian/7f8ed07e21ac"
+    ],
+    "elite": [
+      "canadian/c140801b0699",
+      "canadian/0a477ffbf50c",
+      "canadian/70950c69e048"
+    ]
+  },
+  {
+    "id": "sdf_manpads_sf",
+    "faction": "sdf",
+    "accent": "scottish",
+    "copy": [
+      "scottish/e038cad57f77",
+      "scottish/8702f4561116",
+      "scottish/47b35309d3dd"
+    ],
+    "move": [
+      "scottish/40ce730f4b88",
+      "scottish/44afec52b112",
+      "scottish/8a888eb54865"
+    ],
+    "attack": [
+      "scottish/af5fef87c5b4",
+      "scottish/ca65f4ac3c27",
+      "scottish/b781dda8b698"
+    ],
+    "under_fire": [
+      "scottish/af009365a45e",
+      "scottish/449fac280d90",
+      "scottish/b0542e5cde74"
+    ],
+    "kill": [
+      "scottish/371f7de35557",
+      "scottish/2c687c8c4ce7",
+      "scottish/f755b2c32d44"
+    ],
+    "veteran": [
+      "scottish/b156e277ed9d",
+      "scottish/cb85cd527a0e",
+      "scottish/7f8ed07e21ac"
+    ],
+    "elite": [
+      "scottish/c719d7816a27",
+      "scottish/0a477ffbf50c",
+      "scottish/70950c69e048"
+    ]
+  },
+  {
+    "id": "sdf_militia",
+    "faction": "sdf",
+    "accent": "british",
+    "copy": [
+      "british/0d417385db5b",
+      "british/8702f4561116",
+      "british/47b35309d3dd"
+    ],
+    "move": [
+      "british/7e3b3adad4d2",
+      "british/44afec52b112",
+      "british/8a888eb54865"
+    ],
+    "attack": [
+      "british/299f271f9dc0",
+      "british/ca65f4ac3c27",
+      "british/b781dda8b698"
+    ],
+    "under_fire": [
+      "british/d27b121ea34a",
+      "british/449fac280d90",
+      "british/b0542e5cde74"
+    ],
+    "kill": [
+      "british/d0a7c4e16c37",
+      "british/2c687c8c4ce7",
+      "british/f755b2c32d44"
+    ],
+    "veteran": [
+      "british/1f738d733117",
+      "british/cb85cd527a0e",
+      "british/7f8ed07e21ac"
+    ],
+    "elite": [
+      "british/7524f39d537c",
+      "british/0a477ffbf50c",
+      "british/70950c69e048"
+    ]
+  },
+  {
+    "id": "sdf_militia_motorised",
+    "faction": "sdf",
+    "accent": "south_african",
+    "copy": [
+      "south_african/4c80cfc704ef",
+      "south_african/8702f4561116",
+      "south_african/47b35309d3dd"
+    ],
+    "move": [
+      "south_african/379afd34a910",
+      "south_african/44afec52b112",
+      "south_african/8a888eb54865"
+    ],
+    "attack": [
+      "south_african/593174e984b0",
+      "south_african/ca65f4ac3c27",
+      "south_african/b781dda8b698"
+    ],
+    "under_fire": [
+      "south_african/c4593ec31475",
+      "south_african/449fac280d90",
+      "south_african/b0542e5cde74"
+    ],
+    "kill": [
+      "south_african/f390acb30aad",
+      "south_african/2c687c8c4ce7",
+      "south_african/f755b2c32d44"
+    ],
+    "veteran": [
+      "south_african/70c7cea103fe",
+      "south_african/cb85cd527a0e",
+      "south_african/7f8ed07e21ac"
+    ],
+    "elite": [
+      "south_african/7208866f764e",
+      "south_african/0a477ffbf50c",
+      "south_african/70950c69e048"
+    ]
+  },
+  {
+    "id": "sdf_mortar_team",
+    "faction": "sdf",
+    "accent": "australian",
+    "copy": [
+      "australian/9dcc8e79af81",
+      "australian/8702f4561116",
+      "australian/47b35309d3dd"
+    ],
+    "move": [
+      "australian/0ad7db1f3438",
+      "australian/44afec52b112",
+      "australian/8a888eb54865"
+    ],
+    "attack": [
+      "australian/8a3208f35018",
+      "australian/ca65f4ac3c27",
+      "australian/b781dda8b698"
+    ],
+    "under_fire": [
+      "australian/7160b22e5e49",
+      "australian/449fac280d90",
+      "australian/b0542e5cde74"
+    ],
+    "kill": [
+      "australian/855ac444653c",
+      "australian/2c687c8c4ce7",
+      "australian/f755b2c32d44"
+    ],
+    "veteran": [
+      "australian/6a1fdfd25920",
+      "australian/cb85cd527a0e",
+      "australian/7f8ed07e21ac"
+    ],
+    "elite": [
+      "australian/6e269071c1ed",
+      "australian/0a477ffbf50c",
+      "australian/70950c69e048"
+    ]
+  },
+  {
+    "id": "sdf_nova_aa",
+    "faction": "sdf",
+    "accent": "irish",
+    "copy": [
+      "irish/86039cea8491",
+      "irish/ec988709fd92",
+      "irish/69fd7a93f2d1"
+    ],
+    "move": [
+      "irish/e576e058af42",
+      "irish/a07ee2a4a302",
+      "irish/e77dc3148db8"
+    ],
+    "attack": [
+      "irish/7cfef0104ac8",
+      "irish/0dd16fa3ea4c",
+      "irish/553082c849e3"
+    ],
+    "under_fire": [
+      "irish/158e88f2ef37",
+      "irish/f365ea7deef9",
+      "irish/4e140ec0bafc"
+    ],
+    "kill": [
+      "irish/e442404b3622",
+      "irish/99a7a7fca8b1",
+      "irish/a0315cf9ef0c"
+    ],
+    "veteran": [
+      "irish/96ce50d17909",
+      "irish/b20e6d966a6d",
+      "irish/1a1bbf851e8a"
+    ],
+    "elite": [
+      "irish/32c165c8aae3",
+      "irish/21492ab062ed",
+      "irish/86ba2b23ce4a"
+    ]
+  },
+  {
+    "id": "sdf_nova_aa_ace",
+    "faction": "sdf",
+    "accent": "canadian",
+    "copy": [
+      "canadian/ebe0723b2b31",
+      "canadian/ec988709fd92",
+      "canadian/69fd7a93f2d1"
+    ],
+    "move": [
+      "canadian/2781451d7000",
+      "canadian/a07ee2a4a302",
+      "canadian/e77dc3148db8"
+    ],
+    "attack": [
+      "canadian/8434a334a428",
+      "canadian/0dd16fa3ea4c",
+      "canadian/553082c849e3"
+    ],
+    "under_fire": [
+      "canadian/bb6ce06e22bf",
+      "canadian/f365ea7deef9",
+      "canadian/4e140ec0bafc"
+    ],
+    "kill": [
+      "canadian/4475a4b05087",
+      "canadian/99a7a7fca8b1",
+      "canadian/a0315cf9ef0c"
+    ],
+    "veteran": [
+      "canadian/1a13732a3855",
+      "canadian/b20e6d966a6d",
+      "canadian/1a1bbf851e8a"
+    ],
+    "elite": [
+      "canadian/e80614b15ee2",
+      "canadian/21492ab062ed",
+      "canadian/86ba2b23ce4a"
+    ]
+  },
+  {
+    "id": "sdf_nova_fighter_asf",
+    "faction": "sdf",
+    "accent": "scottish",
+    "copy": [
+      "scottish/5541e57e77b1",
+      "scottish/ec988709fd92",
+      "scottish/69fd7a93f2d1"
+    ],
+    "move": [
+      "scottish/383f281654a0",
+      "scottish/a07ee2a4a302",
+      "scottish/e77dc3148db8"
+    ],
+    "attack": [
+      "scottish/39d0b9500897",
+      "scottish/0dd16fa3ea4c",
+      "scottish/553082c849e3"
+    ],
+    "under_fire": [
+      "scottish/f02978fcd731",
+      "scottish/f365ea7deef9",
+      "scottish/4e140ec0bafc"
+    ],
+    "kill": [
+      "scottish/15a1c4396be4",
+      "scottish/99a7a7fca8b1",
+      "scottish/a0315cf9ef0c"
+    ],
+    "veteran": [
+      "scottish/50e35ffe99a6",
+      "scottish/b20e6d966a6d",
+      "scottish/1a1bbf851e8a"
+    ],
+    "elite": [
+      "scottish/414efbc6f67b",
+      "scottish/21492ab062ed",
+      "scottish/86ba2b23ce4a"
+    ]
+  },
+  {
+    "id": "sdf_nova_fighter_bomber",
+    "faction": "sdf",
+    "accent": "british",
+    "copy": [
+      "british/0bf98745524d",
+      "british/ec988709fd92",
+      "british/69fd7a93f2d1"
+    ],
+    "move": [
+      "british/88395e1b75ae",
+      "british/a07ee2a4a302",
+      "british/e77dc3148db8"
+    ],
+    "attack": [
+      "british/35cff2f4bc5c",
+      "british/0dd16fa3ea4c",
+      "british/553082c849e3"
+    ],
+    "under_fire": [
+      "british/c86348e48038",
+      "british/f365ea7deef9",
+      "british/4e140ec0bafc"
+    ],
+    "kill": [
+      "british/3a3409ada2f2",
+      "british/99a7a7fca8b1",
+      "british/a0315cf9ef0c"
+    ],
+    "veteran": [
+      "british/872037e83534",
+      "british/b20e6d966a6d",
+      "british/1a1bbf851e8a"
+    ],
+    "elite": [
+      "british/beaf91d1f3bc",
+      "british/21492ab062ed",
+      "british/86ba2b23ce4a"
+    ]
+  },
+  {
+    "id": "sdf_nova_fighter_interceptor",
+    "faction": "sdf",
+    "accent": "south_african",
+    "copy": [
+      "south_african/3b51137fe76b",
+      "south_african/ec988709fd92",
+      "south_african/69fd7a93f2d1"
+    ],
+    "move": [
+      "south_african/c4108e92a1ba",
+      "south_african/a07ee2a4a302",
+      "south_african/e77dc3148db8"
+    ],
+    "attack": [
+      "south_african/65beeca5bea2",
+      "south_african/0dd16fa3ea4c",
+      "south_african/553082c849e3"
+    ],
+    "under_fire": [
+      "south_african/f349773db8bb",
+      "south_african/f365ea7deef9",
+      "south_african/4e140ec0bafc"
+    ],
+    "kill": [
+      "south_african/eb474a115c78",
+      "south_african/99a7a7fca8b1",
+      "south_african/a0315cf9ef0c"
+    ],
+    "veteran": [
+      "south_african/da0283df5c01",
+      "south_african/b20e6d966a6d",
+      "south_african/1a1bbf851e8a"
+    ],
+    "elite": [
+      "south_african/4dc4ba0f1bbe",
+      "south_african/21492ab062ed",
+      "south_african/86ba2b23ce4a"
+    ]
+  },
+  {
+    "id": "sdf_nova_fighter_strike",
+    "faction": "sdf",
+    "accent": "australian",
+    "copy": [
+      "australian/ddb6e0ab9f34",
+      "australian/ec988709fd92",
+      "australian/69fd7a93f2d1"
+    ],
+    "move": [
+      "australian/1d54e15bcb8b",
+      "australian/a07ee2a4a302",
+      "australian/e77dc3148db8"
+    ],
+    "attack": [
+      "australian/4ce4391eb2e0",
+      "australian/0dd16fa3ea4c",
+      "australian/553082c849e3"
+    ],
+    "under_fire": [
+      "australian/b94734b2e30a",
+      "australian/f365ea7deef9",
+      "australian/4e140ec0bafc"
+    ],
+    "kill": [
+      "australian/483b903765d4",
+      "australian/99a7a7fca8b1",
+      "australian/a0315cf9ef0c"
+    ],
+    "veteran": [
+      "australian/277f8c4b55f9",
+      "australian/b20e6d966a6d",
+      "australian/1a1bbf851e8a"
+    ],
+    "elite": [
+      "australian/105e5b478237",
+      "australian/21492ab062ed",
+      "australian/86ba2b23ce4a"
+    ]
+  },
+  {
+    "id": "sdf_orbital_lance_strike",
+    "faction": "sdf",
+    "accent": "irish",
+    "copy": [
+      "irish/3a5fcb50772f",
+      "irish/344116992920",
+      "irish/7b1e0e81bce9"
+    ],
+    "move": [
+      "irish/ee18fc99cbd8",
+      "irish/2201db1c05fd",
+      "irish/22b1996d96eb"
+    ],
+    "attack": [
+      "irish/15cbeb291b6b",
+      "irish/cca42807c1f5",
+      "irish/81a55dbeb87a"
+    ],
+    "under_fire": [
+      "irish/167f6b936fea",
+      "irish/0ff1c0e4ec64",
+      "irish/dff384484e87"
+    ],
+    "kill": [
+      "irish/4d789691373d",
+      "irish/dc88065e0a07",
+      "irish/c430efa633e4"
+    ],
+    "veteran": [
+      "irish/0b85cb3f43fe",
+      "irish/00b35e51139c",
+      "irish/642732509c4e"
+    ],
+    "elite": [
+      "irish/e4728b6368c0",
+      "irish/ecf42855ca9c",
+      "irish/cec7409848be"
+    ]
+  },
+  {
+    "id": "sdf_rocket_team",
+    "faction": "sdf",
+    "accent": "canadian",
+    "copy": [
+      "canadian/99e8549a4773",
+      "canadian/344116992920",
+      "canadian/7b1e0e81bce9"
+    ],
+    "move": [
+      "canadian/6e2b91534744",
+      "canadian/2201db1c05fd",
+      "canadian/22b1996d96eb"
+    ],
+    "attack": [
+      "canadian/8e10cebf03f9",
+      "canadian/cca42807c1f5",
+      "canadian/81a55dbeb87a"
+    ],
+    "under_fire": [
+      "canadian/c2bca8589953",
+      "canadian/0ff1c0e4ec64",
+      "canadian/dff384484e87"
+    ],
+    "kill": [
+      "canadian/e7a7d59e5003",
+      "canadian/dc88065e0a07",
+      "canadian/c430efa633e4"
+    ],
+    "veteran": [
+      "canadian/8b3055576fcc",
+      "canadian/00b35e51139c",
+      "canadian/642732509c4e"
+    ],
+    "elite": [
+      "canadian/f00b3450507f",
+      "canadian/ecf42855ca9c",
+      "canadian/cec7409848be"
+    ]
+  },
+  {
+    "id": "sdf_scout_carrier",
+    "faction": "sdf",
+    "accent": "scottish",
+    "copy": [
+      "scottish/83deb4b30564",
+      "scottish/344116992920",
+      "scottish/7b1e0e81bce9"
+    ],
+    "move": [
+      "scottish/247cbfdb4091",
+      "scottish/2201db1c05fd",
+      "scottish/22b1996d96eb"
+    ],
+    "attack": [
+      "scottish/e445be75c7f4",
+      "scottish/cca42807c1f5",
+      "scottish/81a55dbeb87a"
+    ],
+    "under_fire": [
+      "scottish/9871ac3aa87d",
+      "scottish/0ff1c0e4ec64",
+      "scottish/dff384484e87"
+    ],
+    "kill": [
+      "scottish/9f1b63d54023",
+      "scottish/dc88065e0a07",
+      "scottish/c430efa633e4"
+    ],
+    "veteran": [
+      "scottish/1a14b57111de",
+      "scottish/00b35e51139c",
+      "scottish/642732509c4e"
+    ],
+    "elite": [
+      "scottish/27e1272a7b9f",
+      "scottish/ecf42855ca9c",
+      "scottish/cec7409848be"
+    ]
+  },
+  {
+    "id": "sdf_scout_walker",
+    "faction": "sdf",
+    "accent": "british",
+    "copy": [
+      "british/93ff3c540cc3",
+      "british/344116992920",
+      "british/7b1e0e81bce9"
+    ],
+    "move": [
+      "british/a2f4aa5d9978",
+      "british/2201db1c05fd",
+      "british/22b1996d96eb"
+    ],
+    "attack": [
+      "british/8c1525977739",
+      "british/cca42807c1f5",
+      "british/81a55dbeb87a"
+    ],
+    "under_fire": [
+      "british/328a10bb4463",
+      "british/0ff1c0e4ec64",
+      "british/dff384484e87"
+    ],
+    "kill": [
+      "british/1c42d8ad20bb",
+      "british/dc88065e0a07",
+      "british/c430efa633e4"
+    ],
+    "veteran": [
+      "british/cc55538b2f19",
+      "british/00b35e51139c",
+      "british/642732509c4e"
+    ],
+    "elite": [
+      "british/b7e15f18984c",
+      "british/ecf42855ca9c",
+      "british/cec7409848be"
+    ]
+  },
+  {
+    "id": "sdf_skyfortress_bomber",
+    "faction": "sdf",
+    "accent": "south_african",
+    "copy": [
+      "south_african/1d270caf23d9",
+      "south_african/344116992920",
+      "south_african/7b1e0e81bce9"
+    ],
+    "move": [
+      "south_african/1649e1e8009e",
+      "south_african/2201db1c05fd",
+      "south_african/22b1996d96eb"
+    ],
+    "attack": [
+      "south_african/297a0f7a57ac",
+      "south_african/cca42807c1f5",
+      "south_african/81a55dbeb87a"
+    ],
+    "under_fire": [
+      "south_african/f4869d656d5f",
+      "south_african/0ff1c0e4ec64",
+      "south_african/dff384484e87"
+    ],
+    "kill": [
+      "south_african/fbcf6388cfa1",
+      "south_african/dc88065e0a07",
+      "south_african/c430efa633e4"
+    ],
+    "veteran": [
+      "south_african/c192af6b2834",
+      "south_african/00b35e51139c",
+      "south_african/642732509c4e"
+    ],
+    "elite": [
+      "south_african/7fe67f9fc231",
+      "south_african/ecf42855ca9c",
+      "south_african/cec7409848be"
+    ]
+  },
+  {
+    "id": "sdf_skyfortress_destroyer",
+    "faction": "sdf",
+    "accent": "australian",
+    "copy": [
+      "australian/9e69b02ff21e",
+      "australian/344116992920",
+      "australian/7b1e0e81bce9"
+    ],
+    "move": [
+      "australian/9e496ca17b35",
+      "australian/2201db1c05fd",
+      "australian/22b1996d96eb"
+    ],
+    "attack": [
+      "australian/ae42bcadbc0f",
+      "australian/cca42807c1f5",
+      "australian/81a55dbeb87a"
+    ],
+    "under_fire": [
+      "australian/e42085e97497",
+      "australian/0ff1c0e4ec64",
+      "australian/dff384484e87"
+    ],
+    "kill": [
+      "australian/4bc632953bbf",
+      "australian/dc88065e0a07",
+      "australian/c430efa633e4"
+    ],
+    "veteran": [
+      "australian/e47a40bcd3f3",
+      "australian/00b35e51139c",
+      "australian/642732509c4e"
+    ],
+    "elite": [
+      "australian/07b3e8ad57ae",
+      "australian/ecf42855ca9c",
+      "australian/cec7409848be"
+    ]
+  },
+  {
+    "id": "sdf_skysweeper",
+    "faction": "sdf",
+    "accent": "irish",
+    "copy": [
+      "irish/51fcec0bcaa3",
+      "irish/d40315c95b15",
+      "irish/8702f4561116"
+    ],
+    "move": [
+      "irish/ce3ffe76d792",
+      "irish/8a888eb54865",
+      "irish/16e3b3a660b1"
+    ],
+    "attack": [
+      "irish/1ae7aa2fdef6",
+      "irish/c5fe3a8553d1",
+      "irish/ca65f4ac3c27"
+    ],
+    "under_fire": [
+      "irish/60974989fca5",
+      "irish/b0542e5cde74",
+      "irish/11f126438d27"
+    ],
+    "kill": [
+      "irish/e1176cd8a300",
+      "irish/9135980d0ad7",
+      "irish/2c687c8c4ce7"
+    ],
+    "veteran": [
+      "irish/5adf3b688e35",
+      "irish/7f8ed07e21ac",
+      "irish/0d8a95af3d4e"
+    ],
+    "elite": [
+      "irish/a5f01ffdeefd",
+      "irish/754a6d4f9490",
+      "irish/0a477ffbf50c"
+    ]
+  },
+  {
+    "id": "sdf_skywatch",
+    "faction": "sdf",
+    "accent": "canadian",
+    "copy": [
+      "canadian/f910412dadb9",
+      "canadian/d40315c95b15",
+      "canadian/8702f4561116"
+    ],
+    "move": [
+      "canadian/d7c317b6aaf4",
+      "canadian/8a888eb54865",
+      "canadian/16e3b3a660b1"
+    ],
+    "attack": [
+      "canadian/29f11c3067f2",
+      "canadian/c5fe3a8553d1",
+      "canadian/ca65f4ac3c27"
+    ],
+    "under_fire": [
+      "canadian/56cd3a6b3189",
+      "canadian/b0542e5cde74",
+      "canadian/11f126438d27"
+    ],
+    "kill": [
+      "canadian/339c90657485",
+      "canadian/9135980d0ad7",
+      "canadian/2c687c8c4ce7"
+    ],
+    "veteran": [
+      "canadian/a0af0090a109",
+      "canadian/7f8ed07e21ac",
+      "canadian/0d8a95af3d4e"
+    ],
+    "elite": [
+      "canadian/9cbe9c27f001",
+      "canadian/754a6d4f9490",
+      "canadian/0a477ffbf50c"
+    ]
+  },
+  {
+    "id": "sdf_sniper_team",
+    "faction": "sdf",
+    "accent": "scottish",
+    "copy": [
+      "scottish/bb5b45225c62",
+      "scottish/d40315c95b15",
+      "scottish/8702f4561116"
+    ],
+    "move": [
+      "scottish/a17051d7dc05",
+      "scottish/8a888eb54865",
+      "scottish/16e3b3a660b1"
+    ],
+    "attack": [
+      "scottish/8ff367ebcfd5",
+      "scottish/c5fe3a8553d1",
+      "scottish/ca65f4ac3c27"
+    ],
+    "under_fire": [
+      "scottish/7cce7d765e4b",
+      "scottish/b0542e5cde74",
+      "scottish/11f126438d27"
+    ],
+    "kill": [
+      "scottish/418ee3a39811",
+      "scottish/9135980d0ad7",
+      "scottish/2c687c8c4ce7"
+    ],
+    "veteran": [
+      "scottish/8a9d5bec4c75",
+      "scottish/7f8ed07e21ac",
+      "scottish/0d8a95af3d4e"
+    ],
+    "elite": [
+      "scottish/b01039434685",
+      "scottish/754a6d4f9490",
+      "scottish/0a477ffbf50c"
+    ]
+  },
+  {
+    "id": "sdf_stormtrooper",
+    "faction": "sdf",
+    "accent": "british",
+    "copy": [
+      "british/09b4cff57d56",
+      "british/d40315c95b15",
+      "british/8702f4561116"
+    ],
+    "move": [
+      "british/6d59ff42cec3",
+      "british/8a888eb54865",
+      "british/16e3b3a660b1"
+    ],
+    "attack": [
+      "british/23b01e62e411",
+      "british/c5fe3a8553d1",
+      "british/ca65f4ac3c27"
+    ],
+    "under_fire": [
+      "british/8c13c0e76eca",
+      "british/b0542e5cde74",
+      "british/11f126438d27"
+    ],
+    "kill": [
+      "british/816f3419ca75",
+      "british/9135980d0ad7",
+      "british/2c687c8c4ce7"
+    ],
+    "veteran": [
+      "british/04d0b7516ef1",
+      "british/7f8ed07e21ac",
+      "british/0d8a95af3d4e"
+    ],
+    "elite": [
+      "british/05b39c45081e",
+      "british/754a6d4f9490",
+      "british/0a477ffbf50c"
+    ]
+  },
+  {
+    "id": "sdf_stormtrooper_airborne",
+    "faction": "sdf",
+    "accent": "south_african",
+    "copy": [
+      "south_african/d59fa6ecafbf",
+      "south_african/d40315c95b15",
+      "south_african/8702f4561116"
+    ],
+    "move": [
+      "south_african/dea862dbd1ef",
+      "south_african/8a888eb54865",
+      "south_african/16e3b3a660b1"
+    ],
+    "attack": [
+      "south_african/eecd0cf46d70",
+      "south_african/c5fe3a8553d1",
+      "south_african/ca65f4ac3c27"
+    ],
+    "under_fire": [
+      "south_african/98c671ffd8b6",
+      "south_african/b0542e5cde74",
+      "south_african/11f126438d27"
+    ],
+    "kill": [
+      "south_african/81997dd935c9",
+      "south_african/9135980d0ad7",
+      "south_african/2c687c8c4ce7"
+    ],
+    "veteran": [
+      "south_african/031bd436a113",
+      "south_african/7f8ed07e21ac",
+      "south_african/0d8a95af3d4e"
+    ],
+    "elite": [
+      "south_african/83b96d60a39b",
+      "south_african/754a6d4f9490",
+      "south_african/0a477ffbf50c"
+    ]
+  },
+  {
+    "id": "sdf_stormtrooper_mech",
+    "faction": "sdf",
+    "accent": "australian",
+    "copy": [
+      "australian/f4dae6046083",
+      "australian/d40315c95b15",
+      "australian/8702f4561116"
+    ],
+    "move": [
+      "australian/4767bdeeffac",
+      "australian/8a888eb54865",
+      "australian/16e3b3a660b1"
+    ],
+    "attack": [
+      "australian/b58491e30944",
+      "australian/c5fe3a8553d1",
+      "australian/ca65f4ac3c27"
+    ],
+    "under_fire": [
+      "australian/23614405ca4a",
+      "australian/b0542e5cde74",
+      "australian/11f126438d27"
+    ],
+    "kill": [
+      "australian/c6e5617a958c",
+      "australian/9135980d0ad7",
+      "australian/2c687c8c4ce7"
+    ],
+    "veteran": [
+      "australian/658857645774",
+      "australian/7f8ed07e21ac",
+      "australian/0d8a95af3d4e"
+    ],
+    "elite": [
+      "australian/8d9d8d1274d8",
+      "australian/754a6d4f9490",
+      "australian/0a477ffbf50c"
+    ]
+  },
+  {
+    "id": "sdf_sunflare",
+    "faction": "sdf",
+    "accent": "irish",
+    "copy": [
+      "irish/1766e08b0730",
+      "irish/69fd7a93f2d1",
+      "irish/3cb316ed5adb"
+    ],
+    "move": [
+      "irish/586454d952f3",
+      "irish/4bfe41b2357b",
+      "irish/a07ee2a4a302"
+    ],
+    "attack": [
+      "irish/96e1d798c102",
+      "irish/553082c849e3",
+      "irish/a178d61c63e6"
+    ],
+    "under_fire": [
+      "irish/a61eede5c161",
+      "irish/8a82479fe78e",
+      "irish/f365ea7deef9"
+    ],
+    "kill": [
+      "irish/47955c7dec6e",
+      "irish/a0315cf9ef0c",
+      "irish/56cc2fc35229"
+    ],
+    "veteran": [
+      "irish/28074d3a86f5",
+      "irish/aaa4422abf75",
+      "irish/b20e6d966a6d"
+    ],
+    "elite": [
+      "irish/2804d1d970cc",
+      "irish/86ba2b23ce4a",
+      "irish/4d4ab026f539"
+    ]
+  },
+  {
+    "id": "sdf_transport_truck",
+    "faction": "sdf",
+    "accent": "canadian",
+    "copy": [
+      "canadian/010f144973ee",
+      "canadian/69fd7a93f2d1",
+      "canadian/3cb316ed5adb"
+    ],
+    "move": [
+      "canadian/442da7d8afe2",
+      "canadian/4bfe41b2357b",
+      "canadian/a07ee2a4a302"
+    ],
+    "attack": [
+      "canadian/8eb9dcd56563",
+      "canadian/553082c849e3",
+      "canadian/a178d61c63e6"
+    ],
+    "under_fire": [
+      "canadian/0dff5f451bda",
+      "canadian/8a82479fe78e",
+      "canadian/f365ea7deef9"
+    ],
+    "kill": [
+      "canadian/4c7b7c440b09",
+      "canadian/a0315cf9ef0c",
+      "canadian/56cc2fc35229"
+    ],
+    "veteran": [
+      "canadian/012aa876edb2",
+      "canadian/aaa4422abf75",
+      "canadian/b20e6d966a6d"
+    ],
+    "elite": [
+      "canadian/31b43cac08e6",
+      "canadian/86ba2b23ce4a",
+      "canadian/4d4ab026f539"
+    ]
+  },
+  {
+    "id": "sdf_tremor_cannon",
+    "faction": "sdf",
+    "accent": "scottish",
+    "copy": [
+      "scottish/9d5f612f6ff1",
+      "scottish/69fd7a93f2d1",
+      "scottish/3cb316ed5adb"
+    ],
+    "move": [
+      "scottish/a3633ed22add",
+      "scottish/4bfe41b2357b",
+      "scottish/a07ee2a4a302"
+    ],
+    "attack": [
+      "scottish/d19e9fe20bd1",
+      "scottish/553082c849e3",
+      "scottish/a178d61c63e6"
+    ],
+    "under_fire": [
+      "scottish/f1b325a5bb28",
+      "scottish/8a82479fe78e",
+      "scottish/f365ea7deef9"
+    ],
+    "kill": [
+      "scottish/ab7042601e05",
+      "scottish/a0315cf9ef0c",
+      "scottish/56cc2fc35229"
+    ],
+    "veteran": [
+      "scottish/2206fa4d72c9",
+      "scottish/aaa4422abf75",
+      "scottish/b20e6d966a6d"
+    ],
+    "elite": [
+      "scottish/700cfd3a3d78",
+      "scottish/86ba2b23ce4a",
+      "scottish/4d4ab026f539"
+    ]
+  },
+  {
+    "id": "sdf_trooper",
+    "faction": "sdf",
+    "accent": "australian",
+    "copy": [
+      "australian/09644c485845",
+      "australian/69fd7a93f2d1",
+      "australian/3cb316ed5adb"
+    ],
+    "move": [
+      "australian/9afda8625e3f",
+      "australian/4bfe41b2357b",
+      "australian/a07ee2a4a302"
+    ],
+    "attack": [
+      "australian/ff943f14f9b4",
+      "australian/553082c849e3",
+      "australian/a178d61c63e6"
+    ],
+    "under_fire": [
+      "australian/9c03c9bb9454",
+      "australian/8a82479fe78e",
+      "australian/f365ea7deef9"
+    ],
+    "kill": [
+      "australian/498cf50a26a4",
+      "australian/a0315cf9ef0c",
+      "australian/56cc2fc35229"
+    ],
+    "veteran": [
+      "australian/a743ba55a51e",
+      "australian/aaa4422abf75",
+      "australian/b20e6d966a6d"
+    ],
+    "elite": [
+      "australian/91293e366482",
+      "australian/86ba2b23ce4a",
+      "australian/4d4ab026f539"
+    ]
+  },
+  {
+    "id": "sdf_trooper_airborne",
+    "faction": "sdf",
+    "accent": "south_african",
+    "copy": [
+      "south_african/658d38df6333",
+      "south_african/69fd7a93f2d1",
+      "south_african/3cb316ed5adb"
+    ],
+    "move": [
+      "south_african/b1f69e0a5297",
+      "south_african/4bfe41b2357b",
+      "south_african/a07ee2a4a302"
+    ],
+    "attack": [
+      "south_african/d813c764a068",
+      "south_african/553082c849e3",
+      "south_african/a178d61c63e6"
+    ],
+    "under_fire": [
+      "south_african/d62995bc8759",
+      "south_african/8a82479fe78e",
+      "south_african/f365ea7deef9"
+    ],
+    "kill": [
+      "south_african/ac9cd87e233f",
+      "south_african/a0315cf9ef0c",
+      "south_african/56cc2fc35229"
+    ],
+    "veteran": [
+      "south_african/52788636d4ef",
+      "south_african/aaa4422abf75",
+      "south_african/b20e6d966a6d"
+    ],
+    "elite": [
+      "south_african/3c1ab04f1033",
+      "south_african/86ba2b23ce4a",
+      "south_african/4d4ab026f539"
+    ]
+  },
+  {
+    "id": "sdf_trooper_mech",
+    "faction": "sdf",
+    "accent": "british",
+    "copy": [
+      "british/f18a6f8be8af",
+      "british/69fd7a93f2d1",
+      "british/3cb316ed5adb"
+    ],
+    "move": [
+      "british/2f5bf0392d18",
+      "british/4bfe41b2357b",
+      "british/a07ee2a4a302"
+    ],
+    "attack": [
+      "british/97a3c562b4f9",
+      "british/553082c849e3",
+      "british/a178d61c63e6"
+    ],
+    "under_fire": [
+      "british/aa3f8853ee7a",
+      "british/8a82479fe78e",
+      "british/f365ea7deef9"
+    ],
+    "kill": [
+      "british/4572e8020f07",
+      "british/a0315cf9ef0c",
+      "british/56cc2fc35229"
+    ],
+    "veteran": [
+      "british/547cee088961",
+      "british/aaa4422abf75",
+      "british/b20e6d966a6d"
+    ],
+    "elite": [
+      "british/615c319ff521",
+      "british/86ba2b23ce4a",
+      "british/4d4ab026f539"
+    ]
+  },
+  {
+    "id": "sdf_vortex_missile",
+    "faction": "sdf",
+    "accent": "irish",
+    "copy": [
+      "irish/f0c448344820",
+      "irish/22e0223dc0bd",
+      "irish/344116992920"
+    ],
+    "move": [
+      "irish/1e796f70031b",
+      "irish/22b1996d96eb",
+      "irish/6fc735ea1828"
+    ],
+    "attack": [
+      "irish/83cb3343f6c7",
+      "irish/4db0e7f69c0a",
+      "irish/cca42807c1f5"
+    ],
+    "under_fire": [
+      "irish/f1579dc9c3ea",
+      "irish/dff384484e87",
+      "irish/c270537462aa"
+    ],
+    "kill": [
+      "irish/58c774ed22cf",
+      "irish/a6d7a89dd1f0",
+      "irish/dc88065e0a07"
+    ],
+    "veteran": [
+      "irish/b5f756977558",
+      "irish/642732509c4e",
+      "irish/98f07ffb544d"
+    ],
+    "elite": [
+      "irish/8af35085ba75",
+      "irish/3b79b0cd5db2",
+      "irish/ecf42855ca9c"
+    ]
+  },
+  {
+    "id": "sdf_wheeled_apc_mk1",
+    "faction": "sdf",
+    "accent": "canadian",
+    "copy": [
+      "canadian/bd477534c87a",
+      "canadian/22e0223dc0bd",
+      "canadian/344116992920"
+    ],
+    "move": [
+      "canadian/185637ccc3c9",
+      "canadian/22b1996d96eb",
+      "canadian/6fc735ea1828"
+    ],
+    "attack": [
+      "canadian/67bc6893a26d",
+      "canadian/4db0e7f69c0a",
+      "canadian/cca42807c1f5"
+    ],
+    "under_fire": [
+      "canadian/ab2437cf3c4d",
+      "canadian/dff384484e87",
+      "canadian/c270537462aa"
+    ],
+    "kill": [
+      "canadian/020f9a6e4a55",
+      "canadian/a6d7a89dd1f0",
+      "canadian/dc88065e0a07"
+    ],
+    "veteran": [
+      "canadian/07fe5d220356",
+      "canadian/642732509c4e",
+      "canadian/98f07ffb544d"
+    ],
+    "elite": [
+      "canadian/cec2bdebd881",
+      "canadian/3b79b0cd5db2",
+      "canadian/ecf42855ca9c"
+    ]
+  },
+  {
+    "id": "sdf_wheeled_apc_mk2",
+    "faction": "sdf",
+    "accent": "scottish",
+    "copy": [
+      "scottish/fc5da7c65d43",
+      "scottish/22e0223dc0bd",
+      "scottish/344116992920"
+    ],
+    "move": [
+      "scottish/bf8723f9352f",
+      "scottish/22b1996d96eb",
+      "scottish/6fc735ea1828"
+    ],
+    "attack": [
+      "scottish/47b18b027bf7",
+      "scottish/4db0e7f69c0a",
+      "scottish/cca42807c1f5"
+    ],
+    "under_fire": [
+      "scottish/7d6b9c3c9407",
+      "scottish/dff384484e87",
+      "scottish/c270537462aa"
+    ],
+    "kill": [
+      "scottish/3236764bfe7c",
+      "scottish/a6d7a89dd1f0",
+      "scottish/dc88065e0a07"
+    ],
+    "veteran": [
+      "scottish/b7c1537a3deb",
+      "scottish/642732509c4e",
+      "scottish/98f07ffb544d"
+    ],
+    "elite": [
+      "scottish/fea3309d8915",
+      "scottish/3b79b0cd5db2",
+      "scottish/ecf42855ca9c"
+    ]
+  },
+  {
+    "id": "sdf_wheeled_apc_mk3",
+    "faction": "sdf",
+    "accent": "british",
+    "copy": [
+      "british/93a08b79e3b7",
+      "british/22e0223dc0bd",
+      "british/344116992920"
+    ],
+    "move": [
+      "british/722b0357a3d1",
+      "british/22b1996d96eb",
+      "british/6fc735ea1828"
+    ],
+    "attack": [
+      "british/85507eb2c70c",
+      "british/4db0e7f69c0a",
+      "british/cca42807c1f5"
+    ],
+    "under_fire": [
+      "british/ecfb96c8f427",
+      "british/dff384484e87",
+      "british/c270537462aa"
+    ],
+    "kill": [
+      "british/a0620487e783",
+      "british/a6d7a89dd1f0",
+      "british/dc88065e0a07"
+    ],
+    "veteran": [
+      "british/9dce0d50801b",
+      "british/642732509c4e",
+      "british/98f07ffb544d"
+    ],
+    "elite": [
+      "british/2da6db0033dc",
+      "british/3b79b0cd5db2",
+      "british/ecf42855ca9c"
+    ]
+  },
+  {
+    "id": "support_fob",
+    "faction": "sdf",
+    "accent": "south_african",
+    "copy": [
+      "south_african/d362f605e4d0",
+      "south_african/22e0223dc0bd",
+      "south_african/344116992920"
+    ],
+    "move": [
+      "south_african/01ae95927b65",
+      "south_african/22b1996d96eb",
+      "south_african/6fc735ea1828"
+    ],
+    "attack": [
+      "south_african/5c958130ce69",
+      "south_african/4db0e7f69c0a",
+      "south_african/cca42807c1f5"
+    ],
+    "under_fire": [
+      "south_african/113a398f7073",
+      "south_african/dff384484e87",
+      "south_african/c270537462aa"
+    ],
+    "kill": [
+      "south_african/b411e6c75e7e",
+      "south_african/a6d7a89dd1f0",
+      "south_african/dc88065e0a07"
+    ],
+    "veteran": [
+      "south_african/1ff4307be914",
+      "south_african/642732509c4e",
+      "south_african/98f07ffb544d"
+    ],
+    "elite": [
+      "south_african/6531808c8e35",
+      "south_african/3b79b0cd5db2",
+      "south_african/ecf42855ca9c"
+    ]
+  },
+  {
+    "id": "support_fob",
+    "faction": "vanguard",
+    "accent": "russian",
+    "copy": [
+      "russian/33c970122ced",
+      "russian/ec988709fd92",
+      "russian/69fd7a93f2d1"
+    ],
+    "move": [
+      "russian/f456a5b19139",
+      "russian/a07ee2a4a302",
+      "russian/e77dc3148db8"
+    ],
+    "attack": [
+      "russian/be4213793d60",
+      "russian/0dd16fa3ea4c",
+      "russian/553082c849e3"
+    ],
+    "under_fire": [
+      "russian/eb3dace7c07e",
+      "russian/f365ea7deef9",
+      "russian/4e140ec0bafc"
+    ],
+    "kill": [
+      "russian/29d31a96a1cf",
+      "russian/99a7a7fca8b1",
+      "russian/a0315cf9ef0c"
+    ],
+    "veteran": [
+      "russian/fc5900142432",
+      "russian/b20e6d966a6d",
+      "russian/1a1bbf851e8a"
+    ],
+    "elite": [
+      "russian/c840e95c196b",
+      "russian/21492ab062ed",
+      "russian/86ba2b23ce4a"
+    ]
+  },
+  {
+    "id": "support_heli",
+    "faction": "sdf",
+    "accent": "australian",
+    "copy": [
+      "australian/e13890fa1255",
+      "australian/22e0223dc0bd",
+      "australian/344116992920"
+    ],
+    "move": [
+      "australian/4d5c9e9de583",
+      "australian/22b1996d96eb",
+      "australian/6fc735ea1828"
+    ],
+    "attack": [
+      "australian/1e0f47550efc",
+      "australian/4db0e7f69c0a",
+      "australian/cca42807c1f5"
+    ],
+    "under_fire": [
+      "australian/2255a0281d31",
+      "australian/dff384484e87",
+      "australian/c270537462aa"
+    ],
+    "kill": [
+      "australian/b7a45fc9db84",
+      "australian/a6d7a89dd1f0",
+      "australian/dc88065e0a07"
+    ],
+    "veteran": [
+      "australian/fff6260a3e85",
+      "australian/642732509c4e",
+      "australian/98f07ffb544d"
+    ],
+    "elite": [
+      "australian/d7101c4c81f0",
+      "australian/3b79b0cd5db2",
+      "australian/ecf42855ca9c"
+    ]
+  },
+  {
+    "id": "support_heli",
+    "faction": "vanguard",
+    "accent": "finnish",
+    "copy": [
+      "finnish/9f11442bdaa3",
+      "finnish/ec988709fd92",
+      "finnish/69fd7a93f2d1"
+    ],
+    "move": [
+      "finnish/fbe115cf004a",
+      "finnish/a07ee2a4a302",
+      "finnish/e77dc3148db8"
+    ],
+    "attack": [
+      "finnish/163f22f57efd",
+      "finnish/0dd16fa3ea4c",
+      "finnish/553082c849e3"
+    ],
+    "under_fire": [
+      "finnish/53facebc307f",
+      "finnish/f365ea7deef9",
+      "finnish/4e140ec0bafc"
+    ],
+    "kill": [
+      "finnish/8f94fafdad8a",
+      "finnish/99a7a7fca8b1",
+      "finnish/a0315cf9ef0c"
+    ],
+    "veteran": [
+      "finnish/77a2114d3ac9",
+      "finnish/b20e6d966a6d",
+      "finnish/1a1bbf851e8a"
+    ],
+    "elite": [
+      "finnish/9df454a3986c",
+      "finnish/21492ab062ed",
+      "finnish/86ba2b23ce4a"
+    ]
+  },
+  {
+    "id": "support_heli_heavy",
+    "faction": "sdf",
+    "accent": "irish",
+    "copy": [
+      "irish/f8cfc90e8b8e",
+      "irish/8702f4561116",
+      "irish/47b35309d3dd"
+    ],
+    "move": [
+      "irish/32121b8eaaf3",
+      "irish/44afec52b112",
+      "irish/8a888eb54865"
+    ],
+    "attack": [
+      "irish/aa44c1fd950e",
+      "irish/ca65f4ac3c27",
+      "irish/b781dda8b698"
+    ],
+    "under_fire": [
+      "irish/7534322b33c9",
+      "irish/449fac280d90",
+      "irish/b0542e5cde74"
+    ],
+    "kill": [
+      "irish/e39290a829bf",
+      "irish/2c687c8c4ce7",
+      "irish/f755b2c32d44"
+    ],
+    "veteran": [
+      "irish/7f75ac049df0",
+      "irish/cb85cd527a0e",
+      "irish/7f8ed07e21ac"
+    ],
+    "elite": [
+      "irish/538851b29b47",
+      "irish/0a477ffbf50c",
+      "irish/70950c69e048"
+    ]
+  },
+  {
+    "id": "support_heli_heavy",
+    "faction": "vanguard",
+    "accent": "swedish",
+    "copy": [
+      "swedish/84db5f2b3681",
+      "swedish/ec988709fd92",
+      "swedish/69fd7a93f2d1"
+    ],
+    "move": [
+      "swedish/2e88958f61a2",
+      "swedish/a07ee2a4a302",
+      "swedish/e77dc3148db8"
+    ],
+    "attack": [
+      "swedish/b3002af02177",
+      "swedish/0dd16fa3ea4c",
+      "swedish/553082c849e3"
+    ],
+    "under_fire": [
+      "swedish/e482e71eeb37",
+      "swedish/f365ea7deef9",
+      "swedish/4e140ec0bafc"
+    ],
+    "kill": [
+      "swedish/9293b89643cb",
+      "swedish/99a7a7fca8b1",
+      "swedish/a0315cf9ef0c"
+    ],
+    "veteran": [
+      "swedish/3694fef10d35",
+      "swedish/b20e6d966a6d",
+      "swedish/1a1bbf851e8a"
+    ],
+    "elite": [
+      "swedish/d465ed177335",
+      "swedish/21492ab062ed",
+      "swedish/86ba2b23ce4a"
+    ]
+  },
+  {
+    "id": "support_heli_small",
+    "faction": "sdf",
+    "accent": "canadian",
+    "copy": [
+      "canadian/15551afb2150",
+      "canadian/8702f4561116",
+      "canadian/47b35309d3dd"
+    ],
+    "move": [
+      "canadian/1b350a12f55c",
+      "canadian/44afec52b112",
+      "canadian/8a888eb54865"
+    ],
+    "attack": [
+      "canadian/e8d5f382af93",
+      "canadian/ca65f4ac3c27",
+      "canadian/b781dda8b698"
+    ],
+    "under_fire": [
+      "canadian/b79da4cee9cb",
+      "canadian/449fac280d90",
+      "canadian/b0542e5cde74"
+    ],
+    "kill": [
+      "canadian/9c3d78406829",
+      "canadian/2c687c8c4ce7",
+      "canadian/f755b2c32d44"
+    ],
+    "veteran": [
+      "canadian/368ae93baebf",
+      "canadian/cb85cd527a0e",
+      "canadian/7f8ed07e21ac"
+    ],
+    "elite": [
+      "canadian/023d5af65f2c",
+      "canadian/0a477ffbf50c",
+      "canadian/70950c69e048"
+    ]
+  },
+  {
+    "id": "support_heli_small",
+    "faction": "vanguard",
+    "accent": "slavic",
+    "copy": [
+      "slavic/16f6f70b54ba",
+      "slavic/ec988709fd92",
+      "slavic/69fd7a93f2d1"
+    ],
+    "move": [
+      "slavic/d17fe8bd21bf",
+      "slavic/a07ee2a4a302",
+      "slavic/e77dc3148db8"
+    ],
+    "attack": [
+      "slavic/bc3b5cd28f15",
+      "slavic/0dd16fa3ea4c",
+      "slavic/553082c849e3"
+    ],
+    "under_fire": [
+      "slavic/54a3b34b2308",
+      "slavic/f365ea7deef9",
+      "slavic/4e140ec0bafc"
+    ],
+    "kill": [
+      "slavic/e3d6afe574aa",
+      "slavic/99a7a7fca8b1",
+      "slavic/a0315cf9ef0c"
+    ],
+    "veteran": [
+      "slavic/b200183d83ed",
+      "slavic/b20e6d966a6d",
+      "slavic/1a1bbf851e8a"
+    ],
+    "elite": [
+      "slavic/15a32ee78882",
+      "slavic/21492ab062ed",
+      "slavic/86ba2b23ce4a"
+    ]
+  },
+  {
+    "id": "support_truck",
+    "faction": "sdf",
+    "accent": "scottish",
+    "copy": [
+      "scottish/43f89ee7b4e7",
+      "scottish/8702f4561116",
+      "scottish/47b35309d3dd"
+    ],
+    "move": [
+      "scottish/7df5586515a7",
+      "scottish/44afec52b112",
+      "scottish/8a888eb54865"
+    ],
+    "attack": [
+      "scottish/0b3a80bb7a80",
+      "scottish/ca65f4ac3c27",
+      "scottish/b781dda8b698"
+    ],
+    "under_fire": [
+      "scottish/3ee00715aee2",
+      "scottish/449fac280d90",
+      "scottish/b0542e5cde74"
+    ],
+    "kill": [
+      "scottish/5ca43fbea71c",
+      "scottish/2c687c8c4ce7",
+      "scottish/f755b2c32d44"
+    ],
+    "veteran": [
+      "scottish/a9a711b32daa",
+      "scottish/cb85cd527a0e",
+      "scottish/7f8ed07e21ac"
+    ],
+    "elite": [
+      "scottish/b57e7d6b162d",
+      "scottish/0a477ffbf50c",
+      "scottish/70950c69e048"
+    ]
+  },
+  {
+    "id": "support_truck",
+    "faction": "vanguard",
+    "accent": "russian",
+    "copy": [
+      "russian/93057e75667b",
+      "russian/344116992920",
+      "russian/7b1e0e81bce9"
+    ],
+    "move": [
+      "russian/6e64ed28273c",
+      "russian/2201db1c05fd",
+      "russian/22b1996d96eb"
+    ],
+    "attack": [
+      "russian/cea48c8914f4",
+      "russian/cca42807c1f5",
+      "russian/81a55dbeb87a"
+    ],
+    "under_fire": [
+      "russian/47d34ce5e719",
+      "russian/0ff1c0e4ec64",
+      "russian/dff384484e87"
+    ],
+    "kill": [
+      "russian/6cab931dc288",
+      "russian/dc88065e0a07",
+      "russian/c430efa633e4"
+    ],
+    "veteran": [
+      "russian/53efd32d9c51",
+      "russian/00b35e51139c",
+      "russian/642732509c4e"
+    ],
+    "elite": [
+      "russian/841a35c313c0",
+      "russian/ecf42855ca9c",
+      "russian/cec7409848be"
+    ]
+  },
+  {
+    "id": "support_truck_heavy",
+    "faction": "sdf",
+    "accent": "british",
+    "copy": [
+      "british/c4274704c7cb",
+      "british/8702f4561116",
+      "british/47b35309d3dd"
+    ],
+    "move": [
+      "british/7f1d1fea8b6e",
+      "british/44afec52b112",
+      "british/8a888eb54865"
+    ],
+    "attack": [
+      "british/8b76228d6f6b",
+      "british/ca65f4ac3c27",
+      "british/b781dda8b698"
+    ],
+    "under_fire": [
+      "british/29b09b5df11b",
+      "british/449fac280d90",
+      "british/b0542e5cde74"
+    ],
+    "kill": [
+      "british/7f20a236ff79",
+      "british/2c687c8c4ce7",
+      "british/f755b2c32d44"
+    ],
+    "veteran": [
+      "british/388a2d30f983",
+      "british/cb85cd527a0e",
+      "british/7f8ed07e21ac"
+    ],
+    "elite": [
+      "british/68336d7ef8bc",
+      "british/0a477ffbf50c",
+      "british/70950c69e048"
+    ]
+  },
+  {
+    "id": "support_truck_heavy",
+    "faction": "vanguard",
+    "accent": "finnish",
+    "copy": [
+      "finnish/bc529cdbeff0",
+      "finnish/344116992920",
+      "finnish/7b1e0e81bce9"
+    ],
+    "move": [
+      "finnish/fbff68ab3864",
+      "finnish/2201db1c05fd",
+      "finnish/22b1996d96eb"
+    ],
+    "attack": [
+      "finnish/1686fa7540c3",
+      "finnish/cca42807c1f5",
+      "finnish/81a55dbeb87a"
+    ],
+    "under_fire": [
+      "finnish/f756cf33736f",
+      "finnish/0ff1c0e4ec64",
+      "finnish/dff384484e87"
+    ],
+    "kill": [
+      "finnish/e078737bca52",
+      "finnish/dc88065e0a07",
+      "finnish/c430efa633e4"
+    ],
+    "veteran": [
+      "finnish/b612422b6fe6",
+      "finnish/00b35e51139c",
+      "finnish/642732509c4e"
+    ],
+    "elite": [
+      "finnish/57ca97cab0ea",
+      "finnish/ecf42855ca9c",
+      "finnish/cec7409848be"
+    ]
+  },
+  {
+    "id": "support_truck_small",
+    "faction": "sdf",
+    "accent": "south_african",
+    "copy": [
+      "south_african/fdeea06fbaea",
+      "south_african/8702f4561116",
+      "south_african/47b35309d3dd"
+    ],
+    "move": [
+      "south_african/b3aea436b25c",
+      "south_african/44afec52b112",
+      "south_african/8a888eb54865"
+    ],
+    "attack": [
+      "south_african/a29714a5a31a",
+      "south_african/ca65f4ac3c27",
+      "south_african/b781dda8b698"
+    ],
+    "under_fire": [
+      "south_african/505f2c499615",
+      "south_african/449fac280d90",
+      "south_african/b0542e5cde74"
+    ],
+    "kill": [
+      "south_african/570a2e5589dc",
+      "south_african/2c687c8c4ce7",
+      "south_african/f755b2c32d44"
+    ],
+    "veteran": [
+      "south_african/d5f19d7a3e20",
+      "south_african/cb85cd527a0e",
+      "south_african/7f8ed07e21ac"
+    ],
+    "elite": [
+      "south_african/f3e929eea423",
+      "south_african/0a477ffbf50c",
+      "south_african/70950c69e048"
+    ]
+  },
+  {
+    "id": "support_truck_small",
+    "faction": "vanguard",
+    "accent": "swedish",
+    "copy": [
+      "swedish/353f64350cdb",
+      "swedish/344116992920",
+      "swedish/7b1e0e81bce9"
+    ],
+    "move": [
+      "swedish/a587381a5a12",
+      "swedish/2201db1c05fd",
+      "swedish/22b1996d96eb"
+    ],
+    "attack": [
+      "swedish/2a1b77503adf",
+      "swedish/cca42807c1f5",
+      "swedish/81a55dbeb87a"
+    ],
+    "under_fire": [
+      "swedish/2d3dbf99f9ed",
+      "swedish/0ff1c0e4ec64",
+      "swedish/dff384484e87"
+    ],
+    "kill": [
+      "swedish/5bf44d2aa5fa",
+      "swedish/dc88065e0a07",
+      "swedish/c430efa633e4"
+    ],
+    "veteran": [
+      "swedish/20895b72b8b8",
+      "swedish/00b35e51139c",
+      "swedish/642732509c4e"
+    ],
+    "elite": [
+      "swedish/8545dcff9192",
+      "swedish/ecf42855ca9c",
+      "swedish/cec7409848be"
+    ]
+  },
+  {
+    "id": "vanguard_apc",
+    "faction": "vanguard",
+    "accent": "slavic",
+    "copy": [
+      "slavic/b1395b937ebe",
+      "slavic/344116992920",
+      "slavic/7b1e0e81bce9"
+    ],
+    "move": [
+      "slavic/1b94690a73f1",
+      "slavic/2201db1c05fd",
+      "slavic/22b1996d96eb"
+    ],
+    "attack": [
+      "slavic/4233151a387b",
+      "slavic/cca42807c1f5",
+      "slavic/81a55dbeb87a"
+    ],
+    "under_fire": [
+      "slavic/cf53ea27056a",
+      "slavic/0ff1c0e4ec64",
+      "slavic/dff384484e87"
+    ],
+    "kill": [
+      "slavic/01adba2bad3a",
+      "slavic/dc88065e0a07",
+      "slavic/c430efa633e4"
+    ],
+    "veteran": [
+      "slavic/bf81190f1ac1",
+      "slavic/00b35e51139c",
+      "slavic/642732509c4e"
+    ],
+    "elite": [
+      "slavic/7783642a013c",
+      "slavic/ecf42855ca9c",
+      "slavic/cec7409848be"
+    ]
+  },
+  {
+    "id": "vanguard_apc_mk1",
+    "faction": "vanguard",
+    "accent": "russian",
+    "copy": [
+      "russian/1f53b04a444c",
+      "russian/d40315c95b15",
+      "russian/8702f4561116"
+    ],
+    "move": [
+      "russian/4926685d722a",
+      "russian/8a888eb54865",
+      "russian/16e3b3a660b1"
+    ],
+    "attack": [
+      "russian/4811d41a65b6",
+      "russian/c5fe3a8553d1",
+      "russian/ca65f4ac3c27"
+    ],
+    "under_fire": [
+      "russian/eb22cbc39ed2",
+      "russian/b0542e5cde74",
+      "russian/11f126438d27"
+    ],
+    "kill": [
+      "russian/79b442ca6768",
+      "russian/9135980d0ad7",
+      "russian/2c687c8c4ce7"
+    ],
+    "veteran": [
+      "russian/bf8e6ec5fe0d",
+      "russian/7f8ed07e21ac",
+      "russian/0d8a95af3d4e"
+    ],
+    "elite": [
+      "russian/e981197a9053",
+      "russian/754a6d4f9490",
+      "russian/0a477ffbf50c"
+    ]
+  },
+  {
+    "id": "vanguard_apc_mk3",
+    "faction": "vanguard",
+    "accent": "finnish",
+    "copy": [
+      "finnish/349e017af17f",
+      "finnish/d40315c95b15",
+      "finnish/8702f4561116"
+    ],
+    "move": [
+      "finnish/af91460ae74c",
+      "finnish/8a888eb54865",
+      "finnish/16e3b3a660b1"
+    ],
+    "attack": [
+      "finnish/168d6e862406",
+      "finnish/c5fe3a8553d1",
+      "finnish/ca65f4ac3c27"
+    ],
+    "under_fire": [
+      "finnish/0664cfcb9417",
+      "finnish/b0542e5cde74",
+      "finnish/11f126438d27"
+    ],
+    "kill": [
+      "finnish/4a7aa9168c95",
+      "finnish/9135980d0ad7",
+      "finnish/2c687c8c4ce7"
+    ],
+    "veteran": [
+      "finnish/06f6a77e1a55",
+      "finnish/7f8ed07e21ac",
+      "finnish/0d8a95af3d4e"
+    ],
+    "elite": [
+      "finnish/9528ec87e956",
+      "finnish/754a6d4f9490",
+      "finnish/0a477ffbf50c"
+    ]
+  },
+  {
+    "id": "vanguard_command_lift",
+    "faction": "vanguard",
+    "accent": "swedish",
+    "copy": [
+      "swedish/ba009060989c",
+      "swedish/d40315c95b15",
+      "swedish/8702f4561116"
+    ],
+    "move": [
+      "swedish/b05fecf80adb",
+      "swedish/8a888eb54865",
+      "swedish/16e3b3a660b1"
+    ],
+    "attack": [
+      "swedish/585e174e3268",
+      "swedish/c5fe3a8553d1",
+      "swedish/ca65f4ac3c27"
+    ],
+    "under_fire": [
+      "swedish/ec785b244ebc",
+      "swedish/b0542e5cde74",
+      "swedish/11f126438d27"
+    ],
+    "kill": [
+      "swedish/1a90fcc1f981",
+      "swedish/9135980d0ad7",
+      "swedish/2c687c8c4ce7"
+    ],
+    "veteran": [
+      "swedish/2ed786b828ce",
+      "swedish/7f8ed07e21ac",
+      "swedish/0d8a95af3d4e"
+    ],
+    "elite": [
+      "swedish/eb41fb8cb5c6",
+      "swedish/754a6d4f9490",
+      "swedish/0a477ffbf50c"
+    ]
+  },
+  {
+    "id": "vanguard_command_skimmer",
+    "faction": "vanguard",
+    "accent": "slavic",
+    "copy": [
+      "slavic/fd219ef72ee2",
+      "slavic/d40315c95b15",
+      "slavic/8702f4561116"
+    ],
+    "move": [
+      "slavic/a046a83a53fc",
+      "slavic/8a888eb54865",
+      "slavic/16e3b3a660b1"
+    ],
+    "attack": [
+      "slavic/b21080c69e8f",
+      "slavic/c5fe3a8553d1",
+      "slavic/ca65f4ac3c27"
+    ],
+    "under_fire": [
+      "slavic/c1749f378d20",
+      "slavic/b0542e5cde74",
+      "slavic/11f126438d27"
+    ],
+    "kill": [
+      "slavic/8254fd09cdb5",
+      "slavic/9135980d0ad7",
+      "slavic/2c687c8c4ce7"
+    ],
+    "veteran": [
+      "slavic/23fa8c9e420b",
+      "slavic/7f8ed07e21ac",
+      "slavic/0d8a95af3d4e"
+    ],
+    "elite": [
+      "slavic/66039ec06bd0",
+      "slavic/754a6d4f9490",
+      "slavic/0a477ffbf50c"
+    ]
+  },
+  {
+    "id": "vanguard_command_squad",
+    "faction": "vanguard",
+    "accent": "russian",
+    "copy": [
+      "russian/fcf15f141167",
+      "russian/69fd7a93f2d1",
+      "russian/3cb316ed5adb"
+    ],
+    "move": [
+      "russian/3b900d804d2c",
+      "russian/4bfe41b2357b",
+      "russian/a07ee2a4a302"
+    ],
+    "attack": [
+      "russian/3ae1d6f21d67",
+      "russian/553082c849e3",
+      "russian/a178d61c63e6"
+    ],
+    "under_fire": [
+      "russian/081f853fe1b7",
+      "russian/8a82479fe78e",
+      "russian/f365ea7deef9"
+    ],
+    "kill": [
+      "russian/0aea0c56bd30",
+      "russian/a0315cf9ef0c",
+      "russian/56cc2fc35229"
+    ],
+    "veteran": [
+      "russian/50dbeae40ec6",
+      "russian/aaa4422abf75",
+      "russian/b20e6d966a6d"
+    ],
+    "elite": [
+      "russian/6400e8a76907",
+      "russian/86ba2b23ce4a",
+      "russian/4d4ab026f539"
+    ]
+  },
+  {
+    "id": "vanguard_exo_armor_kinetic",
+    "faction": "vanguard",
+    "accent": "finnish",
+    "copy": [
+      "finnish/61dc38c7779e",
+      "finnish/69fd7a93f2d1",
+      "finnish/3cb316ed5adb"
+    ],
+    "move": [
+      "finnish/58aa5074323b",
+      "finnish/4bfe41b2357b",
+      "finnish/a07ee2a4a302"
+    ],
+    "attack": [
+      "finnish/fdce90e6e675",
+      "finnish/553082c849e3",
+      "finnish/a178d61c63e6"
+    ],
+    "under_fire": [
+      "finnish/64e0facd1a36",
+      "finnish/8a82479fe78e",
+      "finnish/f365ea7deef9"
+    ],
+    "kill": [
+      "finnish/631ff41f121a",
+      "finnish/a0315cf9ef0c",
+      "finnish/56cc2fc35229"
+    ],
+    "veteran": [
+      "finnish/a18d5f64a34c",
+      "finnish/aaa4422abf75",
+      "finnish/b20e6d966a6d"
+    ],
+    "elite": [
+      "finnish/c1c56d7ed694",
+      "finnish/86ba2b23ce4a",
+      "finnish/4d4ab026f539"
+    ]
+  },
+  {
+    "id": "vanguard_exo_armor_shock",
+    "faction": "vanguard",
+    "accent": "swedish",
+    "copy": [
+      "swedish/7f19fd39d5bf",
+      "swedish/69fd7a93f2d1",
+      "swedish/3cb316ed5adb"
+    ],
+    "move": [
+      "swedish/2c3121e7c69f",
+      "swedish/4bfe41b2357b",
+      "swedish/a07ee2a4a302"
+    ],
+    "attack": [
+      "swedish/dd579449292a",
+      "swedish/553082c849e3",
+      "swedish/a178d61c63e6"
+    ],
+    "under_fire": [
+      "swedish/08a002c1ccde",
+      "swedish/8a82479fe78e",
+      "swedish/f365ea7deef9"
+    ],
+    "kill": [
+      "swedish/211b16c401a2",
+      "swedish/a0315cf9ef0c",
+      "swedish/56cc2fc35229"
+    ],
+    "veteran": [
+      "swedish/50874bd4942f",
+      "swedish/aaa4422abf75",
+      "swedish/b20e6d966a6d"
+    ],
+    "elite": [
+      "swedish/bb1793fc016a",
+      "swedish/86ba2b23ce4a",
+      "swedish/4d4ab026f539"
+    ]
+  },
+  {
+    "id": "vanguard_fortress_tank",
+    "faction": "vanguard",
+    "accent": "slavic",
+    "copy": [
+      "slavic/9ab6d32aba43",
+      "slavic/69fd7a93f2d1",
+      "slavic/3cb316ed5adb"
+    ],
+    "move": [
+      "slavic/a804a6a08adc",
+      "slavic/4bfe41b2357b",
+      "slavic/a07ee2a4a302"
+    ],
+    "attack": [
+      "slavic/81254d949680",
+      "slavic/553082c849e3",
+      "slavic/a178d61c63e6"
+    ],
+    "under_fire": [
+      "slavic/652853776855",
+      "slavic/8a82479fe78e",
+      "slavic/f365ea7deef9"
+    ],
+    "kill": [
+      "slavic/38a215a14d78",
+      "slavic/a0315cf9ef0c",
+      "slavic/56cc2fc35229"
+    ],
+    "veteran": [
+      "slavic/2c3959e2da87",
+      "slavic/aaa4422abf75",
+      "slavic/b20e6d966a6d"
+    ],
+    "elite": [
+      "slavic/c5fd824ad18b",
+      "slavic/86ba2b23ce4a",
+      "slavic/4d4ab026f539"
+    ]
+  },
+  {
+    "id": "vanguard_heavy_ifv_mk1",
+    "faction": "vanguard",
+    "accent": "russian",
+    "copy": [
+      "russian/1a0b7cab3620",
+      "russian/22e0223dc0bd",
+      "russian/344116992920"
+    ],
+    "move": [
+      "russian/4dcdd89c79c9",
+      "russian/22b1996d96eb",
+      "russian/6fc735ea1828"
+    ],
+    "attack": [
+      "russian/dd6395b9905c",
+      "russian/4db0e7f69c0a",
+      "russian/cca42807c1f5"
+    ],
+    "under_fire": [
+      "russian/d913ded405df",
+      "russian/dff384484e87",
+      "russian/c270537462aa"
+    ],
+    "kill": [
+      "russian/49839ce6114e",
+      "russian/a6d7a89dd1f0",
+      "russian/dc88065e0a07"
+    ],
+    "veteran": [
+      "russian/0a5299d347ac",
+      "russian/642732509c4e",
+      "russian/98f07ffb544d"
+    ],
+    "elite": [
+      "russian/76d8b6a3793d",
+      "russian/3b79b0cd5db2",
+      "russian/ecf42855ca9c"
+    ]
+  },
+  {
+    "id": "vanguard_heavy_ifv_mk2",
+    "faction": "vanguard",
+    "accent": "finnish",
+    "copy": [
+      "finnish/12d516805cae",
+      "finnish/22e0223dc0bd",
+      "finnish/344116992920"
+    ],
+    "move": [
+      "finnish/afc90f8ca93e",
+      "finnish/22b1996d96eb",
+      "finnish/6fc735ea1828"
+    ],
+    "attack": [
+      "finnish/2470bee43711",
+      "finnish/4db0e7f69c0a",
+      "finnish/cca42807c1f5"
+    ],
+    "under_fire": [
+      "finnish/6bc8e0c97461",
+      "finnish/dff384484e87",
+      "finnish/c270537462aa"
+    ],
+    "kill": [
+      "finnish/485b31abbb23",
+      "finnish/a6d7a89dd1f0",
+      "finnish/dc88065e0a07"
+    ],
+    "veteran": [
+      "finnish/78f697a9f3b4",
+      "finnish/642732509c4e",
+      "finnish/98f07ffb544d"
+    ],
+    "elite": [
+      "finnish/9ad6549eef74",
+      "finnish/3b79b0cd5db2",
+      "finnish/ecf42855ca9c"
+    ]
+  },
+  {
+    "id": "vanguard_heavy_ifv_mk3",
+    "faction": "vanguard",
+    "accent": "swedish",
+    "copy": [
+      "swedish/651c15c0d04a",
+      "swedish/22e0223dc0bd",
+      "swedish/344116992920"
+    ],
+    "move": [
+      "swedish/9ab7198632fe",
+      "swedish/22b1996d96eb",
+      "swedish/6fc735ea1828"
+    ],
+    "attack": [
+      "swedish/d9d5573c94af",
+      "swedish/4db0e7f69c0a",
+      "swedish/cca42807c1f5"
+    ],
+    "under_fire": [
+      "swedish/1275d2ba2504",
+      "swedish/dff384484e87",
+      "swedish/c270537462aa"
+    ],
+    "kill": [
+      "swedish/4ad1ef0209d6",
+      "swedish/a6d7a89dd1f0",
+      "swedish/dc88065e0a07"
+    ],
+    "veteran": [
+      "swedish/f23893c38c30",
+      "swedish/642732509c4e",
+      "swedish/98f07ffb544d"
+    ],
+    "elite": [
+      "swedish/374b580cb1bc",
+      "swedish/3b79b0cd5db2",
+      "swedish/ecf42855ca9c"
+    ]
+  },
+  {
+    "id": "vanguard_heavy_support_auto",
+    "faction": "vanguard",
+    "accent": "slavic",
+    "copy": [
+      "slavic/40c9b7c1c991",
+      "slavic/22e0223dc0bd",
+      "slavic/344116992920"
+    ],
+    "move": [
+      "slavic/6f1c15ce7357",
+      "slavic/22b1996d96eb",
+      "slavic/6fc735ea1828"
+    ],
+    "attack": [
+      "slavic/afed731ecbc4",
+      "slavic/4db0e7f69c0a",
+      "slavic/cca42807c1f5"
+    ],
+    "under_fire": [
+      "slavic/49e4a93470cf",
+      "slavic/dff384484e87",
+      "slavic/c270537462aa"
+    ],
+    "kill": [
+      "slavic/232d397c7144",
+      "slavic/a6d7a89dd1f0",
+      "slavic/dc88065e0a07"
+    ],
+    "veteran": [
+      "slavic/bb83c63511c7",
+      "slavic/642732509c4e",
+      "slavic/98f07ffb544d"
+    ],
+    "elite": [
+      "slavic/dec1fa5a2b5d",
+      "slavic/3b79b0cd5db2",
+      "slavic/ecf42855ca9c"
+    ]
+  },
+  {
+    "id": "vanguard_heavy_support_auto_mech",
+    "faction": "vanguard",
+    "accent": "russian",
+    "copy": [
+      "russian/1837e381042b",
+      "russian/8702f4561116",
+      "russian/47b35309d3dd"
+    ],
+    "move": [
+      "russian/e790dc1195fc",
+      "russian/44afec52b112",
+      "russian/8a888eb54865"
+    ],
+    "attack": [
+      "russian/cd8b2908fa7e",
+      "russian/ca65f4ac3c27",
+      "russian/b781dda8b698"
+    ],
+    "under_fire": [
+      "russian/e3c6a56ec4f9",
+      "russian/449fac280d90",
+      "russian/b0542e5cde74"
+    ],
+    "kill": [
+      "russian/131fcbf92655",
+      "russian/2c687c8c4ce7",
+      "russian/f755b2c32d44"
+    ],
+    "veteran": [
+      "russian/1ddbcc8a8a3c",
+      "russian/cb85cd527a0e",
+      "russian/7f8ed07e21ac"
+    ],
+    "elite": [
+      "russian/9cd0a8636560",
+      "russian/0a477ffbf50c",
+      "russian/70950c69e048"
+    ]
+  },
+  {
+    "id": "vanguard_heavy_support_laser",
+    "faction": "vanguard",
+    "accent": "finnish",
+    "copy": [
+      "finnish/9fd5a62a8fbf",
+      "finnish/8702f4561116",
+      "finnish/47b35309d3dd"
+    ],
+    "move": [
+      "finnish/65495a869634",
+      "finnish/44afec52b112",
+      "finnish/8a888eb54865"
+    ],
+    "attack": [
+      "finnish/723c15967e4b",
+      "finnish/ca65f4ac3c27",
+      "finnish/b781dda8b698"
+    ],
+    "under_fire": [
+      "finnish/b7fa039c809c",
+      "finnish/449fac280d90",
+      "finnish/b0542e5cde74"
+    ],
+    "kill": [
+      "finnish/cea7364881f9",
+      "finnish/2c687c8c4ce7",
+      "finnish/f755b2c32d44"
+    ],
+    "veteran": [
+      "finnish/55534bb509cd",
+      "finnish/cb85cd527a0e",
+      "finnish/7f8ed07e21ac"
+    ],
+    "elite": [
+      "finnish/0e249849562f",
+      "finnish/0a477ffbf50c",
+      "finnish/70950c69e048"
+    ]
+  },
+  {
+    "id": "vanguard_heavy_support_laser_mech",
+    "faction": "vanguard",
+    "accent": "swedish",
+    "copy": [
+      "swedish/f56fc8b67bb4",
+      "swedish/8702f4561116",
+      "swedish/47b35309d3dd"
+    ],
+    "move": [
+      "swedish/e700b55926fa",
+      "swedish/44afec52b112",
+      "swedish/8a888eb54865"
+    ],
+    "attack": [
+      "swedish/43e419a7eb14",
+      "swedish/ca65f4ac3c27",
+      "swedish/b781dda8b698"
+    ],
+    "under_fire": [
+      "swedish/6e3b395a7a8e",
+      "swedish/449fac280d90",
+      "swedish/b0542e5cde74"
+    ],
+    "kill": [
+      "swedish/5fbcbfa6bb6e",
+      "swedish/2c687c8c4ce7",
+      "swedish/f755b2c32d44"
+    ],
+    "veteran": [
+      "swedish/094dfd42c8a3",
+      "swedish/cb85cd527a0e",
+      "swedish/7f8ed07e21ac"
+    ],
+    "elite": [
+      "swedish/5883c00ebcbc",
+      "swedish/0a477ffbf50c",
+      "swedish/70950c69e048"
+    ]
+  },
+  {
+    "id": "vanguard_hunter_command",
+    "faction": "vanguard",
+    "accent": "slavic",
+    "copy": [
+      "slavic/4b8282583bd2",
+      "slavic/8702f4561116",
+      "slavic/47b35309d3dd"
+    ],
+    "move": [
+      "slavic/bd681fa50e31",
+      "slavic/44afec52b112",
+      "slavic/8a888eb54865"
+    ],
+    "attack": [
+      "slavic/aecd39976df2",
+      "slavic/ca65f4ac3c27",
+      "slavic/b781dda8b698"
+    ],
+    "under_fire": [
+      "slavic/e1da0099f3ae",
+      "slavic/449fac280d90",
+      "slavic/b0542e5cde74"
+    ],
+    "kill": [
+      "slavic/76aa631860ab",
+      "slavic/2c687c8c4ce7",
+      "slavic/f755b2c32d44"
+    ],
+    "veteran": [
+      "slavic/9d066b268a33",
+      "slavic/cb85cd527a0e",
+      "slavic/7f8ed07e21ac"
+    ],
+    "elite": [
+      "slavic/cd4d6188ac3f",
+      "slavic/0a477ffbf50c",
+      "slavic/70950c69e048"
+    ]
+  },
+  {
+    "id": "vanguard_hunter_tank",
+    "faction": "vanguard",
+    "accent": "russian",
+    "copy": [
+      "russian/0407cb6103fe",
+      "russian/ec988709fd92",
+      "russian/69fd7a93f2d1"
+    ],
+    "move": [
+      "russian/9ff708776f6d",
+      "russian/a07ee2a4a302",
+      "russian/e77dc3148db8"
+    ],
+    "attack": [
+      "russian/c6b9bb25b14c",
+      "russian/0dd16fa3ea4c",
+      "russian/553082c849e3"
+    ],
+    "under_fire": [
+      "russian/d2ad92f6af71",
+      "russian/f365ea7deef9",
+      "russian/4e140ec0bafc"
+    ],
+    "kill": [
+      "russian/ae9cf1b1f7aa",
+      "russian/99a7a7fca8b1",
+      "russian/a0315cf9ef0c"
+    ],
+    "veteran": [
+      "russian/f9d3c57f6cf3",
+      "russian/b20e6d966a6d",
+      "russian/1a1bbf851e8a"
+    ],
+    "elite": [
+      "russian/1bdd5f09ae58",
+      "russian/21492ab062ed",
+      "russian/86ba2b23ce4a"
+    ]
+  },
+  {
+    "id": "vanguard_hunter_tank_laser",
+    "faction": "vanguard",
+    "accent": "finnish",
+    "copy": [
+      "finnish/8290d4aa958b",
+      "finnish/ec988709fd92",
+      "finnish/69fd7a93f2d1"
+    ],
+    "move": [
+      "finnish/b9c5c704b45f",
+      "finnish/a07ee2a4a302",
+      "finnish/e77dc3148db8"
+    ],
+    "attack": [
+      "finnish/f2f1d1e56d08",
+      "finnish/0dd16fa3ea4c",
+      "finnish/553082c849e3"
+    ],
+    "under_fire": [
+      "finnish/2dc915e3c554",
+      "finnish/f365ea7deef9",
+      "finnish/4e140ec0bafc"
+    ],
+    "kill": [
+      "finnish/590f78230252",
+      "finnish/99a7a7fca8b1",
+      "finnish/a0315cf9ef0c"
+    ],
+    "veteran": [
+      "finnish/937fc28d9ed8",
+      "finnish/b20e6d966a6d",
+      "finnish/1a1bbf851e8a"
+    ],
+    "elite": [
+      "finnish/0bc2a24a11a6",
+      "finnish/21492ab062ed",
+      "finnish/86ba2b23ce4a"
+    ]
+  },
+  {
+    "id": "vanguard_infantry",
+    "faction": "vanguard",
+    "accent": "swedish",
+    "copy": [
+      "swedish/d82a16319812",
+      "swedish/ec988709fd92",
+      "swedish/69fd7a93f2d1"
+    ],
+    "move": [
+      "swedish/98905bbc1d68",
+      "swedish/a07ee2a4a302",
+      "swedish/e77dc3148db8"
+    ],
+    "attack": [
+      "swedish/61753fdfa35b",
+      "swedish/0dd16fa3ea4c",
+      "swedish/553082c849e3"
+    ],
+    "under_fire": [
+      "swedish/3062ef7bb54d",
+      "swedish/f365ea7deef9",
+      "swedish/4e140ec0bafc"
+    ],
+    "kill": [
+      "swedish/941ea952d6ee",
+      "swedish/99a7a7fca8b1",
+      "swedish/a0315cf9ef0c"
+    ],
+    "veteran": [
+      "swedish/745d8ba5f536",
+      "swedish/b20e6d966a6d",
+      "swedish/1a1bbf851e8a"
+    ],
+    "elite": [
+      "swedish/1ba41d9e784b",
+      "swedish/21492ab062ed",
+      "swedish/86ba2b23ce4a"
+    ]
+  },
+  {
+    "id": "vanguard_infantry_fusion",
+    "faction": "vanguard",
+    "accent": "slavic",
+    "copy": [
+      "slavic/2d1ef762cdf8",
+      "slavic/ec988709fd92",
+      "slavic/69fd7a93f2d1"
+    ],
+    "move": [
+      "slavic/132a1615106e",
+      "slavic/a07ee2a4a302",
+      "slavic/e77dc3148db8"
+    ],
+    "attack": [
+      "slavic/bf10dbd7e943",
+      "slavic/0dd16fa3ea4c",
+      "slavic/553082c849e3"
+    ],
+    "under_fire": [
+      "slavic/beeca4dd7ac7",
+      "slavic/f365ea7deef9",
+      "slavic/4e140ec0bafc"
+    ],
+    "kill": [
+      "slavic/d57eeafc65b1",
+      "slavic/99a7a7fca8b1",
+      "slavic/a0315cf9ef0c"
+    ],
+    "veteran": [
+      "slavic/02cb69bbebed",
+      "slavic/b20e6d966a6d",
+      "slavic/1a1bbf851e8a"
+    ],
+    "elite": [
+      "slavic/3c069a589069",
+      "slavic/21492ab062ed",
+      "slavic/86ba2b23ce4a"
+    ]
+  },
+  {
+    "id": "vanguard_infantry_fusion_mech",
+    "faction": "vanguard",
+    "accent": "russian",
+    "copy": [
+      "russian/06d2ca255608",
+      "russian/344116992920",
+      "russian/7b1e0e81bce9"
+    ],
+    "move": [
+      "russian/9beef7973f73",
+      "russian/2201db1c05fd",
+      "russian/22b1996d96eb"
+    ],
+    "attack": [
+      "russian/f84b98124675",
+      "russian/cca42807c1f5",
+      "russian/81a55dbeb87a"
+    ],
+    "under_fire": [
+      "russian/c3373e34237c",
+      "russian/0ff1c0e4ec64",
+      "russian/dff384484e87"
+    ],
+    "kill": [
+      "russian/10ec150fc781",
+      "russian/dc88065e0a07",
+      "russian/c430efa633e4"
+    ],
+    "veteran": [
+      "russian/d998c34df018",
+      "russian/00b35e51139c",
+      "russian/642732509c4e"
+    ],
+    "elite": [
+      "russian/57a88a914121",
+      "russian/ecf42855ca9c",
+      "russian/cec7409848be"
+    ]
+  },
+  {
+    "id": "vanguard_infantry_ion",
+    "faction": "vanguard",
+    "accent": "finnish",
+    "copy": [
+      "finnish/4147343e336f",
+      "finnish/344116992920",
+      "finnish/7b1e0e81bce9"
+    ],
+    "move": [
+      "finnish/c747e0d92e95",
+      "finnish/2201db1c05fd",
+      "finnish/22b1996d96eb"
+    ],
+    "attack": [
+      "finnish/c400b5fec747",
+      "finnish/cca42807c1f5",
+      "finnish/81a55dbeb87a"
+    ],
+    "under_fire": [
+      "finnish/e25376b9a23f",
+      "finnish/0ff1c0e4ec64",
+      "finnish/dff384484e87"
+    ],
+    "kill": [
+      "finnish/907425511439",
+      "finnish/dc88065e0a07",
+      "finnish/c430efa633e4"
+    ],
+    "veteran": [
+      "finnish/1e9ba36b4bda",
+      "finnish/00b35e51139c",
+      "finnish/642732509c4e"
+    ],
+    "elite": [
+      "finnish/eccef10f6a4e",
+      "finnish/ecf42855ca9c",
+      "finnish/cec7409848be"
+    ]
+  },
+  {
+    "id": "vanguard_infantry_ion_mech",
+    "faction": "vanguard",
+    "accent": "swedish",
+    "copy": [
+      "swedish/9c101a8ae875",
+      "swedish/344116992920",
+      "swedish/7b1e0e81bce9"
+    ],
+    "move": [
+      "swedish/3dc8d3db3126",
+      "swedish/2201db1c05fd",
+      "swedish/22b1996d96eb"
+    ],
+    "attack": [
+      "swedish/4d5624f6c858",
+      "swedish/cca42807c1f5",
+      "swedish/81a55dbeb87a"
+    ],
+    "under_fire": [
+      "swedish/38135c2d1e98",
+      "swedish/0ff1c0e4ec64",
+      "swedish/dff384484e87"
+    ],
+    "kill": [
+      "swedish/e7e66fefcf2e",
+      "swedish/dc88065e0a07",
+      "swedish/c430efa633e4"
+    ],
+    "veteran": [
+      "swedish/eec154a8c7a5",
+      "swedish/00b35e51139c",
+      "swedish/642732509c4e"
+    ],
+    "elite": [
+      "swedish/0d8b681ebdf1",
+      "swedish/ecf42855ca9c",
+      "swedish/cec7409848be"
+    ]
+  },
+  {
+    "id": "vanguard_infantry_mech",
+    "faction": "vanguard",
+    "accent": "slavic",
+    "copy": [
+      "slavic/7bcecb3b6074",
+      "slavic/344116992920",
+      "slavic/7b1e0e81bce9"
+    ],
+    "move": [
+      "slavic/9e13545c3663",
+      "slavic/2201db1c05fd",
+      "slavic/22b1996d96eb"
+    ],
+    "attack": [
+      "slavic/321bdcaf7379",
+      "slavic/cca42807c1f5",
+      "slavic/81a55dbeb87a"
+    ],
+    "under_fire": [
+      "slavic/e828bcaecb21",
+      "slavic/0ff1c0e4ec64",
+      "slavic/dff384484e87"
+    ],
+    "kill": [
+      "slavic/6c489c9f66ac",
+      "slavic/dc88065e0a07",
+      "slavic/c430efa633e4"
+    ],
+    "veteran": [
+      "slavic/be787447f945",
+      "slavic/00b35e51139c",
+      "slavic/642732509c4e"
+    ],
+    "elite": [
+      "slavic/69e4fbe676ab",
+      "slavic/ecf42855ca9c",
+      "slavic/cec7409848be"
+    ]
+  },
+  {
+    "id": "vanguard_infantry_recon",
+    "faction": "vanguard",
+    "accent": "russian",
+    "copy": [
+      "russian/75732e8aad33",
+      "russian/d40315c95b15",
+      "russian/8702f4561116"
+    ],
+    "move": [
+      "russian/3318c8aaaeb3",
+      "russian/8a888eb54865",
+      "russian/16e3b3a660b1"
+    ],
+    "attack": [
+      "russian/a4ceec1d4fba",
+      "russian/c5fe3a8553d1",
+      "russian/ca65f4ac3c27"
+    ],
+    "under_fire": [
+      "russian/68c57af4245f",
+      "russian/b0542e5cde74",
+      "russian/11f126438d27"
+    ],
+    "kill": [
+      "russian/10d9a995aa82",
+      "russian/9135980d0ad7",
+      "russian/2c687c8c4ce7"
+    ],
+    "veteran": [
+      "russian/ec629d88891c",
+      "russian/7f8ed07e21ac",
+      "russian/0d8a95af3d4e"
+    ],
+    "elite": [
+      "russian/b64377c23934",
+      "russian/754a6d4f9490",
+      "russian/0a477ffbf50c"
+    ]
+  },
+  {
+    "id": "vanguard_ion_battery",
+    "faction": "vanguard",
+    "accent": "finnish",
+    "copy": [
+      "finnish/93997a9b394e",
+      "finnish/d40315c95b15",
+      "finnish/8702f4561116"
+    ],
+    "move": [
+      "finnish/ef66548043f6",
+      "finnish/8a888eb54865",
+      "finnish/16e3b3a660b1"
+    ],
+    "attack": [
+      "finnish/38b667200da1",
+      "finnish/c5fe3a8553d1",
+      "finnish/ca65f4ac3c27"
+    ],
+    "under_fire": [
+      "finnish/95a2405a9ec6",
+      "finnish/b0542e5cde74",
+      "finnish/11f126438d27"
+    ],
+    "kill": [
+      "finnish/6eaf8c6939fc",
+      "finnish/9135980d0ad7",
+      "finnish/2c687c8c4ce7"
+    ],
+    "veteran": [
+      "finnish/54f479ab256d",
+      "finnish/7f8ed07e21ac",
+      "finnish/0d8a95af3d4e"
+    ],
+    "elite": [
+      "finnish/93ef6b350804",
+      "finnish/754a6d4f9490",
+      "finnish/0a477ffbf50c"
+    ]
+  },
+  {
+    "id": "vanguard_iron_walker_assault",
+    "faction": "vanguard",
+    "accent": "swedish",
+    "copy": [
+      "swedish/5a8be15763ea",
+      "swedish/d40315c95b15",
+      "swedish/8702f4561116"
+    ],
+    "move": [
+      "swedish/5f747469ca80",
+      "swedish/8a888eb54865",
+      "swedish/16e3b3a660b1"
+    ],
+    "attack": [
+      "swedish/2a154d1a4d3a",
+      "swedish/c5fe3a8553d1",
+      "swedish/ca65f4ac3c27"
+    ],
+    "under_fire": [
+      "swedish/fad53548b88f",
+      "swedish/b0542e5cde74",
+      "swedish/11f126438d27"
+    ],
+    "kill": [
+      "swedish/4782d7882b5a",
+      "swedish/9135980d0ad7",
+      "swedish/2c687c8c4ce7"
+    ],
+    "veteran": [
+      "swedish/ff644cd77472",
+      "swedish/7f8ed07e21ac",
+      "swedish/0d8a95af3d4e"
+    ],
+    "elite": [
+      "swedish/174509e37c5e",
+      "swedish/754a6d4f9490",
+      "swedish/0a477ffbf50c"
+    ]
+  },
+  {
+    "id": "vanguard_iron_walker_fusion",
+    "faction": "vanguard",
+    "accent": "slavic",
+    "copy": [
+      "slavic/c4f5dcb560f5",
+      "slavic/d40315c95b15",
+      "slavic/8702f4561116"
+    ],
+    "move": [
+      "slavic/3112492ca5f1",
+      "slavic/8a888eb54865",
+      "slavic/16e3b3a660b1"
+    ],
+    "attack": [
+      "slavic/ec2c056c5a06",
+      "slavic/c5fe3a8553d1",
+      "slavic/ca65f4ac3c27"
+    ],
+    "under_fire": [
+      "slavic/96e9f0ea87ed",
+      "slavic/b0542e5cde74",
+      "slavic/11f126438d27"
+    ],
+    "kill": [
+      "slavic/42f75ae425c0",
+      "slavic/9135980d0ad7",
+      "slavic/2c687c8c4ce7"
+    ],
+    "veteran": [
+      "slavic/d25760a484ad",
+      "slavic/7f8ed07e21ac",
+      "slavic/0d8a95af3d4e"
+    ],
+    "elite": [
+      "slavic/3716d9c41d32",
+      "slavic/754a6d4f9490",
+      "slavic/0a477ffbf50c"
+    ]
+  },
+  {
+    "id": "vanguard_jetpack_assault",
+    "faction": "vanguard",
+    "accent": "russian",
+    "copy": [
+      "russian/b5f7b45f7b9d",
+      "russian/69fd7a93f2d1",
+      "russian/3cb316ed5adb"
+    ],
+    "move": [
+      "russian/d350e04e19d6",
+      "russian/4bfe41b2357b",
+      "russian/a07ee2a4a302"
+    ],
+    "attack": [
+      "russian/7108827c51c9",
+      "russian/553082c849e3",
+      "russian/a178d61c63e6"
+    ],
+    "under_fire": [
+      "russian/d4a2433dd75a",
+      "russian/8a82479fe78e",
+      "russian/f365ea7deef9"
+    ],
+    "kill": [
+      "russian/fd33d3ad28f3",
+      "russian/a0315cf9ef0c",
+      "russian/56cc2fc35229"
+    ],
+    "veteran": [
+      "russian/7c1d1f863936",
+      "russian/aaa4422abf75",
+      "russian/b20e6d966a6d"
+    ],
+    "elite": [
+      "russian/ddd979caffa0",
+      "russian/86ba2b23ce4a",
+      "russian/4d4ab026f539"
+    ]
+  },
+  {
+    "id": "vanguard_jetpack_squad",
+    "faction": "vanguard",
+    "accent": "finnish",
+    "copy": [
+      "finnish/11d786d0da1b",
+      "finnish/69fd7a93f2d1",
+      "finnish/3cb316ed5adb"
+    ],
+    "move": [
+      "finnish/9f3057959fa8",
+      "finnish/4bfe41b2357b",
+      "finnish/a07ee2a4a302"
+    ],
+    "attack": [
+      "finnish/dda7a199606e",
+      "finnish/553082c849e3",
+      "finnish/a178d61c63e6"
+    ],
+    "under_fire": [
+      "finnish/b3e67551b16b",
+      "finnish/8a82479fe78e",
+      "finnish/f365ea7deef9"
+    ],
+    "kill": [
+      "finnish/f755b2c32d44",
+      "finnish/a0315cf9ef0c",
+      "finnish/56cc2fc35229"
+    ],
+    "veteran": [
+      "finnish/449731811514",
+      "finnish/aaa4422abf75",
+      "finnish/b20e6d966a6d"
+    ],
+    "elite": [
+      "finnish/966e0939ae7c",
+      "finnish/86ba2b23ce4a",
+      "finnish/4d4ab026f539"
+    ]
+  },
+  {
+    "id": "vanguard_kestrel",
+    "faction": "vanguard",
+    "accent": "swedish",
+    "copy": [
+      "swedish/e6e3510c6b31",
+      "swedish/69fd7a93f2d1",
+      "swedish/3cb316ed5adb"
+    ],
+    "move": [
+      "swedish/3ff5590423bb",
+      "swedish/4bfe41b2357b",
+      "swedish/a07ee2a4a302"
+    ],
+    "attack": [
+      "swedish/d2b91ad727b8",
+      "swedish/553082c849e3",
+      "swedish/a178d61c63e6"
+    ],
+    "under_fire": [
+      "swedish/5c9c21720409",
+      "swedish/8a82479fe78e",
+      "swedish/f365ea7deef9"
+    ],
+    "kill": [
+      "swedish/7ae8d46c8bdd",
+      "swedish/a0315cf9ef0c",
+      "swedish/56cc2fc35229"
+    ],
+    "veteran": [
+      "swedish/3502347e5a12",
+      "swedish/aaa4422abf75",
+      "swedish/b20e6d966a6d"
+    ],
+    "elite": [
+      "swedish/d62fd7bf0864",
+      "swedish/86ba2b23ce4a",
+      "swedish/4d4ab026f539"
+    ]
+  },
+  {
+    "id": "vanguard_light_howitzer",
+    "faction": "vanguard",
+    "accent": "slavic",
+    "copy": [
+      "slavic/eb9ffc764214",
+      "slavic/69fd7a93f2d1",
+      "slavic/3cb316ed5adb"
+    ],
+    "move": [
+      "slavic/1685c2aeaa69",
+      "slavic/4bfe41b2357b",
+      "slavic/a07ee2a4a302"
+    ],
+    "attack": [
+      "slavic/41a05163e779",
+      "slavic/553082c849e3",
+      "slavic/a178d61c63e6"
+    ],
+    "under_fire": [
+      "slavic/2ba72f4a40f7",
+      "slavic/8a82479fe78e",
+      "slavic/f365ea7deef9"
+    ],
+    "kill": [
+      "slavic/d4374bddaca2",
+      "slavic/a0315cf9ef0c",
+      "slavic/56cc2fc35229"
+    ],
+    "veteran": [
+      "slavic/1ad5107416ff",
+      "slavic/aaa4422abf75",
+      "slavic/b20e6d966a6d"
+    ],
+    "elite": [
+      "slavic/4efbf19018f6",
+      "slavic/86ba2b23ce4a",
+      "slavic/4d4ab026f539"
+    ]
+  },
+  {
+    "id": "vanguard_manpads",
+    "faction": "vanguard",
+    "accent": "russian",
+    "copy": [
+      "russian/65020071acac",
+      "russian/22e0223dc0bd",
+      "russian/344116992920"
+    ],
+    "move": [
+      "russian/c6e94fd250a2",
+      "russian/22b1996d96eb",
+      "russian/6fc735ea1828"
+    ],
+    "attack": [
+      "russian/f0c0de219f52",
+      "russian/4db0e7f69c0a",
+      "russian/cca42807c1f5"
+    ],
+    "under_fire": [
+      "russian/b201bc89c793",
+      "russian/dff384484e87",
+      "russian/c270537462aa"
+    ],
+    "kill": [
+      "russian/7b06965e1d5b",
+      "russian/a6d7a89dd1f0",
+      "russian/dc88065e0a07"
+    ],
+    "veteran": [
+      "russian/d9543d878d2d",
+      "russian/642732509c4e",
+      "russian/98f07ffb544d"
+    ],
+    "elite": [
+      "russian/352d291fba8a",
+      "russian/3b79b0cd5db2",
+      "russian/ecf42855ca9c"
+    ]
+  },
+  {
+    "id": "vanguard_manpads_reserve",
+    "faction": "vanguard",
+    "accent": "finnish",
+    "copy": [
+      "finnish/83848270ce04",
+      "finnish/22e0223dc0bd",
+      "finnish/344116992920"
+    ],
+    "move": [
+      "finnish/7dc2ff1decea",
+      "finnish/22b1996d96eb",
+      "finnish/6fc735ea1828"
+    ],
+    "attack": [
+      "finnish/971b0edb2ab9",
+      "finnish/4db0e7f69c0a",
+      "finnish/cca42807c1f5"
+    ],
+    "under_fire": [
+      "finnish/015371dd4bd5",
+      "finnish/dff384484e87",
+      "finnish/c270537462aa"
+    ],
+    "kill": [
+      "finnish/3816f907c3a4",
+      "finnish/a6d7a89dd1f0",
+      "finnish/dc88065e0a07"
+    ],
+    "veteran": [
+      "finnish/c2b854da2f8b",
+      "finnish/642732509c4e",
+      "finnish/98f07ffb544d"
+    ],
+    "elite": [
+      "finnish/6958a4d5f4e6",
+      "finnish/3b79b0cd5db2",
+      "finnish/ecf42855ca9c"
+    ]
+  },
+  {
+    "id": "vanguard_manpads_sf",
+    "faction": "vanguard",
+    "accent": "swedish",
+    "copy": [
+      "swedish/ef453abc6f53",
+      "swedish/22e0223dc0bd",
+      "swedish/344116992920"
+    ],
+    "move": [
+      "swedish/63b24ecf6f41",
+      "swedish/22b1996d96eb",
+      "swedish/6fc735ea1828"
+    ],
+    "attack": [
+      "swedish/99d718b32e82",
+      "swedish/4db0e7f69c0a",
+      "swedish/cca42807c1f5"
+    ],
+    "under_fire": [
+      "swedish/c077d620f5c9",
+      "swedish/dff384484e87",
+      "swedish/c270537462aa"
+    ],
+    "kill": [
+      "swedish/5b068ccd8d85",
+      "swedish/a6d7a89dd1f0",
+      "swedish/dc88065e0a07"
+    ],
+    "veteran": [
+      "swedish/e96da4ddd056",
+      "swedish/642732509c4e",
+      "swedish/98f07ffb544d"
+    ],
+    "elite": [
+      "swedish/d69d60ce1479",
+      "swedish/3b79b0cd5db2",
+      "swedish/ecf42855ca9c"
+    ]
+  },
+  {
+    "id": "vanguard_missile_tank",
+    "faction": "vanguard",
+    "accent": "slavic",
+    "copy": [
+      "slavic/63af05c8243e",
+      "slavic/22e0223dc0bd",
+      "slavic/344116992920"
+    ],
+    "move": [
+      "slavic/396e7f49cbf1",
+      "slavic/22b1996d96eb",
+      "slavic/6fc735ea1828"
+    ],
+    "attack": [
+      "slavic/ef6d9683d44f",
+      "slavic/4db0e7f69c0a",
+      "slavic/cca42807c1f5"
+    ],
+    "under_fire": [
+      "slavic/32b4038bb918",
+      "slavic/dff384484e87",
+      "slavic/c270537462aa"
+    ],
+    "kill": [
+      "slavic/bd11401e0b9a",
+      "slavic/a6d7a89dd1f0",
+      "slavic/dc88065e0a07"
+    ],
+    "veteran": [
+      "slavic/577996bb0e30",
+      "slavic/642732509c4e",
+      "slavic/98f07ffb544d"
+    ],
+    "elite": [
+      "slavic/b50535052340",
+      "slavic/3b79b0cd5db2",
+      "slavic/ecf42855ca9c"
+    ]
+  },
+  {
+    "id": "vanguard_outrider",
+    "faction": "vanguard",
+    "accent": "russian",
+    "copy": [
+      "russian/c83b42b3f82e",
+      "russian/8702f4561116",
+      "russian/47b35309d3dd"
+    ],
+    "move": [
+      "russian/94b16f3dc1c0",
+      "russian/44afec52b112",
+      "russian/8a888eb54865"
+    ],
+    "attack": [
+      "russian/902e8da0ae78",
+      "russian/ca65f4ac3c27",
+      "russian/b781dda8b698"
+    ],
+    "under_fire": [
+      "russian/191a8fa9cb41",
+      "russian/449fac280d90",
+      "russian/b0542e5cde74"
+    ],
+    "kill": [
+      "russian/a28a28aa9345",
+      "russian/2c687c8c4ce7",
+      "russian/f755b2c32d44"
+    ],
+    "veteran": [
+      "russian/0be4e0c49c2e",
+      "russian/cb85cd527a0e",
+      "russian/7f8ed07e21ac"
+    ],
+    "elite": [
+      "russian/0b81095d9f2d",
+      "russian/0a477ffbf50c",
+      "russian/70950c69e048"
+    ]
+  },
+  {
+    "id": "vanguard_plasma_mortar",
+    "faction": "vanguard",
+    "accent": "finnish",
+    "copy": [
+      "finnish/b16a75ef72b4",
+      "finnish/8702f4561116",
+      "finnish/47b35309d3dd"
+    ],
+    "move": [
+      "finnish/b9d6db690ea8",
+      "finnish/44afec52b112",
+      "finnish/8a888eb54865"
+    ],
+    "attack": [
+      "finnish/502c9f9444fd",
+      "finnish/ca65f4ac3c27",
+      "finnish/b781dda8b698"
+    ],
+    "under_fire": [
+      "finnish/a1f58f98f8d9",
+      "finnish/449fac280d90",
+      "finnish/b0542e5cde74"
+    ],
+    "kill": [
+      "finnish/a10837674a7d",
+      "finnish/2c687c8c4ce7",
+      "finnish/f755b2c32d44"
+    ],
+    "veteran": [
+      "finnish/21cb51fecbdf",
+      "finnish/cb85cd527a0e",
+      "finnish/7f8ed07e21ac"
+    ],
+    "elite": [
+      "finnish/21cf8bdc186d",
+      "finnish/0a477ffbf50c",
+      "finnish/70950c69e048"
+    ]
+  },
+  {
+    "id": "vanguard_raven_aa",
+    "faction": "vanguard",
+    "accent": "swedish",
+    "copy": [
+      "swedish/765132485f31",
+      "swedish/8702f4561116",
+      "swedish/47b35309d3dd"
+    ],
+    "move": [
+      "swedish/4a7616926f56",
+      "swedish/44afec52b112",
+      "swedish/8a888eb54865"
+    ],
+    "attack": [
+      "swedish/34ae1e8b6a71",
+      "swedish/ca65f4ac3c27",
+      "swedish/b781dda8b698"
+    ],
+    "under_fire": [
+      "swedish/1daaab50deda",
+      "swedish/449fac280d90",
+      "swedish/b0542e5cde74"
+    ],
+    "kill": [
+      "swedish/9c530d0c9159",
+      "swedish/2c687c8c4ce7",
+      "swedish/f755b2c32d44"
+    ],
+    "veteran": [
+      "swedish/a0107ecc4b2a",
+      "swedish/cb85cd527a0e",
+      "swedish/7f8ed07e21ac"
+    ],
+    "elite": [
+      "swedish/082f961f5d47",
+      "swedish/0a477ffbf50c",
+      "swedish/70950c69e048"
+    ]
+  },
+  {
+    "id": "vanguard_raven_dropship",
+    "faction": "vanguard",
+    "accent": "slavic",
+    "copy": [
+      "slavic/52b993ebe4ef",
+      "slavic/8702f4561116",
+      "slavic/47b35309d3dd"
+    ],
+    "move": [
+      "slavic/2f05c1fa1812",
+      "slavic/44afec52b112",
+      "slavic/8a888eb54865"
+    ],
+    "attack": [
+      "slavic/23035ba082d1",
+      "slavic/ca65f4ac3c27",
+      "slavic/b781dda8b698"
+    ],
+    "under_fire": [
+      "slavic/2908e6473fd6",
+      "slavic/449fac280d90",
+      "slavic/b0542e5cde74"
+    ],
+    "kill": [
+      "slavic/9c23c579ed10",
+      "slavic/2c687c8c4ce7",
+      "slavic/f755b2c32d44"
+    ],
+    "veteran": [
+      "slavic/6b17ebd28e1f",
+      "slavic/cb85cd527a0e",
+      "slavic/7f8ed07e21ac"
+    ],
+    "elite": [
+      "slavic/b42ce38063ab",
+      "slavic/0a477ffbf50c",
+      "slavic/70950c69e048"
+    ]
+  },
+  {
+    "id": "vanguard_raven_hunter",
+    "faction": "vanguard",
+    "accent": "russian",
+    "copy": [
+      "russian/b838f6c35f83",
+      "russian/ec988709fd92",
+      "russian/69fd7a93f2d1"
+    ],
+    "move": [
+      "russian/6e02e195d666",
+      "russian/a07ee2a4a302",
+      "russian/e77dc3148db8"
+    ],
+    "attack": [
+      "russian/e29675357e4e",
+      "russian/0dd16fa3ea4c",
+      "russian/553082c849e3"
+    ],
+    "under_fire": [
+      "russian/454a993e40cd",
+      "russian/f365ea7deef9",
+      "russian/4e140ec0bafc"
+    ],
+    "kill": [
+      "russian/e42fe9141275",
+      "russian/99a7a7fca8b1",
+      "russian/a0315cf9ef0c"
+    ],
+    "veteran": [
+      "russian/17f92a8871a4",
+      "russian/b20e6d966a6d",
+      "russian/1a1bbf851e8a"
+    ],
+    "elite": [
+      "russian/12baf561e622",
+      "russian/21492ab062ed",
+      "russian/86ba2b23ce4a"
+    ]
+  },
+  {
+    "id": "vanguard_recon",
+    "faction": "vanguard",
+    "accent": "finnish",
+    "copy": [
+      "finnish/c995b2f38ec9",
+      "finnish/ec988709fd92",
+      "finnish/69fd7a93f2d1"
+    ],
+    "move": [
+      "finnish/9ece5588f240",
+      "finnish/a07ee2a4a302",
+      "finnish/e77dc3148db8"
+    ],
+    "attack": [
+      "finnish/2e2b899543bb",
+      "finnish/0dd16fa3ea4c",
+      "finnish/553082c849e3"
+    ],
+    "under_fire": [
+      "finnish/862e435ab424",
+      "finnish/f365ea7deef9",
+      "finnish/4e140ec0bafc"
+    ],
+    "kill": [
+      "finnish/9642f7734b0a",
+      "finnish/99a7a7fca8b1",
+      "finnish/a0315cf9ef0c"
+    ],
+    "veteran": [
+      "finnish/dfe606bb8695",
+      "finnish/b20e6d966a6d",
+      "finnish/1a1bbf851e8a"
+    ],
+    "elite": [
+      "finnish/167017955d44",
+      "finnish/21492ab062ed",
+      "finnish/86ba2b23ce4a"
+    ]
+  },
+  {
+    "id": "vanguard_recon_bike",
+    "faction": "vanguard",
+    "accent": "swedish",
+    "copy": [
+      "swedish/543fb7178caa",
+      "swedish/ec988709fd92",
+      "swedish/69fd7a93f2d1"
+    ],
+    "move": [
+      "swedish/909e6863bf47",
+      "swedish/a07ee2a4a302",
+      "swedish/e77dc3148db8"
+    ],
+    "attack": [
+      "swedish/7a81738f5409",
+      "swedish/0dd16fa3ea4c",
+      "swedish/553082c849e3"
+    ],
+    "under_fire": [
+      "swedish/ac777b06a2f3",
+      "swedish/f365ea7deef9",
+      "swedish/4e140ec0bafc"
+    ],
+    "kill": [
+      "swedish/5072adc26836",
+      "swedish/99a7a7fca8b1",
+      "swedish/a0315cf9ef0c"
+    ],
+    "veteran": [
+      "swedish/a245c299e639",
+      "swedish/b20e6d966a6d",
+      "swedish/1a1bbf851e8a"
+    ],
+    "elite": [
+      "swedish/0ec8da82b08a",
+      "swedish/21492ab062ed",
+      "swedish/86ba2b23ce4a"
+    ]
+  },
+  {
+    "id": "vanguard_recon_sniper",
+    "faction": "vanguard",
+    "accent": "slavic",
+    "copy": [
+      "slavic/097476b56adc",
+      "slavic/ec988709fd92",
+      "slavic/69fd7a93f2d1"
+    ],
+    "move": [
+      "slavic/e7dc203e9afd",
+      "slavic/a07ee2a4a302",
+      "slavic/e77dc3148db8"
+    ],
+    "attack": [
+      "slavic/894a789bf3ae",
+      "slavic/0dd16fa3ea4c",
+      "slavic/553082c849e3"
+    ],
+    "under_fire": [
+      "slavic/a58d53899e78",
+      "slavic/f365ea7deef9",
+      "slavic/4e140ec0bafc"
+    ],
+    "kill": [
+      "slavic/58b3fed9dc0c",
+      "slavic/99a7a7fca8b1",
+      "slavic/a0315cf9ef0c"
+    ],
+    "veteran": [
+      "slavic/e3eb394d9f1d",
+      "slavic/b20e6d966a6d",
+      "slavic/1a1bbf851e8a"
+    ],
+    "elite": [
+      "slavic/8c9d84e0c459",
+      "slavic/21492ab062ed",
+      "slavic/86ba2b23ce4a"
+    ]
+  },
+  {
+    "id": "vanguard_scout_skimmer",
+    "faction": "vanguard",
+    "accent": "russian",
+    "copy": [
+      "russian/982a0e6d2f48",
+      "russian/344116992920",
+      "russian/7b1e0e81bce9"
+    ],
+    "move": [
+      "russian/931dc9c7e042",
+      "russian/2201db1c05fd",
+      "russian/22b1996d96eb"
+    ],
+    "attack": [
+      "russian/c41cc87c83f8",
+      "russian/cca42807c1f5",
+      "russian/81a55dbeb87a"
+    ],
+    "under_fire": [
+      "russian/d228ad8853c0",
+      "russian/0ff1c0e4ec64",
+      "russian/dff384484e87"
+    ],
+    "kill": [
+      "russian/7b02bbf3999f",
+      "russian/dc88065e0a07",
+      "russian/c430efa633e4"
+    ],
+    "veteran": [
+      "russian/3eb2be5813c9",
+      "russian/00b35e51139c",
+      "russian/642732509c4e"
+    ],
+    "elite": [
+      "russian/900e80ed5ddb",
+      "russian/ecf42855ca9c",
+      "russian/cec7409848be"
+    ]
+  },
+  {
+    "id": "vanguard_skyguard",
+    "faction": "vanguard",
+    "accent": "finnish",
+    "copy": [
+      "finnish/4f18ebdd5f41",
+      "finnish/344116992920",
+      "finnish/7b1e0e81bce9"
+    ],
+    "move": [
+      "finnish/9b3b4366a79c",
+      "finnish/2201db1c05fd",
+      "finnish/22b1996d96eb"
+    ],
+    "attack": [
+      "finnish/0669873d9d2f",
+      "finnish/cca42807c1f5",
+      "finnish/81a55dbeb87a"
+    ],
+    "under_fire": [
+      "finnish/270023a53815",
+      "finnish/0ff1c0e4ec64",
+      "finnish/dff384484e87"
+    ],
+    "kill": [
+      "finnish/56f2fc23c839",
+      "finnish/dc88065e0a07",
+      "finnish/c430efa633e4"
+    ],
+    "veteran": [
+      "finnish/3c49ae6db3e4",
+      "finnish/00b35e51139c",
+      "finnish/642732509c4e"
+    ],
+    "elite": [
+      "finnish/970b08ce9df2",
+      "finnish/ecf42855ca9c",
+      "finnish/cec7409848be"
+    ]
+  },
+  {
+    "id": "vanguard_spur",
+    "faction": "vanguard",
+    "accent": "swedish",
+    "copy": [
+      "swedish/06c3645716a6",
+      "swedish/344116992920",
+      "swedish/7b1e0e81bce9"
+    ],
+    "move": [
+      "swedish/33b72041f9d7",
+      "swedish/2201db1c05fd",
+      "swedish/22b1996d96eb"
+    ],
+    "attack": [
+      "swedish/bb71c4de60ba",
+      "swedish/cca42807c1f5",
+      "swedish/81a55dbeb87a"
+    ],
+    "under_fire": [
+      "swedish/711e0d401ea1",
+      "swedish/0ff1c0e4ec64",
+      "swedish/dff384484e87"
+    ],
+    "kill": [
+      "swedish/2277140ea2fd",
+      "swedish/dc88065e0a07",
+      "swedish/c430efa633e4"
+    ],
+    "veteran": [
+      "swedish/9be403251c2a",
+      "swedish/00b35e51139c",
+      "swedish/642732509c4e"
+    ],
+    "elite": [
+      "swedish/db239a8847ba",
+      "swedish/ecf42855ca9c",
+      "swedish/cec7409848be"
+    ]
+  },
+  {
+    "id": "vanguard_star_fighter",
+    "faction": "vanguard",
+    "accent": "slavic",
+    "copy": [
+      "slavic/b53d2d936d04",
+      "slavic/344116992920",
+      "slavic/7b1e0e81bce9"
+    ],
+    "move": [
+      "slavic/6366f4a13021",
+      "slavic/2201db1c05fd",
+      "slavic/22b1996d96eb"
+    ],
+    "attack": [
+      "slavic/f10209daf34b",
+      "slavic/cca42807c1f5",
+      "slavic/81a55dbeb87a"
+    ],
+    "under_fire": [
+      "slavic/73bacd934150",
+      "slavic/0ff1c0e4ec64",
+      "slavic/dff384484e87"
+    ],
+    "kill": [
+      "slavic/3d8fef007714",
+      "slavic/dc88065e0a07",
+      "slavic/c430efa633e4"
+    ],
+    "veteran": [
+      "slavic/99e647f5bf5c",
+      "slavic/00b35e51139c",
+      "slavic/642732509c4e"
+    ],
+    "elite": [
+      "slavic/064910820d93",
+      "slavic/ecf42855ca9c",
+      "slavic/cec7409848be"
+    ]
+  },
+  {
+    "id": "vanguard_storm_transport",
+    "faction": "vanguard",
+    "accent": "russian",
+    "copy": [
+      "russian/f417e8f0c8d4",
+      "russian/d40315c95b15",
+      "russian/8702f4561116"
+    ],
+    "move": [
+      "russian/35f4e60633c3",
+      "russian/8a888eb54865",
+      "russian/16e3b3a660b1"
+    ],
+    "attack": [
+      "russian/8e322a1e9cb2",
+      "russian/c5fe3a8553d1",
+      "russian/ca65f4ac3c27"
+    ],
+    "under_fire": [
+      "russian/d5a3360970ff",
+      "russian/b0542e5cde74",
+      "russian/11f126438d27"
+    ],
+    "kill": [
+      "russian/5f56ba3b3b8a",
+      "russian/9135980d0ad7",
+      "russian/2c687c8c4ce7"
+    ],
+    "veteran": [
+      "russian/bd6ddb630519",
+      "russian/7f8ed07e21ac",
+      "russian/0d8a95af3d4e"
+    ],
+    "elite": [
+      "russian/ad0dec49ffe6",
+      "russian/754a6d4f9490",
+      "russian/0a477ffbf50c"
+    ]
+  },
+  {
+    "id": "vanguard_supply_transport",
+    "faction": "vanguard",
+    "accent": "finnish",
+    "copy": [
+      "finnish/cab827262bdc",
+      "finnish/d40315c95b15",
+      "finnish/8702f4561116"
+    ],
+    "move": [
+      "finnish/e37558bd9fed",
+      "finnish/8a888eb54865",
+      "finnish/16e3b3a660b1"
+    ],
+    "attack": [
+      "finnish/f84b9df05a51",
+      "finnish/c5fe3a8553d1",
+      "finnish/ca65f4ac3c27"
+    ],
+    "under_fire": [
+      "finnish/3b4375f2a460",
+      "finnish/b0542e5cde74",
+      "finnish/11f126438d27"
+    ],
+    "kill": [
+      "finnish/052e10d5e1e6",
+      "finnish/9135980d0ad7",
+      "finnish/2c687c8c4ce7"
+    ],
+    "veteran": [
+      "finnish/82e1eb57b01e",
+      "finnish/7f8ed07e21ac",
+      "finnish/0d8a95af3d4e"
+    ],
+    "elite": [
+      "finnish/15bb70250b50",
+      "finnish/754a6d4f9490",
+      "finnish/0a477ffbf50c"
+    ]
+  },
+  {
+    "id": "vanguard_swift_skimmer_auto",
+    "faction": "vanguard",
+    "accent": "swedish",
+    "copy": [
+      "swedish/1b9cecf15655",
+      "swedish/d40315c95b15",
+      "swedish/8702f4561116"
+    ],
+    "move": [
+      "swedish/f68e10506c7d",
+      "swedish/8a888eb54865",
+      "swedish/16e3b3a660b1"
+    ],
+    "attack": [
+      "swedish/854375e210ef",
+      "swedish/c5fe3a8553d1",
+      "swedish/ca65f4ac3c27"
+    ],
+    "under_fire": [
+      "swedish/f8d7c184afa6",
+      "swedish/b0542e5cde74",
+      "swedish/11f126438d27"
+    ],
+    "kill": [
+      "swedish/7de4e9108761",
+      "swedish/9135980d0ad7",
+      "swedish/2c687c8c4ce7"
+    ],
+    "veteran": [
+      "swedish/18ca6932f0a7",
+      "swedish/7f8ed07e21ac",
+      "swedish/0d8a95af3d4e"
+    ],
+    "elite": [
+      "swedish/180e855bc9fe",
+      "swedish/754a6d4f9490",
+      "swedish/0a477ffbf50c"
+    ]
+  },
+  {
+    "id": "vanguard_swift_skimmer_fusion",
+    "faction": "vanguard",
+    "accent": "slavic",
+    "copy": [
+      "slavic/93b5dd01320f",
+      "slavic/d40315c95b15",
+      "slavic/8702f4561116"
+    ],
+    "move": [
+      "slavic/899aa1aabc74",
+      "slavic/8a888eb54865",
+      "slavic/16e3b3a660b1"
+    ],
+    "attack": [
+      "slavic/7d11592c5e91",
+      "slavic/c5fe3a8553d1",
+      "slavic/ca65f4ac3c27"
+    ],
+    "under_fire": [
+      "slavic/d5a36b25399b",
+      "slavic/b0542e5cde74",
+      "slavic/11f126438d27"
+    ],
+    "kill": [
+      "slavic/be72b64c8548",
+      "slavic/9135980d0ad7",
+      "slavic/2c687c8c4ce7"
+    ],
+    "veteran": [
+      "slavic/799dae422640",
+      "slavic/7f8ed07e21ac",
+      "slavic/0d8a95af3d4e"
+    ],
+    "elite": [
+      "slavic/b59fd7c4290e",
+      "slavic/754a6d4f9490",
+      "slavic/0a477ffbf50c"
+    ]
+  },
+  {
+    "id": "vanguard_swift_skimmer_missile",
+    "faction": "vanguard",
+    "accent": "russian",
+    "copy": [
+      "russian/86fb86098bc6",
+      "russian/69fd7a93f2d1",
+      "russian/3cb316ed5adb"
+    ],
+    "move": [
+      "russian/d43e1af0206f",
+      "russian/4bfe41b2357b",
+      "russian/a07ee2a4a302"
+    ],
+    "attack": [
+      "russian/266bad2d58d3",
+      "russian/553082c849e3",
+      "russian/a178d61c63e6"
+    ],
+    "under_fire": [
+      "russian/16941d705700",
+      "russian/8a82479fe78e",
+      "russian/f365ea7deef9"
+    ],
+    "kill": [
+      "russian/041ff81ec96f",
+      "russian/a0315cf9ef0c",
+      "russian/56cc2fc35229"
+    ],
+    "veteran": [
+      "russian/3481a102bf98",
+      "russian/aaa4422abf75",
+      "russian/b20e6d966a6d"
+    ],
+    "elite": [
+      "russian/3db191f01edb",
+      "russian/86ba2b23ce4a",
+      "russian/4d4ab026f539"
+    ]
+  },
+  {
+    "id": "vanguard_talon_aa",
+    "faction": "vanguard",
+    "accent": "finnish",
+    "copy": [
+      "finnish/48cd5662e396",
+      "finnish/69fd7a93f2d1",
+      "finnish/3cb316ed5adb"
+    ],
+    "move": [
+      "finnish/7adb9625b903",
+      "finnish/4bfe41b2357b",
+      "finnish/a07ee2a4a302"
+    ],
+    "attack": [
+      "finnish/d28eacc54ccc",
+      "finnish/553082c849e3",
+      "finnish/a178d61c63e6"
+    ],
+    "under_fire": [
+      "finnish/8885d47d2984",
+      "finnish/8a82479fe78e",
+      "finnish/f365ea7deef9"
+    ],
+    "kill": [
+      "finnish/9c0fda9774c7",
+      "finnish/a0315cf9ef0c",
+      "finnish/56cc2fc35229"
+    ],
+    "veteran": [
+      "finnish/72b84e26ad83",
+      "finnish/aaa4422abf75",
+      "finnish/b20e6d966a6d"
+    ],
+    "elite": [
+      "finnish/a65ce0868475",
+      "finnish/86ba2b23ce4a",
+      "finnish/4d4ab026f539"
+    ]
+  },
+  {
+    "id": "vanguard_talon_aa_ace",
+    "faction": "vanguard",
+    "accent": "swedish",
+    "copy": [
+      "swedish/010c704910c6",
+      "swedish/69fd7a93f2d1",
+      "swedish/3cb316ed5adb"
+    ],
+    "move": [
+      "swedish/ec40a083167e",
+      "swedish/4bfe41b2357b",
+      "swedish/a07ee2a4a302"
+    ],
+    "attack": [
+      "swedish/80388b68a7ef",
+      "swedish/553082c849e3",
+      "swedish/a178d61c63e6"
+    ],
+    "under_fire": [
+      "swedish/ef7dde4e79d7",
+      "swedish/8a82479fe78e",
+      "swedish/f365ea7deef9"
+    ],
+    "kill": [
+      "swedish/e6ecfb9b4497",
+      "swedish/a0315cf9ef0c",
+      "swedish/56cc2fc35229"
+    ],
+    "veteran": [
+      "swedish/d6753deffb65",
+      "swedish/aaa4422abf75",
+      "swedish/b20e6d966a6d"
+    ],
+    "elite": [
+      "swedish/3caf69d30be2",
+      "swedish/86ba2b23ce4a",
+      "swedish/4d4ab026f539"
+    ]
+  },
+  {
+    "id": "vanguard_talon_interceptor",
+    "faction": "vanguard",
+    "accent": "slavic",
+    "copy": [
+      "slavic/bb6dad199e38",
+      "slavic/69fd7a93f2d1",
+      "slavic/3cb316ed5adb"
+    ],
+    "move": [
+      "slavic/00046f385ec6",
+      "slavic/4bfe41b2357b",
+      "slavic/a07ee2a4a302"
+    ],
+    "attack": [
+      "slavic/7123f89aab82",
+      "slavic/553082c849e3",
+      "slavic/a178d61c63e6"
+    ],
+    "under_fire": [
+      "slavic/40f185e7c71c",
+      "slavic/8a82479fe78e",
+      "slavic/f365ea7deef9"
+    ],
+    "kill": [
+      "slavic/bdc981c2ba4f",
+      "slavic/a0315cf9ef0c",
+      "slavic/56cc2fc35229"
+    ],
+    "veteran": [
+      "slavic/7ff7e95d8201",
+      "slavic/aaa4422abf75",
+      "slavic/b20e6d966a6d"
+    ],
+    "elite": [
+      "slavic/3c5e1cb1b3c9",
+      "slavic/86ba2b23ce4a",
+      "slavic/4d4ab026f539"
+    ]
+  },
+  {
+    "id": "vanguard_talon_strike",
+    "faction": "vanguard",
+    "accent": "russian",
+    "copy": [
+      "russian/b8a9eeaed118",
+      "russian/22e0223dc0bd",
+      "russian/344116992920"
+    ],
+    "move": [
+      "russian/381bf0fb25bc",
+      "russian/22b1996d96eb",
+      "russian/6fc735ea1828"
+    ],
+    "attack": [
+      "russian/1c0c469832a2",
+      "russian/4db0e7f69c0a",
+      "russian/cca42807c1f5"
+    ],
+    "under_fire": [
+      "russian/2c049a7a7ca6",
+      "russian/dff384484e87",
+      "russian/c270537462aa"
+    ],
+    "kill": [
+      "russian/d12c270e16ac",
+      "russian/a6d7a89dd1f0",
+      "russian/dc88065e0a07"
+    ],
+    "veteran": [
+      "russian/612433ebb1f9",
+      "russian/642732509c4e",
+      "russian/98f07ffb544d"
+    ],
+    "elite": [
+      "russian/8850954907f7",
+      "russian/3b79b0cd5db2",
+      "russian/ecf42855ca9c"
+    ]
+  },
+  {
+    "id": "vanguard_tempest",
+    "faction": "vanguard",
+    "accent": "finnish",
+    "copy": [
+      "finnish/dd80cb7ebd4d",
+      "finnish/22e0223dc0bd",
+      "finnish/344116992920"
+    ],
+    "move": [
+      "finnish/550dfcd42ff2",
+      "finnish/22b1996d96eb",
+      "finnish/6fc735ea1828"
+    ],
+    "attack": [
+      "finnish/699c1287526b",
+      "finnish/4db0e7f69c0a",
+      "finnish/cca42807c1f5"
+    ],
+    "under_fire": [
+      "finnish/0a0cb5ec623d",
+      "finnish/dff384484e87",
+      "finnish/c270537462aa"
+    ],
+    "kill": [
+      "finnish/1916dce53818",
+      "finnish/a6d7a89dd1f0",
+      "finnish/dc88065e0a07"
+    ],
+    "veteran": [
+      "finnish/7f8f77982a0d",
+      "finnish/642732509c4e",
+      "finnish/98f07ffb544d"
+    ],
+    "elite": [
+      "finnish/81053d4df22e",
+      "finnish/3b79b0cd5db2",
+      "finnish/ecf42855ca9c"
+    ]
+  },
+  {
+    "id": "vanguard_thunderhead",
+    "faction": "vanguard",
+    "accent": "swedish",
+    "copy": [
+      "swedish/55c3606070a0",
+      "swedish/22e0223dc0bd",
+      "swedish/344116992920"
+    ],
+    "move": [
+      "swedish/899d7ae625e3",
+      "swedish/22b1996d96eb",
+      "swedish/6fc735ea1828"
+    ],
+    "attack": [
+      "swedish/4a853242d4f3",
+      "swedish/4db0e7f69c0a",
+      "swedish/cca42807c1f5"
+    ],
+    "under_fire": [
+      "swedish/6c6427cab3d0",
+      "swedish/dff384484e87",
+      "swedish/c270537462aa"
+    ],
+    "kill": [
+      "swedish/be6e0aab0aad",
+      "swedish/a6d7a89dd1f0",
+      "swedish/dc88065e0a07"
+    ],
+    "veteran": [
+      "swedish/79034cbba3c9",
+      "swedish/642732509c4e",
+      "swedish/98f07ffb544d"
+    ],
+    "elite": [
+      "swedish/2149be88cb56",
+      "swedish/3b79b0cd5db2",
+      "swedish/ecf42855ca9c"
+    ]
+  },
+  {
+    "id": "vanguard_titan_bomber",
+    "faction": "vanguard",
+    "accent": "slavic",
+    "copy": [
+      "slavic/df857e0e6e7c",
+      "slavic/22e0223dc0bd",
+      "slavic/344116992920"
+    ],
+    "move": [
+      "slavic/19d606232685",
+      "slavic/22b1996d96eb",
+      "slavic/6fc735ea1828"
+    ],
+    "attack": [
+      "slavic/5ac6b4b4a8bd",
+      "slavic/4db0e7f69c0a",
+      "slavic/cca42807c1f5"
+    ],
+    "under_fire": [
+      "slavic/4339b1ea3579",
+      "slavic/dff384484e87",
+      "slavic/c270537462aa"
+    ],
+    "kill": [
+      "slavic/c11f963c16c2",
+      "slavic/a6d7a89dd1f0",
+      "slavic/dc88065e0a07"
+    ],
+    "veteran": [
+      "slavic/21e19cd6df84",
+      "slavic/642732509c4e",
+      "slavic/98f07ffb544d"
+    ],
+    "elite": [
+      "slavic/6f78d2579df2",
+      "slavic/3b79b0cd5db2",
+      "slavic/ecf42855ca9c"
+    ]
+  },
+  {
+    "id": "vanguard_titan_dropship",
+    "faction": "vanguard",
+    "accent": "russian",
+    "copy": [
+      "russian/f02732e91bb9",
+      "russian/8702f4561116",
+      "russian/47b35309d3dd"
+    ],
+    "move": [
+      "russian/ab4041fd7e5b",
+      "russian/44afec52b112",
+      "russian/8a888eb54865"
+    ],
+    "attack": [
+      "russian/17d810c53f13",
+      "russian/ca65f4ac3c27",
+      "russian/b781dda8b698"
+    ],
+    "under_fire": [
+      "russian/47450b1b96f8",
+      "russian/449fac280d90",
+      "russian/b0542e5cde74"
+    ],
+    "kill": [
+      "russian/5b38243601c6",
+      "russian/2c687c8c4ce7",
+      "russian/f755b2c32d44"
+    ],
+    "veteran": [
+      "russian/db423ca924bb",
+      "russian/cb85cd527a0e",
+      "russian/7f8ed07e21ac"
+    ],
+    "elite": [
+      "russian/631b61cb097b",
+      "russian/0a477ffbf50c",
+      "russian/70950c69e048"
+    ]
+  },
+  {
+    "id": "vanguard_wingclip",
+    "faction": "vanguard",
+    "accent": "finnish",
+    "copy": [
+      "finnish/1ed40af35e03",
+      "finnish/8702f4561116",
+      "finnish/47b35309d3dd"
+    ],
+    "move": [
+      "finnish/1f1f1a8979a5",
+      "finnish/44afec52b112",
+      "finnish/8a888eb54865"
+    ],
+    "attack": [
+      "finnish/b43602eab0c7",
+      "finnish/ca65f4ac3c27",
+      "finnish/b781dda8b698"
+    ],
+    "under_fire": [
+      "finnish/1053881d3785",
+      "finnish/449fac280d90",
+      "finnish/b0542e5cde74"
+    ],
+    "kill": [
+      "finnish/05a1828d0dc3",
+      "finnish/2c687c8c4ce7",
+      "finnish/f755b2c32d44"
+    ],
+    "veteran": [
+      "finnish/01ba00de651c",
+      "finnish/cb85cd527a0e",
+      "finnish/7f8ed07e21ac"
+    ],
+    "elite": [
+      "finnish/c106569ce276",
+      "finnish/0a477ffbf50c",
+      "finnish/70950c69e048"
+    ]
+  },
+  {
+    "id": "vanguard_zenith",
+    "faction": "vanguard",
+    "accent": "swedish",
+    "copy": [
+      "swedish/e862e539e15d",
+      "swedish/8702f4561116",
+      "swedish/47b35309d3dd"
+    ],
+    "move": [
+      "swedish/2d0a5f10e032",
+      "swedish/44afec52b112",
+      "swedish/8a888eb54865"
+    ],
+    "attack": [
+      "swedish/84c48f0b2a2a",
+      "swedish/ca65f4ac3c27",
+      "swedish/b781dda8b698"
+    ],
+    "under_fire": [
+      "swedish/5760adb9b600",
+      "swedish/449fac280d90",
+      "swedish/b0542e5cde74"
+    ],
+    "kill": [
+      "swedish/27febd0a7815",
+      "swedish/2c687c8c4ce7",
+      "swedish/f755b2c32d44"
+    ],
+    "veteran": [
+      "swedish/a21d366c2bf8",
+      "swedish/cb85cd527a0e",
+      "swedish/7f8ed07e21ac"
+    ],
+    "elite": [
+      "swedish/7cb442ec8596",
+      "swedish/0a477ffbf50c",
+      "swedish/70950c69e048"
+    ]
+  },
+  {
+    "id": "works_armoured_train",
+    "faction": "sdf",
+    "accent": "australian",
+    "copy": [
+      "australian/1222a51b3837",
+      "australian/8702f4561116",
+      "australian/47b35309d3dd"
+    ],
+    "move": [
+      "australian/9126d37c3844",
+      "australian/44afec52b112",
+      "australian/8a888eb54865"
+    ],
+    "attack": [
+      "australian/113a39eb82bb",
+      "australian/ca65f4ac3c27",
+      "australian/b781dda8b698"
+    ],
+    "under_fire": [
+      "australian/070c30587ec3",
+      "australian/449fac280d90",
+      "australian/b0542e5cde74"
+    ],
+    "kill": [
+      "australian/956f583991c7",
+      "australian/2c687c8c4ce7",
+      "australian/f755b2c32d44"
+    ],
+    "veteran": [
+      "australian/969ab1685095",
+      "australian/cb85cd527a0e",
+      "australian/7f8ed07e21ac"
+    ],
+    "elite": [
+      "australian/9d07cbde6230",
+      "australian/0a477ffbf50c",
+      "australian/70950c69e048"
+    ]
+  },
+  {
+    "id": "works_armoured_train",
+    "faction": "vanguard",
+    "accent": "slavic",
+    "copy": [
+      "slavic/d58ee02cd752",
+      "slavic/8702f4561116",
+      "slavic/47b35309d3dd"
+    ],
+    "move": [
+      "slavic/2bd40271451d",
+      "slavic/44afec52b112",
+      "slavic/8a888eb54865"
+    ],
+    "attack": [
+      "slavic/bfca5e515a6d",
+      "slavic/ca65f4ac3c27",
+      "slavic/b781dda8b698"
+    ],
+    "under_fire": [
+      "slavic/af3bd256b758",
+      "slavic/449fac280d90",
+      "slavic/b0542e5cde74"
+    ],
+    "kill": [
+      "slavic/9219057f06ed",
+      "slavic/2c687c8c4ce7",
+      "slavic/f755b2c32d44"
+    ],
+    "veteran": [
+      "slavic/3ef3967070d3",
+      "slavic/cb85cd527a0e",
+      "slavic/7f8ed07e21ac"
+    ],
+    "elite": [
+      "slavic/74933236601c",
+      "slavic/0a477ffbf50c",
+      "slavic/70950c69e048"
+    ]
+  }
+]

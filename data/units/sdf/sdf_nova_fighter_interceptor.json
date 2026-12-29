@@ -45,5 +45,47 @@
   "transportCapacity": 0,
   "canBeTransported": false,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "sdf": {
+      "accent": "south_african",
+      "lines": {
+        "copy": [
+          "Nova here. Reading you clearly.",
+          "Understood.",
+          "Copy that."
+        ],
+        "move": [
+          "Nova changing course.",
+          "Moving out.",
+          "Last one buys."
+        ],
+        "attack": [
+          "Closing fast. Weapons ready.",
+          "Target in sight.",
+          "Weapons hot."
+        ],
+        "underFire": [
+          "Incoming fire on my flight!",
+          "We need cover!",
+          "Too damn close!"
+        ],
+        "kill": [
+          "Contact down. Breaking away.",
+          "Target destroyed.",
+          "That's one less."
+        ],
+        "veteran": [
+          "Veteran interceptor standing by.",
+          "Promoted to veteran.",
+          "Veteran stripes. About damn time."
+        ],
+        "elite": [
+          "Elite interceptor. Try keeping up.",
+          "Elite status confirmed.",
+          "Elite rank achieved."
+        ]
+      }
+    }
+  }
 }

@@ -46,5 +46,47 @@
   "transportCapacity": 0,
   "canBeTransported": false,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "sdf": {
+      "accent": "irish",
+      "lines": {
+        "copy": [
+          "Falcon hunter has it.",
+          "Copy that.",
+          "There goes lunch."
+        ],
+        "move": [
+          "Hunter flight moving low.",
+          "We're on the move.",
+          "Moving out."
+        ],
+        "attack": [
+          "Line up the missile.",
+          "Weapons hot.",
+          "Give them hell!"
+        ],
+        "underFire": [
+          "We're catching fire from below!",
+          "We're taking fire!",
+          "We need cover!"
+        ],
+        "kill": [
+          "Target wrecked. Good shot.",
+          "That's one less.",
+          "That's going to cost them."
+        ],
+        "veteran": [
+          "Veteran gunship crew confirmed.",
+          "Veteran stripes earned.",
+          "Promoted to veteran."
+        ],
+        "elite": [
+          "Elite hunters. Tanks hate us.",
+          "Elite rank achieved.",
+          "Elite. Drinks are on you."
+        ]
+      }
+    }
+  }
 }

@@ -44,5 +44,47 @@
   "veterancyBonus": 0.1,
   "modelCount": 1,
   "airDefence": "heat",
-  "planeSight": 6000
+  "planeSight": 6000,
+  "voices": {
+    "sdf": {
+      "accent": "australian",
+      "lines": {
+        "copy": [
+          "Horizon radar, reading you.",
+          "Copy that.",
+          "There goes lunch."
+        ],
+        "move": [
+          "Radar unit shifting position.",
+          "We're on the move.",
+          "Moving out."
+        ],
+        "attack": [
+          "Track it. Take it down.",
+          "Weapons hot.",
+          "Give them hell!"
+        ],
+        "underFire": [
+          "Dish is drawing fire!",
+          "We're taking fire!",
+          "We need cover!"
+        ],
+        "kill": [
+          "Contact gone from the scope.",
+          "That's one less.",
+          "That's going to cost them."
+        ],
+        "veteran": [
+          "Veteran radar crew reporting.",
+          "Veteran stripes earned.",
+          "Promoted to veteran."
+        ],
+        "elite": [
+          "Elite. Can we sit indoors?",
+          "Elite rank achieved.",
+          "Elite. Drinks are on you."
+        ]
+      }
+    }
+  }
 }

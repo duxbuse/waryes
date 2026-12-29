@@ -41,5 +41,47 @@
   "transportSize": 1,
   "veterancyBonus": 0.1,
   "airDefence": "heat",
-  "airSight": 9000
+  "airSight": 9000,
+  "voices": {
+    "sdf": {
+      "accent": "canadian",
+      "lines": {
+        "copy": [
+          "Nova lead, heard you.",
+          "Understood.",
+          "Copy that."
+        ],
+        "move": [
+          "Lead turning onto course.",
+          "Moving out.",
+          "Last one buys."
+        ],
+        "attack": [
+          "I've got this bastard.",
+          "Target in sight.",
+          "Weapons hot."
+        ],
+        "underFire": [
+          "Shit, I'm taking fire up here!",
+          "We need cover!",
+          "Too damn close!"
+        ],
+        "kill": [
+          "Another one for the nose.",
+          "Target destroyed.",
+          "That's one less."
+        ],
+        "veteran": [
+          "Veteran pilot checking in.",
+          "Promoted to veteran.",
+          "Veteran stripes. About damn time."
+        ],
+        "elite": [
+          "Nova lead confirmed elite.",
+          "Elite status confirmed.",
+          "Elite rank achieved."
+        ]
+      }
+    }
+  }
 }

@@ -50,5 +50,47 @@
   "transportCapacity": 0,
   "canBeTransported": false,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "vanguard": {
+      "accent": "slavic",
+      "lines": {
+        "copy": [
+          "Raven gunship copies.",
+          "Orders received.",
+          "What could go wrong?"
+        ],
+        "move": [
+          "Gunship moving to station.",
+          "On our way.",
+          "Heading there now."
+        ],
+        "attack": [
+          "Cannons hot. Going in.",
+          "Taking the shot.",
+          "Time to ruin their day."
+        ],
+        "underFire": [
+          "Shit! Fire through the canopy!",
+          "Taking hits here!",
+          "They've got our range!"
+        ],
+        "kill": [
+          "Tore that target apart.",
+          "Scratch one.",
+          "There goes the warranty."
+        ],
+        "veteran": [
+          "Raven gunship earned veteran status.",
+          "Veteran crew reporting.",
+          "Veteran status confirmed."
+        ],
+        "elite": [
+          "Elite gunship. Sorry about the noise.",
+          "Elite. Well earned.",
+          "Elite. Damn right."
+        ]
+      }
+    }
+  }
 }

@@ -42,5 +42,47 @@
   "transportCapacity": 0,
   "canBeTransported": true,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "sdf": {
+      "accent": "australian",
+      "lines": {
+        "copy": [
+          "Rifle squad, got it.",
+          "Copy that.",
+          "There goes lunch."
+        ],
+        "move": [
+          "Rifles moving. Watch the gaps.",
+          "We're on the move.",
+          "Moving out."
+        ],
+        "attack": [
+          "Pick your shots, lads.",
+          "Weapons hot.",
+          "Give them hell!"
+        ],
+        "underFire": [
+          "Fuck, we're taking fire!",
+          "We're taking fire!",
+          "We need cover!"
+        ],
+        "kill": [
+          "Target down. Who's next?",
+          "That's one less.",
+          "That's going to cost them."
+        ],
+        "veteran": [
+          "Rifle squad made veteran.",
+          "Veteran stripes earned.",
+          "Promoted to veteran."
+        ],
+        "elite": [
+          "Elite. You've got the drinks.",
+          "Elite rank achieved.",
+          "Elite. Drinks are on you."
+        ]
+      }
+    }
+  }
 }

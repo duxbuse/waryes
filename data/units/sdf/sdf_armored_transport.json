@@ -31,5 +31,47 @@
   "transportCapacity": 3,
   "canBeTransported": false,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "sdf": {
+      "accent": "irish",
+      "lines": {
+        "copy": [
+          "Armoured transport, understood.",
+          "Understood.",
+          "Copy that."
+        ],
+        "move": [
+          "Carrier moving. Mind your teeth.",
+          "Moving out.",
+          "Last one buys."
+        ],
+        "attack": [
+          "Passengers, take that target!",
+          "Target in sight.",
+          "Weapons hot."
+        ],
+        "underFire": [
+          "They're punching through the doors!",
+          "We need cover!",
+          "Too damn close!"
+        ],
+        "kill": [
+          "That's one for the passengers.",
+          "Target destroyed.",
+          "That's one less."
+        ],
+        "veteran": [
+          "Veteran transport crew reporting.",
+          "Promoted to veteran.",
+          "Veteran stripes. About damn time."
+        ],
+        "elite": [
+          "Elite drivers. Still no suspension.",
+          "Elite status confirmed.",
+          "Elite rank achieved."
+        ]
+      }
+    }
+  }
 }

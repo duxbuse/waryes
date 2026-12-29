@@ -38,5 +38,47 @@
   "transportCapacity": 0,
   "canBeTransported": false,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "vanguard": {
+      "accent": "slavic",
+      "lines": {
+        "copy": [
+          "Titan bomber ready.",
+          "Consider it done.",
+          "We've got it."
+        ],
+        "move": [
+          "Titan bomber adjusting course.",
+          "Changing position.",
+          "Right. Who's got the map?"
+        ],
+        "attack": [
+          "Starting the bomb run.",
+          "Engaging now.",
+          "Opening fire."
+        ],
+        "underFire": [
+          "Flak! We're taking hits!",
+          "Incoming!",
+          "Shit! Incoming!"
+        ],
+        "kill": [
+          "That shook the damn plane.",
+          "Confirmed kill.",
+          "They're out of action."
+        ],
+        "veteran": [
+          "Titan bomber crew made veteran.",
+          "Made veteran.",
+          "Veterans already? I feel ancient."
+        ],
+        "elite": [
+          "Elite bombers. Mind the crater.",
+          "Promoted to elite.",
+          "We've made elite."
+        ]
+      }
+    }
+  }
 }

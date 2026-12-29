@@ -42,5 +42,47 @@
   "transportCapacity": 0,
   "canBeTransported": true,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "vanguard": {
+      "accent": "russian",
+      "lines": {
+        "copy": [
+          "Scout rifles checking in.",
+          "Loud and clear.",
+          "Orders received."
+        ],
+        "move": [
+          "Scouts moving low.",
+          "Heading there now.",
+          "Lovely day for it."
+        ],
+        "attack": [
+          "Quiet now. Take the shot.",
+          "We'll take them.",
+          "Taking the shot."
+        ],
+        "underFire": [
+          "They spotted us! Taking fire!",
+          "They've got our range!",
+          "Get them off our backs!"
+        ],
+        "kill": [
+          "Threat down. Stay quiet.",
+          "Target down.",
+          "Scratch one."
+        ],
+        "veteran": [
+          "Scouts earned veteran stripes.",
+          "Veteran status confirmed.",
+          "Veteran. Where's the pay rise?"
+        ],
+        "elite": [
+          "Elite scouts. You saw nothing.",
+          "Elite crew reporting.",
+          "Elite. Well earned."
+        ]
+      }
+    }
+  }
 }

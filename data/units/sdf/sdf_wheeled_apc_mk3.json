@@ -52,5 +52,47 @@
   "transportCapacity": 2,
   "canBeTransported": true,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "sdf": {
+      "accent": "british",
+      "lines": {
+        "copy": [
+          "Heavy wheeled carrier, received.",
+          "Consider it done.",
+          "We've got it."
+        ],
+        "move": [
+          "Missile carrier rolling forward.",
+          "Changing position.",
+          "Right. Who's got the map?"
+        ],
+        "attack": [
+          "Turret team, take that target.",
+          "Engaging now.",
+          "Opening fire."
+        ],
+        "underFire": [
+          "Hull taking a bloody pounding!",
+          "Incoming!",
+          "Shit! Incoming!"
+        ],
+        "kill": [
+          "Target destroyed. Check the racks.",
+          "Confirmed kill.",
+          "They're out of action."
+        ],
+        "veteran": [
+          "Heavy carrier confirmed veteran.",
+          "Made veteran.",
+          "Veterans already? I feel ancient."
+        ],
+        "elite": [
+          "Elite crew. Paint's still wet.",
+          "Promoted to elite.",
+          "We've made elite."
+        ]
+      }
+    }
+  }
 }

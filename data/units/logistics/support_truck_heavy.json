@@ -35,5 +35,87 @@
   "canBeTransported": false,
   "transportSize": 1,
   "veterancyBonus": 0.1,
-  "supplyCapacity": 1500
+  "supplyCapacity": 1500,
+  "voices": {
+    "sdf": {
+      "accent": "british",
+      "lines": {
+        "copy": [
+          "Heavy freight, understood.",
+          "Orders received.",
+          "What could go wrong?"
+        ],
+        "move": [
+          "Heavy truck moving. Give way.",
+          "On our way.",
+          "Heading there now."
+        ],
+        "attack": [
+          "Escort, deal with that one.",
+          "Taking the shot.",
+          "Time to ruin their day."
+        ],
+        "underFire": [
+          "Shit, they're hitting the ammunition!",
+          "Taking hits here!",
+          "They've got our range!"
+        ],
+        "kill": [
+          "Road hazard dealt with.",
+          "Scratch one.",
+          "There goes the warranty."
+        ],
+        "veteran": [
+          "Veteran hauler. Brakes still terrible.",
+          "Veteran crew reporting.",
+          "Veteran status confirmed."
+        ],
+        "elite": [
+          "Heavy freight promoted to elite.",
+          "Elite. Well earned.",
+          "Elite. Damn right."
+        ]
+      }
+    },
+    "vanguard": {
+      "accent": "finnish",
+      "lines": {
+        "copy": [
+          "Heavy freight copies.",
+          "We've got it.",
+          "You're the boss."
+        ],
+        "move": [
+          "Heavy truck pulling out.",
+          "Here we go.",
+          "Changing position."
+        ],
+        "attack": [
+          "Bringing up the big shells.",
+          "Opening fire.",
+          "Wake the neighbours."
+        ],
+        "underFire": [
+          "Fire on the cargo bed!",
+          "Contact! Taking fire!",
+          "Incoming!"
+        ],
+        "kill": [
+          "Worth the damn uphill climb.",
+          "They're out of action.",
+          "Good bloody riddance."
+        ],
+        "veteran": [
+          "Heavy crew made veteran.",
+          "We're veterans now.",
+          "Made veteran."
+        ],
+        "elite": [
+          "Elite freight. We charge extra.",
+          "We've made elite.",
+          "Elite. Still no leave."
+        ]
+      }
+    }
+  }
 }

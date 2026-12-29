@@ -39,5 +39,47 @@
   "transportCapacity": 2,
   "canBeTransported": true,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "vanguard": {
+      "accent": "russian",
+      "lines": {
+        "copy": [
+          "Heavy carrier listening.",
+          "Consider it done.",
+          "We've got it."
+        ],
+        "move": [
+          "Heavy carrier pulling ahead.",
+          "Changing position.",
+          "Right. Who's got the map?"
+        ],
+        "attack": [
+          "Bolter crew, open up.",
+          "Engaging now.",
+          "Opening fire."
+        ],
+        "underFire": [
+          "Fire on the troop bay!",
+          "Incoming!",
+          "Shit! Incoming!"
+        ],
+        "kill": [
+          "Threat down. Check the squad.",
+          "Confirmed kill.",
+          "They're out of action."
+        ],
+        "veteran": [
+          "Veteran crew. Everyone still aboard?",
+          "Made veteran.",
+          "Veterans already? I feel ancient."
+        ],
+        "elite": [
+          "Heavy carrier made elite.",
+          "Promoted to elite.",
+          "We've made elite."
+        ]
+      }
+    }
+  }
 }

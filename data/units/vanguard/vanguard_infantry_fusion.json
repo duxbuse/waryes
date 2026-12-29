@@ -42,5 +42,47 @@
   "transportCapacity": 0,
   "canBeTransported": true,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "vanguard": {
+      "accent": "slavic",
+      "lines": {
+        "copy": [
+          "Fusion squad standing by.",
+          "Understood.",
+          "Copy that."
+        ],
+        "move": [
+          "Fusion squad closing in.",
+          "Moving out.",
+          "Last one buys."
+        ],
+        "attack": [
+          "Get close. Burn through.",
+          "Target in sight.",
+          "Weapons hot."
+        ],
+        "underFire": [
+          "Shit! They've got our range!",
+          "We need cover!",
+          "Too damn close!"
+        ],
+        "kill": [
+          "Melted clean through.",
+          "Target destroyed.",
+          "That's one less."
+        ],
+        "veteran": [
+          "Fusion squad made veteran.",
+          "Promoted to veteran.",
+          "Veteran stripes. About damn time."
+        ],
+        "elite": [
+          "Elite squad. Watch those eyebrows.",
+          "Elite status confirmed.",
+          "Elite rank achieved."
+        ]
+      }
+    }
+  }
 }

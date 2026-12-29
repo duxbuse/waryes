@@ -43,5 +43,47 @@
   "transportSize": 1,
   "veterancyBonus": 0.1,
   "modelCount": 1,
-  "airDefence": "gun"
+  "airDefence": "gun",
+  "voices": {
+    "sdf": {
+      "accent": "irish",
+      "lines": {
+        "copy": [
+          "Sky sweeper, guns ready.",
+          "Loud and clear.",
+          "Orders received."
+        ],
+        "move": [
+          "Tracked air defence rolling.",
+          "Heading there now.",
+          "Lovely day for it."
+        ],
+        "attack": [
+          "Track the target. Open fire!",
+          "We'll take them.",
+          "Taking the shot."
+        ],
+        "underFire": [
+          "Gun carriage taking hits!",
+          "They've got our range!",
+          "Get them off our backs!"
+        ],
+        "kill": [
+          "They've landed. In bits.",
+          "Target down.",
+          "Scratch one."
+        ],
+        "veteran": [
+          "Sky sweeper crew made veteran.",
+          "Veteran status confirmed.",
+          "Veteran. Where's the pay rise?"
+        ],
+        "elite": [
+          "Elite gunners. Who needs missiles?",
+          "Elite crew reporting.",
+          "Elite. Well earned."
+        ]
+      }
+    }
+  }
 }

@@ -42,5 +42,47 @@
   "transportCapacity": 0,
   "canBeTransported": true,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "vanguard": {
+      "accent": "russian",
+      "lines": {
+        "copy": [
+          "Gun section copies.",
+          "Orders received.",
+          "What could go wrong?"
+        ],
+        "move": [
+          "Gun section moving up.",
+          "On our way.",
+          "Heading there now."
+        ],
+        "attack": [
+          "Give them a long burst.",
+          "Taking the shot.",
+          "Time to ruin their day."
+        ],
+        "underFire": [
+          "Shit, get the gun down!",
+          "Taking hits here!",
+          "They've got our range!"
+        ],
+        "kill": [
+          "That burst finished them.",
+          "Scratch one.",
+          "There goes the warranty."
+        ],
+        "veteran": [
+          "Gun section earned veteran status.",
+          "Veteran crew reporting.",
+          "Veteran status confirmed."
+        ],
+        "elite": [
+          "Elite section. Pass the earplugs.",
+          "Elite. Well earned.",
+          "Elite. Damn right."
+        ]
+      }
+    }
+  }
 }

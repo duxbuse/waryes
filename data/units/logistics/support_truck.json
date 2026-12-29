@@ -35,5 +35,87 @@
   "canBeTransported": false,
   "transportSize": 1,
   "veterancyBonus": 0.1,
-  "supplyCapacity": 750
+  "supplyCapacity": 750,
+  "voices": {
+    "sdf": {
+      "accent": "scottish",
+      "lines": {
+        "copy": [
+          "Supply truck, orders received.",
+          "Orders received.",
+          "What could go wrong?"
+        ],
+        "move": [
+          "Supply run underway.",
+          "On our way.",
+          "Heading there now."
+        ],
+        "attack": [
+          "Convoy guards, open fire.",
+          "Taking the shot.",
+          "Time to ruin their day."
+        ],
+        "underFire": [
+          "They've got the truck in range!",
+          "Taking hits here!",
+          "They've got our range!"
+        ],
+        "kill": [
+          "Convoy threat destroyed.",
+          "Scratch one.",
+          "There goes the warranty."
+        ],
+        "veteran": [
+          "Veteran supply crew on duty.",
+          "Veteran crew reporting.",
+          "Veteran status confirmed."
+        ],
+        "elite": [
+          "Elite drivers. Still paying for fuel.",
+          "Elite. Well earned.",
+          "Elite. Damn right."
+        ]
+      }
+    },
+    "vanguard": {
+      "accent": "russian",
+      "lines": {
+        "copy": [
+          "Supply truck here.",
+          "We've got it.",
+          "You're the boss."
+        ],
+        "move": [
+          "Supply convoy rolling.",
+          "Here we go.",
+          "Changing position."
+        ],
+        "attack": [
+          "We'll keep those rifles loaded.",
+          "Opening fire.",
+          "Wake the neighbours."
+        ],
+        "underFire": [
+          "They're hitting the bloody cab!",
+          "Contact! Taking fire!",
+          "Incoming!"
+        ],
+        "kill": [
+          "That was our ammo!",
+          "They're out of action.",
+          "Good bloody riddance."
+        ],
+        "veteran": [
+          "Veteran drivers on the roster.",
+          "We're veterans now.",
+          "Made veteran."
+        ],
+        "elite": [
+          "Elite drivers. Hide the keys.",
+          "We've made elite.",
+          "Elite. Still no leave."
+        ]
+      }
+    }
+  }
 }

@@ -43,5 +43,47 @@
   "transportSize": 1,
   "veterancyBonus": 0.1,
   "modelCount": 1,
-  "airDefence": "gun"
+  "airDefence": "gun",
+  "voices": {
+    "vanguard": {
+      "accent": "finnish",
+      "lines": {
+        "copy": [
+          "Tempest guns ready.",
+          "Consider it done.",
+          "We've got it."
+        ],
+        "move": [
+          "Tempest tracks rolling.",
+          "Changing position.",
+          "Right. Who's got the map?"
+        ],
+        "attack": [
+          "Fill that sky with lead.",
+          "Engaging now.",
+          "Opening fire."
+        ],
+        "underFire": [
+          "Incoming fire on Tempest!",
+          "Incoming!",
+          "Shit! Incoming!"
+        ],
+        "kill": [
+          "Clipped their bloody wings.",
+          "Confirmed kill.",
+          "They're out of action."
+        ],
+        "veteran": [
+          "Tempest gunners reached veteran.",
+          "Made veteran.",
+          "Veterans already? I feel ancient."
+        ],
+        "elite": [
+          "Elite gunners. What hearing test?",
+          "Promoted to elite.",
+          "We've made elite."
+        ]
+      }
+    }
+  }
 }

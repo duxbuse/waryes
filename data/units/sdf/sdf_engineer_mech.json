@@ -42,5 +42,47 @@
   "transportCapacity": 0,
   "canBeTransported": true,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "sdf": {
+      "accent": "south_african",
+      "lines": {
+        "copy": [
+          "Mechanised engineers ready.",
+          "Loud and clear.",
+          "Orders received."
+        ],
+        "move": [
+          "Breach team moving out.",
+          "Heading there now.",
+          "Lovely day for it."
+        ],
+        "attack": [
+          "Flame crew, clear the way!",
+          "We'll take them.",
+          "Taking the shot."
+        ],
+        "underFire": [
+          "Fuck, keep the fuel clear!",
+          "They've got our range!",
+          "Get them off our backs!"
+        ],
+        "kill": [
+          "Obstacle removed. Mostly ash.",
+          "Target down.",
+          "Scratch one."
+        ],
+        "veteran": [
+          "Veteran breach team reporting.",
+          "Veteran status confirmed.",
+          "Veteran. Where's the pay rise?"
+        ],
+        "elite": [
+          "Engineers earned elite stripes.",
+          "Elite crew reporting.",
+          "Elite. Well earned."
+        ]
+      }
+    }
+  }
 }

@@ -45,5 +45,47 @@
   "transportCapacity": 0,
   "canBeTransported": false,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "sdf": {
+      "accent": "canadian",
+      "lines": {
+        "copy": [
+          "Falcon gun crew ready.",
+          "Copy that.",
+          "There goes lunch."
+        ],
+        "move": [
+          "Gunship swinging round.",
+          "We're on the move.",
+          "Moving out."
+        ],
+        "attack": [
+          "Spin it up. Short bursts.",
+          "Weapons hot.",
+          "Give them hell!"
+        ],
+        "underFire": [
+          "Damn it, rounds through the cabin!",
+          "We're taking fire!",
+          "We need cover!"
+        ],
+        "kill": [
+          "That'll do. Save the rest.",
+          "That's one less.",
+          "That's going to cost them."
+        ],
+        "veteran": [
+          "Rotary flight earned veteran.",
+          "Veteran stripes earned.",
+          "Promoted to veteran."
+        ],
+        "elite": [
+          "Elite gunship. Still flying crooked.",
+          "Elite rank achieved.",
+          "Elite. Drinks are on you."
+        ]
+      }
+    }
+  }
 }

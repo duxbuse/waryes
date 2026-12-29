@@ -39,5 +39,47 @@
   "transportCapacity": 2,
   "canBeTransported": true,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "vanguard": {
+      "accent": "russian",
+      "lines": {
+        "copy": [
+          "Wheeled carrier copies.",
+          "Loud and clear.",
+          "Orders received."
+        ],
+        "move": [
+          "Wheels turning. Hang on back there.",
+          "Heading there now.",
+          "Lovely day for it."
+        ],
+        "attack": [
+          "Bolter, take that mark.",
+          "We'll take them.",
+          "Taking the shot."
+        ],
+        "underFire": [
+          "Rounds through the wheel well!",
+          "They've got our range!",
+          "Get them off our backs!"
+        ],
+        "kill": [
+          "Scratch that bloody nuisance.",
+          "Target down.",
+          "Scratch one."
+        ],
+        "veteran": [
+          "Veteran wheels reporting in.",
+          "Veteran status confirmed.",
+          "Veteran. Where's the pay rise?"
+        ],
+        "elite": [
+          "We made elite. Buckle up.",
+          "Elite crew reporting.",
+          "Elite. Well earned."
+        ]
+      }
+    }
+  }
 }

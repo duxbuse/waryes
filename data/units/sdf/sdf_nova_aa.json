@@ -41,5 +41,47 @@
   "transportSize": 1,
   "veterancyBonus": 0.1,
   "airDefence": "heat",
-  "airSight": 7500
+  "airSight": 7500,
+  "voices": {
+    "sdf": {
+      "accent": "irish",
+      "lines": {
+        "copy": [
+          "Nova air patrol, understood.",
+          "Understood.",
+          "Copy that."
+        ],
+        "move": [
+          "Patrol flight turning to heading.",
+          "Moving out.",
+          "Last one buys."
+        ],
+        "attack": [
+          "Closing for a missile shot.",
+          "Target in sight.",
+          "Weapons hot."
+        ],
+        "underFire": [
+          "Patrol taking fire!",
+          "We need cover!",
+          "Too damn close!"
+        ],
+        "kill": [
+          "That's a long walk home.",
+          "Target destroyed.",
+          "That's one less."
+        ],
+        "veteran": [
+          "Nova patrol made veteran.",
+          "Promoted to veteran.",
+          "Veteran stripes. About damn time."
+        ],
+        "elite": [
+          "Elite patrol. Watch your spacing.",
+          "Elite status confirmed.",
+          "Elite rank achieved."
+        ]
+      }
+    }
+  }
 }

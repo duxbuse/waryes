@@ -46,5 +46,47 @@
   "transportCapacity": 0,
   "canBeTransported": false,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "sdf": {
+      "accent": "south_african",
+      "lines": {
+        "copy": [
+          "Hunter has your orders.",
+          "Understood.",
+          "Copy that."
+        ],
+        "move": [
+          "Hunter changing position.",
+          "Moving out.",
+          "Last one buys."
+        ],
+        "attack": [
+          "Steady now. Take the shot.",
+          "Target in sight.",
+          "Weapons hot."
+        ],
+        "underFire": [
+          "Hunter's drawing fire!",
+          "We need cover!",
+          "Too damn close!"
+        ],
+        "kill": [
+          "That was worth the wait.",
+          "Target destroyed.",
+          "That's one less."
+        ],
+        "veteran": [
+          "Veteran hunter, reporting in.",
+          "Promoted to veteran.",
+          "Veteran stripes. About damn time."
+        ],
+        "elite": [
+          "Elite hunter. Keep the change.",
+          "Elite status confirmed.",
+          "Elite rank achieved."
+        ]
+      }
+    }
+  }
 }

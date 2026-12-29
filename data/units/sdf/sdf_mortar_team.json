@@ -48,5 +48,47 @@
   "artilleryTiming": {
     "setup": 1.5,
     "pack": 2
+  },
+  "voices": {
+    "sdf": {
+      "accent": "australian",
+      "lines": {
+        "copy": [
+          "Mortar team has the grid.",
+          "Orders received.",
+          "What could go wrong?"
+        ],
+        "move": [
+          "Pack the tube. Let's move.",
+          "On our way.",
+          "Heading there now."
+        ],
+        "attack": [
+          "Round down the tube!",
+          "Taking the shot.",
+          "Time to ruin their day."
+        ],
+        "underFire": [
+          "Incoming! Spread out!",
+          "Taking hits here!",
+          "They've got our range!"
+        ],
+        "kill": [
+          "Right on the bloody button.",
+          "Scratch one.",
+          "There goes the warranty."
+        ],
+        "veteran": [
+          "Mortar team confirmed veteran.",
+          "Veteran crew reporting.",
+          "Veteran status confirmed."
+        ],
+        "elite": [
+          "Elite mortars. Buy us a shovel.",
+          "Elite. Well earned.",
+          "Elite. Damn right."
+        ]
+      }
+    }
   }
 }

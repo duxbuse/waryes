@@ -39,5 +39,47 @@
   "transportCapacity": 3,
   "canBeTransported": false,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "vanguard": {
+      "accent": "finnish",
+      "lines": {
+        "copy": [
+          "Supply carrier listening.",
+          "Loud and clear.",
+          "Orders received."
+        ],
+        "move": [
+          "Moving the supply wagon.",
+          "Heading there now.",
+          "Lovely day for it."
+        ],
+        "attack": [
+          "Pulse turret, open fire.",
+          "We'll take them.",
+          "Taking the shot."
+        ],
+        "underFire": [
+          "They're shooting at the cargo!",
+          "They've got our range!",
+          "Get them off our backs!"
+        ],
+        "kill": [
+          "Special delivery. Target down.",
+          "Target down.",
+          "Scratch one."
+        ],
+        "veteran": [
+          "Supply crew made veteran.",
+          "Veteran status confirmed.",
+          "Veteran. Where's the pay rise?"
+        ],
+        "elite": [
+          "Elite haulers. Paid in dust.",
+          "Elite crew reporting.",
+          "Elite. Well earned."
+        ]
+      }
+    }
+  }
 }

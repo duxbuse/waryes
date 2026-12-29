@@ -35,5 +35,87 @@
   "canBeTransported": false,
   "transportSize": 1,
   "veterancyBonus": 0.1,
-  "supplyCapacity": 500
+  "supplyCapacity": 500,
+  "voices": {
+    "sdf": {
+      "accent": "south_african",
+      "lines": {
+        "copy": [
+          "Light supply truck checking in.",
+          "Orders received.",
+          "What could go wrong?"
+        ],
+        "move": [
+          "Light freight coming through.",
+          "On our way.",
+          "Heading there now."
+        ],
+        "attack": [
+          "Guard detail, take the shot.",
+          "Taking the shot.",
+          "Time to ruin their day."
+        ],
+        "underFire": [
+          "My truck's under fire!",
+          "Taking hits here!",
+          "They've got our range!"
+        ],
+        "kill": [
+          "One less bastard on the road.",
+          "Scratch one.",
+          "There goes the warranty."
+        ],
+        "veteran": [
+          "Veteran dispatch driver ready.",
+          "Veteran crew reporting.",
+          "Veteran status confirmed."
+        ],
+        "elite": [
+          "Elite hauler. Same tiny truck.",
+          "Elite. Well earned.",
+          "Elite. Damn right."
+        ]
+      }
+    },
+    "vanguard": {
+      "accent": "swedish",
+      "lines": {
+        "copy": [
+          "Ammo runner ready.",
+          "We've got it.",
+          "You're the boss."
+        ],
+        "move": [
+          "Taking the little truck through.",
+          "Here we go.",
+          "Changing position."
+        ],
+        "attack": [
+          "We'll run belts to them.",
+          "Opening fire.",
+          "Wake the neighbours."
+        ],
+        "underFire": [
+          "Shit! Someone cover the truck!",
+          "Contact! Taking fire!",
+          "Incoming!"
+        ],
+        "kill": [
+          "Nice hit. Need a refill?",
+          "They're out of action.",
+          "Good bloody riddance."
+        ],
+        "veteran": [
+          "Ammo runner earned veteran stripes.",
+          "We're veterans now.",
+          "Made veteran."
+        ],
+        "elite": [
+          "Elite runner. Same lousy tires.",
+          "We've made elite.",
+          "Elite. Still no leave."
+        ]
+      }
+    }
+  }
 }

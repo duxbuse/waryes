@@ -51,5 +51,47 @@
   "artilleryTiming": {
     "setup": 4.5,
     "pack": 2.25
+  },
+  "voices": {
+    "sdf": {
+      "accent": "scottish",
+      "lines": {
+        "copy": [
+          "Tremor battery, grid received.",
+          "Copy that.",
+          "There goes lunch."
+        ],
+        "move": [
+          "Big gun rolling out.",
+          "We're on the move.",
+          "Moving out."
+        ],
+        "attack": [
+          "Brace up. Firing for effect.",
+          "Weapons hot.",
+          "Give them hell!"
+        ],
+        "underFire": [
+          "We're getting shelled here!",
+          "We're taking fire!",
+          "We need cover!"
+        ],
+        "kill": [
+          "That shook the fillings loose.",
+          "That's one less.",
+          "That's going to cost them."
+        ],
+        "veteran": [
+          "Tremor crew earned veteran rank.",
+          "Veteran stripes earned.",
+          "Promoted to veteran."
+        ],
+        "elite": [
+          "Elite artillery. Pity the windows.",
+          "Elite rank achieved.",
+          "Elite. Drinks are on you."
+        ]
+      }
+    }
   }
 }

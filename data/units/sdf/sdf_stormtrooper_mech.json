@@ -36,5 +36,47 @@
   "transportCapacity": 0,
   "canBeTransported": true,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "sdf": {
+      "accent": "australian",
+      "lines": {
+        "copy": [
+          "Mechanised assault, understood.",
+          "Loud and clear.",
+          "Orders received."
+        ],
+        "move": [
+          "Shock section moving up.",
+          "Heading there now.",
+          "Lovely day for it."
+        ],
+        "attack": [
+          "Put the heavy rifles on them.",
+          "We'll take them.",
+          "Taking the shot."
+        ],
+        "underFire": [
+          "We're under bloody heavy fire!",
+          "They've got our range!",
+          "Get them off our backs!"
+        ],
+        "kill": [
+          "Contact smashed. Check your mates.",
+          "Target down.",
+          "Scratch one."
+        ],
+        "veteran": [
+          "Veteran shock section reporting.",
+          "Veteran status confirmed.",
+          "Veteran. Where's the pay rise?"
+        ],
+        "elite": [
+          "Elite troops. Someone tell payroll.",
+          "Elite crew reporting.",
+          "Elite. Well earned."
+        ]
+      }
+    }
+  }
 }

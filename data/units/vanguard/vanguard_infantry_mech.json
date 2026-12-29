@@ -42,5 +42,47 @@
   "transportCapacity": 0,
   "canBeTransported": true,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "vanguard": {
+      "accent": "slavic",
+      "lines": {
+        "copy": [
+          "Mechanized rifles here.",
+          "We've got it.",
+          "You're the boss."
+        ],
+        "move": [
+          "Mechanized squad on the march.",
+          "Here we go.",
+          "Changing position."
+        ],
+        "attack": [
+          "Weapons up. Take them out.",
+          "Opening fire.",
+          "Wake the neighbours."
+        ],
+        "underFire": [
+          "Shit! We're in the open!",
+          "Contact! Taking fire!",
+          "Incoming!"
+        ],
+        "kill": [
+          "Contact down. Eyes front.",
+          "They're out of action.",
+          "Good bloody riddance."
+        ],
+        "veteran": [
+          "Mechanized rifles made veteran.",
+          "We're veterans now.",
+          "Made veteran."
+        ],
+        "elite": [
+          "Elite already? Hell of a day.",
+          "We've made elite.",
+          "Elite. Still no leave."
+        ]
+      }
+    }
+  }
 }

@@ -41,5 +41,47 @@
   "transportCapacity": 0,
   "canBeTransported": true,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "vanguard": {
+      "accent": "swedish",
+      "lines": {
+        "copy": [
+          "Beam crew on standby.",
+          "Orders received.",
+          "What could go wrong?"
+        ],
+        "move": [
+          "Beam crew changing position.",
+          "On our way.",
+          "Heading there now."
+        ],
+        "attack": [
+          "Focus on the marked target.",
+          "Taking the shot.",
+          "Time to ruin their day."
+        ],
+        "underFire": [
+          "Incoming! Protect the power pack!",
+          "Taking hits here!",
+          "They've got our range!"
+        ],
+        "kill": [
+          "That's a hell of a scorch.",
+          "Scratch one.",
+          "There goes the warranty."
+        ],
+        "veteran": [
+          "Beam crew made veteran.",
+          "Veteran crew reporting.",
+          "Veteran status confirmed."
+        ],
+        "elite": [
+          "Elite crew. Damn good aim.",
+          "Elite. Well earned.",
+          "Elite. Damn right."
+        ]
+      }
+    }
+  }
 }

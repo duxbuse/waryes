@@ -50,5 +50,47 @@
   "transportCapacity": 0,
   "canBeTransported": false,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "sdf": {
+      "accent": "south_african",
+      "lines": {
+        "copy": [
+          "Heavy bomber, understood.",
+          "We've got it.",
+          "You're the boss."
+        ],
+        "move": [
+          "Heavy flight adjusting course.",
+          "Here we go.",
+          "Changing position."
+        ],
+        "attack": [
+          "Payload ready. Starting our run.",
+          "Opening fire.",
+          "Wake the neighbours."
+        ],
+        "underFire": [
+          "Bloody hell, we're taking hits!",
+          "Contact! Taking fire!",
+          "Incoming!"
+        ],
+        "kill": [
+          "Impact confirmed. Mark it clear.",
+          "They're out of action.",
+          "Good bloody riddance."
+        ],
+        "veteran": [
+          "Veteran bomber crew reporting.",
+          "We're veterans now.",
+          "Made veteran."
+        ],
+        "elite": [
+          "Elite crew. Nobody spilled a drop.",
+          "We've made elite.",
+          "Elite. Still no leave."
+        ]
+      }
+    }
+  }
 }

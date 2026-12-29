@@ -51,5 +51,47 @@
   "transportCapacity": 0,
   "canBeTransported": false,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "vanguard": {
+      "accent": "slavic",
+      "lines": {
+        "copy": [
+          "Fortress crew here.",
+          "Copy that.",
+          "There goes lunch."
+        ],
+        "move": [
+          "Fortress rolling. Clear the road.",
+          "We're on the move.",
+          "Moving out."
+        ],
+        "attack": [
+          "Main guns on target.",
+          "Weapons hot.",
+          "Give them hell!"
+        ],
+        "underFire": [
+          "Fire on our front plate!",
+          "We're taking fire!",
+          "We need cover!"
+        ],
+        "kill": [
+          "Nothing left worth hitting.",
+          "That's one less.",
+          "That's going to cost them."
+        ],
+        "veteran": [
+          "Fortress earned veteran colors.",
+          "Veteran stripes earned.",
+          "Promoted to veteran."
+        ],
+        "elite": [
+          "Elite Fortress. Mind the paint.",
+          "Elite rank achieved.",
+          "Elite. Drinks are on you."
+        ]
+      }
+    }
+  }
 }

@@ -46,5 +46,47 @@
   "transportCapacity": 0,
   "canBeTransported": false,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "sdf": {
+      "accent": "irish",
+      "lines": {
+        "copy": [
+          "Siege tank, loud and clear.",
+          "We've got it.",
+          "You're the boss."
+        ],
+        "move": [
+          "Siege crew rolling up.",
+          "Here we go.",
+          "Changing position."
+        ],
+        "attack": [
+          "Drop a shell on them.",
+          "Opening fire.",
+          "Wake the neighbours."
+        ],
+        "underFire": [
+          "Hits on the mortar deck!",
+          "Contact! Taking fire!",
+          "Incoming!"
+        ],
+        "kill": [
+          "That'll lower the rent.",
+          "They're out of action.",
+          "Good bloody riddance."
+        ],
+        "veteran": [
+          "Siege crew earned veteran status.",
+          "We're veterans now.",
+          "Made veteran."
+        ],
+        "elite": [
+          "Elite. Somebody warn the neighbours.",
+          "We've made elite.",
+          "Elite. Still no leave."
+        ]
+      }
+    }
+  }
 }

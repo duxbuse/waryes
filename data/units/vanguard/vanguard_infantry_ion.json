@@ -42,5 +42,47 @@
   "transportCapacity": 0,
   "canBeTransported": true,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "vanguard": {
+      "accent": "finnish",
+      "lines": {
+        "copy": [
+          "Ion rifles ready.",
+          "We've got it.",
+          "You're the boss."
+        ],
+        "move": [
+          "Ion rifles moving.",
+          "Here we go.",
+          "Changing position."
+        ],
+        "attack": [
+          "Charge up. Hit that mark.",
+          "Opening fire.",
+          "Wake the neighbours."
+        ],
+        "underFire": [
+          "Incoming rounds! Spread out!",
+          "Contact! Taking fire!",
+          "Incoming!"
+        ],
+        "kill": [
+          "Ion hit. Target down.",
+          "They're out of action.",
+          "Good bloody riddance."
+        ],
+        "veteran": [
+          "Ion squad earned veteran rank.",
+          "We're veterans now.",
+          "Made veteran."
+        ],
+        "elite": [
+          "Elite rifles. Damn right.",
+          "We've made elite.",
+          "Elite. Still no leave."
+        ]
+      }
+    }
+  }
 }

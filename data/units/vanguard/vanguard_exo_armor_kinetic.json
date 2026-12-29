@@ -35,5 +35,47 @@
   "transportCapacity": 0,
   "canBeTransported": false,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "vanguard": {
+      "accent": "finnish",
+      "lines": {
+        "copy": [
+          "Gun suit online.",
+          "Copy that.",
+          "There goes lunch."
+        ],
+        "move": [
+          "Gun suit stepping out.",
+          "We're on the move.",
+          "Moving out."
+        ],
+        "attack": [
+          "Bringing the heavy rifle around.",
+          "Weapons hot.",
+          "Give them hell!"
+        ],
+        "underFire": [
+          "Shit, my visor!",
+          "We're taking fire!",
+          "We need cover!"
+        ],
+        "kill": [
+          "Target down. Suit still works.",
+          "That's one less.",
+          "That's going to cost them."
+        ],
+        "veteran": [
+          "Suit operator promoted to veteran.",
+          "Veteran stripes earned.",
+          "Promoted to veteran."
+        ],
+        "elite": [
+          "Elite operator. Still squeaking.",
+          "Elite rank achieved.",
+          "Elite. Drinks are on you."
+        ]
+      }
+    }
+  }
 }

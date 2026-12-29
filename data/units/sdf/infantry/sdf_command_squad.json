@@ -34,5 +34,47 @@
   "transportCapacity": 0,
   "canBeTransported": true,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "sdf": {
+      "accent": "scottish",
+      "lines": {
+        "copy": [
+          "Command squad standing by.",
+          "Loud and clear.",
+          "Orders received."
+        ],
+        "move": [
+          "Command is moving up.",
+          "Heading there now.",
+          "Lovely day for it."
+        ],
+        "attack": [
+          "Rifles, on my signal.",
+          "We'll take them.",
+          "Taking the shot."
+        ],
+        "underFire": [
+          "Command under fire!",
+          "They've got our range!",
+          "Get them off our backs!"
+        ],
+        "kill": [
+          "Report that contact destroyed.",
+          "Target down.",
+          "Scratch one."
+        ],
+        "veteran": [
+          "Veteran officers. God help us.",
+          "Veteran status confirmed.",
+          "Veteran. Where's the pay rise?"
+        ],
+        "elite": [
+          "Command squad confirmed elite.",
+          "Elite crew reporting.",
+          "Elite. Well earned."
+        ]
+      }
+    }
+  }
 }

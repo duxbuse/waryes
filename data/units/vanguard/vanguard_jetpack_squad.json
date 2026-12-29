@@ -52,5 +52,47 @@
   "transportCapacity": 0,
   "canBeTransported": true,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "vanguard": {
+      "accent": "finnish",
+      "lines": {
+        "copy": [
+          "Jump squad copies.",
+          "Copy that.",
+          "There goes lunch."
+        ],
+        "move": [
+          "Jump squad heading out.",
+          "We're on the move.",
+          "Moving out."
+        ],
+        "attack": [
+          "Close fast. Stick the charge.",
+          "Weapons hot.",
+          "Give them hell!"
+        ],
+        "underFire": [
+          "Fire on the packs!",
+          "We're taking fire!",
+          "We need cover!"
+        ],
+        "kill": [
+          "There goes the warranty.",
+          "That's one less.",
+          "That's going to cost them."
+        ],
+        "veteran": [
+          "Veteran jump squad reporting.",
+          "Veteran stripes earned.",
+          "Promoted to veteran."
+        ],
+        "elite": [
+          "Jump squad just made elite!",
+          "Elite rank achieved.",
+          "Elite. Drinks are on you."
+        ]
+      }
+    }
+  }
 }

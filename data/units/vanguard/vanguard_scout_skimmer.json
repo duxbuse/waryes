@@ -31,5 +31,47 @@
   "transportCapacity": 1,
   "canBeTransported": false,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "vanguard": {
+      "accent": "russian",
+      "lines": {
+        "copy": [
+          "Scout shuttle ready.",
+          "We've got it.",
+          "You're the boss."
+        ],
+        "move": [
+          "Shuttle skimming ahead.",
+          "Here we go.",
+          "Changing position."
+        ],
+        "attack": [
+          "We'll spot for the guns.",
+          "Opening fire.",
+          "Wake the neighbours."
+        ],
+        "underFire": [
+          "Scout shuttle getting hit!",
+          "Contact! Taking fire!",
+          "Incoming!"
+        ],
+        "kill": [
+          "Good hit. We saw it.",
+          "They're out of action.",
+          "Good bloody riddance."
+        ],
+        "veteran": [
+          "Shuttle crew earned veteran rank.",
+          "We're veterans now.",
+          "Made veteran."
+        ],
+        "elite": [
+          "Elite shuttle. Hang on tighter.",
+          "We've made elite.",
+          "Elite. Still no leave."
+        ]
+      }
+    }
+  }
 }

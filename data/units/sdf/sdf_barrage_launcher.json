@@ -51,5 +51,47 @@
   "artilleryTiming": {
     "setup": 5,
     "pack": 3
+  },
+  "voices": {
+    "sdf": {
+      "accent": "canadian",
+      "lines": {
+        "copy": [
+          "Barrage has the grid.",
+          "Understood.",
+          "Copy that."
+        ],
+        "move": [
+          "Barrage battery rolling out.",
+          "Moving out.",
+          "Last one buys."
+        ],
+        "attack": [
+          "Salvo on your mark.",
+          "Target in sight.",
+          "Weapons hot."
+        ],
+        "underFire": [
+          "Shit, they're hitting the racks!",
+          "We need cover!",
+          "Too damn close!"
+        ],
+        "kill": [
+          "Grid clear. Map needs updating.",
+          "Target destroyed.",
+          "That's one less."
+        ],
+        "veteran": [
+          "Battery rated veteran.",
+          "Promoted to veteran.",
+          "Veteran stripes. About damn time."
+        ],
+        "elite": [
+          "Elite rocket crew confirmed.",
+          "Elite status confirmed.",
+          "Elite rank achieved."
+        ]
+      }
+    }
   }
 }

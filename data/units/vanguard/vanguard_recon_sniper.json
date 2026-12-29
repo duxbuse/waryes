@@ -41,5 +41,47 @@
   "transportCapacity": 0,
   "canBeTransported": true,
   "transportSize": 1,
-  "veterancyBonus": 0.15
+  "veterancyBonus": 0.15,
+  "voices": {
+    "vanguard": {
+      "accent": "slavic",
+      "lines": {
+        "copy": [
+          "Sniper listening.",
+          "Understood.",
+          "Copy that."
+        ],
+        "move": [
+          "Sniper changing hides.",
+          "Moving out.",
+          "Last one buys."
+        ],
+        "attack": [
+          "Hold still, you bastard.",
+          "Target in sight.",
+          "Weapons hot."
+        ],
+        "underFire": [
+          "Taking fire! Hide's blown!",
+          "We need cover!",
+          "Too damn close!"
+        ],
+        "kill": [
+          "Clean kill. Checking for movement.",
+          "Target destroyed.",
+          "That's one less."
+        ],
+        "veteran": [
+          "Sniper promoted to veteran.",
+          "Promoted to veteran.",
+          "Veteran stripes. About damn time."
+        ],
+        "elite": [
+          "Elite shot. Keep the applause.",
+          "Elite status confirmed.",
+          "Elite rank achieved."
+        ]
+      }
+    }
+  }
 }

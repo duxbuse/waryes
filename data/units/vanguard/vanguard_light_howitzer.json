@@ -44,5 +44,47 @@
     "setup": 2.5,
     "pack": 4.5,
     "hitch": 2.5
+  },
+  "voices": {
+    "vanguard": {
+      "accent": "slavic",
+      "lines": {
+        "copy": [
+          "Light howitzer ready.",
+          "Copy that.",
+          "There goes lunch."
+        ],
+        "move": [
+          "Moving the field gun.",
+          "We're on the move.",
+          "Moving out."
+        ],
+        "attack": [
+          "Load it. Send it.",
+          "Weapons hot.",
+          "Give them hell!"
+        ],
+        "underFire": [
+          "Fire on our gun pit!",
+          "We're taking fire!",
+          "We need cover!"
+        ],
+        "kill": [
+          "Direct hit. Hell yes!",
+          "That's one less.",
+          "That's going to cost them."
+        ],
+        "veteran": [
+          "Howitzer crew promoted to veteran.",
+          "Veteran stripes earned.",
+          "Promoted to veteran."
+        ],
+        "elite": [
+          "Elite crew. My back disagrees.",
+          "Elite rank achieved.",
+          "Elite. Drinks are on you."
+        ]
+      }
+    }
   }
 }

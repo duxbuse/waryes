@@ -16,5 +16,87 @@
   "transportCapacity": 0,
   "canBeTransported": false,
   "transportSize": 1,
-  "veterancyBonus": 0
+  "veterancyBonus": 0,
+  "voices": {
+    "sdf": {
+      "accent": "australian",
+      "lines": {
+        "copy": [
+          "Armoured train, signal received.",
+          "Orders received.",
+          "What could go wrong?"
+        ],
+        "move": [
+          "Train rolling. Clear the tracks!",
+          "On our way.",
+          "Heading there now."
+        ],
+        "attack": [
+          "Rail guards, engage!",
+          "Taking the shot.",
+          "Time to ruin their day."
+        ],
+        "underFire": [
+          "Engine taking fire!",
+          "Taking hits here!",
+          "They've got our range!"
+        ],
+        "kill": [
+          "Track clear. Keep her moving.",
+          "Scratch one.",
+          "There goes the warranty."
+        ],
+        "veteran": [
+          "Veteran rail crew reporting.",
+          "Veteran crew reporting.",
+          "Veteran status confirmed."
+        ],
+        "elite": [
+          "Elite train. Next stop, trouble.",
+          "Elite. Well earned.",
+          "Elite. Damn right."
+        ]
+      }
+    },
+    "vanguard": {
+      "accent": "slavic",
+      "lines": {
+        "copy": [
+          "Armored train copies.",
+          "Orders received.",
+          "What could go wrong?"
+        ],
+        "move": [
+          "Train rolling. Clear the rails.",
+          "On our way.",
+          "Heading there now."
+        ],
+        "attack": [
+          "We'll bring the reinforcements.",
+          "Taking the shot.",
+          "Time to ruin their day."
+        ],
+        "underFire": [
+          "Fuck! They're hitting the engine!",
+          "Taking hits here!",
+          "They've got our range!"
+        ],
+        "kill": [
+          "Saw that from the cab.",
+          "Scratch one.",
+          "There goes the warranty."
+        ],
+        "veteran": [
+          "Rail crew promoted to veteran.",
+          "Veteran crew reporting.",
+          "Veteran status confirmed."
+        ],
+        "elite": [
+          "Elite train. Timetable be damned.",
+          "Elite. Well earned.",
+          "Elite. Damn right."
+        ]
+      }
+    }
+  }
 }

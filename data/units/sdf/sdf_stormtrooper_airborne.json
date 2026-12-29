@@ -36,5 +36,47 @@
   "transportCapacity": 0,
   "canBeTransported": true,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "sdf": {
+      "accent": "south_african",
+      "lines": {
+        "copy": [
+          "Drop assault, orders received.",
+          "Loud and clear.",
+          "Orders received."
+        ],
+        "move": [
+          "Drop troops advancing now.",
+          "Heading there now.",
+          "Lovely day for it."
+        ],
+        "attack": [
+          "Hit them hard and fast.",
+          "We'll take them.",
+          "Taking the shot."
+        ],
+        "underFire": [
+          "Incoming on the assault team!",
+          "They've got our range!",
+          "Get them off our backs!"
+        ],
+        "kill": [
+          "Scratch one. Watch the rooftops.",
+          "Target down.",
+          "Scratch one."
+        ],
+        "veteran": [
+          "Veteran assault troops ready.",
+          "Veteran status confirmed.",
+          "Veteran. Where's the pay rise?"
+        ],
+        "elite": [
+          "Elite jumpers. Landing still hurts.",
+          "Elite crew reporting.",
+          "Elite. Well earned."
+        ]
+      }
+    }
+  }
 }

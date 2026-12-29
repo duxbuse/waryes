@@ -36,5 +36,87 @@
   "canBeTransported": false,
   "transportSize": 1,
   "veterancyBonus": 0.1,
-  "supplyCapacity": 1500
+  "supplyCapacity": 1500,
+  "voices": {
+    "sdf": {
+      "accent": "irish",
+      "lines": {
+        "copy": [
+          "Heavy lift, instructions received.",
+          "Orders received.",
+          "What could go wrong?"
+        ],
+        "move": [
+          "Heavy lift hauling out.",
+          "On our way.",
+          "Heading there now."
+        ],
+        "attack": [
+          "Escorts, clear that target!",
+          "Taking the shot.",
+          "Time to ruin their day."
+        ],
+        "underFire": [
+          "They're hitting the cargo sling!",
+          "Taking hits here!",
+          "They've got our range!"
+        ],
+        "kill": [
+          "Good kill. Cargo still attached.",
+          "Scratch one.",
+          "There goes the warranty."
+        ],
+        "veteran": [
+          "Veteran heavy lift, ready for cargo.",
+          "Veteran crew reporting.",
+          "Veteran status confirmed."
+        ],
+        "elite": [
+          "Elite haulers. My back disagrees.",
+          "Elite. Well earned.",
+          "Elite. Damn right."
+        ]
+      }
+    },
+    "vanguard": {
+      "accent": "swedish",
+      "lines": {
+        "copy": [
+          "Heavy lift standing by.",
+          "Understood.",
+          "Copy that."
+        ],
+        "move": [
+          "Moving the heavy load.",
+          "Moving out.",
+          "Last one buys."
+        ],
+        "attack": [
+          "We'll bring the spare rounds.",
+          "Target in sight.",
+          "Weapons hot."
+        ],
+        "underFire": [
+          "They're shooting at the sling!",
+          "We need cover!",
+          "Too damn close!"
+        ],
+        "kill": [
+          "That paid for the fuel.",
+          "Target destroyed.",
+          "That's one less."
+        ],
+        "veteran": [
+          "Heavy lift veterans reporting in.",
+          "Promoted to veteran.",
+          "Veteran stripes. About damn time."
+        ],
+        "elite": [
+          "Elite crew. Bigger crates?",
+          "Elite status confirmed.",
+          "Elite rank achieved."
+        ]
+      }
+    }
+  }
 }

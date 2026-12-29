@@ -50,5 +50,47 @@
   "transportCapacity": 0,
   "canBeTransported": false,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "vanguard": {
+      "accent": "russian",
+      "lines": {
+        "copy": [
+          "Titan gunship on station.",
+          "Orders received.",
+          "What could go wrong?"
+        ],
+        "move": [
+          "Titan gunship banking over.",
+          "On our way.",
+          "Heading there now."
+        ],
+        "attack": [
+          "Bring the big laser around.",
+          "Taking the shot.",
+          "Time to ruin their day."
+        ],
+        "underFire": [
+          "Heavy fire on the hull!",
+          "Taking hits here!",
+          "They've got our range!"
+        ],
+        "kill": [
+          "Target's a smoking hole.",
+          "Scratch one.",
+          "There goes the warranty."
+        ],
+        "veteran": [
+          "Titan gunners earned veteran rank.",
+          "Veteran crew reporting.",
+          "Veteran status confirmed."
+        ],
+        "elite": [
+          "Elite gunship. Hell of a view.",
+          "Elite. Well earned.",
+          "Elite. Damn right."
+        ]
+      }
+    }
+  }
 }

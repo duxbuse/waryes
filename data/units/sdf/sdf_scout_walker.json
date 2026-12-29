@@ -40,5 +40,47 @@
   "transportCapacity": 0,
   "canBeTransported": false,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "sdf": {
+      "accent": "british",
+      "lines": {
+        "copy": [
+          "Walker here. Go ahead.",
+          "We've got it.",
+          "You're the boss."
+        ],
+        "move": [
+          "Walker stepping out.",
+          "Here we go.",
+          "Changing position."
+        ],
+        "attack": [
+          "Steady legs. Fire the laser.",
+          "Opening fire.",
+          "Wake the neighbours."
+        ],
+        "underFire": [
+          "They're aiming for my knees!",
+          "Contact! Taking fire!",
+          "Incoming!"
+        ],
+        "kill": [
+          "Target down. Scanning again.",
+          "They're out of action.",
+          "Good bloody riddance."
+        ],
+        "veteran": [
+          "Scout walker earned veteran rank.",
+          "We're veterans now.",
+          "Made veteran."
+        ],
+        "elite": [
+          "Elite scout. Still standing.",
+          "We've made elite.",
+          "Elite. Still no leave."
+        ]
+      }
+    }
+  }
 }

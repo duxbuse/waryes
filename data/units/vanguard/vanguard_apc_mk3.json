@@ -51,5 +51,47 @@
   "transportCapacity": 2,
   "canBeTransported": true,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "vanguard": {
+      "accent": "finnish",
+      "lines": {
+        "copy": [
+          "Lancer carrier ready.",
+          "Loud and clear.",
+          "Orders received."
+        ],
+        "move": [
+          "Lancer on the move.",
+          "Heading there now.",
+          "Lovely day for it."
+        ],
+        "attack": [
+          "Weapons free on that target.",
+          "We'll take them.",
+          "Taking the shot."
+        ],
+        "underFire": [
+          "They're hitting our launcher!",
+          "They've got our range!",
+          "Get them off our backs!"
+        ],
+        "kill": [
+          "Lancer confirms the kill.",
+          "Target down.",
+          "Scratch one."
+        ],
+        "veteran": [
+          "Veteran crew. Drinks on me.",
+          "Veteran status confirmed.",
+          "Veteran. Where's the pay rise?"
+        ],
+        "elite": [
+          "Elite stripes for Lancer.",
+          "Elite crew reporting.",
+          "Elite. Well earned."
+        ]
+      }
+    }
+  }
 }

@@ -39,5 +39,47 @@
   "transportCapacity": 0,
   "canBeTransported": false,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "sdf": {
+      "accent": "canadian",
+      "lines": {
+        "copy": [
+          "Command rover copies.",
+          "Loud and clear.",
+          "Orders received."
+        ],
+        "move": [
+          "Moving the command post.",
+          "Heading there now.",
+          "Lovely day for it."
+        ],
+        "attack": [
+          "Crew, return fire!",
+          "We'll take them.",
+          "Taking the shot."
+        ],
+        "underFire": [
+          "They're shooting up the damn radio!",
+          "They've got our range!",
+          "Get them off our backs!"
+        ],
+        "kill": [
+          "Contact down. Pass it on.",
+          "Target down.",
+          "Scratch one."
+        ],
+        "veteran": [
+          "Command rover made veteran.",
+          "Veteran status confirmed.",
+          "Veteran. Where's the pay rise?"
+        ],
+        "elite": [
+          "Elite staff. More bloody paperwork.",
+          "Elite crew reporting.",
+          "Elite. Well earned."
+        ]
+      }
+    }
+  }
 }

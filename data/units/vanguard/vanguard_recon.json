@@ -36,5 +36,47 @@
   "transportCapacity": 0,
   "canBeTransported": true,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "vanguard": {
+      "accent": "finnish",
+      "lines": {
+        "copy": [
+          "Recon here. Keep it short.",
+          "Understood.",
+          "Copy that."
+        ],
+        "move": [
+          "Recon slipping ahead.",
+          "Moving out.",
+          "Last one buys."
+        ],
+        "attack": [
+          "Steady. Fire on my word.",
+          "Target in sight.",
+          "Weapons hot."
+        ],
+        "underFire": [
+          "Shit! They found us!",
+          "We need cover!",
+          "Too damn close!"
+        ],
+        "kill": [
+          "Contact down. Keep watching.",
+          "Target destroyed.",
+          "That's one less."
+        ],
+        "veteran": [
+          "Recon just made veteran.",
+          "Promoted to veteran.",
+          "Veteran stripes. About damn time."
+        ],
+        "elite": [
+          "Elite recon. Quiet celebration.",
+          "Elite status confirmed.",
+          "Elite rank achieved."
+        ]
+      }
+    }
+  }
 }

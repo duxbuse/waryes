@@ -45,5 +45,47 @@
   "transportCapacity": 0,
   "canBeTransported": false,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "sdf": {
+      "accent": "australian",
+      "lines": {
+        "copy": [
+          "Strike fighter, copy that.",
+          "Understood.",
+          "Copy that."
+        ],
+        "move": [
+          "Strike flight coming round.",
+          "Moving out.",
+          "Last one buys."
+        ],
+        "attack": [
+          "Setting up the attack run.",
+          "Target in sight.",
+          "Weapons hot."
+        ],
+        "underFire": [
+          "Fuck, they're shooting well today!",
+          "We need cover!",
+          "Too damn close!"
+        ],
+        "kill": [
+          "Strike confirmed. Target gone.",
+          "Target destroyed.",
+          "That's one less."
+        ],
+        "veteran": [
+          "Strike flight promoted to veteran.",
+          "Promoted to veteran.",
+          "Veteran stripes. About damn time."
+        ],
+        "elite": [
+          "Elite strike pilot. Damn right.",
+          "Elite status confirmed.",
+          "Elite rank achieved."
+        ]
+      }
+    }
+  }
 }

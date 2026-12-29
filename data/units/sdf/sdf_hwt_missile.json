@@ -36,5 +36,47 @@
   "transportCapacity": 0,
   "canBeTransported": true,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "sdf": {
+      "accent": "british",
+      "lines": {
+        "copy": [
+          "Missile team acknowledges.",
+          "Consider it done.",
+          "We've got it."
+        ],
+        "move": [
+          "Launcher team on the march.",
+          "Changing position.",
+          "Right. Who's got the map?"
+        ],
+        "attack": [
+          "Clear behind. Missile away!",
+          "Engaging now.",
+          "Opening fire."
+        ],
+        "underFire": [
+          "Incoming! Cover the launcher!",
+          "Incoming!",
+          "Shit! Incoming!"
+        ],
+        "kill": [
+          "Worth the bloody tax money.",
+          "Confirmed kill.",
+          "They're out of action."
+        ],
+        "veteran": [
+          "Missile team achieved veteran rank.",
+          "Made veteran.",
+          "Veterans already? I feel ancient."
+        ],
+        "elite": [
+          "Elite. Worth every damn penny.",
+          "Promoted to elite.",
+          "We've made elite."
+        ]
+      }
+    }
+  }
 }

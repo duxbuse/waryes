@@ -39,5 +39,47 @@
   "transportCapacity": 2,
   "canBeTransported": true,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "vanguard": {
+      "accent": "russian",
+      "lines": {
+        "copy": [
+          "Storm transport copies.",
+          "Loud and clear.",
+          "Orders received."
+        ],
+        "move": [
+          "Storm picking up speed.",
+          "Heading there now.",
+          "Lovely day for it."
+        ],
+        "attack": [
+          "Gunner, rake that position.",
+          "We'll take them.",
+          "Taking the shot."
+        ],
+        "underFire": [
+          "Storm under fire! Heads down!",
+          "They've got our range!",
+          "Get them off our backs!"
+        ],
+        "kill": [
+          "Bolter did the job.",
+          "Target down.",
+          "Scratch one."
+        ],
+        "veteran": [
+          "Storm crew reached veteran rank.",
+          "Veteran status confirmed.",
+          "Veteran. Where's the pay rise?"
+        ],
+        "elite": [
+          "Elite transport. No bloody refunds.",
+          "Elite crew reporting.",
+          "Elite. Well earned."
+        ]
+      }
+    }
+  }
 }

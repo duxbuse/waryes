@@ -52,5 +52,47 @@
   "transportCapacity": 2,
   "canBeTransported": true,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "sdf": {
+      "accent": "south_african",
+      "lines": {
+        "copy": [
+          "Centurion assault crew listening.",
+          "We've got it.",
+          "You're the boss."
+        ],
+        "move": [
+          "Assault carrier underway.",
+          "Here we go.",
+          "Changing position."
+        ],
+        "attack": [
+          "Bring the turret round!",
+          "Opening fire.",
+          "Wake the neighbours."
+        ],
+        "underFire": [
+          "Incoming on the carrier!",
+          "Contact! Taking fire!",
+          "Incoming!"
+        ],
+        "kill": [
+          "Threat gone. Check the troops.",
+          "They're out of action.",
+          "Good bloody riddance."
+        ],
+        "veteran": [
+          "Veteran crew. Finally official.",
+          "We're veterans now.",
+          "Made veteran."
+        ],
+        "elite": [
+          "Assault carrier earned elite status.",
+          "We've made elite.",
+          "Elite. Still no leave."
+        ]
+      }
+    }
+  }
 }

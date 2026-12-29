@@ -42,5 +42,47 @@
   "canBeTransported": false,
   "transportSize": 1,
   "veterancyBonus": 0.1,
-  "airDefence": "guided"
+  "airDefence": "guided",
+  "voices": {
+    "sdf": {
+      "accent": "australian",
+      "lines": {
+        "copy": [
+          "Falcon air cover, copy.",
+          "Loud and clear.",
+          "Orders received."
+        ],
+        "move": [
+          "Falcon shifting patrol.",
+          "Heading there now.",
+          "Lovely day for it."
+        ],
+        "attack": [
+          "Air target. Going for lock.",
+          "We'll take them.",
+          "Taking the shot."
+        ],
+        "underFire": [
+          "Falcon's taking fire!",
+          "They've got our range!",
+          "Get them off our backs!"
+        ],
+        "kill": [
+          "Scratch one set of wings.",
+          "Target down.",
+          "Scratch one."
+        ],
+        "veteran": [
+          "Falcon patrol rated veteran.",
+          "Veteran status confirmed.",
+          "Veteran. Where's the pay rise?"
+        ],
+        "elite": [
+          "Elite. Still hate heights.",
+          "Elite crew reporting.",
+          "Elite. Well earned."
+        ]
+      }
+    }
+  }
 }

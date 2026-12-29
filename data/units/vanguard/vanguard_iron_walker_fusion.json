@@ -45,5 +45,47 @@
   "transportCapacity": 0,
   "canBeTransported": false,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "vanguard": {
+      "accent": "slavic",
+      "lines": {
+        "copy": [
+          "Fusion walker receiving.",
+          "Loud and clear.",
+          "Orders received."
+        ],
+        "move": [
+          "Fusion walker stepping forward.",
+          "Heading there now.",
+          "Lovely day for it."
+        ],
+        "attack": [
+          "Bring the heat in close.",
+          "We'll take them.",
+          "Taking the shot."
+        ],
+        "underFire": [
+          "Damn it! Hits on the cockpit!",
+          "They've got our range!",
+          "Get them off our backs!"
+        ],
+        "kill": [
+          "Target's a puddle.",
+          "Target down.",
+          "Scratch one."
+        ],
+        "veteran": [
+          "Fusion walker earned veteran rank.",
+          "Veteran status confirmed.",
+          "Veteran. Where's the pay rise?"
+        ],
+        "elite": [
+          "Elite walker. Check the coolant.",
+          "Elite crew reporting.",
+          "Elite. Well earned."
+        ]
+      }
+    }
+  }
 }

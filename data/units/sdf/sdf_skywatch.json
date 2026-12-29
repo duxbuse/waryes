@@ -38,5 +38,47 @@
   "canBeTransported": true,
   "transportSize": 1,
   "veterancyBonus": 0.1,
-  "airDefence": "gun"
+  "airDefence": "gun",
+  "voices": {
+    "sdf": {
+      "accent": "canadian",
+      "lines": {
+        "copy": [
+          "Sky watch, eyes up.",
+          "Loud and clear.",
+          "Orders received."
+        ],
+        "move": [
+          "Shifting the flak gun.",
+          "Heading there now.",
+          "Lovely day for it."
+        ],
+        "attack": [
+          "Keep those barrels climbing!",
+          "We'll take them.",
+          "Taking the shot."
+        ],
+        "underFire": [
+          "We're exposed here!",
+          "They've got our range!",
+          "Get them off our backs!"
+        ],
+        "kill": [
+          "That's a hell of a landing.",
+          "Target down.",
+          "Scratch one."
+        ],
+        "veteran": [
+          "Veteran flak crew on duty.",
+          "Veteran status confirmed.",
+          "Veteran. Where's the pay rise?"
+        ],
+        "elite": [
+          "Sky watch earned elite stripes.",
+          "Elite crew reporting.",
+          "Elite. Well earned."
+        ]
+      }
+    }
+  }
 }

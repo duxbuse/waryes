@@ -46,5 +46,47 @@
   "transportCapacity": 0,
   "canBeTransported": false,
   "transportSize": 3,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "vanguard": {
+      "accent": "slavic",
+      "lines": {
+        "copy": [
+          "Missile tank on standby.",
+          "Consider it done.",
+          "We've got it."
+        ],
+        "move": [
+          "Moving the missile rack.",
+          "Changing position.",
+          "Right. Who's got the map?"
+        ],
+        "attack": [
+          "Launch on that target.",
+          "Engaging now.",
+          "Opening fire."
+        ],
+        "underFire": [
+          "Incoming! Protect the rack!",
+          "Incoming!",
+          "Shit! Incoming!"
+        ],
+        "kill": [
+          "Missile hit. Worth the money.",
+          "Confirmed kill.",
+          "They're out of action."
+        ],
+        "veteran": [
+          "Missile tank made veteran.",
+          "Made veteran.",
+          "Veterans already? I feel ancient."
+        ],
+        "elite": [
+          "Elite gunners. Worth every penny.",
+          "Promoted to elite.",
+          "We've made elite."
+        ]
+      }
+    }
+  }
 }

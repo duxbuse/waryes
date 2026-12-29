@@ -51,5 +51,47 @@
   "artilleryTiming": {
     "setup": 4,
     "pack": 2.25
+  },
+  "voices": {
+    "vanguard": {
+      "accent": "swedish",
+      "lines": {
+        "copy": [
+          "Thunderhead battery listening.",
+          "Consider it done.",
+          "We've got it."
+        ],
+        "move": [
+          "Thunderhead shifting position.",
+          "Changing position.",
+          "Right. Who's got the map?"
+        ],
+        "attack": [
+          "Set the range. Send it.",
+          "Engaging now.",
+          "Opening fire."
+        ],
+        "underFire": [
+          "Shit! They're hitting our battery!",
+          "Incoming!",
+          "Shit! Incoming!"
+        ],
+        "kill": [
+          "Good splash. Target destroyed.",
+          "Confirmed kill.",
+          "They're out of action."
+        ],
+        "veteran": [
+          "Thunderhead promoted to veteran.",
+          "Made veteran.",
+          "Veterans already? I feel ancient."
+        ],
+        "elite": [
+          "Elite battery. Neighbors hate us.",
+          "Promoted to elite.",
+          "We've made elite."
+        ]
+      }
+    }
   }
 }

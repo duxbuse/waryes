@@ -36,5 +36,87 @@
   "canBeTransported": false,
   "transportSize": 1,
   "veterancyBonus": 0.1,
-  "supplyCapacity": 750
+  "supplyCapacity": 750,
+  "voices": {
+    "sdf": {
+      "accent": "australian",
+      "lines": {
+        "copy": [
+          "Supply flight, copy.",
+          "Consider it done.",
+          "We've got it."
+        ],
+        "move": [
+          "Supply bird inbound.",
+          "Changing position.",
+          "Right. Who's got the map?"
+        ],
+        "attack": [
+          "Door crew, cover our exit!",
+          "Engaging now.",
+          "Opening fire."
+        ],
+        "underFire": [
+          "Supply flight catching hell!",
+          "Incoming!",
+          "Shit! Incoming!"
+        ],
+        "kill": [
+          "Threat down. Delivery continues.",
+          "Confirmed kill.",
+          "They're out of action."
+        ],
+        "veteran": [
+          "Veteran supply pilots ready.",
+          "Made veteran.",
+          "Veterans already? I feel ancient."
+        ],
+        "elite": [
+          "Elite pilots. Freight flies free.",
+          "Promoted to elite.",
+          "We've made elite."
+        ]
+      }
+    },
+    "vanguard": {
+      "accent": "finnish",
+      "lines": {
+        "copy": [
+          "Supply flight copies.",
+          "Understood.",
+          "Copy that."
+        ],
+        "move": [
+          "Flying your crates in.",
+          "Moving out.",
+          "Last one buys."
+        ],
+        "attack": [
+          "Point us toward the gun line.",
+          "Target in sight.",
+          "Weapons hot."
+        ],
+        "underFire": [
+          "Supply flight taking fire!",
+          "We need cover!",
+          "Too damn close!"
+        ],
+        "kill": [
+          "Saw that hit from here.",
+          "Target destroyed.",
+          "That's one less."
+        ],
+        "veteran": [
+          "Veteran flight crew confirmed.",
+          "Promoted to veteran.",
+          "Veteran stripes. About damn time."
+        ],
+        "elite": [
+          "Elite now. Still hauling socks.",
+          "Elite status confirmed.",
+          "Elite rank achieved."
+        ]
+      }
+    }
+  }
 }

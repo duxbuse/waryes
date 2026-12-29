@@ -41,5 +41,47 @@
   "transportSize": 1,
   "veterancyBonus": 0.1,
   "modelCount": 1,
-  "airDefence": "heat"
+  "airDefence": "heat",
+  "voices": {
+    "sdf": {
+      "accent": "irish",
+      "lines": {
+        "copy": [
+          "Heat seekers ready, command.",
+          "Copy that.",
+          "There goes lunch."
+        ],
+        "move": [
+          "Heat battery moving on.",
+          "We're on the move.",
+          "Moving out."
+        ],
+        "attack": [
+          "Good tone. Let it fly.",
+          "Weapons hot.",
+          "Give them hell!"
+        ],
+        "underFire": [
+          "Launcher crew taking hits!",
+          "We're taking fire!",
+          "We need cover!"
+        ],
+        "kill": [
+          "Running hot all the way down.",
+          "That's one less.",
+          "That's going to cost them."
+        ],
+        "veteran": [
+          "Veteran seeker crew confirmed.",
+          "Veteran stripes earned.",
+          "Promoted to veteran."
+        ],
+        "elite": [
+          "Elite. Still chasing hot engines.",
+          "Elite rank achieved.",
+          "Elite. Drinks are on you."
+        ]
+      }
+    }
+  }
 }

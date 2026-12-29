@@ -39,5 +39,47 @@
   "transportCapacity": 2,
   "canBeTransported": true,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "vanguard": {
+      "accent": "slavic",
+      "lines": {
+        "copy": [
+          "Carrier crew listening.",
+          "We've got it.",
+          "You're the boss."
+        ],
+        "move": [
+          "Carrier moving. Mind the ramp.",
+          "Here we go.",
+          "Changing position."
+        ],
+        "attack": [
+          "Gunner, cover the squad.",
+          "Opening fire.",
+          "Wake the neighbours."
+        ],
+        "underFire": [
+          "Incoming fire on the carrier!",
+          "Contact! Taking fire!",
+          "Incoming!"
+        ],
+        "kill": [
+          "That shut them up.",
+          "They're out of action.",
+          "Good bloody riddance."
+        ],
+        "veteran": [
+          "Our crew just made veteran.",
+          "We're veterans now.",
+          "Made veteran."
+        ],
+        "elite": [
+          "Elite carrier. Wipe your boots.",
+          "We've made elite.",
+          "Elite. Still no leave."
+        ]
+      }
+    }
+  }
 }

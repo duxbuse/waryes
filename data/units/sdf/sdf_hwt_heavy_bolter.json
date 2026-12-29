@@ -36,5 +36,47 @@
   "transportCapacity": 0,
   "canBeTransported": true,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "sdf": {
+      "accent": "irish",
+      "lines": {
+        "copy": [
+          "Heavy gun team ready.",
+          "Consider it done.",
+          "We've got it."
+        ],
+        "move": [
+          "Shift the tripod, boys.",
+          "Changing position.",
+          "Right. Who's got the map?"
+        ],
+        "attack": [
+          "Feed the belt. Fire!",
+          "Engaging now.",
+          "Opening fire."
+        ],
+        "underFire": [
+          "We're pinned on the gun!",
+          "Incoming!",
+          "Shit! Incoming!"
+        ],
+        "kill": [
+          "Stopped them dead.",
+          "Confirmed kill.",
+          "They're out of action."
+        ],
+        "veteran": [
+          "Veteran team. Same sore shoulders.",
+          "Made veteran.",
+          "Veterans already? I feel ancient."
+        ],
+        "elite": [
+          "Heavy gunners made elite.",
+          "Promoted to elite.",
+          "We've made elite."
+        ]
+      }
+    }
+  }
 }

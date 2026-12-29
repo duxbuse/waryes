@@ -42,5 +42,47 @@
   "transportCapacity": 0,
   "canBeTransported": true,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "vanguard": {
+      "accent": "russian",
+      "lines": {
+        "copy": [
+          "Torch team copies.",
+          "We've got it.",
+          "You're the boss."
+        ],
+        "move": [
+          "Torch team moving forward.",
+          "Here we go.",
+          "Changing position."
+        ],
+        "attack": [
+          "Get the fusion gun up.",
+          "Opening fire.",
+          "Wake the neighbours."
+        ],
+        "underFire": [
+          "We're catching hell out here!",
+          "Contact! Taking fire!",
+          "Incoming!"
+        ],
+        "kill": [
+          "Smoked that one.",
+          "They're out of action.",
+          "Good bloody riddance."
+        ],
+        "veteran": [
+          "Torch team earned veteran stripes.",
+          "We're veterans now.",
+          "Made veteran."
+        ],
+        "elite": [
+          "Elite now. Smell something burning?",
+          "We've made elite.",
+          "Elite. Still no leave."
+        ]
+      }
+    }
+  }
 }

@@ -46,5 +46,47 @@
   "transportCapacity": 0,
   "canBeTransported": false,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "sdf": {
+      "accent": "australian",
+      "lines": {
+        "copy": [
+          "Rotary crew, all set.",
+          "Understood.",
+          "Copy that."
+        ],
+        "move": [
+          "Rotary tank on the move.",
+          "Moving out.",
+          "Last one buys."
+        ],
+        "attack": [
+          "Spin those barrels up!",
+          "Target in sight.",
+          "Weapons hot."
+        ],
+        "underFire": [
+          "Shit, incoming on the turret!",
+          "We need cover!",
+          "Too damn close!"
+        ],
+        "kill": [
+          "Nothing left worth shooting.",
+          "Target destroyed.",
+          "That's one less."
+        ],
+        "veteran": [
+          "Veteran gunners. Ears still ringing.",
+          "Promoted to veteran.",
+          "Veteran stripes. About damn time."
+        ],
+        "elite": [
+          "Rotary crew now elite.",
+          "Elite status confirmed.",
+          "Elite rank achieved."
+        ]
+      }
+    }
+  }
 }

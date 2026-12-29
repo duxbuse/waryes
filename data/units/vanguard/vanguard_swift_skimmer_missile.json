@@ -41,5 +41,47 @@
   "transportSize": 1,
   "veterancyBonus": 0.1,
   "modelCount": 1,
-  "airDefence": "heat"
+  "airDefence": "heat",
+  "voices": {
+    "vanguard": {
+      "accent": "russian",
+      "lines": {
+        "copy": [
+          "Swift air defense here.",
+          "Copy that.",
+          "There goes lunch."
+        ],
+        "move": [
+          "Moving the heat seekers.",
+          "We're on the move.",
+          "Moving out."
+        ],
+        "attack": [
+          "Strong heat signal. Engaging.",
+          "Weapons hot.",
+          "Give them hell!"
+        ],
+        "underFire": [
+          "They're targeting our skimmer!",
+          "We're taking fire!",
+          "We need cover!"
+        ],
+        "kill": [
+          "Aircraft down in flames.",
+          "That's one less.",
+          "That's going to cost them."
+        ],
+        "veteran": [
+          "Swift air defense reached veteran.",
+          "Veteran stripes earned.",
+          "Promoted to veteran."
+        ],
+        "elite": [
+          "Elite now. Runway's closed.",
+          "Elite rank achieved.",
+          "Elite. Drinks are on you."
+        ]
+      }
+    }
+  }
 }

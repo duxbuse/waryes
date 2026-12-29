@@ -51,5 +51,47 @@
   "transportCapacity": 2,
   "canBeTransported": true,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "vanguard": {
+      "accent": "swedish",
+      "lines": {
+        "copy": [
+          "Pike carrier copies.",
+          "Consider it done.",
+          "We've got it."
+        ],
+        "move": [
+          "Pike advancing with armor.",
+          "Changing position.",
+          "Right. Who's got the map?"
+        ],
+        "attack": [
+          "Gunner, take your shot.",
+          "Engaging now.",
+          "Opening fire."
+        ],
+        "underFire": [
+          "Pike taking heavy fire!",
+          "Incoming!",
+          "Shit! Incoming!"
+        ],
+        "kill": [
+          "That one won't get up.",
+          "Confirmed kill.",
+          "They're out of action."
+        ],
+        "veteran": [
+          "Pike earned veteran stripes.",
+          "Made veteran.",
+          "Veterans already? I feel ancient."
+        ],
+        "elite": [
+          "Elite crew. Damn fine work.",
+          "Promoted to elite.",
+          "We've made elite."
+        ]
+      }
+    }
+  }
 }

@@ -46,5 +46,47 @@
   "transportCapacity": 2,
   "canBeTransported": true,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "sdf": {
+      "accent": "scottish",
+      "lines": {
+        "copy": [
+          "Laser carrier on the net.",
+          "Consider it done.",
+          "We've got it."
+        ],
+        "move": [
+          "Laser carrier picking up speed.",
+          "Changing position.",
+          "Right. Who's got the map?"
+        ],
+        "attack": [
+          "Sweep them with the cannon.",
+          "Engaging now.",
+          "Opening fire."
+        ],
+        "underFire": [
+          "They're chewing through our armour!",
+          "Incoming!",
+          "Shit! Incoming!"
+        ],
+        "kill": [
+          "Another smoking wreck.",
+          "Confirmed kill.",
+          "They're out of action."
+        ],
+        "veteran": [
+          "Veteran carrier gunners ready.",
+          "Made veteran.",
+          "Veterans already? I feel ancient."
+        ],
+        "elite": [
+          "Elite driver. Gunner helped.",
+          "Promoted to elite.",
+          "We've made elite."
+        ]
+      }
+    }
+  }
 }

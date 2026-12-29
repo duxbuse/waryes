@@ -39,5 +39,47 @@
   "transportCapacity": 2,
   "canBeTransported": false,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "sdf": {
+      "accent": "south_african",
+      "lines": {
+        "copy": [
+          "Lander crew, understood.",
+          "Copy that.",
+          "There goes lunch."
+        ],
+        "move": [
+          "Lander inbound. Hold tight.",
+          "We're on the move.",
+          "Moving out."
+        ],
+        "attack": [
+          "Nose gun, clear our approach.",
+          "Weapons hot.",
+          "Give them hell!"
+        ],
+        "underFire": [
+          "Taking hits on approach!",
+          "We're taking fire!",
+          "We need cover!"
+        ],
+        "kill": [
+          "Landing hazard removed.",
+          "That's one less.",
+          "That's going to cost them."
+        ],
+        "veteran": [
+          "Veteran landing crew ready.",
+          "Veteran stripes earned.",
+          "Promoted to veteran."
+        ],
+        "elite": [
+          "Elite landers. Passengers still scream.",
+          "Elite rank achieved.",
+          "Elite. Drinks are on you."
+        ]
+      }
+    }
+  }
 }

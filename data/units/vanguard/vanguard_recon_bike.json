@@ -38,5 +38,47 @@
   "transportCapacity": 0,
   "canBeTransported": false,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "vanguard": {
+      "accent": "swedish",
+      "lines": {
+        "copy": [
+          "Scout bike receiving.",
+          "Understood.",
+          "Copy that."
+        ],
+        "move": [
+          "Scout bike picking up speed.",
+          "Moving out.",
+          "Last one buys."
+        ],
+        "attack": [
+          "Line up a quick burst.",
+          "Target in sight.",
+          "Weapons hot."
+        ],
+        "underFire": [
+          "They're shooting at my wheels!",
+          "We need cover!",
+          "Too damn close!"
+        ],
+        "kill": [
+          "Dropped them. Didn't even stall.",
+          "Target destroyed.",
+          "That's one less."
+        ],
+        "veteran": [
+          "Scout rider earned veteran status.",
+          "Promoted to veteran.",
+          "Veteran stripes. About damn time."
+        ],
+        "elite": [
+          "Elite rider. Still no windshield.",
+          "Elite status confirmed.",
+          "Elite rank achieved."
+        ]
+      }
+    }
+  }
 }

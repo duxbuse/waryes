@@ -34,5 +34,47 @@
   "transportCapacity": 0,
   "canBeTransported": true,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "vanguard": {
+      "accent": "russian",
+      "lines": {
+        "copy": [
+          "Command squad here.",
+          "Copy that.",
+          "There goes lunch."
+        ],
+        "move": [
+          "Command moving on foot.",
+          "We're on the move.",
+          "Moving out."
+        ],
+        "attack": [
+          "Rifles up. Follow my fire.",
+          "Weapons hot.",
+          "Give them hell!"
+        ],
+        "underFire": [
+          "Command pinned! Cover us!",
+          "We're taking fire!",
+          "We need cover!"
+        ],
+        "kill": [
+          "Cross them off the map.",
+          "That's one less.",
+          "That's going to cost them."
+        ],
+        "veteran": [
+          "Command squad earned veteran status.",
+          "Veteran stripes earned.",
+          "Promoted to veteran."
+        ],
+        "elite": [
+          "Elite now. Who's saluting whom?",
+          "Elite rank achieved.",
+          "Elite. Drinks are on you."
+        ]
+      }
+    }
+  }
 }

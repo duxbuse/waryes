@@ -35,5 +35,47 @@
   "canBeTransported": true,
   "transportSize": 1,
   "veterancyBonus": 0.1,
-  "airDefence": "manpads"
+  "airDefence": "manpads",
+  "voices": {
+    "vanguard": {
+      "accent": "swedish",
+      "lines": {
+        "copy": [
+          "Ghost team on watch.",
+          "Consider it done.",
+          "We've got it."
+        ],
+        "move": [
+          "Ghost moving under cover.",
+          "Changing position.",
+          "Right. Who's got the map?"
+        ],
+        "attack": [
+          "Hold for lock. Launch!",
+          "Engaging now.",
+          "Opening fire."
+        ],
+        "underFire": [
+          "Ghost compromised! Taking fire!",
+          "Incoming!",
+          "Shit! Incoming!"
+        ],
+        "kill": [
+          "Scratch one flyer.",
+          "Confirmed kill.",
+          "They're out of action."
+        ],
+        "veteran": [
+          "Ghost team reached veteran.",
+          "Made veteran.",
+          "Veterans already? I feel ancient."
+        ],
+        "elite": [
+          "Elite Ghost team. Keep it quiet.",
+          "Promoted to elite.",
+          "We've made elite."
+        ]
+      }
+    }
+  }
 }

@@ -44,5 +44,47 @@
     "setup": 4.5,
     "pack": 6,
     "hitch": 2.5
+  },
+  "voices": {
+    "vanguard": {
+      "accent": "finnish",
+      "lines": {
+        "copy": [
+          "Ion battery ready.",
+          "Loud and clear.",
+          "Orders received."
+        ],
+        "move": [
+          "Shifting the ion cannon.",
+          "Heading there now.",
+          "Lovely day for it."
+        ],
+        "attack": [
+          "Set elevation. Fire!",
+          "We'll take them.",
+          "Taking the shot."
+        ],
+        "underFire": [
+          "Incoming! Clear the gun!",
+          "They've got our range!",
+          "Get them off our backs!"
+        ],
+        "kill": [
+          "Impact confirmed. Target destroyed.",
+          "Target down.",
+          "Scratch one."
+        ],
+        "veteran": [
+          "Veteran battery. Bloody heavy medal.",
+          "Veteran status confirmed.",
+          "Veteran. Where's the pay rise?"
+        ],
+        "elite": [
+          "Ion battery reached elite.",
+          "Elite crew reporting.",
+          "Elite. Well earned."
+        ]
+      }
+    }
   }
 }

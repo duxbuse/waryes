@@ -36,5 +36,47 @@
   "transportSize": 1,
   "veterancyBonus": 0.1,
   "airDefence": "manpads",
-  "maxVeterancy": 0
+  "maxVeterancy": 0,
+  "voices": {
+    "sdf": {
+      "accent": "canadian",
+      "lines": {
+        "copy": [
+          "Reserve air guard copies.",
+          "Orders received.",
+          "What could go wrong?"
+        ],
+        "move": [
+          "Reserve launchers moving out.",
+          "On our way.",
+          "Heading there now."
+        ],
+        "attack": [
+          "Got tone. Taking the shot.",
+          "Taking the shot.",
+          "Time to ruin their day."
+        ],
+        "underFire": [
+          "We're getting shot at here!",
+          "Taking hits here!",
+          "They've got our range!"
+        ],
+        "kill": [
+          "Holy shit, we got it!",
+          "Scratch one.",
+          "There goes the warranty."
+        ],
+        "veteran": [
+          "Reserves just made veteran.",
+          "Veteran crew reporting.",
+          "Veteran status confirmed."
+        ],
+        "elite": [
+          "Elite reserves. That's a first.",
+          "Elite. Well earned.",
+          "Elite. Damn right."
+        ]
+      }
+    }
+  }
 }

@@ -39,5 +39,47 @@
   "transportCapacity": 0,
   "canBeTransported": false,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "sdf": {
+      "accent": "scottish",
+      "lines": {
+        "copy": [
+          "Bastion command, received.",
+          "Understood.",
+          "Copy that."
+        ],
+        "move": [
+          "Command tank taking the lead.",
+          "Moving out.",
+          "Last one buys."
+        ],
+        "attack": [
+          "Gunner, engage my mark.",
+          "Target in sight.",
+          "Weapons hot."
+        ],
+        "underFire": [
+          "Command tank taking hits!",
+          "We need cover!",
+          "Too damn close!"
+        ],
+        "kill": [
+          "Strike that off the map.",
+          "Target destroyed.",
+          "That's one less."
+        ],
+        "veteran": [
+          "Veteran command crew standing by.",
+          "Promoted to veteran.",
+          "Veteran stripes. About damn time."
+        ],
+        "elite": [
+          "Elite command. Try looking surprised.",
+          "Elite status confirmed.",
+          "Elite rank achieved."
+        ]
+      }
+    }
+  }
 }

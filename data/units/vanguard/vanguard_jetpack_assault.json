@@ -52,5 +52,47 @@
   "transportCapacity": 0,
   "canBeTransported": true,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "vanguard": {
+      "accent": "russian",
+      "lines": {
+        "copy": [
+          "Assault jumpers ready.",
+          "Copy that.",
+          "There goes lunch."
+        ],
+        "move": [
+          "Assault packs moving in.",
+          "We're on the move.",
+          "Moving out."
+        ],
+        "attack": [
+          "Saws out. Get stuck in!",
+          "Weapons hot.",
+          "Give them hell!"
+        ],
+        "underFire": [
+          "Fuck, they're tracking us!",
+          "We're taking fire!",
+          "We need cover!"
+        ],
+        "kill": [
+          "Cut them to pieces.",
+          "That's one less.",
+          "That's going to cost them."
+        ],
+        "veteran": [
+          "Assault jumpers made veteran.",
+          "Veteran stripes earned.",
+          "Promoted to veteran."
+        ],
+        "elite": [
+          "Elite jumpers. Mind the landing.",
+          "Elite rank achieved.",
+          "Elite. Drinks are on you."
+        ]
+      }
+    }
+  }
 }

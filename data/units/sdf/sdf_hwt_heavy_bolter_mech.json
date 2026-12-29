@@ -36,5 +36,47 @@
   "transportCapacity": 0,
   "canBeTransported": true,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "sdf": {
+      "accent": "canadian",
+      "lines": {
+        "copy": [
+          "Mobile gun team copies.",
+          "Consider it done.",
+          "We've got it."
+        ],
+        "move": [
+          "Machine gun crew advancing.",
+          "Changing position.",
+          "Right. Who's got the map?"
+        ],
+        "attack": [
+          "Put a burst across them.",
+          "Engaging now.",
+          "Opening fire."
+        ],
+        "underFire": [
+          "They're hammering our position!",
+          "Incoming!",
+          "Shit! Incoming!"
+        ],
+        "kill": [
+          "Clear. Let the barrel cool.",
+          "Confirmed kill.",
+          "They're out of action."
+        ],
+        "veteran": [
+          "Veteran gunners on the line.",
+          "Made veteran.",
+          "Veterans already? I feel ancient."
+        ],
+        "elite": [
+          "Elite team. You carry it.",
+          "Promoted to elite.",
+          "We've made elite."
+        ]
+      }
+    }
+  }
 }

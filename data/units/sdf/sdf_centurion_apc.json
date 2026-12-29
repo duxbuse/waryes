@@ -46,5 +46,47 @@
   "transportCapacity": 2,
   "canBeTransported": true,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "sdf": {
+      "accent": "scottish",
+      "lines": {
+        "copy": [
+          "Centurion pulse crew ready.",
+          "We've got it.",
+          "You're the boss."
+        ],
+        "move": [
+          "Tracks turning. Infantry secure.",
+          "Here we go.",
+          "Changing position."
+        ],
+        "attack": [
+          "Pulse cannon, open fire!",
+          "Opening fire.",
+          "Wake the neighbours."
+        ],
+        "underFire": [
+          "Taking fire across the hull!",
+          "Contact! Taking fire!",
+          "Incoming!"
+        ],
+        "kill": [
+          "That one stopped twitching.",
+          "They're out of action.",
+          "Good bloody riddance."
+        ],
+        "veteran": [
+          "Veteran status for the carrier.",
+          "We're veterans now.",
+          "Made veteran."
+        ],
+        "elite": [
+          "Elite crew. Bloody well earned.",
+          "We've made elite.",
+          "Elite. Still no leave."
+        ]
+      }
+    }
+  }
 }

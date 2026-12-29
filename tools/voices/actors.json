@@ -1,0 +1,72 @@
+{
+  "british": {
+    "age": 52,
+    "direction": "A mature adult British man, a gravelly low baritone. Distinct southern English accent from London, brisk and authoritative",
+    "reference": "Right then, lads. Keep a sharp eye on that last stretch of road. We'll have the kettle on before dark.",
+    "faction": "sdf",
+    "accent": "British English"
+  },
+  "scottish": {
+    "age": 48,
+    "direction": "An adult Scottish man with a thick authentic Glasgow accent, speaking Scottish English. Deep resonant rough voice, dry humour",
+    "reference": "Aye, we've got the bridge. It's a wee bit rough on the far side, but we'll get the whole lot across.",
+    "faction": "sdf",
+    "accent": "Scottish English"
+  },
+  "irish": {
+    "age": 43,
+    "direction": "Thick Irish accent, very distinctive Irish lilt. Older adult Irish farmer talking naturally in rural western Ireland. Mature dark weathered voice",
+    "reference": "Ah sure, the road to Galway is grand. We can take the long way round if you like.",
+    "faction": "sdf",
+    "accent": "Irish English"
+  },
+  "canadian": {
+    "age": 45,
+    "direction": "A mature adult Canadian woman from Ontario with a strong Canadian English accent. Low smoky contralto, weathered and decisive",
+    "reference": "All right, team. We'll go around the south side of the old mill. Keep an eye out for that scout car.",
+    "faction": "sdf",
+    "accent": "Canadian English"
+  },
+  "australian": {
+    "age": 40,
+    "direction": "An adult Australian man, speaking English with a strong broad Australian accent from Queensland. Earthy mid-low drawl, laid back and confident",
+    "reference": "G'day, mate. We're just about ready to head out. It's a bloody long way to the coast from here.",
+    "faction": "sdf",
+    "accent": "Australian English"
+  },
+  "south_african": {
+    "age": 54,
+    "direction": "Very distinctive South African English with a heavy Afrikaans accent. An older adult South African man driving a truck from Cape Town. Mature gravelly bass",
+    "reference": "How is it going there, my friend? I am just on my way to Cape Town for the weekend.",
+    "faction": "sdf",
+    "accent": "South African English"
+  },
+  "russian": {
+    "age": 51,
+    "direction": "An adult Russian man speaking English with a strong native Russian accent from Moscow. Very deep, slow, raspy bass with measured authority",
+    "reference": "We are ready to cross the river. Keep your distance from the first vehicle. I will tell you when to move.",
+    "faction": "vanguard",
+    "accent": "English with a Russian accent"
+  },
+  "finnish": {
+    "age": 46,
+    "direction": "Very thick Finnish accent. An adult Finnish man native to Finland, speaking English as a second language. Very Finnish rhythm, steady, mature dark tone",
+    "reference": "I am from Finland. In the winter, we drive straight across the lake. It is very simple.",
+    "faction": "vanguard",
+    "accent": "English with a Finnish accent"
+  },
+  "swedish": {
+    "age": 48,
+    "direction": "A mature adult Swedish woman from Stockholm speaking English with a strong Swedish accent. Dark, textured contralto, calm assertive delivery",
+    "reference": "We have a good view from the hill. There is a small gap in the trees, just to the right of the old tower.",
+    "faction": "vanguard",
+    "accent": "English with a Swedish accent"
+  },
+  "slavic": {
+    "age": 42,
+    "direction": "Very strong Eastern European accent. An adult Polish man from Poland speaking English as a second language with a heavy Slavic accent. Gravelly baritone",
+    "reference": "We are from Poland. We know these roads very well. You can easily get to the station from here.",
+    "faction": "vanguard",
+    "accent": "English with a Polish accent"
+  }
+}

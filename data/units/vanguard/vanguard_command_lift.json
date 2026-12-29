@@ -42,5 +42,47 @@
   "transportCapacity": 0,
   "canBeTransported": false,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "vanguard": {
+      "accent": "swedish",
+      "lines": {
+        "copy": [
+          "Shrike command receiving.",
+          "Loud and clear.",
+          "Orders received."
+        ],
+        "move": [
+          "Moving the airborne command post.",
+          "Heading there now.",
+          "Lovely day for it."
+        ],
+        "attack": [
+          "Cover us. We're engaging.",
+          "We'll take them.",
+          "Taking the shot."
+        ],
+        "underFire": [
+          "Shrike under fire!",
+          "They've got our range!",
+          "Get them off our backs!"
+        ],
+        "kill": [
+          "That's one less briefing.",
+          "Target down.",
+          "Scratch one."
+        ],
+        "veteran": [
+          "Shrike promoted to veteran.",
+          "Veteran status confirmed.",
+          "Veteran. Where's the pay rise?"
+        ],
+        "elite": [
+          "Elite command. Double the paperwork.",
+          "Elite crew reporting.",
+          "Elite. Well earned."
+        ]
+      }
+    }
+  }
 }

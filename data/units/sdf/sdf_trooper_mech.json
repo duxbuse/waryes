@@ -42,5 +42,47 @@
   "transportCapacity": 0,
   "canBeTransported": true,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "sdf": {
+      "accent": "british",
+      "lines": {
+        "copy": [
+          "Mechanised rifles, loud and clear.",
+          "Copy that.",
+          "There goes lunch."
+        ],
+        "move": [
+          "Rifle section on the move.",
+          "We're on the move.",
+          "Moving out."
+        ],
+        "attack": [
+          "Section, fire on my mark.",
+          "Weapons hot.",
+          "Give them hell!"
+        ],
+        "underFire": [
+          "Get behind something solid!",
+          "We're taking fire!",
+          "We need cover!"
+        ],
+        "kill": [
+          "Threat eliminated. Count heads.",
+          "That's one less.",
+          "That's going to cost them."
+        ],
+        "veteran": [
+          "Veteran rifles. Who'd have thought?",
+          "Veteran stripes earned.",
+          "Promoted to veteran."
+        ],
+        "elite": [
+          "Mechanised section earned elite.",
+          "Elite rank achieved.",
+          "Elite. Drinks are on you."
+        ]
+      }
+    }
+  }
 }

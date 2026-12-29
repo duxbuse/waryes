@@ -45,5 +45,47 @@
   "transportCapacity": 2,
   "canBeTransported": true,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "vanguard": {
+      "accent": "finnish",
+      "lines": {
+        "copy": [
+          "Twin guns standing by.",
+          "Consider it done.",
+          "We've got it."
+        ],
+        "move": [
+          "Twin guns rolling forward.",
+          "Changing position.",
+          "Right. Who's got the map?"
+        ],
+        "attack": [
+          "Both barrels on that mark.",
+          "Engaging now.",
+          "Opening fire."
+        ],
+        "underFire": [
+          "Hits on the side armor!",
+          "Incoming!",
+          "Shit! Incoming!"
+        ],
+        "kill": [
+          "Tore the damn thing apart.",
+          "Confirmed kill.",
+          "They're out of action."
+        ],
+        "veteran": [
+          "Twin guns made veteran.",
+          "Made veteran.",
+          "Veterans already? I feel ancient."
+        ],
+        "elite": [
+          "Elite gunners. Save some ammo.",
+          "Promoted to elite.",
+          "We've made elite."
+        ]
+      }
+    }
+  }
 }

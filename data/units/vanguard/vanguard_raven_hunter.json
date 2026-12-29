@@ -50,5 +50,47 @@
   "transportCapacity": 0,
   "canBeTransported": false,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "vanguard": {
+      "accent": "russian",
+      "lines": {
+        "copy": [
+          "Raven Hunter standing by.",
+          "Understood.",
+          "Copy that."
+        ],
+        "move": [
+          "Raven Hunter changing course.",
+          "Moving out.",
+          "Last one buys."
+        ],
+        "attack": [
+          "Target acquired. Rolling in.",
+          "Target in sight.",
+          "Weapons hot."
+        ],
+        "underFire": [
+          "Damn it! Taking fire up here!",
+          "We need cover!",
+          "Too damn close!"
+        ],
+        "kill": [
+          "Confirmed kill. Hunting again.",
+          "Target destroyed.",
+          "That's one less."
+        ],
+        "veteran": [
+          "Raven Hunter made veteran.",
+          "Promoted to veteran.",
+          "Veteran stripes. About damn time."
+        ],
+        "elite": [
+          "Elite Hunter. Save me a drink.",
+          "Elite status confirmed.",
+          "Elite rank achieved."
+        ]
+      }
+    }
+  }
 }

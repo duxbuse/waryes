@@ -48,5 +48,47 @@
   "artilleryTiming": {
     "setup": 1.5,
     "pack": 2
+  },
+  "voices": {
+    "vanguard": {
+      "accent": "finnish",
+      "lines": {
+        "copy": [
+          "Plasma mortar listening.",
+          "Orders received.",
+          "What could go wrong?"
+        ],
+        "move": [
+          "Moving the damn mortar.",
+          "On our way.",
+          "Heading there now."
+        ],
+        "attack": [
+          "Drop plasma on that mark.",
+          "Taking the shot.",
+          "Time to ruin their day."
+        ],
+        "underFire": [
+          "They're ranging our mortar!",
+          "Taking hits here!",
+          "They've got our range!"
+        ],
+        "kill": [
+          "Splash. Target gone.",
+          "Scratch one.",
+          "There goes the warranty."
+        ],
+        "veteran": [
+          "Mortar crew earned veteran stripes.",
+          "Veteran crew reporting.",
+          "Veteran status confirmed."
+        ],
+        "elite": [
+          "Elite mortar. Duck anyway.",
+          "Elite. Well earned.",
+          "Elite. Damn right."
+        ]
+      }
+    }
   }
 }

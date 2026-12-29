@@ -41,5 +41,47 @@
   "veterancyBonus": 0.1,
   "modelCount": 1,
   "airDefence": "heat",
-  "airSight": 7500
+  "airSight": 7500,
+  "voices": {
+    "vanguard": {
+      "accent": "finnish",
+      "lines": {
+        "copy": [
+          "Talon patrol here.",
+          "Copy that.",
+          "There goes lunch."
+        ],
+        "move": [
+          "Talon patrol changing heading.",
+          "We're on the move.",
+          "Moving out."
+        ],
+        "attack": [
+          "Closing on enemy aircraft.",
+          "Weapons hot.",
+          "Give them hell!"
+        ],
+        "underFire": [
+          "Talon taking fire! Break!",
+          "We're taking fire!",
+          "We need cover!"
+        ],
+        "kill": [
+          "Splash one hostile.",
+          "That's one less.",
+          "That's going to cost them."
+        ],
+        "veteran": [
+          "Talon patrol earned veteran rank.",
+          "Veteran stripes earned.",
+          "Promoted to veteran."
+        ],
+        "elite": [
+          "Elite patrol. Who's buying?",
+          "Elite rank achieved.",
+          "Elite. Drinks are on you."
+        ]
+      }
+    }
+  }
 }

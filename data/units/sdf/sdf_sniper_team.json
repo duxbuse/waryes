@@ -42,5 +42,47 @@
   "transportCapacity": 0,
   "canBeTransported": true,
   "transportSize": 1,
-  "veterancyBonus": 0.15
+  "veterancyBonus": 0.15,
+  "voices": {
+    "sdf": {
+      "accent": "scottish",
+      "lines": {
+        "copy": [
+          "Sniper team. Read you.",
+          "Loud and clear.",
+          "Orders received."
+        ],
+        "move": [
+          "Spotter, pick a route.",
+          "Heading there now.",
+          "Lovely day for it."
+        ],
+        "attack": [
+          "Hold still for me.",
+          "We'll take them.",
+          "Taking the shot."
+        ],
+        "underFire": [
+          "Compromised. Taking fire.",
+          "They've got our range!",
+          "Get them off our backs!"
+        ],
+        "kill": [
+          "Target down. No fuss.",
+          "Target down.",
+          "Scratch one."
+        ],
+        "veteran": [
+          "Veteran sniper. Keep watching.",
+          "Veteran status confirmed.",
+          "Veteran. Where's the pay rise?"
+        ],
+        "elite": [
+          "Elite. Try clapping quietly.",
+          "Elite crew reporting.",
+          "Elite. Well earned."
+        ]
+      }
+    }
+  }
 }

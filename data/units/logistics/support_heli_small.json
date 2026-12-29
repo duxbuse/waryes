@@ -36,5 +36,87 @@
   "canBeTransported": false,
   "transportSize": 1,
   "veterancyBonus": 0.1,
-  "supplyCapacity": 500
+  "supplyCapacity": 500,
+  "voices": {
+    "sdf": {
+      "accent": "canadian",
+      "lines": {
+        "copy": [
+          "Light courier, understood.",
+          "Orders received.",
+          "What could go wrong?"
+        ],
+        "move": [
+          "Courier flight on the way.",
+          "On our way.",
+          "Heading there now."
+        ],
+        "attack": [
+          "Cover us on the approach!",
+          "Taking the shot.",
+          "Time to ruin their day."
+        ],
+        "underFire": [
+          "Incoming on the courier!",
+          "Taking hits here!",
+          "They've got our range!"
+        ],
+        "kill": [
+          "Scratch one delivery delay.",
+          "Scratch one.",
+          "There goes the warranty."
+        ],
+        "veteran": [
+          "Veteran courier on call.",
+          "Veteran crew reporting.",
+          "Veteran status confirmed."
+        ],
+        "elite": [
+          "Elite courier. Beat that delivery time.",
+          "Elite. Well earned.",
+          "Elite. Damn right."
+        ]
+      }
+    },
+    "vanguard": {
+      "accent": "slavic",
+      "lines": {
+        "copy": [
+          "Courier here. Go ahead.",
+          "Understood.",
+          "Copy that."
+        ],
+        "move": [
+          "Courier making a quick hop.",
+          "Moving out.",
+          "Last one buys."
+        ],
+        "attack": [
+          "We'll run ammo forward.",
+          "Target in sight.",
+          "Weapons hot."
+        ],
+        "underFire": [
+          "Damn it, we're getting peppered!",
+          "We need cover!",
+          "Too damn close!"
+        ],
+        "kill": [
+          "Good shooting down there.",
+          "Target destroyed.",
+          "That's one less."
+        ],
+        "veteran": [
+          "Courier just made veteran.",
+          "Promoted to veteran.",
+          "Veteran stripes. About damn time."
+        ],
+        "elite": [
+          "Elite delivery. Sign here.",
+          "Elite status confirmed.",
+          "Elite rank achieved."
+        ]
+      }
+    }
+  }
 }

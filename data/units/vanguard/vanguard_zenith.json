@@ -44,5 +44,47 @@
   "veterancyBonus": 0.1,
   "modelCount": 1,
   "airDefence": "heat",
-  "planeSight": 6000
+  "planeSight": 6000,
+  "voices": {
+    "vanguard": {
+      "accent": "swedish",
+      "lines": {
+        "copy": [
+          "Zenith radar online.",
+          "Orders received.",
+          "What could go wrong?"
+        ],
+        "move": [
+          "Zenith moving the dish.",
+          "On our way.",
+          "Heading there now."
+        ],
+        "attack": [
+          "Radar contact. Missile away.",
+          "Taking the shot.",
+          "Time to ruin their day."
+        ],
+        "underFire": [
+          "They're hitting our radar!",
+          "Taking hits here!",
+          "They've got our range!"
+        ],
+        "kill": [
+          "Contact gone. Kill confirmed.",
+          "Scratch one.",
+          "There goes the warranty."
+        ],
+        "veteran": [
+          "Zenith earned veteran status.",
+          "Veteran crew reporting.",
+          "Veteran status confirmed."
+        ],
+        "elite": [
+          "Elite radar crew. Still spinning.",
+          "Elite. Well earned.",
+          "Elite. Damn right."
+        ]
+      }
+    }
+  }
 }

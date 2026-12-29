@@ -63,5 +63,47 @@
   "transportCapacity": 0,
   "canBeTransported": false,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "sdf": {
+      "accent": "canadian",
+      "lines": {
+        "copy": [
+          "Behemoth copies all.",
+          "We've got it.",
+          "You're the boss."
+        ],
+        "move": [
+          "Behemoth moving. Clear the road.",
+          "Here we go.",
+          "Changing position."
+        ],
+        "attack": [
+          "All guns, same target!",
+          "Opening fire.",
+          "Wake the neighbours."
+        ],
+        "underFire": [
+          "They're trying every damn angle!",
+          "Contact! Taking fire!",
+          "Incoming!"
+        ],
+        "kill": [
+          "Whose kill was that?",
+          "They're out of action.",
+          "Good bloody riddance."
+        ],
+        "veteran": [
+          "Behemoth crew promoted to veteran.",
+          "We're veterans now.",
+          "Made veteran."
+        ],
+        "elite": [
+          "Elite heavy crew reporting.",
+          "We've made elite.",
+          "Elite. Still no leave."
+        ]
+      }
+    }
+  }
 }

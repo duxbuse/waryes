@@ -43,5 +43,47 @@
   "transportSize": 1,
   "veterancyBonus": 0.1,
   "modelCount": 1,
-  "airDefence": "guided"
+  "airDefence": "guided",
+  "voices": {
+    "vanguard": {
+      "accent": "finnish",
+      "lines": {
+        "copy": [
+          "Sky guard on watch.",
+          "We've got it.",
+          "You're the boss."
+        ],
+        "move": [
+          "Sky guard moving to cover.",
+          "Here we go.",
+          "Changing position."
+        ],
+        "attack": [
+          "Guidance ready. Launching.",
+          "Opening fire.",
+          "Wake the neighbours."
+        ],
+        "underFire": [
+          "They're hitting the launcher!",
+          "Contact! Taking fire!",
+          "Incoming!"
+        ],
+        "kill": [
+          "Flight cancelled.",
+          "They're out of action.",
+          "Good bloody riddance."
+        ],
+        "veteran": [
+          "Our air guard made veteran.",
+          "We're veterans now.",
+          "Made veteran."
+        ],
+        "elite": [
+          "Elite crew. Sky looks empty.",
+          "We've made elite.",
+          "Elite. Still no leave."
+        ]
+      }
+    }
+  }
 }

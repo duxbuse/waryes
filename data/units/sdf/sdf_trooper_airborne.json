@@ -42,5 +42,47 @@
   "transportCapacity": 0,
   "canBeTransported": true,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "sdf": {
+      "accent": "south_african",
+      "lines": {
+        "copy": [
+          "Airborne rifles standing by.",
+          "Copy that.",
+          "There goes lunch."
+        ],
+        "move": [
+          "Paratroopers moving out.",
+          "We're on the move.",
+          "Moving out."
+        ],
+        "attack": [
+          "Rifles, engage that contact.",
+          "Weapons hot.",
+          "Give them hell!"
+        ],
+        "underFire": [
+          "Drop squad under fire!",
+          "We're taking fire!",
+          "We need cover!"
+        ],
+        "kill": [
+          "Contact finished. Cover the flanks.",
+          "That's one less.",
+          "That's going to cost them."
+        ],
+        "veteran": [
+          "Veteran paratroopers, still kicking.",
+          "Veteran stripes earned.",
+          "Promoted to veteran."
+        ],
+        "elite": [
+          "Airborne rifles confirmed elite.",
+          "Elite rank achieved.",
+          "Elite. Drinks are on you."
+        ]
+      }
+    }
+  }
 }

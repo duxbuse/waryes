@@ -42,5 +42,47 @@
   "transportCapacity": 0,
   "canBeTransported": true,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "sdf": {
+      "accent": "canadian",
+      "lines": {
+        "copy": [
+          "Rocket team with you.",
+          "We've got it.",
+          "You're the boss."
+        ],
+        "move": [
+          "Rockets on the move.",
+          "Here we go.",
+          "Changing position."
+        ],
+        "attack": [
+          "Shoulder it. Take aim.",
+          "Opening fire.",
+          "Wake the neighbours."
+        ],
+        "underFire": [
+          "They're hitting the rocket team!",
+          "Contact! Taking fire!",
+          "Incoming!"
+        ],
+        "kill": [
+          "That one's in pieces.",
+          "They're out of action.",
+          "Good bloody riddance."
+        ],
+        "veteran": [
+          "Veteran rocketeers. Both of us.",
+          "We're veterans now.",
+          "Made veteran."
+        ],
+        "elite": [
+          "Rocket team reached elite rank.",
+          "We've made elite.",
+          "Elite. Still no leave."
+        ]
+      }
+    }
+  }
 }

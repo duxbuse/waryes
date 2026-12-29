@@ -35,5 +35,47 @@
   "canBeTransported": true,
   "transportSize": 1,
   "veterancyBonus": 0.1,
-  "airDefence": "manpads"
+  "airDefence": "manpads",
+  "voices": {
+    "vanguard": {
+      "accent": "russian",
+      "lines": {
+        "copy": [
+          "Missile team watching the sky.",
+          "Consider it done.",
+          "We've got it."
+        ],
+        "move": [
+          "Shoulder launchers moving up.",
+          "Changing position.",
+          "Right. Who's got the map?"
+        ],
+        "attack": [
+          "Get a lock. Take it.",
+          "Engaging now.",
+          "Opening fire."
+        ],
+        "underFire": [
+          "We're under fire down here!",
+          "Incoming!",
+          "Shit! Incoming!"
+        ],
+        "kill": [
+          "Aircraft down. Watch the debris.",
+          "Confirmed kill.",
+          "They're out of action."
+        ],
+        "veteran": [
+          "Missile team earned veteran stripes.",
+          "Made veteran.",
+          "Veterans already? I feel ancient."
+        ],
+        "elite": [
+          "Elite now. My neck still hurts.",
+          "Promoted to elite.",
+          "We've made elite."
+        ]
+      }
+    }
+  }
 }

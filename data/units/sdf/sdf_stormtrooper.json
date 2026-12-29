@@ -36,5 +36,47 @@
   "transportCapacity": 0,
   "canBeTransported": true,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "sdf": {
+      "accent": "british",
+      "lines": {
+        "copy": [
+          "Shock troops standing by.",
+          "Loud and clear.",
+          "Orders received."
+        ],
+        "move": [
+          "Assault squad pushing forward.",
+          "Heading there now.",
+          "Lovely day for it."
+        ],
+        "attack": [
+          "Heavy rifles, cut them down!",
+          "We'll take them.",
+          "Taking the shot."
+        ],
+        "underFire": [
+          "We're catching hell here!",
+          "They've got our range!",
+          "Get them off our backs!"
+        ],
+        "kill": [
+          "Threat cleared. Keep pushing.",
+          "Target down.",
+          "Scratch one."
+        ],
+        "veteran": [
+          "Shock troops awarded veteran status.",
+          "Veteran status confirmed.",
+          "Veteran. Where's the pay rise?"
+        ],
+        "elite": [
+          "Elite. About bloody time.",
+          "Elite crew reporting.",
+          "Elite. Well earned."
+        ]
+      }
+    }
+  }
 }

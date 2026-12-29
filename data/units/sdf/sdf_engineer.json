@@ -42,5 +42,47 @@
   "transportCapacity": 0,
   "canBeTransported": true,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "sdf": {
+      "accent": "british",
+      "lines": {
+        "copy": [
+          "Engineers, job understood.",
+          "Loud and clear.",
+          "Orders received."
+        ],
+        "move": [
+          "Sappers moving. Bring the tools.",
+          "Heading there now.",
+          "Lovely day for it."
+        ],
+        "attack": [
+          "Give them a little heat.",
+          "We'll take them.",
+          "Taking the shot."
+        ],
+        "underFire": [
+          "They're hitting our fuel tanks!",
+          "They've got our range!",
+          "Get them off our backs!"
+        ],
+        "kill": [
+          "Demolition complete.",
+          "Target down.",
+          "Scratch one."
+        ],
+        "veteran": [
+          "Engineers promoted to veteran.",
+          "Veteran status confirmed.",
+          "Veteran. Where's the pay rise?"
+        ],
+        "elite": [
+          "Elite sappers. Overtime starts now.",
+          "Elite crew reporting.",
+          "Elite. Well earned."
+        ]
+      }
+    }
+  }
 }

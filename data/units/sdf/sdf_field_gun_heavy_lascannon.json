@@ -45,5 +45,47 @@
     "setup": 3,
     "pack": 4.5,
     "hitch": 2.5
+  },
+  "voices": {
+    "sdf": {
+      "accent": "british",
+      "lines": {
+        "copy": [
+          "Heavy laser crew listening.",
+          "Copy that.",
+          "There goes lunch."
+        ],
+        "move": [
+          "Moving the beam gun.",
+          "We're on the move.",
+          "Moving out."
+        ],
+        "attack": [
+          "Focus on that target.",
+          "Weapons hot.",
+          "Give them hell!"
+        ],
+        "underFire": [
+          "Shit, they're hitting our sights!",
+          "We're taking fire!",
+          "We need cover!"
+        ],
+        "kill": [
+          "Cut clean through.",
+          "That's one less.",
+          "That's going to cost them."
+        ],
+        "veteran": [
+          "Veteran laser crew on station.",
+          "Veteran stripes earned.",
+          "Promoted to veteran."
+        ],
+        "elite": [
+          "Elite lasers. Glasses come standard.",
+          "Elite rank achieved.",
+          "Elite. Drinks are on you."
+        ]
+      }
+    }
   }
 }

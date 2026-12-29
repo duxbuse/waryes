@@ -41,5 +41,47 @@
   "veterancyBonus": 0.1,
   "modelCount": 1,
   "airDefence": "heat",
-  "airSight": 9000
+  "airSight": 9000,
+  "voices": {
+    "vanguard": {
+      "accent": "swedish",
+      "lines": {
+        "copy": [
+          "Talon ace listening.",
+          "Copy that.",
+          "There goes lunch."
+        ],
+        "move": [
+          "Ace turning to heading.",
+          "We're on the move.",
+          "Moving out."
+        ],
+        "attack": [
+          "That one's mine.",
+          "Weapons hot.",
+          "Give them hell!"
+        ],
+        "underFire": [
+          "Shit! Get them off me!",
+          "We're taking fire!",
+          "We need cover!"
+        ],
+        "kill": [
+          "Down they go. Textbook.",
+          "That's one less.",
+          "That's going to cost them."
+        ],
+        "veteran": [
+          "Ace made veteran. Tough crowd.",
+          "Veteran stripes earned.",
+          "Promoted to veteran."
+        ],
+        "elite": [
+          "Elite ace. Finally caught up.",
+          "Elite rank achieved.",
+          "Elite. Drinks are on you."
+        ]
+      }
+    }
+  }
 }

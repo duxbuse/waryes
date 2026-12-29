@@ -47,5 +47,47 @@
   "artilleryTiming": {
     "setup": 5,
     "pack": 3
+  },
+  "voices": {
+    "sdf": {
+      "accent": "irish",
+      "lines": {
+        "copy": [
+          "Vortex crew has the coordinates.",
+          "Consider it done.",
+          "We've got it."
+        ],
+        "move": [
+          "Heavy launcher changing sites.",
+          "Changing position.",
+          "Right. Who's got the map?"
+        ],
+        "attack": [
+          "Stand clear. Launching now.",
+          "Engaging now.",
+          "Opening fire."
+        ],
+        "underFire": [
+          "Heavy battery under fire!",
+          "Incoming!",
+          "Shit! Incoming!"
+        ],
+        "kill": [
+          "They'll hear that next week.",
+          "Confirmed kill.",
+          "They're out of action."
+        ],
+        "veteran": [
+          "Vortex battery rated veteran.",
+          "Made veteran.",
+          "Veterans already? I feel ancient."
+        ],
+        "elite": [
+          "Elite launch crew. Nice work.",
+          "Promoted to elite.",
+          "We've made elite."
+        ]
+      }
+    }
   }
 }

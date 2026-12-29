@@ -42,5 +42,47 @@
   "transportCapacity": 0,
   "canBeTransported": true,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "vanguard": {
+      "accent": "slavic",
+      "lines": {
+        "copy": [
+          "Heavy rifle team ready.",
+          "Consider it done.",
+          "We've got it."
+        ],
+        "move": [
+          "Hauling the heavy rifle.",
+          "Changing position.",
+          "Right. Who's got the map?"
+        ],
+        "attack": [
+          "Put a burst through there.",
+          "Engaging now.",
+          "Opening fire."
+        ],
+        "underFire": [
+          "They're walking fire onto us!",
+          "Incoming!",
+          "Shit! Incoming!"
+        ],
+        "kill": [
+          "Target dropped. Barrel's hot.",
+          "Confirmed kill.",
+          "They're out of action."
+        ],
+        "veteran": [
+          "Veteran gunners. My ears agree.",
+          "Made veteran.",
+          "Veterans already? I feel ancient."
+        ],
+        "elite": [
+          "Rifle team promoted to elite.",
+          "Promoted to elite.",
+          "We've made elite."
+        ]
+      }
+    }
+  }
 }

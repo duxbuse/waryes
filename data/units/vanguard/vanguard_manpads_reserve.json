@@ -36,5 +36,47 @@
   "transportSize": 1,
   "veterancyBonus": 0.1,
   "airDefence": "manpads",
-  "maxVeterancy": 0
+  "maxVeterancy": 0,
+  "voices": {
+    "vanguard": {
+      "accent": "finnish",
+      "lines": {
+        "copy": [
+          "Reserve launchers ready.",
+          "Consider it done.",
+          "We've got it."
+        ],
+        "move": [
+          "Reserve team moving out.",
+          "Changing position.",
+          "Right. Who's got the map?"
+        ],
+        "attack": [
+          "Track it. Send the missile.",
+          "Engaging now.",
+          "Opening fire."
+        ],
+        "underFire": [
+          "Shit! The reserves need cover!",
+          "Incoming!",
+          "Shit! Incoming!"
+        ],
+        "kill": [
+          "Down it goes!",
+          "Confirmed kill.",
+          "They're out of action."
+        ],
+        "veteran": [
+          "Reserves made veteran. About time.",
+          "Made veteran.",
+          "Veterans already? I feel ancient."
+        ],
+        "elite": [
+          "Elite reserves. Explain that one.",
+          "Promoted to elite.",
+          "We've made elite."
+        ]
+      }
+    }
+  }
 }

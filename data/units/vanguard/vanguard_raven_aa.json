@@ -42,5 +42,47 @@
   "transportSize": 1,
   "veterancyBonus": 0.1,
   "modelCount": 1,
-  "airDefence": "guided"
+  "airDefence": "guided",
+  "voices": {
+    "vanguard": {
+      "accent": "swedish",
+      "lines": {
+        "copy": [
+          "Raven air guard ready.",
+          "Orders received.",
+          "What could go wrong?"
+        ],
+        "move": [
+          "Raven air guard relocating.",
+          "On our way.",
+          "Heading there now."
+        ],
+        "attack": [
+          "Tracking airborne contact. Engaging.",
+          "Taking the shot.",
+          "Time to ruin their day."
+        ],
+        "underFire": [
+          "Raven taking hits up here!",
+          "Taking hits here!",
+          "They've got our range!"
+        ],
+        "kill": [
+          "Hostile aircraft destroyed.",
+          "Scratch one.",
+          "There goes the warranty."
+        ],
+        "veteran": [
+          "Raven guard made veteran.",
+          "Veteran crew reporting.",
+          "Veteran status confirmed."
+        ],
+        "elite": [
+          "Elite air guard. Fly elsewhere.",
+          "Elite. Well earned.",
+          "Elite. Damn right."
+        ]
+      }
+    }
+  }
 }

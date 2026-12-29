@@ -44,5 +44,47 @@
   "transportCapacity": 0,
   "canBeTransported": false,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "vanguard": {
+      "accent": "russian",
+      "lines": {
+        "copy": [
+          "Talon strike standing by.",
+          "Consider it done.",
+          "We've got it."
+        ],
+        "move": [
+          "Strike flight moving in.",
+          "Changing position.",
+          "Right. Who's got the map?"
+        ],
+        "attack": [
+          "Lining up the strike.",
+          "Engaging now.",
+          "Opening fire."
+        ],
+        "underFire": [
+          "Taking fire on approach!",
+          "Incoming!",
+          "Shit! Incoming!"
+        ],
+        "kill": [
+          "Target destroyed. Good mark.",
+          "Confirmed kill.",
+          "They're out of action."
+        ],
+        "veteran": [
+          "Strike flight made veteran.",
+          "Made veteran.",
+          "Veterans already? I feel ancient."
+        ],
+        "elite": [
+          "Elite strike pilot. Damn good day.",
+          "Promoted to elite.",
+          "We've made elite."
+        ]
+      }
+    }
+  }
 }

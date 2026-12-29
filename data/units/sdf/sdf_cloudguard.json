@@ -43,5 +43,47 @@
   "transportSize": 1,
   "veterancyBonus": 0.1,
   "modelCount": 1,
-  "airDefence": "guided"
+  "airDefence": "guided",
+  "voices": {
+    "sdf": {
+      "accent": "australian",
+      "lines": {
+        "copy": [
+          "Cloud guard, watching the skies.",
+          "We've got it.",
+          "You're the boss."
+        ],
+        "move": [
+          "Cloud guard shifting cover.",
+          "Here we go.",
+          "Changing position."
+        ],
+        "attack": [
+          "Hold that lock. Launch!",
+          "Opening fire.",
+          "Wake the neighbours."
+        ],
+        "underFire": [
+          "Our launcher is under fire!",
+          "Contact! Taking fire!",
+          "Incoming!"
+        ],
+        "kill": [
+          "Gravity can finish the job.",
+          "They're out of action.",
+          "Good bloody riddance."
+        ],
+        "veteran": [
+          "Veteran air defence online.",
+          "We're veterans now.",
+          "Made veteran."
+        ],
+        "elite": [
+          "Elite. Sky's getting lonely.",
+          "We've made elite.",
+          "Elite. Still no leave."
+        ]
+      }
+    }
+  }
 }

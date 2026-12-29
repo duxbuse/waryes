@@ -42,5 +42,47 @@
   "transportCapacity": 0,
   "canBeTransported": true,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "vanguard": {
+      "accent": "swedish",
+      "lines": {
+        "copy": [
+          "Rifle squad ready.",
+          "Understood.",
+          "Copy that."
+        ],
+        "move": [
+          "Rifle squad moving out.",
+          "Moving out.",
+          "Last one buys."
+        ],
+        "attack": [
+          "Pick your targets. Fire!",
+          "Target in sight.",
+          "Weapons hot."
+        ],
+        "underFire": [
+          "Get down! Incoming!",
+          "We need cover!",
+          "Too damn close!"
+        ],
+        "kill": [
+          "That bastard's down.",
+          "Target destroyed.",
+          "That's one less."
+        ],
+        "veteran": [
+          "We're veterans now, squad.",
+          "Promoted to veteran.",
+          "Veteran stripes. About damn time."
+        ],
+        "elite": [
+          "Elite infantry. Still walking.",
+          "Elite status confirmed.",
+          "Elite rank achieved."
+        ]
+      }
+    }
+  }
 }

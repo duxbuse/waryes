@@ -38,5 +38,47 @@
   "transportCapacity": 0,
   "canBeTransported": false,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "vanguard": {
+      "accent": "russian",
+      "lines": {
+        "copy": [
+          "Outrider checking in.",
+          "Orders received.",
+          "What could go wrong?"
+        ],
+        "move": [
+          "Outrider taking the lead.",
+          "On our way.",
+          "Heading there now."
+        ],
+        "attack": [
+          "Engaging from the flank.",
+          "Taking the shot.",
+          "Time to ruin their day."
+        ],
+        "underFire": [
+          "Outrider under fire!",
+          "Taking hits here!",
+          "They've got our range!"
+        ],
+        "kill": [
+          "Left that bastard behind.",
+          "Scratch one.",
+          "There goes the warranty."
+        ],
+        "veteran": [
+          "Outrider promoted to veteran.",
+          "Veteran crew reporting.",
+          "Veteran status confirmed."
+        ],
+        "elite": [
+          "Elite rider. Eat my dust.",
+          "Elite. Well earned.",
+          "Elite. Damn right."
+        ]
+      }
+    }
+  }
 }

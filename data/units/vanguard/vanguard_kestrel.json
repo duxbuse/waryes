@@ -39,5 +39,47 @@
   "transportCapacity": 2,
   "canBeTransported": false,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "vanguard": {
+      "accent": "swedish",
+      "lines": {
+        "copy": [
+          "Kestrel flight listening.",
+          "Copy that.",
+          "There goes lunch."
+        ],
+        "move": [
+          "Kestrel turning inbound.",
+          "We're on the move.",
+          "Moving out."
+        ],
+        "attack": [
+          "Door gun, cover that approach.",
+          "Weapons hot.",
+          "Give them hell!"
+        ],
+        "underFire": [
+          "Kestrel taking fire! Hold tight!",
+          "We're taking fire!",
+          "We need cover!"
+        ],
+        "kill": [
+          "Good kill from the door.",
+          "That's one less.",
+          "That's going to cost them."
+        ],
+        "veteran": [
+          "Kestrel made veteran.",
+          "Veteran stripes earned.",
+          "Promoted to veteran."
+        ],
+        "elite": [
+          "Elite service. Bags still cost extra.",
+          "Elite rank achieved.",
+          "Elite. Drinks are on you."
+        ]
+      }
+    }
+  }
 }

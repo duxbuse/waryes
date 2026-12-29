@@ -35,5 +35,87 @@
   "canBeTransported": false,
   "transportSize": 1,
   "veterancyBonus": 0.1,
-  "supplyCapacity": 16000
+  "supplyCapacity": 16000,
+  "voices": {
+    "sdf": {
+      "accent": "south_african",
+      "lines": {
+        "copy": [
+          "Forward supply base, understood.",
+          "Consider it done.",
+          "We've got it."
+        ],
+        "move": [
+          "Depot dispatching supplies.",
+          "Changing position.",
+          "Right. Who's got the map?"
+        ],
+        "attack": [
+          "Base guards, engage!",
+          "Engaging now.",
+          "Opening fire."
+        ],
+        "underFire": [
+          "Depot under fire! Guard the fuel!",
+          "Incoming!",
+          "Shit! Incoming!"
+        ],
+        "kill": [
+          "Base perimeter clear.",
+          "Confirmed kill.",
+          "They're out of action."
+        ],
+        "veteran": [
+          "Veteran stores crew reporting.",
+          "Made veteran.",
+          "Veterans already? I feel ancient."
+        ],
+        "elite": [
+          "Elite stores. Biscuits are rationed.",
+          "Promoted to elite.",
+          "We've made elite."
+        ]
+      }
+    },
+    "vanguard": {
+      "accent": "russian",
+      "lines": {
+        "copy": [
+          "Depot here. Send your list.",
+          "Understood.",
+          "Copy that."
+        ],
+        "move": [
+          "Dispatching from the depot.",
+          "Moving out.",
+          "Last one buys."
+        ],
+        "attack": [
+          "We'll feed the guns.",
+          "Target in sight.",
+          "Weapons hot."
+        ],
+        "underFire": [
+          "Shit, they're hitting the stores!",
+          "We need cover!",
+          "Too damn close!"
+        ],
+        "kill": [
+          "Good hit. Plenty more here.",
+          "Target destroyed.",
+          "That's one less."
+        ],
+        "veteran": [
+          "Veteran quartermasters, at your service.",
+          "Promoted to veteran.",
+          "Veteran stripes. About damn time."
+        ],
+        "elite": [
+          "Elite depot. Still out of coffee.",
+          "Elite status confirmed.",
+          "Elite rank achieved."
+        ]
+      }
+    }
+  }
 }

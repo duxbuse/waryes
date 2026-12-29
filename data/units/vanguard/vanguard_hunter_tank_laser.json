@@ -39,5 +39,47 @@
   "transportCapacity": 0,
   "canBeTransported": false,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "vanguard": {
+      "accent": "finnish",
+      "lines": {
+        "copy": [
+          "Laser Hunter copies.",
+          "Understood.",
+          "Copy that."
+        ],
+        "move": [
+          "Laser Hunter pushing on.",
+          "Moving out.",
+          "Last one buys."
+        ],
+        "attack": [
+          "Link the guns. Fire.",
+          "Target in sight.",
+          "Weapons hot."
+        ],
+        "underFire": [
+          "We're getting hammered here!",
+          "We need cover!",
+          "Too damn close!"
+        ],
+        "kill": [
+          "Clean hole through the middle.",
+          "Target destroyed.",
+          "That's one less."
+        ],
+        "veteran": [
+          "Laser Hunter earned veteran status.",
+          "Promoted to veteran.",
+          "Veteran stripes. About damn time."
+        ],
+        "elite": [
+          "We're elite. Cool those barrels.",
+          "Elite status confirmed.",
+          "Elite rank achieved."
+        ]
+      }
+    }
+  }
 }

@@ -45,5 +45,47 @@
   "transportCapacity": 0,
   "canBeTransported": false,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "sdf": {
+      "accent": "scottish",
+      "lines": {
+        "copy": [
+          "Nova fighter, reading clear.",
+          "Understood.",
+          "Copy that."
+        ],
+        "move": [
+          "Fighter flight banking over.",
+          "Moving out.",
+          "Last one buys."
+        ],
+        "attack": [
+          "Going in for guns.",
+          "Target in sight.",
+          "Weapons hot."
+        ],
+        "underFire": [
+          "They're lighting me up!",
+          "We need cover!",
+          "Too damn close!"
+        ],
+        "kill": [
+          "Air contact destroyed.",
+          "Target destroyed.",
+          "That's one less."
+        ],
+        "veteran": [
+          "Veteran fighter. Drinks are yours.",
+          "Promoted to veteran.",
+          "Veteran stripes. About damn time."
+        ],
+        "elite": [
+          "Elite fighter on patrol.",
+          "Elite status confirmed.",
+          "Elite rank achieved."
+        ]
+      }
+    }
+  }
 }

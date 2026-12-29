@@ -45,5 +45,47 @@
   "transportCapacity": 0,
   "canBeTransported": false,
   "transportSize": 3,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "vanguard": {
+      "accent": "russian",
+      "lines": {
+        "copy": [
+          "Hunter here. Go ahead.",
+          "Understood.",
+          "Copy that."
+        ],
+        "move": [
+          "Hunter rolling out.",
+          "Moving out.",
+          "Last one buys."
+        ],
+        "attack": [
+          "Gunner, punch through it.",
+          "Target in sight.",
+          "Weapons hot."
+        ],
+        "underFire": [
+          "Fuck! We're taking hits!",
+          "We need cover!",
+          "Too damn close!"
+        ],
+        "kill": [
+          "Good kill. Load another.",
+          "Target destroyed.",
+          "That's one less."
+        ],
+        "veteran": [
+          "Hunter crew made veteran.",
+          "Promoted to veteran.",
+          "Veteran stripes. About damn time."
+        ],
+        "elite": [
+          "Elite tankers. Drinks are yours.",
+          "Elite status confirmed.",
+          "Elite rank achieved."
+        ]
+      }
+    }
+  }
 }

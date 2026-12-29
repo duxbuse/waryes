@@ -44,5 +44,47 @@
     "setup": 2.5,
     "pack": 4.5,
     "hitch": 2.5
+  },
+  "voices": {
+    "sdf": {
+      "accent": "australian",
+      "lines": {
+        "copy": [
+          "Light howitzer standing by.",
+          "Consider it done.",
+          "We've got it."
+        ],
+        "move": [
+          "Howitzer crew shifting up.",
+          "Changing position.",
+          "Right. Who's got the map?"
+        ],
+        "attack": [
+          "Load it. Mind the recoil.",
+          "Engaging now.",
+          "Opening fire."
+        ],
+        "underFire": [
+          "They're firing on the gun line!",
+          "Incoming!",
+          "Shit! Incoming!"
+        ],
+        "kill": [
+          "Spotter says we nailed it.",
+          "Confirmed kill.",
+          "They're out of action."
+        ],
+        "veteran": [
+          "Veteran battery. Backs are wrecked.",
+          "Made veteran.",
+          "Veterans already? I feel ancient."
+        ],
+        "elite": [
+          "Light artillery now elite.",
+          "Promoted to elite.",
+          "We've made elite."
+        ]
+      }
+    }
   }
 }

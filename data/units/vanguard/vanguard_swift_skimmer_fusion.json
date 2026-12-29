@@ -39,5 +39,47 @@
   "transportCapacity": 0,
   "canBeTransported": false,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "vanguard": {
+      "accent": "slavic",
+      "lines": {
+        "copy": [
+          "Swift fusion standing by.",
+          "Loud and clear.",
+          "Orders received."
+        ],
+        "move": [
+          "Swift fusion sweeping forward.",
+          "Heading there now.",
+          "Lovely day for it."
+        ],
+        "attack": [
+          "Close in. Light it up.",
+          "We'll take them.",
+          "Taking the shot."
+        ],
+        "underFire": [
+          "Fire on the skimmer!",
+          "They've got our range!",
+          "Get them off our backs!"
+        ],
+        "kill": [
+          "That'll need more than paint.",
+          "Target down.",
+          "Scratch one."
+        ],
+        "veteran": [
+          "Swift fusion made veteran.",
+          "Veteran status confirmed.",
+          "Veteran. Where's the pay rise?"
+        ],
+        "elite": [
+          "Elite fusion crew. Mind the heat.",
+          "Elite crew reporting.",
+          "Elite. Well earned."
+        ]
+      }
+    }
+  }
 }

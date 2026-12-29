@@ -50,5 +50,47 @@
   "transportCapacity": 0,
   "canBeTransported": false,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "sdf": {
+      "accent": "australian",
+      "lines": {
+        "copy": [
+          "Flying fortress, orders clear.",
+          "We've got it.",
+          "You're the boss."
+        ],
+        "move": [
+          "Fortress turning. Give us room.",
+          "Here we go.",
+          "Changing position."
+        ],
+        "attack": [
+          "All stations, engage that contact.",
+          "Opening fire.",
+          "Wake the neighbours."
+        ],
+        "underFire": [
+          "Incoming! Cover the wings!",
+          "Contact! Taking fire!",
+          "Incoming!"
+        ],
+        "kill": [
+          "That's that bastard sorted.",
+          "They're out of action.",
+          "Good bloody riddance."
+        ],
+        "veteran": [
+          "Fortress gunners promoted to veteran.",
+          "We're veterans now.",
+          "Made veteran."
+        ],
+        "elite": [
+          "Destroyer crew confirmed elite.",
+          "We've made elite.",
+          "Elite. Still no leave."
+        ]
+      }
+    }
+  }
 }

@@ -35,5 +35,47 @@
   "canBeTransported": true,
   "transportSize": 1,
   "veterancyBonus": 0.1,
-  "airDefence": "manpads"
+  "airDefence": "manpads",
+  "voices": {
+    "sdf": {
+      "accent": "irish",
+      "lines": {
+        "copy": [
+          "Shoulder launcher, standing by.",
+          "Orders received.",
+          "What could go wrong?"
+        ],
+        "move": [
+          "Air defence moving on foot.",
+          "On our way.",
+          "Heading there now."
+        ],
+        "attack": [
+          "Steady tone. Sending one!",
+          "Taking the shot.",
+          "Time to ruin their day."
+        ],
+        "underFire": [
+          "Launcher team, get down!",
+          "Taking hits here!",
+          "They've got our range!"
+        ],
+        "kill": [
+          "That flight's been cancelled.",
+          "Scratch one.",
+          "There goes the warranty."
+        ],
+        "veteran": [
+          "Shoulder team earned veteran stripes.",
+          "Veteran crew reporting.",
+          "Veteran status confirmed."
+        ],
+        "elite": [
+          "Elite air defence. Eyes up.",
+          "Elite. Well earned.",
+          "Elite. Damn right."
+        ]
+      }
+    }
+  }
 }

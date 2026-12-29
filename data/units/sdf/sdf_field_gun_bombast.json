@@ -44,5 +44,47 @@
     "setup": 3,
     "pack": 5.25,
     "hitch": 2.5
+  },
+  "voices": {
+    "sdf": {
+      "accent": "scottish",
+      "lines": {
+        "copy": [
+          "Field gun, orders clear.",
+          "Copy that.",
+          "There goes lunch."
+        ],
+        "move": [
+          "Shift the gun, lads.",
+          "We're on the move.",
+          "Moving out."
+        ],
+        "attack": [
+          "Breech closed. Send it!",
+          "Weapons hot.",
+          "Give them hell!"
+        ],
+        "underFire": [
+          "Battery position under fire!",
+          "We're taking fire!",
+          "We need cover!"
+        ],
+        "kill": [
+          "Direct hit. Bloody beautiful.",
+          "That's one less.",
+          "That's going to cost them."
+        ],
+        "veteran": [
+          "Veteran field battery, standing by.",
+          "Veteran stripes earned.",
+          "Promoted to veteran."
+        ],
+        "elite": [
+          "Elite gunners. Speak up!",
+          "Elite rank achieved.",
+          "Elite. Drinks are on you."
+        ]
+      }
+    }
   }
 }

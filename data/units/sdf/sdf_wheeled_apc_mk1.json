@@ -40,5 +40,47 @@
   "transportCapacity": 2,
   "canBeTransported": true,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "sdf": {
+      "accent": "canadian",
+      "lines": {
+        "copy": [
+          "Light carrier, message clear.",
+          "Consider it done.",
+          "We've got it."
+        ],
+        "move": [
+          "Wheels turning. Troops aboard.",
+          "Changing position.",
+          "Right. Who's got the map?"
+        ],
+        "attack": [
+          "Gunner, take the roof mount.",
+          "Engaging now.",
+          "Opening fire."
+        ],
+        "underFire": [
+          "Rounds coming through the sides!",
+          "Incoming!",
+          "Shit! Incoming!"
+        ],
+        "kill": [
+          "Good shooting up there.",
+          "Confirmed kill.",
+          "They're out of action."
+        ],
+        "veteran": [
+          "Veteran driver. Still hate potholes.",
+          "Made veteran.",
+          "Veterans already? I feel ancient."
+        ],
+        "elite": [
+          "Light carrier reached elite.",
+          "Promoted to elite.",
+          "We've made elite."
+        ]
+      }
+    }
+  }
 }

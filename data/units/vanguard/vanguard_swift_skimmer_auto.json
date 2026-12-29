@@ -39,5 +39,47 @@
   "transportCapacity": 0,
   "canBeTransported": false,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "vanguard": {
+      "accent": "swedish",
+      "lines": {
+        "copy": [
+          "Swift gun crew ready.",
+          "Loud and clear.",
+          "Orders received."
+        ],
+        "move": [
+          "Swift gun platform moving.",
+          "Heading there now.",
+          "Lovely day for it."
+        ],
+        "attack": [
+          "Keep the bursts short.",
+          "We'll take them.",
+          "Taking the shot."
+        ],
+        "underFire": [
+          "Swift taking fire!",
+          "They've got our range!",
+          "Get them off our backs!"
+        ],
+        "kill": [
+          "Shredded that one.",
+          "Target down.",
+          "Scratch one."
+        ],
+        "veteran": [
+          "Swift gunner earned veteran stripes.",
+          "Veteran status confirmed.",
+          "Veteran. Where's the pay rise?"
+        ],
+        "elite": [
+          "Elite gunner. Damn straight.",
+          "Elite crew reporting.",
+          "Elite. Well earned."
+        ]
+      }
+    }
+  }
 }

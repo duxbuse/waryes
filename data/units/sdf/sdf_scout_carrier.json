@@ -32,5 +32,47 @@
   "transportCapacity": 1,
   "canBeTransported": false,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "sdf": {
+      "accent": "scottish",
+      "lines": {
+        "copy": [
+          "Scout transport, message received.",
+          "We've got it.",
+          "You're the boss."
+        ],
+        "move": [
+          "Scout carrier rolling ahead.",
+          "Here we go.",
+          "Changing position."
+        ],
+        "attack": [
+          "Scouts, you're up!",
+          "Opening fire.",
+          "Wake the neighbours."
+        ],
+        "underFire": [
+          "They're shooting at the carrier!",
+          "Contact! Taking fire!",
+          "Incoming!"
+        ],
+        "kill": [
+          "Scouts got the bastard.",
+          "They're out of action.",
+          "Good bloody riddance."
+        ],
+        "veteran": [
+          "Scout transport earned veteran.",
+          "We're veterans now.",
+          "Made veteran."
+        ],
+        "elite": [
+          "Elite carrier. Lost the map.",
+          "We've made elite.",
+          "Elite. Still no leave."
+        ]
+      }
+    }
+  }
 }

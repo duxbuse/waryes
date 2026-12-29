@@ -42,5 +42,47 @@
   "transportCapacity": 0,
   "canBeTransported": false,
   "transportSize": 1,
-  "veterancyBonus": 0.1
+  "veterancyBonus": 0.1,
+  "voices": {
+    "sdf": {
+      "accent": "irish",
+      "lines": {
+        "copy": [
+          "Command flight, message clear.",
+          "Loud and clear.",
+          "Orders received."
+        ],
+        "move": [
+          "Command bird lifting off.",
+          "Heading there now.",
+          "Lovely day for it."
+        ],
+        "attack": [
+          "Door gunner, engage!",
+          "We'll take them.",
+          "Taking the shot."
+        ],
+        "underFire": [
+          "Command flight taking fire!",
+          "They've got our range!",
+          "Get them off our backs!"
+        ],
+        "kill": [
+          "Good shooting from the door.",
+          "Target down.",
+          "Scratch one."
+        ],
+        "veteran": [
+          "Command pilot rated veteran.",
+          "Veteran status confirmed.",
+          "Veteran. Where's the pay rise?"
+        ],
+        "elite": [
+          "Elite pilot. Who's telling ground control?",
+          "Elite crew reporting.",
+          "Elite. Well earned."
+        ]
+      }
+    }
+  }
 }

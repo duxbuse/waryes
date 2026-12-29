@@ -35,5 +35,47 @@
   "canBeTransported": true,
   "transportSize": 1,
   "veterancyBonus": 0.1,
-  "airDefence": "manpads"
+  "airDefence": "manpads",
+  "voices": {
+    "sdf": {
+      "accent": "scottish",
+      "lines": {
+        "copy": [
+          "Special air team, received.",
+          "Orders received.",
+          "What could go wrong?"
+        ],
+        "move": [
+          "Hunting team moving quietly.",
+          "On our way.",
+          "Heading there now."
+        ],
+        "attack": [
+          "One clean launch.",
+          "Taking the shot.",
+          "Time to ruin their day."
+        ],
+        "underFire": [
+          "They've found us. Taking fire.",
+          "Taking hits here!",
+          "They've got our range!"
+        ],
+        "kill": [
+          "Aircraft down. Stay low.",
+          "Scratch one.",
+          "There goes the warranty."
+        ],
+        "veteran": [
+          "Veteran hunters in position.",
+          "Veteran crew reporting.",
+          "Veteran status confirmed."
+        ],
+        "elite": [
+          "Elite. Keep that quiet.",
+          "Elite. Well earned.",
+          "Elite. Damn right."
+        ]
+      }
+    }
+  }
 }
