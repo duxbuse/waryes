@@ -105,7 +105,7 @@ fn dropping_on_a_muster_formation_adds_a_card_and_does_not_replace_the_target() 
         }
     }
     assert_eq!(g.armoury.muster.formations().len(), 2);
-    assert_eq!(g.armoury.muster.formations()[0], first);
+    g.armoury.muster.formations()[0].check_same_arrival(&first);
     for time in [1., 1.2] {
         let mut mouse = ButtonInput::default();
         mouse.press(Left);

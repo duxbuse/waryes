@@ -3,6 +3,8 @@
 use super::*;
 use isle_rules::{DrivePreview, HZ, LANDING_TICKS};
 
+mod traffic;
+
 // One common ground scale, independent of the size of the showroom mesh.
 // A four-unit bay is 32 m wide, leaving room for a truck's 12 m radius.
 const METRES: f32 = 8.;
@@ -15,6 +17,7 @@ struct Sample {
     bearing: f32,
     odometer: f32,
     height: f32,
+    via: bool,
 }
 
 impl Sample {
@@ -27,20 +30,53 @@ impl Sample {
             bearing: u.drive_bearing,
             odometer: 0.,
             height,
+            via: u.path.len() > 1,
         }
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct YardDrive {
     samples: Vec<Sample>,
+    // A new edit only needs the remaining orders, including any pending
+    // gear change. Save the driver at each waypoint, not at every tick.
+    legs: Vec<(usize, DrivePreview)>,
     parked: Vec2,
     facing: f32,
 }
 
 impl YardDrive {
+    #[cfg(test)]
+    pub(crate) fn position(&self, seconds: f32) -> Vec2 {
+        self.at(seconds).pos
+    }
+
+    #[cfg(test)]
+    pub(crate) fn check_continuity(&self, prior: &Self, seconds: f32) {
+        let a = prior.at(seconds);
+        let b = self.at(seconds);
+        assert_eq!(a.pos, b.pos);
+        assert_eq!(a.heading, b.heading);
+        assert_eq!(a.speed, b.speed);
+        assert_eq!(a.bearing, b.bearing);
+        assert_eq!(a.height, b.height);
+    }
+
+    pub(crate) fn radius(&self) -> f32 {
+        self.legs[0].1.radius()
+    }
+
     pub(crate) fn duration(&self) -> f32 {
         (self.samples.len() - 1) as f32 / HZ as f32
+    }
+
+    fn hold(&mut self, seconds: f32) {
+        let ticks = (seconds * HZ as f32).ceil() as usize;
+        let start = self.samples[0];
+        self.samples.splice(..0, std::iter::repeat_n(start, ticks));
+        for (i, _) in &mut self.legs {
+            *i += ticks;
+        }
     }
 
     fn at(&self, seconds: f32) -> Sample {
@@ -58,6 +94,7 @@ impl YardDrive {
             bearing: a.bearing + motion::gap(a.bearing, b.bearing) * f,
             odometer: a.odometer.lerp(b.odometer, f),
             height: a.height.lerp(b.height, f),
+            via: a.via,
         }
     }
 
@@ -66,25 +103,29 @@ impl YardDrive {
         self.record(driver);
     }
 
+    fn push(&mut self, driver: &DrivePreview) {
+        let last = *self.samples.last().unwrap();
+        let mut tick = Sample::read(driver, last.height);
+        let turn = motion::gap(last.heading, tick.heading);
+        let forward = Vec2::from_angle(last.heading + turn * 0.5);
+        let delta = tick.pos - last.pos;
+        let marching = models::classify(&catalog().units[driver.unit().kind]).squad();
+        tick.odometer = last.odometer
+            + if marching {
+                delta.length()
+            } else {
+                delta.dot(forward)
+            };
+        self.samples.push(tick);
+    }
+
     fn record(&mut self, driver: &mut DrivePreview) {
-        let data = &catalog().units[driver.unit().kind];
-        let marching = models::classify(data).squad();
+        self.legs.push((self.samples.len() - 1, driver.clone()));
         // Bound work in the editor even for an invalid custom unit. The
         // slowest field gun takes just under two minutes to cross a lane.
         for _ in 0..180 * HZ {
             let done = driver.step();
-            let last = *self.samples.last().unwrap();
-            let mut tick = Sample::read(driver, last.height);
-            let turn = motion::gap(last.heading, tick.heading);
-            let forward = Vec2::from_angle(last.heading + turn * 0.5);
-            let delta = tick.pos - last.pos;
-            tick.odometer = last.odometer
-                + if marching {
-                    delta.length()
-                } else {
-                    delta.dot(forward)
-                };
-            self.samples.push(tick);
+            self.push(driver);
             if done {
                 return;
             }
@@ -107,7 +148,12 @@ impl YardDrive {
         }
     }
 
-    pub(in crate::field::muster) fn plan(bay: &Formation, pose: Transform, outbound: bool) -> Self {
+    pub(in crate::field::muster) fn plan(
+        bay: &Formation,
+        pose: Transform,
+        radius: f32,
+        outbound: bool,
+    ) -> Self {
         let id = bay.card.transport.unwrap_or(bay.card.unit);
         let rank = bay.card.veterancy;
         let data = &catalog().units[id];
@@ -156,8 +202,10 @@ impl YardDrive {
         } else {
             Sample::read(&driver, f32::from(data.can_fly() && !outbound))
         };
+        driver = driver.with_radius(radius * METRES);
         let mut trip = Self {
             samples: vec![initial],
+            legs: vec![],
             parked,
             facing,
         };

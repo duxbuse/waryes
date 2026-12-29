@@ -140,6 +140,20 @@ pub(crate) struct Formation {
 }
 
 impl Formation {
+    #[cfg(test)]
+    pub(crate) fn check_same_arrival(&self, prior: &Self) {
+        // Traffic may change the remaining path, never the card or its
+        // current pose, momentum or progress through the arrival.
+        assert_eq!(self.card, prior.card);
+        assert_eq!(self.center, prior.center);
+        assert_eq!(self.size, prior.size);
+        let a = self.arrival.as_ref().unwrap();
+        let b = prior.arrival.as_ref().unwrap();
+        assert_eq!(a.seconds, b.seconds);
+        assert_eq!(a.carrier_only, b.carrier_only);
+        a.drive.check_continuity(&b.drive, a.seconds);
+    }
+
     pub(crate) fn passengers(&self) -> bool {
         self.card.transport.is_some() && !catalog().units[self.card.unit].towed()
     }
@@ -406,6 +420,8 @@ impl Muster {
             carrier_only,
             drive: Arc::new(drive),
         });
+        self.layout
+            .traffic(&mut self.formations, &mut self.departures, Some(index));
     }
 
     // Prefer a vacant bay. Even if the player cycles through the entire
@@ -456,6 +472,8 @@ impl Muster {
                 elapsed: 0.,
                 drive,
             });
+            self.layout
+                .traffic(&mut self.formations, &mut self.departures, None);
         }
     }
 
@@ -501,6 +519,49 @@ mod tests {
         let mut deck = catalog().starters[0].clone();
         deck.cards = cards.to_vec();
         Muster::new(&deck)
+    }
+
+    #[test]
+    fn a_fast_arrival_passes_its_leader_without_overlapping() {
+        let card = |name| Card {
+            unit: catalog().units.iter().position(|u| u.id == name).unwrap(),
+            transport: None,
+            quantity: 1,
+            veterancy: 0,
+        };
+        let mut yard = mechanized(&[card("support_truck_heavy"), card("vanguard_scout_skimmer")]);
+        for (i, x) in [-6., -2.].into_iter().enumerate() {
+            yard.formations[i].center = vec2(x, ROWS[1].0);
+            yard.arrive(i, false);
+        }
+        let mut passed = false;
+        let mut gap = f32::INFINITY;
+        let required: f32 = yard
+            .formations
+            .iter()
+            .map(|b| b.arrival.as_ref().unwrap().drive.radius())
+            .sum();
+        let lane = LANES[0] * 8.;
+        for _ in 0..60 * isle_rules::HZ {
+            let [a, b] = [0, 1].map(|i| {
+                yard.formations[i]
+                    .arrival
+                    .as_ref()
+                    .filter(|a| a.seconds >= 0.)
+                    .map(|a| a.drive.position(a.seconds))
+            });
+            if let (Some(a), Some(b)) = (a, b) {
+                gap = gap.min(a.distance(b));
+                passed |= b.x > a.x && a.x < -90. && (a.y - lane).abs() < 10.;
+            }
+            yard.advance(1. / isle_rules::HZ as f32);
+        }
+        assert!(
+            gap + 0.001 >= required,
+            "closest centres {gap} m, need {required} m"
+        );
+        assert!(passed, "the skimmer should pass on the access road");
+        assert!(yard.formations.iter().all(|b| b.arrival.is_none()));
     }
 
     #[test]

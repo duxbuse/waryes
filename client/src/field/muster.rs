@@ -48,6 +48,7 @@ pub(super) struct Model {
     // prevents barrel collisions as well as one row obscuring the next.
     lo: Vec3,
     hi: Vec3,
+    radius: f32,
 }
 
 impl Model {
@@ -68,9 +69,11 @@ impl Model {
         let mut lo = Vec3::splat(f32::INFINITY);
         let mut hi = Vec3::splat(f32::NEG_INFINITY);
         let mut bottom = f32::INFINITY;
+        let mut radius_sq = 0_f32;
         let scale = span * scale;
         let slope = ELEVATION.tan().recip();
         for point in preview::positions(&mesh) {
+            radius_sq = radius_sq.max(point.xz().length_squared());
             let v = rotation * point * scale;
             bottom = bottom.min(v.y);
             let p = vec3(v.x, v.z, v.z - v.y * slope);
@@ -86,6 +89,7 @@ impl Model {
                 .with_scale(Vec3::splat(scale)),
             lo: lo - origin,
             hi: hi - origin,
+            radius: radius_sq.sqrt(),
         }
     }
 
@@ -129,7 +133,9 @@ impl YardLayout {
         if data.road == 0. || data.turn_deg_per_sec == 0 {
             return None;
         }
-        Some(YardDrive::plan(bay, self.parked(bay).pose, outbound))
+        let mover = self.parked(bay);
+        let radius = self.models[&id].radius * mover.pose.scale.x;
+        Some(YardDrive::plan(bay, mover.pose, radius, outbound))
     }
 
     fn parked(&mut self, bay: &Formation) -> Parked {
@@ -538,8 +544,11 @@ fn an_arrival_has_time_to_reach_the_yard_from_the_gate() {
     let second = pair[1].clone();
     editor.change(Edit::Formation(0)).unwrap();
     editor.change(Edit::Remove).unwrap();
-    assert_eq!(editor.muster.formations(), std::slice::from_ref(&second));
-    editor.muster.advance(second.duration());
+    let [remaining] = editor.muster.formations() else {
+        panic!("only the second formation should remain");
+    };
+    remaining.check_same_arrival(&second);
+    editor.muster.advance(remaining.duration());
     assert!(editor.muster.formations()[0].arrival.is_none());
     editor.change(Edit::Remove).unwrap();
     assert!(editor.muster.formations().is_empty());
