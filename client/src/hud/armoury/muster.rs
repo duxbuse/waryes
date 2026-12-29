@@ -1,6 +1,8 @@
 //! Session-local parking positions for the cards in an Armoury draft.
+use crate::field::{YardDrive, YardLayout};
 use bevy::prelude::{Rect, Vec2, Vec3, vec2, vec3};
 use isle_rules::catalog::{Card, Deck, MAX_POINTS, catalog};
+use std::sync::Arc;
 
 pub(crate) const ELEVATION: f32 = 0.77;
 pub(crate) const WIDTH: f32 = 46.;
@@ -51,7 +53,7 @@ impl View {
         self.clamp_center(area);
     }
 
-    pub(super) fn center_on(&mut self, area: Rect, bay: Formation) {
+    pub(super) fn center_on(&mut self, area: Rect, bay: &Formation) {
         self.center = bay.projected_center();
         self.clamp_center(area);
     }
@@ -91,39 +93,45 @@ pub(crate) const ROWS: [(f32, f32); 5] = [
 ];
 const HARDSTAND: f32 = 40.;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Arrival {
     pub seconds: f32,
     pub carrier_only: bool,
+    pub drive: Arc<YardDrive>,
 }
 
-pub(crate) const DURATION: f32 = 3.6;
-pub(crate) const PARK: f32 = 2.6;
 pub(crate) const TRANSFER: f32 = 2.4;
 
 /// Visual only. A departing formation no longer consumes AP or participates
 /// in picking, validation or saving. Keep the pose it had at removal.
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub(crate) struct Departure {
     pub bay: Formation,
     pub elapsed: f32,
+    pub drive: YardDrive,
 }
 
 impl Departure {
+    /// An arriving replacement must reach the waiting squad before
+    /// boarding. A partially unloaded squad only retraces its own steps.
+    pub(crate) fn boarding_time(&self) -> f32 {
+        if !self.bay.passengers() {
+            return 0.;
+        }
+        let park = self.bay.parking_time();
+        match &self.bay.arrival {
+            Some(a) if a.carrier_only => TRANSFER + (park - a.seconds).max(0.),
+            Some(a) => (a.seconds - park).clamp(0., TRANSFER),
+            None => TRANSFER,
+        }
+    }
+
     pub(crate) fn remaining(&self) -> f32 {
-        let start = match self.bay.arrival {
-            // A replacement ride must finish collecting its waiting squad.
-            Some(a) if a.carrier_only && self.bay.passengers() => {
-                self.bay.duration() + (PARK - a.seconds).max(0.)
-            }
-            Some(a) => a.seconds,
-            None => self.bay.duration(),
-        };
-        start - self.elapsed
+        self.boarding_time() + self.drive.duration() - self.elapsed
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Formation {
     pub card: Card,
     pub arrival: Option<Arrival>,
@@ -136,14 +144,18 @@ impl Formation {
         self.card.transport.is_some() && !catalog().units[self.card.unit].towed()
     }
 
+    pub(crate) fn parking_time(&self) -> f32 {
+        self.arrival.as_ref().map_or(0., |a| a.drive.duration())
+    }
+
     pub(crate) fn duration(&self) -> f32 {
-        if self.passengers() {
-            PARK + TRANSFER
-        } else if catalog().units[self.card.unit].can_fly() {
-            PARK
-        } else {
-            DURATION
-        }
+        let unload = self.passengers() && self.arrival.as_ref().is_some_and(|a| !a.carrier_only);
+        self.parking_time() + if unload { TRANSFER } else { 0. }
+    }
+
+    pub(crate) fn interrupted_drive(&self) -> Option<(&YardDrive, f32)> {
+        let a = self.arrival.as_ref()?;
+        (!a.carrier_only && a.seconds < a.drive.duration()).then_some((&a.drive, a.seconds))
     }
 
     pub(crate) fn helicopter(&self) -> bool {
@@ -260,6 +272,7 @@ pub(crate) struct Muster {
     pub(super) vacancy: Option<usize>,
     // One entry per draft index, even for two identical cards.
     formations: Vec<Formation>,
+    layout: YardLayout,
     departures: Vec<Departure>,
     bays: Vec<Bay>,
     costs: [&'static [u32]; SLOT_NAMES.len()],
@@ -290,6 +303,7 @@ impl Muster {
             view: View::default(),
             vacancy: None,
             formations: Vec::with_capacity(deck.cards.len()),
+            layout: YardLayout::new(usize::from(division.faction != "sdf")),
             departures: Vec::new(),
             bays: parking(costs.map(<[u32]>::len)),
             costs,
@@ -367,15 +381,18 @@ impl Muster {
         // A replacement takes over this bay immediately, even if its
         // previous occupant was still on the road.
         self.formations[index].arrival = None;
-        let bay = self.formations[index];
-        if catalog().units[bay.card.unit].id == "support_fob" {
+        let bay = &self.formations[index];
+        if carrier_only && bay.card.transport.is_none() {
             return;
         }
+        let Some(drive) = self.layout.drive(bay, false) else {
+            return;
+        };
         // Stagger vehicles entering the same gate. Keep the line short
         // even during repeated double-clicks, with no delayed edits.
         let mut delay = 0_f32;
         for other in &self.formations {
-            if let Some(active) = other.arrival
+            if let Some(active) = &other.arrival
                 && !bay.helicopter()
                 && !other.helicopter()
                 && other.lane() == bay.lane()
@@ -387,6 +404,7 @@ impl Muster {
         self.formations[index].arrival = Some(Arrival {
             seconds: -delay.min(1.24).max(self.clearance(bay.center)),
             carrier_only,
+            drive: Arc::new(drive),
         });
     }
 
@@ -427,12 +445,17 @@ impl Muster {
 
     pub(crate) fn depart(&mut self, index: usize) {
         let bay = self.remove(index);
-        if catalog().units[bay.card.unit].id != "support_fob"
-            && bay
-                .arrival
-                .is_none_or(|a| a.seconds > 0. || (a.carrier_only && bay.passengers()))
+        if bay
+            .arrival
+            .as_ref()
+            .is_none_or(|a| a.seconds > 0. || (a.carrier_only && bay.passengers()))
+            && let Some(drive) = self.layout.drive(&bay, true)
         {
-            self.departures.push(Departure { bay, elapsed: 0. });
+            self.departures.push(Departure {
+                bay,
+                elapsed: 0.,
+                drive,
+            });
         }
     }
 
@@ -481,6 +504,33 @@ mod tests {
     }
 
     #[test]
+    fn a_behemoth_has_time_to_turn_at_its_configured_rate_in_both_directions() {
+        let unit = catalog()
+            .units
+            .iter()
+            .position(|u| u.id == "sdf_behemoth")
+            .unwrap();
+        let mut yard = mechanized(&[Card {
+            unit,
+            quantity: 1,
+            veterancy: 0,
+            transport: None,
+        }]);
+        yard.arrive(0, false);
+        // Its parked heading is 1.25 radians from the nearest gate axis.
+        let minimum = 1.25 / catalog().units[unit].turn_rate(0);
+        yard.advance(minimum - 0.01);
+        assert!(
+            yard.formations()[0].arrival.is_some(),
+            "tank parked faster than it can turn"
+        );
+        yard.settle();
+        yard.depart(0);
+        yard.advance(minimum - 0.01);
+        assert_eq!(yard.departures().len(), 1);
+    }
+
+    #[test]
     fn replacing_an_incoming_vehicle_does_not_queue_behind_itself() {
         let data = catalog();
         let logistics = |id| Card {
@@ -494,7 +544,7 @@ mod tests {
         yard.advance(0.1);
         yard.replace(0, logistics("support_truck_heavy"));
         yard.arrive(0, false);
-        assert_eq!(yard.formations()[0].arrival.unwrap().seconds, 0.);
+        assert_eq!(yard.formations()[0].arrival.as_ref().unwrap().seconds, 0.);
         yard.replace(0, logistics("support_fob"));
         yard.arrive(0, false);
         assert!(yard.formations()[0].arrival.is_none());
@@ -505,20 +555,22 @@ mod tests {
         let card = catalog().starters[0].cards[0];
         let mut yard = mechanized(&[card, card]);
         yard.arrive(0, false);
-        yard.advance(PARK + 0.6);
-        let first = yard.formations()[0];
-        let second = yard.formations()[1];
+        let park = yard.formations()[0].parking_time();
+        yard.advance(park + 0.6);
+        let first = yard.formations()[0].clone();
+        let second = yard.formations()[1].clone();
         yard.depart(0);
         assert_eq!(yard.formations(), &[second]);
-        let out = yard.departures()[0];
+        let out = &yard.departures()[0];
         assert_eq!(out.bay, first);
-        assert_eq!(out.remaining(), first.arrival.unwrap().seconds);
+        assert!((out.boarding_time() - 0.6).abs() < 0.001);
+        let remaining = out.remaining();
         yard.add(card);
         assert_ne!(yard.formations()[1].center, first.center);
         yard.depart(0);
         assert_eq!(yard.departures().len(), 2);
-        yard.advance(PARK + 0.7);
-        assert_eq!(yard.departures().len(), 1);
+        yard.advance(remaining + 0.1);
+        assert!(yard.departures().iter().all(|out| out.bay != first));
         yard.settle();
         assert!(yard.departures().is_empty());
         assert_eq!(yard.formations().len(), 1);
@@ -532,9 +584,12 @@ mod tests {
         yard.arrive(0, true);
         yard.advance(1.);
         yard.depart(0);
-        yard.advance(PARK - 1.);
-        assert!((yard.departures()[0].remaining() - (PARK + TRANSFER)).abs() < 0.001);
-        yard.advance(PARK + TRANSFER + 0.01);
+        let out = &yard.departures()[0];
+        let park = out.bay.parking_time();
+        let exit = out.drive.duration();
+        yard.advance(park - 1.);
+        assert!((yard.departures()[0].remaining() - (exit + TRANSFER)).abs() < 0.001);
+        yard.advance(exit + TRANSFER + 0.01);
         assert!(yard.departures().is_empty());
     }
 
@@ -572,7 +627,7 @@ mod tests {
         };
         let mut muster = mechanized(&[card, card]);
         let bay = muster.formations()[0].center;
-        let neighbour = muster.formations()[1];
+        let neighbour = muster.formations()[1].clone();
         card.transport = Some(id("sdf_scout_carrier"));
         card.veterancy = 1;
         muster.replace(0, card);
@@ -580,7 +635,7 @@ mod tests {
         assert_eq!(muster.formations()[0].card, card);
         card.transport = Some(id("sdf_grav_lander"));
         muster.replace(0, card);
-        let pad = muster.formations()[0];
+        let pad = &muster.formations()[0];
         assert_ne!(pad.center, bay);
         assert!(pad.helicopter());
         assert!(

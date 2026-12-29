@@ -77,12 +77,12 @@ impl Running {
 
 // Integrate backwards from the parked blade angle. Run at flight speed
 // until touchdown, then brake evenly over the last 0.6 seconds.
-fn rotor_phase(rate: f32, progress: f32) -> f32 {
-    // Outbound runs from -1 (parked) towards zero. Mirror the angle
-    // as well as the clock so the blades keep their original direction.
-    let left = 2.6 * (1. - progress.abs());
+fn rotor_phase(rate: f32, rotor_time: f32) -> f32 {
+    // Signed seconds from the parked pose keep the blade direction
+    // continuous regardless of the unit and route duration.
+    let left = rotor_time.abs();
     -rate
-        * progress.signum()
+        * rotor_time.signum()
         * if left < 0.6 {
             left * left / 1.2
         } else {
@@ -123,7 +123,7 @@ pub(super) fn loading(
         service: open,
         ..default()
     };
-    render(art, faction, id, root, action, 1., place)
+    render(art, faction, id, root, action, 0., place)
 }
 
 pub(super) fn draw(
@@ -132,7 +132,7 @@ pub(super) fn draw(
     id: usize,
     pose: Transform,
     (remaining, yaw): (f32, f32),
-    progress: f32,
+    rotor_time: f32,
     place: impl FnMut(usize, Transform),
 ) -> bool {
     // Turn the signed remaining distance in yard units into the local
@@ -143,7 +143,7 @@ pub(super) fn draw(
         turn: yaw,
         ..default()
     };
-    render(art, faction, id, root, action, progress, place)
+    render(art, faction, id, root, action, rotor_time, place)
 }
 
 fn render(
@@ -152,7 +152,7 @@ fn render(
     id: usize,
     root: Transform,
     action: models::Action,
-    progress: f32,
+    rotor_time: f32,
     mut place: impl FnMut(usize, Transform),
 ) -> bool {
     let Some(motor) = art.running.rigs.get(&(faction, id)) else {
@@ -178,7 +178,7 @@ fn render(
                 } else {
                     7.2
                 };
-                let phase = rotor_phase(speed, progress);
+                let phase = rotor_phase(speed, rotor_time);
                 if let Some(rotor) = rotor {
                     place(
                         *rotor,
@@ -258,7 +258,7 @@ fn moving_parts_depend_on_travel_and_rejoin_the_parked_model() {
             ));
             parts
         };
-        let parked = sample(0., 0., 1.);
+        let parked = sample(0., 0., 0.);
         let moving = sample(0.38, 0., 0.72);
         assert!(parked.len() > 1 && parked != moving, "{name}");
         if matches!(
@@ -269,7 +269,7 @@ fn moving_parts_depend_on_travel_and_rejoin_the_parked_model() {
         }
         if catalog().units[id].helicopter {
             assert_ne!(moving, sample(0.38, 0., -0.72));
-            assert_eq!(parked, sample(0., 0., -1.));
+            assert_eq!(parked, sample(0., 0., -0.));
         }
         let (vertices, lo, hi) = bounds(&parked);
         let (expected, min, max) = bounds(&[(pose.mesh, pose.pose)]);

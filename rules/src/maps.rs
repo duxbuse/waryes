@@ -132,6 +132,41 @@ pub fn scenery(index: usize) -> &'static Map {
     ART[index].get_or_init(|| read_scenery(index))
 }
 
+/// An empty, fully paved yard. Overlapping road widths let the ordinary
+/// pavement and clearance queries work unchanged throughout the preview.
+pub(crate) fn driving_yard() -> &'static Map {
+    static YARD: OnceLock<Map> = OnceLock::new();
+    YARD.get_or_init(|| {
+        let mut map = Map::read(
+            &atlas::Plate {
+                name: "Muster",
+                description: "",
+                // Leave room outside the gates for jet turn circles.
+                size: 4000,
+                flags: &[],
+                gates: [[(0, 0); 3]; 2],
+                route: &[],
+                lanes: &[],
+                water: &[],
+                relief: relief::Relief::HalfTurn(&[]),
+                groves: &[],
+                towns: &[],
+            },
+            None,
+        );
+        let half = map.size * 0.5;
+        let count = (map.size / HIGHWAY_WIDTH).ceil() as usize;
+        map.atlas_mut().roads = (0..=count)
+            .map(|i| {
+                let z = i as f32 * map.size / count as f32 - half;
+                [[-half, z], [half, z]]
+            })
+            .collect();
+        map.atlas_mut().graph = navigation::Graph::read(&map);
+        map
+    })
+}
+
 /// Water radii and centreline segments in atlas coordinates for map art.
 /// Orient a whole course north to south so bends retain their direction.
 pub fn watercourses(index: usize) -> impl Iterator<Item = (f32, [Point; 2])> {

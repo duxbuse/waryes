@@ -1416,11 +1416,11 @@ fn the_yard_tracks_only_accepted_edits_and_keeps_existing_groups() {
     assert_eq!(a.muster_area().width(), 722.);
     assert!(a.muster.formations().is_empty());
     a.change(Edit::DropCard(index)).unwrap();
-    let first = a.muster.formations()[0];
+    let first = a.muster.formations()[0].clone();
     assert_eq!(first.card.transport, Some(carrier));
     assert!(first.arrival.is_some());
     a.change(Edit::Rank(1)).unwrap();
-    assert_eq!(a.muster.formations(), &[first]);
+    assert_eq!(a.muster.formations(), std::slice::from_ref(&first));
     a.change(Edit::Replace).unwrap();
     assert_eq!(a.muster.formations()[0].center, first.center);
     assert_eq!(a.muster.formations()[0].card, a.choice);
@@ -1435,7 +1435,13 @@ fn the_yard_tracks_only_accepted_edits_and_keeps_existing_groups() {
     a.change(Edit::Formation(0)).unwrap();
     a.change(Edit::Remove).unwrap();
     assert_eq!(a.muster.formations(), &before[1..]);
-    a.muster.advance(first.duration() + 2.);
+    let end = a
+        .muster
+        .formations()
+        .iter()
+        .map(|bay| bay.duration() - bay.arrival.as_ref().unwrap().seconds)
+        .fold(0., f32::max);
+    a.muster.advance(end + 0.01);
     let parked = a.muster.formations().to_vec();
     assert!(parked.iter().all(|g| g.arrival.is_none()));
     a.change(Edit::Clone).unwrap();

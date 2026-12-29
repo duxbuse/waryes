@@ -14,6 +14,7 @@ mod marks;
 mod models;
 mod motion;
 mod muster;
+pub(crate) use muster::{YardDrive, YardLayout};
 mod occlusion;
 pub(super) mod outline;
 pub(crate) mod particles;

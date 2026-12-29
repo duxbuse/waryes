@@ -75,7 +75,7 @@ fn dropping_on_a_muster_formation_adds_a_card_and_does_not_replace_the_target() 
     g.armoury.change(Edit::Select(0)).unwrap();
     g.armoury.change(Edit::New).unwrap();
     g.armoury.change(Edit::Add).unwrap();
-    let first = g.armoury.muster.formations()[0];
+    let first = g.armoury.muster.formations()[0].clone();
     let source = hud::layout(&g)
         .into_iter()
         .find_map(|item| match item.action {
@@ -98,7 +98,7 @@ fn dropping_on_a_muster_formation_adds_a_card_and_does_not_replace_the_target() 
         let action = g.pointer(&mouse, false);
         if cancel {
             assert!(action.is_none());
-            assert_eq!(g.armoury.muster.formations(), &[first]);
+            assert_eq!(g.armoury.muster.formations(), std::slice::from_ref(&first));
         } else {
             assert!(action == Some(Action::Armoury(Edit::DropCard(source.0))));
             g.armoury.change(Edit::DropCard(source.0)).unwrap();

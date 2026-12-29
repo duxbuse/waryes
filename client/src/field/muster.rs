@@ -1,6 +1,7 @@
 //! Shared outdoor presentation of the current Armoury draft. The overview
 //! projects the very same parking positions the editor uses for picking.
 mod approach;
+pub(crate) use approach::road::YardDrive;
 mod camp;
 pub(super) mod march;
 mod running;
@@ -103,9 +104,50 @@ struct Parked {
 }
 
 fn group(gallery: &preview::Gallery, faction: usize, bay: &Formation) -> (Parked, Option<Parked>) {
+    arrange(bay, |id| gallery.parked(id, faction))
+}
+
+// The editor plans movement when a card changes, before the next draw.
+// Measure the same models in local chassis coordinates, without GPU assets.
+// Retain only their parking bounds for the lifetime of this draft.
+pub(crate) struct YardLayout {
+    faction: usize,
+    models: HashMap<usize, Model>,
+}
+
+impl YardLayout {
+    pub(crate) fn new(faction: usize) -> Self {
+        Self {
+            faction,
+            models: HashMap::new(),
+        }
+    }
+
+    pub(crate) fn drive(&mut self, bay: &Formation, outbound: bool) -> Option<YardDrive> {
+        let id = bay.card.transport.unwrap_or(bay.card.unit);
+        let data = &catalog().units[id];
+        if data.road == 0. || data.turn_deg_per_sec == 0 {
+            return None;
+        }
+        Some(YardDrive::plan(bay, self.parked(bay).pose, outbound))
+    }
+
+    fn parked(&mut self, bay: &Formation) -> Parked {
+        let (unit, ride) = arrange(bay, |id| {
+            *self.models.entry(id).or_insert_with(|| {
+                let data = &catalog().units[id];
+                let mesh = preview::miniature(self.faction, data);
+                Model::bake(mesh, models::classify(data), 1., &mut |_| id)
+            })
+        });
+        ride.unwrap_or(unit)
+    }
+}
+
+fn arrange(bay: &Formation, mut model: impl FnMut(usize) -> Model) -> (Parked, Option<Parked>) {
     let card = bay.card;
-    let mut main = gallery.parked(card.unit, faction);
-    let mut carrier = card.transport.map(|unit| gallery.parked(unit, faction));
+    let mut main = model(card.unit);
+    let mut carrier = card.transport.map(model);
     let unit = &catalog().units[card.unit];
     let mut lo = main.lo;
     let mut hi = main.hi;
@@ -366,11 +408,9 @@ fn the_armoury_shows_a_muster_even_before_inspection() {
         .resource_mut::<Game>()
         .settings
         .reduced_flashes = false;
-    app.world_mut()
-        .resource_mut::<Game>()
-        .armoury
-        .muster
-        .advance(3.);
+    let mut game = app.world_mut().resource_mut::<Game>();
+    let remaining = game.armoury.muster.departures()[0].remaining();
+    game.armoury.muster.advance(remaining + 0.01);
     assert_eq!(visible(&mut app), airborne_yard);
     app.world_mut().resource_mut::<Game>().room = Room::Home;
     app.update();
@@ -390,6 +430,7 @@ fn the_armoury_shows_a_muster_even_before_inspection() {
 #[test]
 fn every_parked_model_rests_inside_its_own_pick_rectangle() {
     use isle_rules::catalog::Card;
+    let mut layouts = [YardLayout::new(0), YardLayout::new(1)];
     let mut meshes = Vec::new();
     let (gallery, _) = preview::Gallery::new(|mesh| {
         meshes.push(mesh);
@@ -425,6 +466,16 @@ fn every_parked_model_rests_inside_its_own_pick_rectangle() {
                 let projected = bay.rect(area);
                 let mut footprints = Vec::new();
                 let (unit_pose, ride) = group(&gallery, faction, &bay);
+                let mover = ride.unwrap_or(unit_pose);
+                let root = mover.pose * gallery.normalization(mover.id, faction);
+                let parked = layouts[faction].parked(&bay).pose;
+                assert!(
+                    root.translation.abs_diff_eq(parked.translation, 0.0001),
+                    "{}",
+                    unit.id
+                );
+                assert!(root.rotation.abs_diff_eq(parked.rotation, 0.0001));
+                assert!(root.scale.abs_diff_eq(parked.scale, 0.0001));
                 for Parked { mesh, pose, .. } in std::iter::once(unit_pose).chain(ride) {
                     let mut ground = f32::INFINITY;
                     let mut footprint = Rect::EMPTY;
@@ -459,13 +510,15 @@ fn removing_a_card_keeps_its_formation_only_until_it_leaves() {
     editor.change(Edit::New).unwrap();
     editor.change(Edit::Add).unwrap();
     editor.muster.settle();
-    let parked = editor.muster.formations()[0];
+    let parked = editor.muster.formations()[0].clone();
     editor.change(Edit::Remove).unwrap();
     assert!(editor.muster.formations().is_empty());
     assert_eq!(editor.muster.departures()[0].bay, parked);
     editor.muster.advance(1.);
     assert_eq!(editor.muster.departures().len(), 1);
-    editor.muster.advance(5.);
+    editor
+        .muster
+        .advance(editor.muster.departures()[0].remaining() + 0.01);
     assert!(editor.muster.departures().is_empty());
 }
 
@@ -481,11 +534,11 @@ fn an_arrival_has_time_to_reach_the_yard_from_the_gate() {
     editor.change(Edit::Add).unwrap();
     editor.muster.advance(0.15);
     let pair = editor.muster.formations();
-    assert!(pair[0].arrival.unwrap().seconds > pair[1].arrival.unwrap().seconds);
-    let second = pair[1];
+    assert!(pair[0].arrival.as_ref().unwrap().seconds > pair[1].arrival.as_ref().unwrap().seconds);
+    let second = pair[1].clone();
     editor.change(Edit::Formation(0)).unwrap();
     editor.change(Edit::Remove).unwrap();
-    assert_eq!(editor.muster.formations(), &[second]);
+    assert_eq!(editor.muster.formations(), std::slice::from_ref(&second));
     editor.muster.advance(second.duration());
     assert!(editor.muster.formations()[0].arrival.is_none());
     editor.change(Edit::Remove).unwrap();

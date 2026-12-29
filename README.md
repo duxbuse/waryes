@@ -224,7 +224,9 @@ A **+** marks a space you can afford with the remaining activation points (AP). 
 
 Click a formation to select its card and highlight its roster entry. Double-click for a lower **Close-up**. Clicking a unit in the **Division roster** brings its formation into view at the current zoom and shows its rank and transport. If you have several copies, the current copy stays selected when it matches. Otherwise the first matching card is selected. A unit you haven’t added appears as a candidate and leaves the numbered selection in place.
 
-When you add a card, tanks turn off the access road and helicopters land on individual pads. Infantry on foot march in. Transported squads wait for their ride to park or touch down, then file out and form up. **Remove** frees the card and its activation points immediately. Troops on foot march out, passengers board their transport and vehicles leave the base. Enable **Reduce flashes** to skip arrivals and departures.
+When you add a card, tanks turn off the access road and helicopters land on individual pads. Infantry on foot march in. The yard uses the same movement rules as the battlefield, including road and flight speeds, turning, acceleration, braking and crew rank. A heavy tank takes longer to park than a skimmer. Transported squads wait for their ride to park or touch down, then file out and form up.
+
+**Remove** frees the card and its activation points immediately. Troops on foot march out, passengers board their transport and vehicles leave the base. Enable **Reduce flashes** to skip arrivals and departures.
 
 The yard fits every legal deck. In the 101st Airborne you can field up to **22 helicopters in a 37-card deck**, or **20 in a 38-card deck**, including lifts. The stock on each card still determines how many purchases you can make in battle.
 
@@ -570,9 +572,9 @@ Use `ISLE_SCENE=clarity` for a blocked attack, suppression, routing, an under-fi
 
 Use `ISLE_SCENE=spectacle` for seven staged combat stills at two zoom levels. Add `ISLE_MOVIE=1` to write 180 frames at 30 fps and a six-second stereo mix of effects and the fifth track in `spectacle.s16` at 48 kHz. Device output stays disabled.
 
-Use `ISLE_SCENE=muster-arrivals` with an empty `ISLE_SHOTS` directory to capture a mechanized squad, tank and helicopter joining a draft. The final two images show the most helicopters and the most cards the 101st Airborne can bring. Add `ISLE_MOVIE=1` for all 132 arrival frames at 24 fps.
+Use `ISLE_SCENE=muster-arrivals` with an empty `ISLE_SHOTS` directory to capture a mechanized squad, tank and helicopter joining a draft. Once all three have parked and the squad has dismounted, the final two images show the most helicopters and the most cards the 101st Airborne can bring. Add `ISLE_MOVIE=1` to record every arrival frame at 24 fps.
 
-Use `ISLE_SCENE=muster-departures` to watch a tank and two squads arrive, dismount and leave again by road and helicopter. Add `ISLE_MOVIE=1` for all 144 frames at 12 fps.
+Use `ISLE_SCENE=muster-departures` to watch a tank and two squads arrive and leave again by road and helicopter. Departures start half a second after everyone is in place. Capture ends half a second after the last vehicle leaves. Add `ISLE_MOVIE=1` to record every frame at 12 fps.
 
 Use `ISLE_SCENE=muster` with the playtest build and an empty `ISLE_SHOTS` directory for both factions, an empty yard, the first addition, a close-up and the Armoury tools.
 

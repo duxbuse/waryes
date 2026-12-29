@@ -15,7 +15,7 @@ mod deploy;
 mod estimate;
 pub(crate) mod feedback;
 mod movement;
-pub use movement::{TrackedTurn, WheelRoute};
+pub use movement::{DrivePreview, TrackedTurn, WheelRoute};
 pub(crate) mod rail;
 mod sites;
 pub(crate) mod smoke;

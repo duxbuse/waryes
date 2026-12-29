@@ -4,6 +4,8 @@ use Action::*;
 mod flight;
 pub(super) use flight::MissileWarning;
 mod pickup;
+mod preview;
+pub use preview::DrivePreview;
 pub(super) mod steering;
 pub use steering::WheelRoute;
 mod tow;

@@ -371,8 +371,8 @@ impl Armoury {
 
     fn center_selected(&mut self) {
         let area = self.muster_area();
-        let bay = self.muster.formations()[self.card];
-        self.muster.view.center_on(area, bay);
+        let bay = self.muster.formations()[self.card].clone();
+        self.muster.view.center_on(area, &bay);
     }
 
     fn matching_card(&self, unit: usize) -> Option<usize> {
@@ -655,11 +655,11 @@ impl Armoury {
                 };
                 let points = candidate.points()?;
                 if let Some(old) = self.draft.cards.get(id) {
-                    let before = self.muster.formations()[id];
+                    let before = self.muster.formations()[id].center;
                     self.muster.replace(id, self.choice);
                     if old.unit != self.choice.unit || old.transport != self.choice.transport {
                         let same_squad = old.unit == self.choice.unit
-                            && self.muster.formations()[id].center == before.center;
+                            && self.muster.formations()[id].center == before;
                         self.muster.arrive(id, same_squad);
                     }
                 } else {

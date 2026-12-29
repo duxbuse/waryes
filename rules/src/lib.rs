@@ -12,7 +12,9 @@ pub use battle::feedback::{
     ShotStage,
 };
 pub use battle::smoke::{GRENADE_RANGE, SmokeCanister, SmokeScreen, smoke_blocks};
-pub use battle::{AircraftFall, PendingCrash, PendingShell, PendingShot, TrackedTurn, WheelRoute};
+pub use battle::{
+    AircraftFall, DrivePreview, PendingCrash, PendingShell, PendingShot, TrackedTurn, WheelRoute,
+};
 pub mod catalog;
 pub mod maps;
 #[cfg(test)]
