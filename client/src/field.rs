@@ -423,11 +423,10 @@ fn pickup_axle(g: &Game, u: &Unit) -> Option<(Vec2, f32)> {
     Some((axle, Unit::TOW_SPACING))
 }
 
-// The driver backs the rear hitch onto the drawbar for the final truck
-// length. The simulation steers toward the gun as for boarding infantry.
-fn backing_axis(g: &Game, u: &Unit, p: Vec2) -> Option<Vec2> {
+// Point the coupling marker at the gun without changing the truck's heading.
+fn drawbar_direction(g: &Game, u: &Unit, p: Vec2) -> Option<Vec2> {
     let (axle, clearance) = pickup_axle(g, u)?;
-    let delta = p - axle;
+    let delta = axle - p;
     if delta.length_squared() >= (2. * clearance).powi(2) {
         return None;
     }
@@ -894,8 +893,7 @@ impl<'a> Painter<'a> {
         };
         // The crew can spend a while packing the gun after the truck
         // stops. Keep indicating the drawbar through this stationary phase.
-        let dir = backing_axis(self.g, u, p / self.g.scale())
-            .map(|axis| -axis)
+        let dir = drawbar_direction(self.g, u, p / self.g.scale())
             .or_else(|| travel.and_then(Vec2::try_normalize))
             .unwrap_or_else(|| Vec2::from_angle(u.heading));
         let step = dir * (5. * self.g.scale());
@@ -949,7 +947,7 @@ impl<'a> Painter<'a> {
         } else if !class.uses_icon(self.metres_per_pixel) {
             let radius = k * if flying { 1.5 } else { 1.08 };
             let base = self.bearing(u, p, body, radius);
-            let coupling = backing_axis(self.g, u, p / self.g.scale()).is_some();
+            let coupling = drawbar_direction(self.g, u, p / self.g.scale()).is_some();
             base.token(
                 &mut self.ink,
                 u,

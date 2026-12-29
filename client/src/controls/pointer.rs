@@ -197,15 +197,15 @@ impl Game {
         (self.gestures.dragging_box || a.distance(b) > 5.).then(|| Rect::from_corners(a, b))
     }
 
-    // A single ground unit uses the press as its destination and the
-    // release as a direction. Digging crews retain the wall gesture.
+    // A ground unit or helicopter uses the press as its destination and
+    // the release as a direction. Digging crews retain the wall gesture.
     fn facing_unit(&self) -> Option<&Unit> {
         if self.selected.len() != 1 || !matches!(self.mode, Mode::Move | Mode::Fast | Mode::Reverse)
         {
             return None;
         }
         self.controlled_selection().next().filter(|u| {
-            u.can_take_waypoint() && !u.can_fly() && u.orders.first() != Some(&Command::DigIn)
+            u.can_take_waypoint() && !u.plane() && u.orders.first() != Some(&Command::DigIn)
         })
     }
 
@@ -221,6 +221,8 @@ impl Game {
         let in_place = stroke.pressed_unit == Some(u.id);
         let origin = if in_place {
             u.pos
+        } else if u.can_fly() {
+            start.to_array()
         } else {
             self.map()
                 .nearby_ground(start.to_array())
@@ -399,19 +401,23 @@ impl Game {
     }
 
     pub(crate) fn order_caption(&self) -> (&'static str, bool) {
-        if self
-            .gestures
-            .stroke
-            .as_ref()
-            .is_some_and(|s| s.undeploy.is_some())
-        {
-            return ("Undeploy", true);
+        if let Some(stroke) = &self.gestures.stroke {
+            if stroke.undeploy.is_some() {
+                return ("Undeploy", true);
+            }
+            if let Some(u) = self.facing_unit()
+                && stroke.pressed_unit == Some(u.id)
+            {
+                let caption = if catalog().units[u.kind].wheeled() {
+                    "Drive to turn"
+                } else {
+                    "Turn in place"
+                };
+                return (caption, true);
+            }
         }
         if let Some(drag) = self.facing_preview() {
-            if drag.in_place {
-                return ("Turn in place", true);
-            }
-            if !self.map().walkable(drag.origin) {
+            if !self.eligible_command(drag.id, Command::Move(drag.origin)) {
                 return ("Blocked destination", false);
             }
             return (
@@ -425,16 +431,6 @@ impl Game {
         }
         if self.wall_direction().is_some() {
             return ("Face wall", true);
-        }
-        let single = self.facing_unit();
-        if let Some(u) = single
-            && self
-                .gestures
-                .stroke
-                .as_ref()
-                .is_some_and(|s| s.pressed_unit == Some(u.id))
-        {
-            return ("Turn in place", true);
         }
         let label = match self.held_intent() {
             Ok(Command::AttackGround(_)) => "Fire on ground",
@@ -1238,7 +1234,8 @@ fn right_click_transport_shows_both_sides_of_pickup_and_reports_boarding() {
     assert_eq!(g.unit(truck).unwrap().orders, [Command::Pickup(squad)]);
     assert!(shows(&g, "Picking up infantry"));
     g.selected = vec![truck, squad];
-    for _ in 0..3 * HZ {
+    // The truck starts at rest and the squad closes part of the 90 m gap.
+    for _ in 0..8 * HZ {
         g.sim.as_mut().unwrap().step();
         g.sync_frame();
         if g.unit(squad).unwrap().mounted == Some(truck) {

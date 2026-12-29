@@ -41,16 +41,20 @@ fn hint(icon: Icon, u: &Unit, allied: bool) -> (&'static str, String) {
             }
             ("Morale", text)
         }
-        Icon::Rank => (
-            "Veterancy",
-            format!(
+        Icon::Rank => {
+            let mut text = format!(
                 "Rank {}   ·   Aim time −{:.0}%\nTurn {:+.1}%\nMorale recovery {:+.0}%",
                 u.veterancy + 1,
                 100. - isle_rules::catalog::crew_time(100., u.veterancy),
                 (d.turn_factor(u.veterancy) - 1.) * 100.,
                 (d.recovery_factor(u.veterancy) - 1.) * 100.
-            ),
-        ),
+            );
+            if let Some(bonus) = drive_bonus(d, u.veterancy) {
+                text.push('\n');
+                text.push_str(&bonus);
+            }
+            ("Veterancy", text)
+        }
         Icon::Ammo if !allied => ("Ammunition", "Hidden for enemy units".into()),
         Icon::Ammo if d.supply_capacity > 0 => (
             "Supply points",
@@ -91,15 +95,32 @@ fn hint(icon: Icon, u: &Unit, allied: bool) -> (&'static str, String) {
                 ),
             )
         }
-        Icon::Speed if d.can_fly() => ("Cruise speed", format!("{} km/h in flight", d.road)),
-        Icon::Speed => (
-            "Road / field speed",
-            format!(
-                "Road {}  ·  Field {} km/h",
-                compact_number(d.road * d.speed_factor(u.veterancy)),
-                compact_number(d.speed * d.speed_factor(u.veterancy))
-            ),
-        ),
+        Icon::Speed => {
+            let (title, mut text) = if d.can_fly() {
+                ("Cruise speed", format!("{} km/h in flight", d.road))
+            } else {
+                let boost = d.speed_factor(u.veterancy);
+                (
+                    "Road / field speed",
+                    format!(
+                        "Road {}  ·  Field {} km/h",
+                        compact_number(d.road * boost),
+                        compact_number(d.speed * boost)
+                    ),
+                )
+            };
+            if let Some([acceleration, braking]) = drive_rates(d, u.veterancy) {
+                // A roster preview has no deployed unit or current speed.
+                if u.id != 0 {
+                    text.push_str(&format!(
+                        "\nCurrent speed {} km/h",
+                        compact_number(u.drive_speed * 3.6)
+                    ));
+                }
+                text.push_str(&format!("\n{acceleration}\n{braking}"));
+            }
+            (title, text)
+        }
         Icon::Armour => {
             let [f, s, r, t] = d.armor;
             (
@@ -807,6 +828,70 @@ mod tests {
             assert!(panel_at(&g, p) && hit(&g, p).is_none());
             g.cursor = Some(p);
             assert!(layout(&g).iter().any(|i| i.content == label));
+        }
+    }
+
+    #[test]
+    fn a_braking_vehicle_is_moving_until_it_comes_to_rest() {
+        let mut g = selected("sdf_bastion_mbt");
+        for (speed, label) in [(3., "Moving"), (0., "Holding")] {
+            g.view.state.units[0].drive_speed = speed;
+            assert!(layout(&g).iter().any(|i| i.content == label), "{label}");
+        }
+    }
+
+    #[test]
+    fn speed_tooltip_distinguishes_actual_travel_from_vehicle_ratings() {
+        for kind in [
+            "sdf_behemoth",
+            "sdf_grav_lander",
+            "sdf_trooper",
+            "sdf_nova_aa",
+        ] {
+            let mut g = selected(kind);
+            let u = &mut g.view.state.units[0];
+            let d = &catalog().units[u.kind];
+            u.drive_speed = 2.5;
+            let text = hint(Icon::Speed, u, true).1;
+            if d.acceleration_mps2 > 0. {
+                assert!(text.contains("Current speed 9 km/h"), "{kind} {text}");
+                assert!(text.contains(&format!("Acceleration {} m/s²", d.acceleration_mps2)));
+                assert!(text.contains(&format!("Braking {} m/s²", d.braking_mps2)));
+                u.id = 0;
+                assert!(!hint(Icon::Speed, u, true).1.contains("Current speed"));
+            } else {
+                assert!(!text.contains("Current speed") && !text.contains("m/s²"));
+            }
+        }
+    }
+
+    #[test]
+    fn speed_tooltip_and_rank_show_the_same_acceleration_and_braking_bonus() {
+        for (kind, rank, acceleration, braking, bonus) in [
+            ("vanguard_fortress_tank", 1, "3.9375", "6.3", "+5%"),
+            ("sdf_grav_lander", 2, "12.1", "16.5", "+10%"),
+        ] {
+            let mut g = selected(kind);
+            let u = &mut g.view.state.units[0];
+            u.veterancy = rank;
+            let speed = hint(Icon::Speed, u, true).1;
+            assert!(
+                speed.contains(&format!("Acceleration {acceleration} m/s²")),
+                "{speed}"
+            );
+            assert!(speed.contains(&format!("Braking {braking} m/s²")));
+            assert!(
+                hint(Icon::Rank, u, true)
+                    .1
+                    .contains(&format!("Acceleration & braking {bonus}"))
+            );
+        }
+        for kind in ["sdf_trooper", "sdf_nova_aa"] {
+            let mut g = selected(kind);
+            let u = &mut g.view.state.units[0];
+            u.veterancy = 2;
+            let rank = hint(Icon::Rank, u, true).1;
+            assert!(!rank.contains("Acceleration") && !rank.contains("braking"));
         }
     }
 

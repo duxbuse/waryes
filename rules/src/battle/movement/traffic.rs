@@ -47,7 +47,9 @@ impl State {
 
 pub(super) enum Step {
     Direct,
-    Pass(Point),
+    // Keep the tangent separate. At low speeds rounding the next position
+    // to a map coordinate can turn a diagonal into an axis-aligned step.
+    Pass { point: Point, axis: Vec2 },
     Wait,
     Arrived,
 }
@@ -55,6 +57,7 @@ pub(super) enum Step {
 struct Body {
     start: Vec2,
     end: Vec2,
+    destination: Vec2,
     id: u32,
     team: usize,
     radius: f32,
@@ -86,8 +89,9 @@ pub(in crate::battle) struct Traffic {
     by_x: Vec<usize>,
 }
 
-// Give a driver time to round the truck before trying a nearer opening.
-pub(super) const APPROACH_TIME: u32 = 12 * HZ;
+// A tank may have to turn around, brake for each corner, then line up
+// with a reserved spot. Keep that spot until it can round the truck.
+pub(super) const APPROACH_TIME: u32 = 30 * HZ;
 const LOOK: f32 = 40.;
 const PASS_MARGIN: f32 = 0.65;
 
@@ -132,7 +136,8 @@ impl State {
         let angle = (Vec2::from(u.pos) - center).to_angle();
         let gap = formation_spacing(u);
         let outer = range - 0.5;
-        let inner = (outer - 1.5 * gap).max(radius(u) + radius(target) + PASS_MARGIN);
+        let spacing = if u.data().tracked() { 1.25 } else { 1.5 };
+        let inner = (outer - spacing * gap).max(radius(u) + radius(target) + PASS_MARGIN);
         // Fill the inside first. On the rim, start opposite the approach
         // so later arrivals still have a clear lane. A lone unit stops near-side.
         let rim = if grouped { angle + PI } else { angle };
@@ -155,8 +160,11 @@ impl State {
             } else {
                 bearing
             };
+            // Search the nearer of each pair first so files approaching
+            // from opposite flanks don't cross in front of one another.
+            let side = if bearing >= start { 1 } else { -1 };
             if let Some(p) = std::iter::once(0)
-                .chain((1..=count / 2).flat_map(|n| [n, -n]))
+                .chain((1..=count / 2).flat_map(|n| [n * side, -n * side]))
                 .map(|n| (center + Vec2::from_angle(start + n as f32 * step) * r).to_array())
                 .find(|&p| {
                     p.iter().all(|v| v.abs() <= self.map().size * 0.5)
@@ -176,14 +184,18 @@ impl State {
         let center = Vec2::from(center);
         let to = Vec2::from(goal) - center;
         let from = Vec2::from(u.pos) - center;
-        // Leave clearance even where a chord cuts inside the approach arc.
-        let r = to.length() + formation_spacing(u) * 1.2;
+        // Keep the inner approach tight. For larger rings, swing wider
+        // to reduce the number of stops to pivot around the parked line.
+        let gap = formation_spacing(u);
+        let wide = u.data().tracked() && to.length() > 2. * gap;
+        let r = to.length() + gap * if wide { 2.5 } else { 1.2 };
         let turn = from.angle_to(to);
         let tangent = (r / from.length()).min(1.).acos();
         if u.can_fly() || turn.abs() < tangent + PI / 6. {
             return u.route_to(self.map(), goal);
         }
-        let steps = ((turn.abs() - tangent) / (PI / 5.)).ceil() as i32;
+        let arc = if u.data().tracked() { PI / 4. } else { PI / 5. };
+        let steps = ((turn.abs() - tangent) / arc).ceil() as i32;
         let mut path = vec![goal];
         for i in 0..=steps {
             let angle =
@@ -274,6 +286,7 @@ impl Traffic {
             bodies.push(Body {
                 start: u.pos.into(),
                 end: u.pos.into(),
+                destination: u.path.last().copied().unwrap_or(u.pos).into(),
                 id: u.id,
                 team: u.team,
                 radius: if grounded { radius(u) } else { 0. },
@@ -358,6 +371,24 @@ impl Traffic {
         }) && map.segment_open(u.pos, goal)
     }
 
+    // The curved step can differ from the requested passing tangent.
+    pub(super) fn clear_step(&self, u: &Unit, point: Point) -> bool {
+        self.clear_segment(u, u.pos, point)
+    }
+
+    pub(super) fn clear_segment(&self, u: &Unit, from: Point, point: Point) -> bool {
+        let pos = Vec2::from(from);
+        let motion = Vec2::from(point) - pos;
+        self.bodies.iter().all(|b| {
+            b.id == u.id
+                || b.team != u.team
+                || b.radius == 0.
+                || boarding(u) == Some(b.id)
+                || b.boarding == Some(u.id)
+                || clear(pos, motion, b, radius(u) + b.radius)
+        })
+    }
+
     pub(super) fn steer(&self, u: &Unit, map: &maps::Map, goal: Point, step: Point) -> Step {
         let pos = Vec2::from(u.pos);
         if matches!(u.orders.first(), Some(Garrison(_)))
@@ -399,6 +430,24 @@ impl Traffic {
         let motion = Vec2::from(step) - pos;
         let stride = motion.length();
         let mut blocker = None;
+        // A tracked vehicle must finish pivoting before it can pass.
+        // Supply slots are already reserved at close quarters. Using the
+        // full passing corridor there would keep vehicles outside the ring.
+        let passing =
+            u.data().tracked() && !matches!(u.orders.first(), Some(Resupply(_) | Refilling { .. }));
+        let lookahead = if passing {
+            // Check a hull width plus the passing margin. A longer tangent
+            // can run into the next lane after the tank has already cleared
+            // the blocker. When parking in a tight group, plan far enough
+            // ahead to get around the whole row.
+            let parking = neighbors
+                .clone()
+                .any(|b| b.destination.distance_squared(goal) < (2. * (r + b.radius)).powi(2));
+            let reach = if parking { LOOK * 0.5 } else { 2. * r + 3. };
+            (goal - pos).length().min(reach)
+        } else {
+            stride
+        };
         let mut closest = LOOK * LOOK;
         let mut direct = true;
         let mut covered = false;
@@ -427,7 +476,21 @@ impl Traffic {
             let occupied =
                 u.path.len() == 1 && (other.travel == Vec2::ZERO || other.end == goal) && near_goal;
             let close_to_goal =
-                destination && goal.distance_squared(pos) < (2. * gap + stride + 2.).powi(2);
+                destination && goal.distance_squared(pos) < (2. * gap + stride + 3.).powi(2);
+            // A wheeled convoy can run out of room to turn into a row of
+            // intermediate slots before anyone parks. Continue only from
+            // beside the ally occupying our slot, with another leg queued.
+            if destination
+                && near_body
+                && near_goal
+                && u.data().wheeled()
+                && u.orders.get(1).and_then(|a| a.waypoint()).is_some()
+                && goal.distance_squared(pos) < gap * gap
+                && goal.distance_squared(other.destination) < (gap * 2.).powi(2)
+                && map.segment_open(u.pos, goal.into())
+            {
+                return Step::Arrived;
+            }
             if occupied && destination {
                 if near_body {
                     return Step::Arrived;
@@ -444,7 +507,8 @@ impl Traffic {
             at_edge |= d2 <= (gap + stride + PASS_MARGIN).powi(2)
                 && ahead > 0.
                 && other.travel == Vec2::ZERO;
-            let blocked = !clear(pos, motion, other, gap);
+            let blocked = !clear(pos, motion, other, gap)
+                || lookahead > stride && !clear(pos, forward * lookahead, other, gap);
             direct &= !blocked;
             if d2 < closest
                 && (blocked
@@ -461,7 +525,25 @@ impl Traffic {
         }
         // A tight formation can also surround an empty slot before its
         // owner arrives. Finish at the edge if the approach is blocked.
-        if at_edge
+        if u.data().wheeled()
+            && parked_nearby > 0
+            && pos.distance_squared(goal) < 1.
+            && u.orders
+                .get(1)
+                .is_none_or(|order| !matches!(order, Face(_)))
+            && map.segment_open(u.pos, goal.into())
+        {
+            // A passing arc can end beside the parking mark with no
+            // clearance to circle back for the last fraction of a metre.
+            return Step::Arrived;
+        }
+        // A tracked vehicle planning a pivot sees a blocker before it
+        // reaches the hull. Keep closing on an empty slot until within
+        // two formation spacings, even if the passing corridor is full.
+        let pivot_blocked = passing
+            && closest < (2. * r + 3.).powi(2)
+            && (covered || pos.distance_squared(goal) < (2. * formation_spacing(u)).powi(2));
+        if (at_edge || pivot_blocked)
             && (covered || blocker.is_some() && parked_nearby >= 3)
             && map.segment_open(u.pos, goal.into())
         {
@@ -491,12 +573,25 @@ impl Traffic {
         let tangent = direction.perp() * side;
         let can_take = |axis: Vec2| {
             let q = pos + axis * stride;
+            // A pivot takes time. Reject tangents that would immediately
+            // demand a second pivot around the next hull.
+            if passing
+                && !neighbors
+                    .clone()
+                    .all(|b| clear(pos, axis * lookahead, b, r + b.radius))
+            {
+                return None;
+            }
             (neighbors
                 .clone()
                 .all(|b| clear(pos, q - pos, b, r + b.radius))
                 && map.segment_open(u.pos, q.into()))
-            .then_some(Step::Pass(q.into()))
+            .then_some(Step::Pass {
+                point: q.into(),
+                axis,
+            })
         };
+        let preferred = direction * cos + tangent * sin;
         // Look for a way out of a pocket only when the hulls are too
         // close to pass between. Including other rows can cause the
         // driver to alternate sides on every tick.
@@ -508,7 +603,16 @@ impl Traffic {
                         < (other.radius + b.radius + 2. * r).powi(2)
             })
         {
-            let reach = (goal - pos).length().min(20.);
+            // A tracked hull needs time to accelerate after pivoting.
+            // Keep the tangent when it clears every hull in the pocket.
+            if passing
+                && closest >= (r + other.radius).powi(2)
+                && preferred.dot(forward) >= -0.1
+                && let Some(step) = can_take(preferred)
+            {
+                return step;
+            }
+            let reach = (goal - pos).length().min(LOOK * 0.5);
             for turn in 1..12 {
                 let axis = Vec2::from_angle(turn as f32 * PI / 12.);
                 for sign in [1., -1.] {
@@ -525,6 +629,18 @@ impl Traffic {
         // Purchases and dismounts can start within an ally's clearance.
         // Peel away instead of pinning a squad behind its own transport.
         if closest < (r + other.radius).powi(2) {
+            // A wheeled pair leaving a shared reinforcement gate needs to
+            // hold opposite steering locks until the hulls have separated.
+            if u.data().wheeled() {
+                let away = if closest < 0.01 {
+                    forward.perp() * side
+                } else {
+                    -direction
+                };
+                if let Some(step) = can_take((forward + away).normalize_or(away)) {
+                    return step;
+                }
+            }
             for axis in [
                 forward + tangent * 0.5,
                 tangent - direction * 0.35,
@@ -537,7 +653,7 @@ impl Traffic {
             }
         }
         for axis in [
-            direction * cos + tangent * sin,
+            preferred,
             direction * cos - tangent * sin,
             tangent,
             -tangent,
@@ -551,6 +667,27 @@ impl Traffic {
         }
         if direct {
             return Step::Direct;
+        }
+        if passing {
+            for reach in [lookahead, 1., stride] {
+                for n in 0..=36 {
+                    for sign in [side, -side] {
+                        let axis = forward.rotate(Vec2::from_angle(sign * n as f32 * PI / 36.));
+                        let q = pos + axis * stride;
+                        if neighbors.clone().all(|b| {
+                            clear(pos, axis * reach, b, r + b.radius)
+                                && clear(pos, q - pos, b, r + b.radius)
+                        }) && map.segment_open(u.pos, q.into())
+                        {
+                            return Step::Pass {
+                                point: q.into(),
+                                axis,
+                            };
+                        }
+                    }
+                }
+            }
+            return Step::Wait;
         }
         // A second vehicle can close both tangents. Probe a bounded fan,
         // including a rear quarter, to let opposing traffic clear the jam.
@@ -846,7 +983,7 @@ mod tests {
             }
         ));
         let mut passed = false;
-        for _ in 0..20 * HZ {
+        for _ in 0..32 * HZ {
             let prev = [0, 1, 2].map(|i| s.units[i].pos);
             s.step();
             for (i, u) in s.units.iter().enumerate() {
@@ -880,8 +1017,12 @@ mod tests {
         let mut lateral = 0_f32;
         for _ in 0..10 * HZ {
             let (a, b) = (s.units[0].pos, s.units[1].pos);
+            let nose = glam::Vec2::from_angle(s.units[0].heading);
             s.step();
             let p = s.units[0].pos;
+            let motion = glam::Vec2::from(p) - glam::Vec2::from(a);
+            let forward = s.units[0].data().road_mps() * STEP;
+            assert!(nose.perp_dot(motion).abs() <= forward / 3. + 0.001);
             clearance = clearance.min(swept(a, b, p, s.units[1].pos));
             lateral = lateral.max(p[1].abs());
             if s.units[0].orders.is_empty() {
@@ -919,7 +1060,7 @@ mod tests {
             assert!(s.command(0, &[west], Move(start), false));
             let mut gap = f32::INFINITY;
             let mut span = 0_f32;
-            for _ in 0..20 * HZ {
+            for _ in 0..32 * HZ {
                 let (a, b) = (s.units[0].pos, s.units[1].pos);
                 s.step();
                 let (c, d) = (s.units[0].pos, s.units[1].pos);
@@ -953,7 +1094,7 @@ mod tests {
         assert!(s.command(0, &[mover], Reverse(end), true));
         let mut gap = f32::INFINITY;
         let mut visited = false;
-        for _ in 0..12 * HZ {
+        for _ in 0..30 * HZ {
             let p = s.units[1].pos;
             s.step();
             assert_eq!(s.units[0].pos, parked);
@@ -984,9 +1125,9 @@ mod tests {
         for id in [a, b] {
             assert!(s.command(0, &[id], Move(end), false));
         }
-        for _ in 0..14 * HZ {
+        for _ in 0..18 * HZ {
             s.step();
-            if s.tick >= HZ {
+            if s.tick >= 3 * HZ {
                 assert!(
                     distance(s.units[0].pos, s.units[1].pos) >= 8.,
                     "tick {} {:?} {:?}",
@@ -1017,7 +1158,7 @@ mod tests {
         busy.units[1].team = 1;
         busy.units[2].mounted = Some(5);
         busy.units[3].building = Some(0);
-        for _ in 0..9 * HZ {
+        for _ in 0..13 * HZ {
             s.advance_units();
             busy.advance_units();
             assert_eq!(s.units[0].pos, busy.units[0].pos);
@@ -1062,9 +1203,9 @@ mod tests {
         let mut clearance = f32::INFINITY;
         let mut time = std::time::Duration::ZERO;
         let mut prev = Vec::new();
-        // Some lanes run off the pavement. At 50 km/h the longest
-        // tank trip takes 40 seconds even without oncoming traffic.
-        for _ in 0..65 * HZ {
+        // Off-road tanks need 40 s in an empty lane, then additional
+        // time to pivot and accelerate past successive oncoming hulls.
+        for _ in 0..135 * HZ {
             prev.clear();
             prev.extend(s.units.iter().map(|u| u.pos));
             s.tick += 1;
@@ -1123,6 +1264,46 @@ mod tests {
     }
 
     #[test]
+    fn the_first_millimetre_of_a_pass_keeps_the_same_tangent_as_a_full_step() {
+        let mut s = road(0);
+        let id = add(&mut s, "sdf_bastion_mbt", [-9000., 0.]);
+        add(&mut s, "sdf_bastion_mbt", [-8980., 0.]);
+        let goal = [-8850., 0.];
+        assert!(s.command(0, &[id], Move(goal), false));
+        let tank = &s.units[0];
+        let traffic = Traffic::new(&s.units);
+        let tangent = |step| {
+            let next = [tank.pos[0] + step, 0.];
+            let super::Step::Pass { axis, .. } = traffic.steer(tank, s.map(), goal, next) else {
+                panic!("expected a passing tangent");
+            };
+            axis
+        };
+        let start = tangent(0.5 * tank.data().acceleration_mps2 * STEP * STEP);
+        assert_eq!(start, tangent(tank.data().road_mps() * STEP));
+        assert!((start.y.abs() * 20. - super::formation_spacing(tank)).abs() < 0.001);
+    }
+
+    #[test]
+    fn tank_rounds_a_parked_ally_between_occupied_lanes() {
+        let mut s = road(0);
+        let id = add(&mut s, "sdf_bastion_mbt", [-8927., 24.5]);
+        for y in [0., 26., 52.] {
+            add(&mut s, "sdf_bastion_mbt", [-8915., y]);
+        }
+        let end = [-8851., 26.];
+        assert!(s.command(0, &[id], Move(end), false));
+        for _ in 0..18 * HZ {
+            s.step();
+            check_clear_ground(&s);
+            if s.units[0].orders.is_empty() {
+                break;
+            }
+        }
+        assert_eq!(s.units[0].pos, end);
+    }
+
+    #[test]
     fn traffic_skips_an_unreachable_shared_road_node_only_with_a_clear_exit() {
         let mut s = road(1);
         for (pos, node) in [
@@ -1135,7 +1316,7 @@ mod tests {
             u.path = vec![node, goal];
             u.orders = vec![Fast(goal)];
         }
-        for _ in 0..5 * HZ {
+        for _ in 0..8 * HZ {
             let a = s.units[0].pos;
             let b = s.units[1].pos;
             s.step();
@@ -1157,7 +1338,7 @@ mod tests {
         let id = add(&mut s, "sdf_centurion_apc", [-2209.1033, -4.896]);
         let end = [0., 0.];
         assert!(s.command(0, &[id], Move(end), false));
-        for _ in 0..6 * HZ {
+        for _ in 0..20 * HZ {
             let p = s.units[2].pos;
             s.step();
             let q = s.units[2].pos;
@@ -1185,7 +1366,7 @@ mod tests {
         assert!(s.command(0, &[id], Move(center), false));
         assert!(s.command(0, &[id], Move(end), true));
         let mut nearest = f32::MAX;
-        for _ in 0..8 * HZ {
+        for _ in 0..33 * HZ {
             let start = s.units.last().unwrap().pos;
             s.step();
             let p = s.units.last().unwrap().pos;
@@ -1208,7 +1389,7 @@ mod tests {
         s.units[1].path = vec![parked, finish];
         s.units[1].orders = vec![Fast(finish)];
         let mut again = s.clone();
-        for _ in 0..11 * HZ {
+        for _ in 0..20 * HZ {
             let start = s.units[1].pos;
             s.step();
             again.step();
@@ -1242,7 +1423,7 @@ mod tests {
         let parked = add(&mut s, "sdf_bastion_mbt", gate);
         let seller = add(&mut s, "sdf_transport_truck", start);
         assert!(s.command(0, &[seller], Sell, false));
-        for _ in 0..2 * HZ {
+        for _ in 0..10 * HZ {
             s.step();
         }
         assert!(
@@ -1290,7 +1471,7 @@ mod tests {
         s.units[0].path = vec![bend.into(), street[4].into()];
         s.units[1].orders = vec![Move(street[7].into())];
         s.units[1].path = vec![street[6].into(), street[7].into()];
-        for _ in 0..5 * HZ {
+        for _ in 0..16 * HZ {
             let (a, b) = (s.units[0].pos, s.units[1].pos);
             s.step();
             let (c, d) = (s.units[0].pos, s.units[1].pos);

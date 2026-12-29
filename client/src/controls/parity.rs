@@ -1908,6 +1908,96 @@ fn single_unit_right_drag_anchors_the_move_and_queues_the_facing() {
 }
 
 #[test]
+fn helicopter_right_drag_sets_facing_over_water_but_planes_keep_formation_orders() {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    g.perform(Action::Vote);
+    let step = g.map().size / 100.;
+    let water = (-40..=40)
+        .flat_map(|x| (-40..=40).map(move |z| [x as f32 * step, z as f32 * step]))
+        .find(|&p| !g.map().ground(p))
+        .unwrap();
+    g.zoom = g.zoom_for_width(600.);
+    g.focus_point(water);
+    let p = g.project(water);
+    let q = g.project([water[0] + 70., water[1]]);
+    for name in ["sdf_nova_aa", "sdf_grav_lander"] {
+        let kind = catalog().units.iter().position(|u| u.id == name).unwrap();
+        let sim = g.sim.as_mut().unwrap();
+        sim.units = vec![Unit {
+            id: 1,
+            kind,
+            pos: [water[0] - 160., water[1]],
+            hp: catalog().units[kind].hp,
+            ..default()
+        }];
+        g.sync();
+        g.selected = vec![1];
+        g.mode = Mode::Reverse;
+        let mut mouse = ButtonInput::default();
+        mouse.press(MouseButton::Right);
+        g.cursor = Some(p);
+        g.pointer(&mouse, false);
+        mouse.clear();
+        g.cursor = Some(q);
+        g.pointer(&mouse, false);
+        if g.unit(1).unwrap().plane() {
+            assert!(g.facing_preview().is_none());
+            assert_eq!(g.formation_preview().len(), 1);
+            g.cancel_pointer();
+            continue;
+        }
+        assert_eq!(g.order_caption(), ("Reverse and face", true));
+        assert!(g.formation_preview().is_empty());
+        mouse.release(MouseButton::Right);
+        g.pointer(&mouse, false);
+        let orders = &g.unit(1).unwrap().orders;
+        let [
+            Command::Reverse(dest),
+            Command::Face(isle_rules::Facing::Heading(heading)),
+        ] = orders.as_slice()
+        else {
+            panic!("{orders:?}");
+        };
+        assert!(g.project(*dest).distance(p) < 1. && heading.abs() < 0.01);
+    }
+}
+
+#[test]
+fn wheeled_facing_caption_matches_the_press_and_drag() {
+    let mut g = Game::default();
+    g.launch(Room::Practice);
+    g.view.state.phase = Phase::Playing;
+    let pos = [-8000., 0.];
+    let kind = catalog()
+        .units
+        .iter()
+        .position(|u| u.id == "sdf_wheeled_apc_mk1")
+        .unwrap();
+    g.view.state.units = vec![Unit {
+        id: 1,
+        kind,
+        pos,
+        hp: 5.,
+        ..default()
+    }];
+    g.selected = vec![1];
+    g.zoom = g.zoom_for_width(500.);
+    g.focus_point(pos);
+    let p = g.project(pos);
+    let mut mouse = ButtonInput::default();
+    mouse.press(MouseButton::Right);
+    g.cursor = Some(p);
+    g.pointer(&mouse, false);
+    assert_eq!(g.order_caption(), ("Drive to turn", true));
+    mouse.clear();
+    g.cursor = Some(p + Vec2::Y * 90.);
+    g.pointer(&mouse, false);
+    assert!(g.facing_preview().unwrap().in_place);
+    assert_eq!(g.order_caption(), ("Drive to turn", true));
+}
+
+#[test]
 fn dragging_from_a_selected_tank_turns_it_in_place() {
     let mut g = opening();
     g.perform(Action::Vote);

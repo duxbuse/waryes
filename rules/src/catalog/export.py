@@ -7,6 +7,7 @@ Saved decks and starter sources use stable string IDs.
 
 import argparse
 import json
+import math
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -75,6 +76,26 @@ def generate():
 
     def unit(u):
         helicopter = u["category"] == "HEL" or "helicopter" in u["tags"]
+        turn_speed = u["speed"]["turnDegPerSec"]
+        assert type(turn_speed) is int and 0 <= turn_speed <= 360, u["id"]
+        assert (turn_speed > 0) == (u["speed"]["offRoad"] > 0), u["id"]
+        on_foot = u["canBeTransported"] and not u["transportCapacity"]
+        powered = (u["speed"]["offRoad"] > 0 and u["category"] not in ("AIR", "RAIL")
+                   and not on_foot and "towed" not in u["tags"])
+        rates = {}
+        for key, field in (("accelerationMps2", "acceleration_mps2"), ("brakingMps2", "braking_mps2")):
+            if powered:
+                value = u["speed"].get(key)
+                assert type(value) in (float, int) and math.isfinite(value) and value > 0, f"{u['id']} needs a positive {key}"
+                rates[field] = value
+            else:
+                assert key not in u["speed"], f"{u['id']} has no {key}"
+        radius = u["speed"].get("minTurnRadiusM")
+        if "wheeled" in u["tags"]:
+            assert "tracked" not in u["tags"] and turn_speed > 0, u["id"]
+            assert type(radius) is int and 0 < radius <= 65535, f"{u['id']} needs a positive minTurnRadiusM"
+        else:
+            assert radius is None, f"{u['id']} has no steering wheels"
         turret_speed = u["speed"].get("turretDegPerSec")
         if any(slot["turretMounted"] for slot in u["weapons"]):
             assert type(turret_speed) is int and turret_speed > 0, f"{u['id']} needs a positive turretDegPerSec"
@@ -84,7 +105,9 @@ def generate():
         return dict(
             id=u["id"], name=u["name"], category=u["category"], tags=u["tags"],
             cost=u["cost"], forward=u["forwardDeploy"], hp=u["health"],
-            road=u["speed"]["road"], speed=u["speed"]["offRoad"], rotation=u["speed"]["rotation"],
+            road=u["speed"]["road"], speed=u["speed"]["offRoad"], turn_deg_per_sec=turn_speed,
+            **rates,
+            **({"min_turn_radius_m": radius} if radius is not None else {}),
             **({"turret_deg_per_sec": turret_speed} if turret_speed is not None else {}),
             armor=[u["armor"][face] for face in ("front", "side", "rear", "top")],
             optics=u["optics"], stealth_rating=u["stealth"],

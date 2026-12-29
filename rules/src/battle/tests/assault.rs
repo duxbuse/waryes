@@ -94,6 +94,29 @@ fn pulling_away_or_suppressing_a_planter_spares_the_charge() {
 }
 
 #[test]
+fn jumps_and_close_attacks_turn_at_the_units_rated_speed() {
+    for (name, gap) in [("vanguard_jetpack_squad", 80.), ("vanguard_spur", 6.)] {
+        let mut s = encounter(name, "sdf_militia", gap);
+        lane(&mut s, gap, 100.);
+        s.units[0].heading = PI;
+        assert!(order(&mut s, 1, Action::Attack(2)));
+        s.step();
+        if s.units[0].close.flight_ticks > 0 {
+            s.step();
+        }
+        let u = &s.units[0];
+        if u.data().wheeled() {
+            assert_eq!(u.heading, PI, "a bike in contact cannot pivot");
+            continue;
+        }
+        assert!(
+            ((u.heading - PI).abs() - u.data().turn_rate(0) * STEP).abs() < 1e-5,
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn fast_move_jumps_again_after_five_seconds_and_finishes_the_route() {
     let mut s = encounter("vanguard_jetpack_squad", "sdf_militia", 6.);
     let end = lane(&mut s, 100., 380.);
@@ -145,7 +168,8 @@ fn bikes_pass_through_on_fast_move_or_lock_on_attack() {
     s.units[0].timers[0] = 99.;
     let mut pass = s.clone();
     assert!(order(&mut pass, 1, Action::Fast(end)));
-    advance(&mut pass, 5 * HZ);
+    // Include the run-up before the charge and braking after the pass.
+    advance(&mut pass, 6 * HZ);
     assert_eq!(pass.units[0].pos, end);
     assert_eq!(pass.units[1].hp, 11.);
     assert!(!pass.units[0].can_enter_building());

@@ -61,6 +61,72 @@ fn weapon_cadence_distinguishes_burst_spacing_from_reload() {
 }
 
 #[test]
+fn ground_vehicles_have_one_steering_profile_and_only_wheels_need_a_radius() {
+    let units = &catalog().units;
+    let unit = |id: &str| units.iter().find(|u| u.id == id).unwrap();
+    for u in units {
+        let rolling = u.speed > 0.
+            && !u.can_fly()
+            && !u.hovers()
+            && !u.towed()
+            && (!u.can_be_transported || u.capacity > 0)
+            && !u.id.contains("_walker")
+            && !u.id.starts_with("vanguard_exo_armor");
+        assert_eq!(u.tracked() || u.wheeled(), rolling, "{}", u.id);
+        assert!(!(u.tracked() && u.wheeled()), "{}", u.id);
+        assert_eq!(u.min_turn_radius_m() > 0., u.wheeled(), "{}", u.id);
+    }
+    assert!(unit("sdf_behemoth").tracked());
+    assert!(unit("sdf_centurion_apc").tracked());
+    assert!(unit("vanguard_heavy_ifv_mk1").tracked());
+    assert!(unit("vanguard_outrider").hovers());
+    assert!(unit("vanguard_scout_skimmer").hovers());
+    assert!(unit("sdf_grav_lander").hovers());
+    let bike = unit("vanguard_recon_bike").min_turn_radius_m();
+    let apc = unit("sdf_wheeled_apc_mk1").min_turn_radius_m();
+    let truck = unit("support_truck_heavy").min_turn_radius_m();
+    assert!(0. < bike && bike < apc && apc < truck);
+}
+
+#[test]
+fn motor_vehicles_and_helicopters_have_positive_acceleration_and_braking() {
+    for u in &catalog().units {
+        let powered = u.tracked()
+            || u.wheeled()
+            || u.hovers()
+            || u.id.contains("_walker")
+            || u.id.starts_with("vanguard_exo_armor");
+        for rate in [u.acceleration_mps2, u.braking_mps2] {
+            if powered {
+                assert!(rate.is_finite() && rate > 0., "{}", u.id);
+            } else {
+                assert_eq!(rate, 0., "{}", u.id);
+            }
+        }
+    }
+}
+
+#[test]
+fn heavier_vehicles_take_longer_to_reach_top_speed_and_stop() {
+    let unit = |id: &str| catalog().units.iter().find(|u| u.id == id).unwrap();
+    for (heavy, light) in [
+        ("sdf_behemoth", "sdf_bastion_mbt"),
+        ("sdf_bastion_mbt", "vanguard_hunter_tank"),
+        ("support_truck_heavy", "support_truck_small"),
+        ("vanguard_raven_hunter", "sdf_falcon_gunship_at"),
+    ] {
+        let (a, b) = (unit(heavy), unit(light));
+        for speed in [UnitType::road_mps, UnitType::field_mps] {
+            assert!(
+                speed(a) / a.acceleration_mps2 > speed(b) / b.acceleration_mps2
+                    && speed(a) / a.braking_mps2 > speed(b) / b.braking_mps2,
+                "{heavy} vs {light}"
+            );
+        }
+    }
+}
+
+#[test]
 fn aircraft_cruise_speeds_span_their_class_ranges() {
     for (helicopter, min, max) in [(true, 150., 350.), (false, 600., 1800.)] {
         let mut speeds = Vec::new();

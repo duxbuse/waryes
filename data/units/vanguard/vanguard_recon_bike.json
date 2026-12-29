@@ -7,7 +7,10 @@
   "speed": {
     "road": 208,
     "offRoad": 110,
-    "rotation": 12
+    "minTurnRadiusM": 3,
+    "accelerationMps2": 22,
+    "brakingMps2": 28,
+    "turnDegPerSec": 150
   },
   "armor": {
     "front": 5,
@@ -32,7 +35,7 @@
     }
   ],
   "category": "REC",
-  "tags": ["fast", "scout", "bike"],
+  "tags": ["wheeled", "fast", "scout", "bike"],
   "isCommander": false,
   "commanderAuraRadius": 0,
   "transportCapacity": 0,

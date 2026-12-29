@@ -621,6 +621,8 @@ pub fn read_view(bytes: &[u8]) -> Result<(State, Receipts)> {
                 && u.hp.is_finite()
                 && u.alive()
                 && u.heading.is_finite()
+                && u.drive_speed.is_finite()
+                && u.drive_speed >= 0.
                 && (0.0..=isle_rules::Unit::MAX_MORALE).contains(&u.morale)
                 && point(&u.pos)
                 && u.path.iter().all(point)

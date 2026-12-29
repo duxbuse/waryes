@@ -24,12 +24,14 @@ struct RouteKey {
     from: [u32; 2],
     to: [u32; 2],
     field_cost: u32,
-    prefer_roads: bool,
+    mover: usize,
+    rank: u32,
+    reverse: bool,
 }
 
 #[derive(Debug, Default)]
 pub(super) struct Graph {
-    route_costs: RwLock<HashMap<RouteKey, f32>>,
+    route_ticks: RwLock<HashMap<RouteKey, Option<u32>>>,
     tiles: Vec<Tile>,
     network: lanes::Network,
 }
@@ -62,7 +64,7 @@ impl Graph {
         Graph {
             tiles,
             network: lanes::Network::read(map),
-            route_costs: RwLock::default(),
+            route_ticks: RwLock::default(),
         }
     }
 }
@@ -120,41 +122,41 @@ impl Map {
         self.prefer_pavement(from, to, field_cost, direct)
     }
 
-    /// Equivalent metres at road speed on the actual ordered route. The map is
-    /// immutable. Reuse the geometry when several commanders, cards or HUD
-    /// frames ask about the same trip, but never cache live queue times.
-    pub(crate) fn reinforcement_cost(
+    /// Reuse the route and steering estimate across commanders and HUD frames.
+    /// Its duration depends on the vehicle and crew even at equal road speeds.
+    pub(crate) fn reinforcement_ticks(
         &self,
         from: Point,
         to: Point,
         field_cost: f32,
-        prefer_roads: bool,
-    ) -> f32 {
+        (mover, rank): (usize, u32),
+        reverse: bool,
+        estimate: impl FnOnce(&[Point]) -> Option<u32>,
+    ) -> Option<u32> {
         if self.damage.is_some() {
-            let path =
-                self.route_with_field_cost(from, to, if prefer_roads { field_cost } else { 1. });
-            return self.travel_cost(from, &path, field_cost);
+            return estimate(&self.route_with_field_cost(from, to, field_cost));
         }
         let key = RouteKey {
             from: from.map(f32::to_bits),
             to: to.map(f32::to_bits),
             field_cost: field_cost.to_bits(),
-            prefer_roads,
+            mover,
+            rank,
+            reverse,
         };
-        let cache = &self.graph.route_costs;
-        if let Some(&cost) = cache.read().unwrap().get(&key) {
-            return cost;
+        let cache = &self.graph.route_ticks;
+        if let Some(&ticks) = cache.read().unwrap().get(&key) {
+            return ticks;
         }
-        let path = self.route_with_field_cost(from, to, if prefer_roads { field_cost } else { 1. });
-        let cost = self.travel_cost(from, &path, field_cost);
+        let ticks = estimate(&self.route_with_field_cost(from, to, field_cost));
         let mut saved = cache.write().unwrap();
         // Arbitrary rally points and moving escorts should not grow the
         // per-map cache indefinitely.
         if saved.len() >= 4096 {
             saved.clear();
         }
-        saved.insert(key, cost);
-        cost
+        saved.insert(key, ticks);
+        ticks
     }
 
     /// Compare a legal route against the road network without repeating the

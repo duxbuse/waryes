@@ -7,7 +7,9 @@
   "speed": {
     "road": 123.5,
     "offRoad": 68,
-    "rotation": 8,
+    "accelerationMps2": 8,
+    "brakingMps2": 12,
+    "turnDegPerSec": 30,
     "turretDegPerSec": 30
   },
   "armor": {
@@ -33,7 +35,7 @@
     }
   ],
   "category": "TNK",
-  "tags": [],
+  "tags": ["tracked"],
   "isCommander": false,
   "commanderAuraRadius": 0,
   "transportCapacity": 0,

@@ -53,13 +53,18 @@
       "id": "sdf_armored_transport",
       "name": "Armored Transport",
       "category": "LOG",
-      "tags": [],
+      "tags": [
+        "wheeled"
+      ],
       "cost": 20,
       "forward": 0,
       "hp": 10,
       "road": 104,
       "speed": 55,
-      "rotation": 8,
+      "turn_deg_per_sec": 54,
+      "acceleration_mps2": 5.5,
+      "braking_mps2": 8.5,
+      "min_turn_radius_m": 8,
       "armor": [
         5,
         5,
@@ -92,7 +97,9 @@
       "hp": 10,
       "road": 91,
       "speed": 50,
-      "rotation": 8,
+      "turn_deg_per_sec": 24,
+      "acceleration_mps2": 4.5,
+      "braking_mps2": 7,
       "turret_deg_per_sec": 18,
       "armor": [
         65,
@@ -171,13 +178,17 @@
       "id": "sdf_bastion_commander",
       "name": "Bastion Command Tank",
       "category": "TNK",
-      "tags": [],
+      "tags": [
+        "tracked"
+      ],
       "cost": 300,
       "forward": 0,
       "hp": 24,
       "road": 78,
       "speed": 40,
-      "rotation": 40,
+      "turn_deg_per_sec": 30,
+      "acceleration_mps2": 4.5,
+      "braking_mps2": 7,
       "turret_deg_per_sec": 30,
       "armor": [
         14,
@@ -228,13 +239,17 @@
       "id": "sdf_bastion_mbt",
       "name": "Bastion Mbt",
       "category": "TNK",
-      "tags": [],
+      "tags": [
+        "tracked"
+      ],
       "cost": 120,
       "forward": 0,
       "hp": 32,
       "road": 91,
       "speed": 50,
-      "rotation": 8,
+      "turn_deg_per_sec": 30,
+      "acceleration_mps2": 5,
+      "braking_mps2": 8,
       "turret_deg_per_sec": 30,
       "armor": [
         20,
@@ -306,13 +321,17 @@
       "id": "sdf_bastion_mbt_hunter",
       "name": "Bastion Mbt Hunter",
       "category": "TNK",
-      "tags": [],
+      "tags": [
+        "tracked"
+      ],
       "cost": 145,
       "forward": 0,
       "hp": 28,
       "road": 91,
       "speed": 50,
-      "rotation": 8,
+      "turn_deg_per_sec": 24,
+      "acceleration_mps2": 5,
+      "braking_mps2": 8,
       "turret_deg_per_sec": 24,
       "armor": [
         180,
@@ -384,13 +403,17 @@
       "id": "sdf_bastion_mbt_rotary",
       "name": "Bastion Mbt Rotary",
       "category": "TNK",
-      "tags": [],
+      "tags": [
+        "tracked"
+      ],
       "cost": 140,
       "forward": 0,
       "hp": 28,
       "road": 91,
       "speed": 50,
-      "rotation": 8,
+      "turn_deg_per_sec": 30,
+      "acceleration_mps2": 5.5,
+      "braking_mps2": 8.5,
       "turret_deg_per_sec": 36,
       "armor": [
         180,
@@ -459,13 +482,17 @@
       "id": "sdf_bastion_mbt_siege",
       "name": "Bastion Mbt Siege",
       "category": "TNK",
-      "tags": [],
+      "tags": [
+        "tracked"
+      ],
       "cost": 140,
       "forward": 0,
       "hp": 36,
       "road": 91,
       "speed": 50,
-      "rotation": 8,
+      "turn_deg_per_sec": 20,
+      "acceleration_mps2": 4,
+      "braking_mps2": 6.5,
       "turret_deg_per_sec": 20,
       "armor": [
         200,
@@ -544,13 +571,17 @@
       "id": "sdf_behemoth",
       "name": "Behemoth",
       "category": "TNK",
-      "tags": [],
+      "tags": [
+        "tracked"
+      ],
       "cost": 450,
       "forward": 0,
       "hp": 42,
       "road": 91,
       "speed": 50,
-      "rotation": 8,
+      "turn_deg_per_sec": 15,
+      "acceleration_mps2": 3,
+      "braking_mps2": 5,
       "turret_deg_per_sec": 15,
       "armor": [
         300,
@@ -699,13 +730,17 @@
       "id": "sdf_centurion_apc",
       "name": "Centurion Mk.II Tracked IFV",
       "category": "INF",
-      "tags": [],
+      "tags": [
+        "tracked"
+      ],
       "cost": 35,
       "forward": 0,
       "hp": 18,
       "road": 91,
       "speed": 50,
-      "rotation": 8,
+      "turn_deg_per_sec": 42,
+      "acceleration_mps2": 6.5,
+      "braking_mps2": 9,
       "turret_deg_per_sec": 54,
       "armor": [
         17,
@@ -774,13 +809,17 @@
       "id": "sdf_centurion_mk1",
       "name": "Centurion Mk.I",
       "category": "INF",
-      "tags": [],
+      "tags": [
+        "tracked"
+      ],
       "cost": 30,
       "forward": 0,
       "hp": 12,
       "road": 71.5,
       "speed": 40,
-      "rotation": 8,
+      "turn_deg_per_sec": 45,
+      "acceleration_mps2": 6,
+      "braking_mps2": 9,
       "turret_deg_per_sec": 60,
       "armor": [
         7,
@@ -828,13 +867,17 @@
       "id": "sdf_centurion_mk3",
       "name": "Centurion Mk.III",
       "category": "INF",
-      "tags": [],
+      "tags": [
+        "tracked"
+      ],
       "cost": 40,
       "forward": 0,
       "hp": 20,
       "road": 65,
       "speed": 38,
-      "rotation": 8,
+      "turn_deg_per_sec": 36,
+      "acceleration_mps2": 4.5,
+      "braking_mps2": 7,
       "turret_deg_per_sec": 45,
       "armor": [
         20,
@@ -924,13 +967,18 @@
       "id": "sdf_cloudguard",
       "name": "Cloudguard Guided AA",
       "category": "AA",
-      "tags": [],
+      "tags": [
+        "wheeled"
+      ],
       "cost": 90,
       "forward": 0,
       "hp": 9,
       "road": 91,
       "speed": 48,
-      "rotation": 15,
+      "turn_deg_per_sec": 45,
+      "acceleration_mps2": 6,
+      "braking_mps2": 9,
+      "min_turn_radius_m": 8,
       "turret_deg_per_sec": 90,
       "armor": [
         15,
@@ -990,7 +1038,9 @@
       "hp": 4,
       "road": 160,
       "speed": 160,
-      "rotation": 8,
+      "turn_deg_per_sec": 120,
+      "acceleration_mps2": 13,
+      "braking_mps2": 18,
       "turret_deg_per_sec": 75,
       "armor": [
         3,
@@ -1039,13 +1089,18 @@
       "id": "sdf_command_rover",
       "name": "Command Rover",
       "category": "LOG",
-      "tags": [],
+      "tags": [
+        "wheeled"
+      ],
       "cost": 100,
       "forward": 0,
       "hp": 7,
       "road": 110.5,
       "speed": 55,
-      "rotation": 15,
+      "turn_deg_per_sec": 72,
+      "acceleration_mps2": 9,
+      "braking_mps2": 13,
+      "min_turn_radius_m": 6,
       "turret_deg_per_sec": 72,
       "armor": [
         6,
@@ -1099,7 +1154,7 @@
       "hp": 16,
       "road": 30,
       "speed": 25,
-      "rotation": 180,
+      "turn_deg_per_sec": 180,
       "armor": [
         0,
         0,
@@ -1155,7 +1210,7 @@
       "hp": 16,
       "road": 12,
       "speed": 10,
-      "rotation": 8,
+      "turn_deg_per_sec": 240,
       "armor": [
         0,
         0,
@@ -1232,7 +1287,7 @@
       "hp": 16,
       "road": 12,
       "speed": 10,
-      "rotation": 8,
+      "turn_deg_per_sec": 240,
       "armor": [
         0,
         0,
@@ -1306,7 +1361,9 @@
       "hp": 6,
       "road": 350,
       "speed": 350,
-      "rotation": 8,
+      "turn_deg_per_sec": 180,
+      "acceleration_mps2": 22,
+      "braking_mps2": 28,
       "turret_deg_per_sec": 90,
       "armor": [
         15,
@@ -1365,7 +1422,9 @@
       "hp": 6,
       "road": 350,
       "speed": 350,
-      "rotation": 8,
+      "turn_deg_per_sec": 180,
+      "acceleration_mps2": 22,
+      "braking_mps2": 28,
       "armor": [
         15,
         15,
@@ -1444,7 +1503,9 @@
       "hp": 6,
       "road": 350,
       "speed": 350,
-      "rotation": 8,
+      "turn_deg_per_sec": 180,
+      "acceleration_mps2": 22,
+      "braking_mps2": 28,
       "armor": [
         15,
         15,
@@ -1522,7 +1583,7 @@
       "hp": 5,
       "road": 7.8,
       "speed": 4,
-      "rotation": 4,
+      "turn_deg_per_sec": 24,
       "turret_deg_per_sec": 24,
       "armor": [
         10,
@@ -1593,7 +1654,7 @@
       "hp": 15,
       "road": 6.5,
       "speed": 3,
-      "rotation": 8,
+      "turn_deg_per_sec": 24,
       "turret_deg_per_sec": 24,
       "armor": [
         5,
@@ -1655,7 +1716,9 @@
       "hp": 4,
       "road": 150,
       "speed": 150,
-      "rotation": 8,
+      "turn_deg_per_sec": 90,
+      "acceleration_mps2": 11,
+      "braking_mps2": 15,
       "armor": [
         3,
         3,
@@ -1704,6 +1767,7 @@
       "name": "Horizon Radar AA",
       "category": "AA",
       "tags": [
+        "wheeled",
         "radar"
       ],
       "cost": 155,
@@ -1711,7 +1775,10 @@
       "hp": 8,
       "road": 78,
       "speed": 40,
-      "rotation": 15,
+      "turn_deg_per_sec": 36,
+      "acceleration_mps2": 4.5,
+      "braking_mps2": 7,
+      "min_turn_radius_m": 8,
       "turret_deg_per_sec": 90,
       "armor": [
         8,
@@ -1768,7 +1835,7 @@
       "hp": 8,
       "road": 8,
       "speed": 6,
-      "rotation": 8,
+      "turn_deg_per_sec": 180,
       "armor": [
         0,
         0,
@@ -1821,7 +1888,7 @@
       "hp": 8,
       "road": 8,
       "speed": 6,
-      "rotation": 8,
+      "turn_deg_per_sec": 180,
       "armor": [
         0,
         0,
@@ -1874,7 +1941,7 @@
       "hp": 8,
       "road": 8,
       "speed": 6,
-      "rotation": 8,
+      "turn_deg_per_sec": 180,
       "armor": [
         0,
         0,
@@ -1932,7 +1999,7 @@
       "hp": 8,
       "road": 8,
       "speed": 6,
-      "rotation": 8,
+      "turn_deg_per_sec": 180,
       "armor": [
         0,
         0,
@@ -1987,7 +2054,7 @@
       "hp": 8,
       "road": 8,
       "speed": 6,
-      "rotation": 8,
+      "turn_deg_per_sec": 180,
       "armor": [
         0,
         0,
@@ -2043,7 +2110,7 @@
       "hp": 5,
       "road": 7.8,
       "speed": 4,
-      "rotation": 4,
+      "turn_deg_per_sec": 30,
       "turret_deg_per_sec": 24,
       "armor": [
         6,
@@ -2111,7 +2178,7 @@
       "hp": 4,
       "road": 30,
       "speed": 25,
-      "rotation": 15,
+      "turn_deg_per_sec": 240,
       "armor": [
         0,
         0,
@@ -2170,7 +2237,7 @@
       "hp": 4,
       "road": 30,
       "speed": 25,
-      "rotation": 15,
+      "turn_deg_per_sec": 240,
       "armor": [
         0,
         0,
@@ -2230,7 +2297,7 @@
       "hp": 4,
       "road": 30,
       "speed": 25,
-      "rotation": 15,
+      "turn_deg_per_sec": 240,
       "armor": [
         0,
         0,
@@ -2289,7 +2356,7 @@
       "hp": 16,
       "road": 12,
       "speed": 10,
-      "rotation": 8,
+      "turn_deg_per_sec": 240,
       "armor": [
         0,
         0,
@@ -2342,7 +2409,7 @@
       "hp": 16,
       "road": 12,
       "speed": 10,
-      "rotation": 8,
+      "turn_deg_per_sec": 240,
       "armor": [
         0,
         0,
@@ -2397,7 +2464,7 @@
       "hp": 8,
       "road": 10,
       "speed": 8,
-      "rotation": 8,
+      "turn_deg_per_sec": 90,
       "armor": [
         0,
         0,
@@ -2484,7 +2551,7 @@
       "hp": 10,
       "road": 1550,
       "speed": 1550,
-      "rotation": 8,
+      "turn_deg_per_sec": 45,
       "armor": [
         20,
         20,
@@ -2541,7 +2608,7 @@
       "hp": 12,
       "road": 1550,
       "speed": 1550,
-      "rotation": 8,
+      "turn_deg_per_sec": 45,
       "armor": [
         20,
         20,
@@ -2598,7 +2665,7 @@
       "hp": 10,
       "road": 1450,
       "speed": 1450,
-      "rotation": 8,
+      "turn_deg_per_sec": 45,
       "armor": [
         20,
         20,
@@ -2674,7 +2741,7 @@
       "hp": 10,
       "road": 1300,
       "speed": 1300,
-      "rotation": 8,
+      "turn_deg_per_sec": 45,
       "armor": [
         20,
         20,
@@ -2749,7 +2816,7 @@
       "hp": 10,
       "road": 1550,
       "speed": 1550,
-      "rotation": 8,
+      "turn_deg_per_sec": 45,
       "armor": [
         20,
         20,
@@ -2825,7 +2892,7 @@
       "hp": 10,
       "road": 1350,
       "speed": 1350,
-      "rotation": 8,
+      "turn_deg_per_sec": 45,
       "armor": [
         20,
         20,
@@ -2905,7 +2972,7 @@
       "hp": 1,
       "road": 0,
       "speed": 0,
-      "rotation": 0,
+      "turn_deg_per_sec": 0,
       "armor": [
         0,
         0,
@@ -2962,7 +3029,7 @@
       "hp": 8,
       "road": 12,
       "speed": 10,
-      "rotation": 8,
+      "turn_deg_per_sec": 180,
       "armor": [
         0,
         0,
@@ -3031,13 +3098,18 @@
       "id": "sdf_scout_carrier",
       "name": "Scout Carrier",
       "category": "LOG",
-      "tags": [],
+      "tags": [
+        "wheeled"
+      ],
       "cost": 20,
       "forward": 0,
       "hp": 8,
       "road": 117,
       "speed": 60,
-      "rotation": 8,
+      "turn_deg_per_sec": 72,
+      "acceleration_mps2": 9,
+      "braking_mps2": 13,
+      "min_turn_radius_m": 6,
       "armor": [
         3,
         2,
@@ -3068,7 +3140,9 @@
       "hp": 15,
       "road": 84.5,
       "speed": 55,
-      "rotation": 8,
+      "turn_deg_per_sec": 90,
+      "acceleration_mps2": 9,
+      "braking_mps2": 13,
       "turret_deg_per_sec": 60,
       "armor": [
         20,
@@ -3122,7 +3196,7 @@
       "hp": 12,
       "road": 950,
       "speed": 950,
-      "rotation": 8,
+      "turn_deg_per_sec": 45,
       "armor": [
         40,
         40,
@@ -3219,7 +3293,7 @@
       "hp": 12,
       "road": 1050,
       "speed": 1050,
-      "rotation": 8,
+      "turn_deg_per_sec": 45,
       "armor": [
         40,
         40,
@@ -3318,7 +3392,9 @@
       "hp": 12,
       "road": 84.5,
       "speed": 45,
-      "rotation": 15,
+      "turn_deg_per_sec": 30,
+      "acceleration_mps2": 5.5,
+      "braking_mps2": 8,
       "turret_deg_per_sec": 120,
       "armor": [
         35,
@@ -3375,7 +3451,7 @@
       "hp": 6,
       "road": 8,
       "speed": 5,
-      "rotation": 15,
+      "turn_deg_per_sec": 120,
       "armor": [
         0,
         0,
@@ -3432,7 +3508,7 @@
       "hp": 6,
       "road": 10,
       "speed": 8,
-      "rotation": 8,
+      "turn_deg_per_sec": 180,
       "armor": [
         0,
         0,
@@ -3506,7 +3582,7 @@
       "hp": 24,
       "road": 15,
       "speed": 12,
-      "rotation": 8,
+      "turn_deg_per_sec": 240,
       "armor": [
         5,
         5,
@@ -3559,7 +3635,7 @@
       "hp": 24,
       "road": 15,
       "speed": 12,
-      "rotation": 8,
+      "turn_deg_per_sec": 240,
       "armor": [
         5,
         5,
@@ -3612,7 +3688,7 @@
       "hp": 24,
       "road": 15,
       "speed": 12,
-      "rotation": 8,
+      "turn_deg_per_sec": 240,
       "armor": [
         5,
         5,
@@ -3659,13 +3735,18 @@
       "id": "sdf_sunflare",
       "name": "Sunflare Heat AA",
       "category": "AA",
-      "tags": [],
+      "tags": [
+        "wheeled"
+      ],
       "cost": 115,
       "forward": 0,
       "hp": 7,
       "road": 130,
       "speed": 70,
-      "rotation": 15,
+      "turn_deg_per_sec": 72,
+      "acceleration_mps2": 10,
+      "braking_mps2": 14,
+      "min_turn_radius_m": 7,
       "turret_deg_per_sec": 105,
       "armor": [
         12,
@@ -3715,13 +3796,18 @@
       "id": "sdf_transport_truck",
       "name": "Transport Truck",
       "category": "LOG",
-      "tags": [],
+      "tags": [
+        "wheeled"
+      ],
       "cost": 20,
       "forward": 0,
       "hp": 10,
       "road": 120,
       "speed": 50,
-      "rotation": 8,
+      "turn_deg_per_sec": 45,
+      "acceleration_mps2": 6,
+      "braking_mps2": 9,
+      "min_turn_radius_m": 8,
       "armor": [
         0,
         0,
@@ -3754,7 +3840,9 @@
       "hp": 10,
       "road": 91,
       "speed": 50,
-      "rotation": 8,
+      "turn_deg_per_sec": 24,
+      "acceleration_mps2": 4.5,
+      "braking_mps2": 7,
       "turret_deg_per_sec": 18,
       "armor": [
         65,
@@ -3843,7 +3931,7 @@
       "hp": 16,
       "road": 15,
       "speed": 12,
-      "rotation": 8,
+      "turn_deg_per_sec": 240,
       "armor": [
         0,
         0,
@@ -3917,7 +4005,7 @@
       "hp": 16,
       "road": 15,
       "speed": 12,
-      "rotation": 8,
+      "turn_deg_per_sec": 240,
       "armor": [
         0,
         0,
@@ -3991,7 +4079,7 @@
       "hp": 16,
       "road": 15,
       "speed": 12,
-      "rotation": 8,
+      "turn_deg_per_sec": 240,
       "armor": [
         0,
         0,
@@ -4069,7 +4157,9 @@
       "hp": 10,
       "road": 78,
       "speed": 40,
-      "rotation": 6,
+      "turn_deg_per_sec": 20,
+      "acceleration_mps2": 3.5,
+      "braking_mps2": 5.5,
       "turret_deg_per_sec": 20,
       "armor": [
         65,
@@ -4127,13 +4217,18 @@
       "id": "sdf_wheeled_apc_mk1",
       "name": "Wheeled APC Mk.I",
       "category": "INF",
-      "tags": [],
+      "tags": [
+        "wheeled"
+      ],
       "cost": 15,
       "forward": 0,
       "hp": 10,
       "road": 104,
       "speed": 50,
-      "rotation": 8,
+      "turn_deg_per_sec": 72,
+      "acceleration_mps2": 8,
+      "braking_mps2": 11,
+      "min_turn_radius_m": 7,
       "turret_deg_per_sec": 72,
       "armor": [
         5,
@@ -4181,13 +4276,18 @@
       "id": "sdf_wheeled_apc_mk2",
       "name": "Wheeled APC Mk.II",
       "category": "INF",
-      "tags": [],
+      "tags": [
+        "wheeled"
+      ],
       "cost": 20,
       "forward": 0,
       "hp": 12,
       "road": 97.5,
       "speed": 45,
-      "rotation": 8,
+      "turn_deg_per_sec": 60,
+      "acceleration_mps2": 7,
+      "braking_mps2": 10,
+      "min_turn_radius_m": 7,
       "turret_deg_per_sec": 60,
       "armor": [
         7,
@@ -4256,13 +4356,18 @@
       "id": "sdf_wheeled_apc_mk3",
       "name": "Wheeled APC Mk.III",
       "category": "INF",
-      "tags": [],
+      "tags": [
+        "wheeled"
+      ],
       "cost": 20,
       "forward": 0,
       "hp": 14,
       "road": 91,
       "speed": 42,
-      "rotation": 8,
+      "turn_deg_per_sec": 54,
+      "acceleration_mps2": 6,
+      "braking_mps2": 9,
+      "min_turn_radius_m": 7,
       "turret_deg_per_sec": 54,
       "armor": [
         8,
@@ -4360,7 +4465,7 @@
       "hp": 24,
       "road": 0,
       "speed": 0,
-      "rotation": 5,
+      "turn_deg_per_sec": 0,
       "armor": [
         0,
         0,
@@ -4395,7 +4500,9 @@
       "hp": 6,
       "road": 225,
       "speed": 225,
-      "rotation": 5,
+      "turn_deg_per_sec": 120,
+      "acceleration_mps2": 13,
+      "braking_mps2": 18,
       "armor": [
         0,
         0,
@@ -4431,7 +4538,9 @@
       "hp": 8,
       "road": 190,
       "speed": 190,
-      "rotation": 5,
+      "turn_deg_per_sec": 90,
+      "acceleration_mps2": 9,
+      "braking_mps2": 13,
       "armor": [
         0,
         0,
@@ -4467,7 +4576,9 @@
       "hp": 4,
       "road": 260,
       "speed": 260,
-      "rotation": 5,
+      "turn_deg_per_sec": 150,
+      "acceleration_mps2": 18,
+      "braking_mps2": 24,
       "armor": [
         0,
         0,
@@ -4495,6 +4606,7 @@
       "name": "Medium Resupply Truck",
       "category": "LOG",
       "tags": [
+        "wheeled",
         "resupply"
       ],
       "cost": 55,
@@ -4502,7 +4614,10 @@
       "hp": 8,
       "road": 100,
       "speed": 50,
-      "rotation": 5,
+      "turn_deg_per_sec": 45,
+      "acceleration_mps2": 5.5,
+      "braking_mps2": 8,
+      "min_turn_radius_m": 10,
       "armor": [
         0,
         0,
@@ -4529,6 +4644,7 @@
       "name": "Heavy Resupply Truck",
       "category": "LOG",
       "tags": [
+        "wheeled",
         "resupply"
       ],
       "cost": 100,
@@ -4536,7 +4652,10 @@
       "hp": 10,
       "road": 85,
       "speed": 40,
-      "rotation": 5,
+      "turn_deg_per_sec": 36,
+      "acceleration_mps2": 4,
+      "braking_mps2": 6,
+      "min_turn_radius_m": 12,
       "armor": [
         0,
         0,
@@ -4563,6 +4682,7 @@
       "name": "Small Resupply Truck",
       "category": "LOG",
       "tags": [
+        "wheeled",
         "resupply"
       ],
       "cost": 35,
@@ -4570,7 +4690,10 @@
       "hp": 6,
       "road": 110,
       "speed": 60,
-      "rotation": 5,
+      "turn_deg_per_sec": 60,
+      "acceleration_mps2": 8,
+      "braking_mps2": 11,
+      "min_turn_radius_m": 9,
       "armor": [
         0,
         0,
@@ -4596,13 +4719,18 @@
       "id": "vanguard_apc",
       "name": "APC Mk.II",
       "category": "INF",
-      "tags": [],
+      "tags": [
+        "wheeled"
+      ],
       "cost": 20,
       "forward": 0,
       "hp": 12,
       "road": 123.5,
       "speed": 75,
-      "rotation": 8,
+      "turn_deg_per_sec": 60,
+      "acceleration_mps2": 9,
+      "braking_mps2": 13,
+      "min_turn_radius_m": 7,
       "turret_deg_per_sec": 60,
       "armor": [
         12,
@@ -4650,13 +4778,18 @@
       "id": "vanguard_apc_mk1",
       "name": "Wheeled APC Mk.I",
       "category": "INF",
-      "tags": [],
+      "tags": [
+        "wheeled"
+      ],
       "cost": 15,
       "forward": 0,
       "hp": 10,
       "road": 123.5,
       "speed": 75,
-      "rotation": 8,
+      "turn_deg_per_sec": 72,
+      "acceleration_mps2": 10,
+      "braking_mps2": 14,
+      "min_turn_radius_m": 7,
       "turret_deg_per_sec": 72,
       "armor": [
         8,
@@ -4704,13 +4837,18 @@
       "id": "vanguard_apc_mk3",
       "name": "APC Mk.III",
       "category": "INF",
-      "tags": [],
+      "tags": [
+        "wheeled"
+      ],
       "cost": 20,
       "forward": 0,
       "hp": 14,
       "road": 117,
       "speed": 69,
-      "rotation": 8,
+      "turn_deg_per_sec": 54,
+      "acceleration_mps2": 8,
+      "braking_mps2": 12,
+      "min_turn_radius_m": 7,
       "turret_deg_per_sec": 54,
       "armor": [
         14,
@@ -4808,7 +4946,9 @@
       "hp": 4,
       "road": 160,
       "speed": 160,
-      "rotation": 8,
+      "turn_deg_per_sec": 120,
+      "acceleration_mps2": 13,
+      "braking_mps2": 18,
       "turret_deg_per_sec": 75,
       "armor": [
         3,
@@ -4863,7 +5003,9 @@
       "hp": 7,
       "road": 104,
       "speed": 60,
-      "rotation": 8,
+      "turn_deg_per_sec": 72,
+      "acceleration_mps2": 11,
+      "braking_mps2": 15,
       "turret_deg_per_sec": 72,
       "armor": [
         8,
@@ -4917,7 +5059,7 @@
       "hp": 16,
       "road": 30,
       "speed": 25,
-      "rotation": 180,
+      "turn_deg_per_sec": 180,
       "armor": [
         0,
         0,
@@ -4970,7 +5112,9 @@
       "hp": 10,
       "road": 91,
       "speed": 50,
-      "rotation": 8,
+      "turn_deg_per_sec": 120,
+      "acceleration_mps2": 12,
+      "braking_mps2": 16,
       "armor": [
         40,
         40,
@@ -5023,7 +5167,9 @@
       "hp": 15,
       "road": 91,
       "speed": 50,
-      "rotation": 8,
+      "turn_deg_per_sec": 120,
+      "acceleration_mps2": 11,
+      "braking_mps2": 15,
       "armor": [
         50,
         50,
@@ -5070,13 +5216,17 @@
       "id": "vanguard_fortress_tank",
       "name": "Fortress Tank",
       "category": "TNK",
-      "tags": [],
+      "tags": [
+        "tracked"
+      ],
       "cost": 320,
       "forward": 0,
       "hp": 30,
       "road": 97.5,
       "speed": 54,
-      "rotation": 8,
+      "turn_deg_per_sec": 18,
+      "acceleration_mps2": 3.75,
+      "braking_mps2": 6,
       "turret_deg_per_sec": 18,
       "armor": [
         24,
@@ -5169,13 +5319,17 @@
       "id": "vanguard_heavy_ifv_mk1",
       "name": "Heavy IFV Mk.I",
       "category": "INF",
-      "tags": [],
+      "tags": [
+        "tracked"
+      ],
       "cost": 30,
       "forward": 0,
       "hp": 14,
       "road": 104,
       "speed": 58,
-      "rotation": 8,
+      "turn_deg_per_sec": 45,
+      "acceleration_mps2": 7.5,
+      "braking_mps2": 11,
       "turret_deg_per_sec": 48,
       "armor": [
         14,
@@ -5223,13 +5377,17 @@
       "id": "vanguard_heavy_ifv_mk2",
       "name": "Heavy IFV Mk.II",
       "category": "INF",
-      "tags": [],
+      "tags": [
+        "tracked"
+      ],
       "cost": 35,
       "forward": 0,
       "hp": 16,
       "road": 104,
       "speed": 58,
-      "rotation": 8,
+      "turn_deg_per_sec": 45,
+      "acceleration_mps2": 7,
+      "braking_mps2": 10.5,
       "turret_deg_per_sec": 48,
       "armor": [
         18,
@@ -5298,13 +5456,17 @@
       "id": "vanguard_heavy_ifv_mk3",
       "name": "Heavy IFV Mk.III",
       "category": "INF",
-      "tags": [],
+      "tags": [
+        "tracked"
+      ],
       "cost": 40,
       "forward": 0,
       "hp": 18,
       "road": 97.5,
       "speed": 57,
-      "rotation": 8,
+      "turn_deg_per_sec": 42,
+      "acceleration_mps2": 6.5,
+      "braking_mps2": 9.5,
       "turret_deg_per_sec": 45,
       "armor": [
         20,
@@ -5400,7 +5562,7 @@
       "hp": 10,
       "road": 12,
       "speed": 10,
-      "rotation": 8,
+      "turn_deg_per_sec": 180,
       "armor": [
         20,
         20,
@@ -5474,7 +5636,7 @@
       "hp": 10,
       "road": 12,
       "speed": 10,
-      "rotation": 8,
+      "turn_deg_per_sec": 180,
       "armor": [
         20,
         20,
@@ -5548,7 +5710,7 @@
       "hp": 10,
       "road": 12,
       "speed": 10,
-      "rotation": 8,
+      "turn_deg_per_sec": 180,
       "armor": [
         20,
         20,
@@ -5625,7 +5787,7 @@
       "hp": 10,
       "road": 12,
       "speed": 10,
-      "rotation": 8,
+      "turn_deg_per_sec": 180,
       "armor": [
         20,
         20,
@@ -5697,6 +5859,7 @@
       "name": "Hunter Command Tank",
       "category": "TNK",
       "tags": [
+        "tracked",
         "medium_tank"
       ],
       "cost": 190,
@@ -5704,7 +5867,9 @@
       "hp": 14,
       "road": 130,
       "speed": 75,
-      "rotation": 6,
+      "turn_deg_per_sec": 36,
+      "acceleration_mps2": 9,
+      "braking_mps2": 13,
       "turret_deg_per_sec": 36,
       "armor": [
         80,
@@ -5756,6 +5921,7 @@
       "name": "Hunter Tank",
       "category": "TNK",
       "tags": [
+        "tracked",
         "medium_tank"
       ],
       "cost": 90,
@@ -5763,7 +5929,9 @@
       "hp": 14,
       "road": 130,
       "speed": 75,
-      "rotation": 6,
+      "turn_deg_per_sec": 36,
+      "acceleration_mps2": 9,
+      "braking_mps2": 13,
       "turret_deg_per_sec": 36,
       "armor": [
         80,
@@ -5835,13 +6003,17 @@
       "id": "vanguard_hunter_tank_laser",
       "name": "Hunter Tank Laser",
       "category": "TNK",
-      "tags": [],
+      "tags": [
+        "tracked"
+      ],
       "cost": 140,
       "forward": 0,
       "hp": 16,
       "road": 123.5,
       "speed": 68,
-      "rotation": 8,
+      "turn_deg_per_sec": 30,
+      "acceleration_mps2": 8,
+      "braking_mps2": 12,
       "turret_deg_per_sec": 30,
       "armor": [
         160,
@@ -5898,7 +6070,7 @@
       "hp": 16,
       "road": 16,
       "speed": 13,
-      "rotation": 8,
+      "turn_deg_per_sec": 240,
       "armor": [
         20,
         20,
@@ -5972,7 +6144,7 @@
       "hp": 16,
       "road": 16,
       "speed": 13,
-      "rotation": 8,
+      "turn_deg_per_sec": 240,
       "armor": [
         20,
         20,
@@ -6049,7 +6221,7 @@
       "hp": 16,
       "road": 16,
       "speed": 13,
-      "rotation": 8,
+      "turn_deg_per_sec": 240,
       "armor": [
         20,
         20,
@@ -6126,7 +6298,7 @@
       "hp": 16,
       "road": 16,
       "speed": 13,
-      "rotation": 8,
+      "turn_deg_per_sec": 240,
       "armor": [
         20,
         20,
@@ -6200,7 +6372,7 @@
       "hp": 16,
       "road": 16,
       "speed": 13,
-      "rotation": 8,
+      "turn_deg_per_sec": 240,
       "armor": [
         20,
         20,
@@ -6274,7 +6446,7 @@
       "hp": 16,
       "road": 16,
       "speed": 13,
-      "rotation": 8,
+      "turn_deg_per_sec": 240,
       "armor": [
         20,
         20,
@@ -6348,7 +6520,7 @@
       "hp": 10,
       "road": 18,
       "speed": 15,
-      "rotation": 8,
+      "turn_deg_per_sec": 300,
       "armor": [
         20,
         20,
@@ -6425,7 +6597,7 @@
       "hp": 6,
       "road": 7.8,
       "speed": 4,
-      "rotation": 4,
+      "turn_deg_per_sec": 24,
       "turret_deg_per_sec": 20,
       "armor": [
         8,
@@ -6490,7 +6662,9 @@
       "hp": 16,
       "road": 104,
       "speed": 57,
-      "rotation": 8,
+      "turn_deg_per_sec": 60,
+      "acceleration_mps2": 8,
+      "braking_mps2": 12,
       "turret_deg_per_sec": 48,
       "armor": [
         100,
@@ -6565,7 +6739,9 @@
       "hp": 16,
       "road": 104,
       "speed": 57,
-      "rotation": 8,
+      "turn_deg_per_sec": 60,
+      "acceleration_mps2": 8,
+      "braking_mps2": 12,
       "turret_deg_per_sec": 45,
       "armor": [
         100,
@@ -6645,7 +6821,7 @@
       "hp": 10,
       "road": 30,
       "speed": 26,
-      "rotation": 8,
+      "turn_deg_per_sec": 360,
       "armor": [
         20,
         20,
@@ -6748,7 +6924,7 @@
       "hp": 10,
       "road": 30,
       "speed": 26,
-      "rotation": 8,
+      "turn_deg_per_sec": 360,
       "armor": [
         20,
         20,
@@ -6849,7 +7025,9 @@
       "hp": 4,
       "road": 150,
       "speed": 150,
-      "rotation": 8,
+      "turn_deg_per_sec": 90,
+      "acceleration_mps2": 11,
+      "braking_mps2": 15,
       "armor": [
         3,
         3,
@@ -6906,7 +7084,7 @@
       "hp": 5,
       "road": 7.8,
       "speed": 4,
-      "rotation": 4,
+      "turn_deg_per_sec": 30,
       "turret_deg_per_sec": 24,
       "armor": [
         6,
@@ -6974,7 +7152,7 @@
       "hp": 4,
       "road": 30,
       "speed": 25,
-      "rotation": 15,
+      "turn_deg_per_sec": 240,
       "armor": [
         0,
         0,
@@ -7033,7 +7211,7 @@
       "hp": 4,
       "road": 30,
       "speed": 25,
-      "rotation": 15,
+      "turn_deg_per_sec": 240,
       "armor": [
         0,
         0,
@@ -7093,7 +7271,7 @@
       "hp": 4,
       "road": 30,
       "speed": 25,
-      "rotation": 15,
+      "turn_deg_per_sec": 240,
       "armor": [
         0,
         0,
@@ -7147,6 +7325,7 @@
       "name": "Missile Tank",
       "category": "TNK",
       "tags": [
+        "tracked",
         "missile_tank",
         "anti_tank"
       ],
@@ -7155,7 +7334,9 @@
       "hp": 13,
       "road": 123.5,
       "speed": 70,
-      "rotation": 6,
+      "turn_deg_per_sec": 36,
+      "acceleration_mps2": 9,
+      "braking_mps2": 13,
       "turret_deg_per_sec": 45,
       "armor": [
         70,
@@ -7234,7 +7415,9 @@
       "hp": 4,
       "road": 182,
       "speed": 100,
-      "rotation": 10,
+      "turn_deg_per_sec": 120,
+      "acceleration_mps2": 18,
+      "braking_mps2": 24,
       "armor": [
         10,
         10,
@@ -7290,7 +7473,7 @@
       "hp": 5,
       "road": 12,
       "speed": 8,
-      "rotation": 8,
+      "turn_deg_per_sec": 90,
       "armor": [
         0,
         0,
@@ -7377,7 +7560,9 @@
       "hp": 8,
       "road": 350,
       "speed": 350,
-      "rotation": 8,
+      "turn_deg_per_sec": 180,
+      "acceleration_mps2": 18,
+      "braking_mps2": 24,
       "turret_deg_per_sec": 90,
       "armor": [
         60,
@@ -7436,7 +7621,9 @@
       "hp": 8,
       "road": 350,
       "speed": 350,
-      "rotation": 8,
+      "turn_deg_per_sec": 180,
+      "acceleration_mps2": 18,
+      "braking_mps2": 24,
       "armor": [
         60,
         60,
@@ -7535,7 +7722,9 @@
       "hp": 8,
       "road": 350,
       "speed": 350,
-      "rotation": 8,
+      "turn_deg_per_sec": 180,
+      "acceleration_mps2": 18,
+      "braking_mps2": 24,
       "armor": [
         60,
         60,
@@ -7638,7 +7827,7 @@
       "hp": 10,
       "road": 18,
       "speed": 15,
-      "rotation": 8,
+      "turn_deg_per_sec": 300,
       "armor": [
         10,
         10,
@@ -7686,6 +7875,7 @@
       "name": "Recon Bike",
       "category": "REC",
       "tags": [
+        "wheeled",
         "fast",
         "scout",
         "bike"
@@ -7695,7 +7885,10 @@
       "hp": 3,
       "road": 208,
       "speed": 110,
-      "rotation": 12,
+      "turn_deg_per_sec": 150,
+      "acceleration_mps2": 22,
+      "braking_mps2": 28,
+      "min_turn_radius_m": 3,
       "armor": [
         5,
         5,
@@ -7751,7 +7944,7 @@
       "hp": 4,
       "road": 16,
       "speed": 14,
-      "rotation": 8,
+      "turn_deg_per_sec": 180,
       "armor": [
         10,
         10,
@@ -7825,7 +8018,9 @@
       "hp": 8,
       "road": 149.5,
       "speed": 88,
-      "rotation": 8,
+      "turn_deg_per_sec": 120,
+      "acceleration_mps2": 14,
+      "braking_mps2": 19,
       "armor": [
         6,
         4,
@@ -7850,13 +8045,18 @@
       "id": "vanguard_skyguard",
       "name": "Skyguard Guided AA",
       "category": "AA",
-      "tags": [],
+      "tags": [
+        "wheeled"
+      ],
       "cost": 90,
       "forward": 0,
       "hp": 9,
       "road": 91,
       "speed": 48,
-      "rotation": 15,
+      "turn_deg_per_sec": 45,
+      "acceleration_mps2": 6,
+      "braking_mps2": 9,
+      "min_turn_radius_m": 8,
       "turret_deg_per_sec": 90,
       "armor": [
         15,
@@ -7909,6 +8109,7 @@
       "name": "Spur Assault Bike",
       "category": "INF",
       "tags": [
+        "wheeled",
         "assault_bike",
         "fast"
       ],
@@ -7917,7 +8118,10 @@
       "hp": 6,
       "road": 180,
       "speed": 90,
-      "rotation": 12,
+      "turn_deg_per_sec": 150,
+      "acceleration_mps2": 18,
+      "braking_mps2": 23,
+      "min_turn_radius_m": 3,
       "armor": [
         5,
         5,
@@ -8018,7 +8222,7 @@
       "hp": 7,
       "road": 1800,
       "speed": 1800,
-      "rotation": 8,
+      "turn_deg_per_sec": 45,
       "armor": [
         40,
         30,
@@ -8091,13 +8295,18 @@
       "id": "vanguard_storm_transport",
       "name": "Storm Wheeled APC",
       "category": "INF",
-      "tags": [],
+      "tags": [
+        "wheeled"
+      ],
       "cost": 15,
       "forward": 0,
       "hp": 12,
       "road": 143,
       "speed": 76,
-      "rotation": 8,
+      "turn_deg_per_sec": 72,
+      "acceleration_mps2": 10,
+      "braking_mps2": 14,
+      "min_turn_radius_m": 7,
       "turret_deg_per_sec": 72,
       "armor": [
         8,
@@ -8145,13 +8354,18 @@
       "id": "vanguard_supply_transport",
       "name": "Supply Transport",
       "category": "LOG",
-      "tags": [],
+      "tags": [
+        "wheeled"
+      ],
       "cost": 15,
       "forward": 0,
       "hp": 10,
       "road": 130,
       "speed": 73,
-      "rotation": 8,
+      "turn_deg_per_sec": 54,
+      "acceleration_mps2": 8,
+      "braking_mps2": 11,
+      "min_turn_radius_m": 8,
       "turret_deg_per_sec": 72,
       "armor": [
         4,
@@ -8205,7 +8419,9 @@
       "hp": 5,
       "road": 156,
       "speed": 120,
-      "rotation": 8,
+      "turn_deg_per_sec": 90,
+      "acceleration_mps2": 16,
+      "braking_mps2": 21,
       "turret_deg_per_sec": 72,
       "armor": [
         15,
@@ -8259,7 +8475,9 @@
       "hp": 5,
       "road": 156,
       "speed": 120,
-      "rotation": 8,
+      "turn_deg_per_sec": 90,
+      "acceleration_mps2": 16,
+      "braking_mps2": 21,
       "turret_deg_per_sec": 60,
       "armor": [
         15,
@@ -8316,7 +8534,9 @@
       "hp": 7,
       "road": 130,
       "speed": 70,
-      "rotation": 15,
+      "turn_deg_per_sec": 90,
+      "acceleration_mps2": 12,
+      "braking_mps2": 17,
       "turret_deg_per_sec": 105,
       "armor": [
         12,
@@ -8372,7 +8592,7 @@
       "hp": 8,
       "road": 1800,
       "speed": 1800,
-      "rotation": 8,
+      "turn_deg_per_sec": 45,
       "armor": [
         30,
         30,
@@ -8429,7 +8649,7 @@
       "hp": 10,
       "road": 1800,
       "speed": 1800,
-      "rotation": 8,
+      "turn_deg_per_sec": 45,
       "armor": [
         30,
         30,
@@ -8486,7 +8706,7 @@
       "hp": 8,
       "road": 1800,
       "speed": 1800,
-      "rotation": 8,
+      "turn_deg_per_sec": 45,
       "armor": [
         30,
         30,
@@ -8562,7 +8782,7 @@
       "hp": 8,
       "road": 1650,
       "speed": 1650,
-      "rotation": 8,
+      "turn_deg_per_sec": 45,
       "armor": [
         30,
         30,
@@ -8643,7 +8863,9 @@
       "hp": 12,
       "road": 84.5,
       "speed": 45,
-      "rotation": 15,
+      "turn_deg_per_sec": 30,
+      "acceleration_mps2": 5.5,
+      "braking_mps2": 8,
       "turret_deg_per_sec": 120,
       "armor": [
         35,
@@ -8700,7 +8922,9 @@
       "hp": 10,
       "road": 85,
       "speed": 52,
-      "rotation": 8,
+      "turn_deg_per_sec": 24,
+      "acceleration_mps2": 4.5,
+      "braking_mps2": 7,
       "turret_deg_per_sec": 20,
       "armor": [
         65,
@@ -8789,7 +9013,7 @@
       "hp": 12,
       "road": 600,
       "speed": 600,
-      "rotation": 8,
+      "turn_deg_per_sec": 45,
       "armor": [
         100,
         80,
@@ -8844,7 +9068,7 @@
       "hp": 12,
       "road": 600,
       "speed": 600,
-      "rotation": 8,
+      "turn_deg_per_sec": 45,
       "armor": [
         100,
         80,
@@ -8949,7 +9173,7 @@
       "hp": 6,
       "road": 8,
       "speed": 5,
-      "rotation": 15,
+      "turn_deg_per_sec": 120,
       "armor": [
         0,
         0,
@@ -8998,6 +9222,7 @@
       "name": "Zenith Radar AA",
       "category": "AA",
       "tags": [
+        "wheeled",
         "radar"
       ],
       "cost": 155,
@@ -9005,7 +9230,10 @@
       "hp": 8,
       "road": 78,
       "speed": 40,
-      "rotation": 15,
+      "turn_deg_per_sec": 36,
+      "acceleration_mps2": 4.5,
+      "braking_mps2": 7,
+      "min_turn_radius_m": 8,
       "turret_deg_per_sec": 90,
       "armor": [
         8,
@@ -9062,7 +9290,7 @@
       "hp": 32,
       "road": 200,
       "speed": 0,
-      "rotation": 0,
+      "turn_deg_per_sec": 0,
       "armor": [
         20,
         14,

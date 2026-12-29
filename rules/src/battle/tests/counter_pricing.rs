@@ -93,7 +93,7 @@ fn observers_restore_normal_or_guided_counter_battery_spread() {
 fn mobile_tracked_guns_can_survive_one_blind_light_battery_reply() {
     for pair in MATCHUPS {
         let mut destroyed = 0;
-        for seed in 1..=96 {
+        for seed in 1..=192 {
             let mut s = batteries(pair, 3000., seed);
             let [x, z] = s.units[0].pos;
             let remaining = s.units[1].ammo[0] - s.units[1].volley_size();
@@ -112,7 +112,9 @@ fn mobile_tracked_guns_can_survive_one_blind_light_battery_reply() {
             assert!(s.pending_shells.is_empty());
             destroyed += usize::from(s.index(1).is_none());
         }
-        assert!((5..=38).contains(&destroyed), "{pair:?}: {destroyed}/96");
+        // A gun now has to accelerate off the firing site. Keep at
+        // least 55% of the tracked guns alive across both seed batches.
+        assert!((10..=86).contains(&destroyed), "{pair:?}: {destroyed}/192");
     }
 }
 

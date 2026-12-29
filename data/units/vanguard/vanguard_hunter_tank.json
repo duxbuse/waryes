@@ -7,7 +7,9 @@
   "speed": {
     "road": 130,
     "offRoad": 75,
-    "rotation": 6,
+    "accelerationMps2": 9,
+    "brakingMps2": 13,
+    "turnDegPerSec": 36,
     "turretDegPerSec": 36
   },
   "armor": {
@@ -39,7 +41,7 @@
     }
   ],
   "category": "TNK",
-  "tags": ["medium_tank"],
+  "tags": ["tracked", "medium_tank"],
   "isCommander": false,
   "commanderAuraRadius": 0,
   "transportCapacity": 0,

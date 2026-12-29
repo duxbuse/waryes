@@ -8,7 +8,10 @@
   "speed": {
     "road": 180,
     "offRoad": 90,
-    "rotation": 12
+    "minTurnRadiusM": 3,
+    "accelerationMps2": 18,
+    "brakingMps2": 23,
+    "turnDegPerSec": 150
   },
   "armor": {
     "front": 5,
@@ -45,6 +48,7 @@
   ],
   "category": "INF",
   "tags": [
+    "wheeled",
     "assault_bike",
     "fast"
   ],

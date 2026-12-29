@@ -5,7 +5,7 @@
   "tags": [],
   "cost": 0,
   "health": 32,
-  "speed": { "road": 200, "offRoad": 0, "rotation": 0 },
+  "speed": { "road": 200, "offRoad": 0, "turnDegPerSec": 0 },
   "armor": { "front": 20, "side": 14, "rear": 8, "top": 4 },
   "optics": "Poor",
   "stealth": "None",

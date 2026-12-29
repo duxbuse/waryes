@@ -12,7 +12,7 @@ pub use battle::feedback::{
     ShotStage,
 };
 pub use battle::smoke::{GRENADE_RANGE, SmokeCanister, SmokeScreen, smoke_blocks};
-pub use battle::{AircraftFall, PendingCrash, PendingShell, PendingShot};
+pub use battle::{AircraftFall, PendingCrash, PendingShell, PendingShot, TrackedTurn, WheelRoute};
 pub mod catalog;
 pub mod maps;
 #[cfg(test)]
@@ -295,9 +295,23 @@ pub struct Unit {
     pub kind: usize,
     pub card: usize,
     pub pos: Point,
+    /// Current speed of a powered chassis, in metres per second.
+    #[serde(default)]
+    pub drive_speed: f32,
+    /// Direction of momentum, retained while braking after a stop or redirect.
+    #[serde(skip)]
+    pub drive_bearing: f32,
+    #[serde(skip)]
+    pub braking: bool,
     /// Fraction of the last movement step lost to rounding. Host simulation only.
     #[serde(skip)]
     pub movement_residual: Point,
+    /// Current curvature-constrained leg, private to the simulation.
+    #[serde(skip)]
+    pub wheel_route: Option<Box<WheelRoute>>,
+    /// A tracked driver's decision to roll or pivot for this approach.
+    #[serde(skip)]
+    pub tracked_turn: Option<TrackedTurn>,
     /// Actual displacement last tick, for leading a moving contact.
     #[serde(skip)]
     pub last_step: Point,

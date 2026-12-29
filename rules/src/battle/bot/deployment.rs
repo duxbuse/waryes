@@ -143,9 +143,17 @@ mod tests {
         }
         for (id, start) in tanks {
             let tank = &s.units[s.index(id).unwrap()];
+            // A start from rest covers half the full-speed distance during the ramp.
+            let field = tank.data().field_mps();
+            let ramp = field / tank.data().acceleration(tank.veterancy);
             assert!(
-                distance(start, tank.pos) > 30. * tank.data().field_mps(),
+                distance(start, tank.pos) > (30. - ramp * 0.5) * field,
                 "tank {id} gained no ground from its road start"
+            );
+            assert!(
+                tank.drive_speed >= field,
+                "tank {id} reached {} m/s",
+                tank.drive_speed
             );
         }
     }

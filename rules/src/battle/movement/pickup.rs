@@ -1,6 +1,7 @@
 //! A single Mount request can put both units in motion. Each participant
 //! moves on its own turn, using the usual speed, terrain and traffic checks.
 use super::*;
+use glam::Vec2;
 use std::collections::{HashMap, VecDeque};
 
 impl Unit {
@@ -153,6 +154,7 @@ impl State {
             carrier.orders.insert(0, action);
         }
         carrier.path.clear();
+        carrier.wheel_route = None;
         carrier.movement_residual = [0.; 2];
         if waiting || path.is_empty() {
             return;
@@ -185,6 +187,29 @@ impl State {
             return;
         }
         let gap = distance(carrier.pos, squad.pos);
+        // The squad walks towards us while we brake. Stop at contact
+        // instead of driving at the squad's previous location until it
+        // boards a truck still travelling at road speed.
+        if carrier.drive_speed > 0. {
+            let axis = Vec2::from_angle(carrier.drive_bearing);
+            let offset = Vec2::from(squad.pos) - Vec2::from(carrier.pos);
+            let seconds = carrier.drive_speed / carrier.data().braking(carrier.veterancy);
+            let closing = (-Vec2::from(squad.last_step).dot(axis) / STEP).max(0.);
+            let runout = (0.5 * carrier.drive_speed + closing) * seconds;
+            if gap < BOARDING_RANGE
+                || gap <= BOARDING_RANGE + runout
+                    && offset.dot(axis) > 0.
+                    && axis.perp_dot(offset).abs() < BOARDING_RANGE
+            {
+                let map = self.map().clone();
+                let carrier = &mut self.units[j];
+                carrier.wheel_route = None;
+                carrier.tracked_turn = None;
+                carrier.movement_residual = [0.; 2];
+                carrier.brake(&map, traffic);
+                return;
+            }
+        }
         if gap < BOARDING_RANGE {
             return;
         }
@@ -194,16 +219,36 @@ impl State {
             self.next_order(j);
             return;
         }
+        let mut reverse = false;
         if carrier.can_fly()
             || gap <= carrier.data().road_mps() && map.segment_open(carrier.pos, squad.pos)
         {
-            // Traffic can push the pair onto different tracks. Steer to
-            // the live squad through the last second of the approach.
             let pos = squad.pos;
-            self.units[j].path.truncate(1);
-            self.units[j].path[0] = pos;
+            let wheeled = carrier.data().wheeled();
+            if wheeled {
+                let offset = Vec2::from(pos) - Vec2::from(carrier.pos);
+                let nose = Vec2::from_angle(carrier.heading);
+                let lateral = nose.perp_dot(offset).abs();
+                // Inside either steering circle the driver would have to
+                // loop away. Let the crew close the last few metres on foot.
+                if gap * gap < 2. * carrier.data().min_turn_radius_m() * lateral {
+                    let stop = carrier.pos;
+                    let path = &mut self.units[i].path;
+                    path.clear();
+                    path.push(stop);
+                    return;
+                }
+                // Back up to a nearby squad or tow hook behind the truck.
+                reverse = nose.dot(offset) < 0.;
+            }
+            // A small change to the meeting point does not warrant
+            // abandoning a steering arc already within boarding range.
+            if !wheeled || distance(carrier.path[0], pos) >= BOARDING_RANGE {
+                self.units[j].path.truncate(1);
+                self.units[j].path[0] = pos;
+            }
         }
-        self.units[j].drive(map, false, traffic);
+        self.units[j].drive(map, reverse, traffic);
     }
 }
 

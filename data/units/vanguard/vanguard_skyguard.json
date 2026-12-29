@@ -7,7 +7,10 @@
   "speed": {
     "road": 91,
     "offRoad": 48,
-    "rotation": 15,
+    "minTurnRadiusM": 8,
+    "accelerationMps2": 6,
+    "brakingMps2": 9,
+    "turnDegPerSec": 45,
     "turretDegPerSec": 90
   },
   "armor": {
@@ -35,7 +38,7 @@
     }
   ],
   "category": "AA",
-  "tags": [],
+  "tags": ["wheeled"],
   "isCommander": false,
   "commanderAuraRadius": 0,
   "transportCapacity": 0,

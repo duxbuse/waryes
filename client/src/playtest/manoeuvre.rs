@@ -95,26 +95,27 @@ fn drive(
     let point = match frame {
         9..=27 => Some(line(ROAD_X + 35., (frame - 9) as f32 / 18.)),
         49..=50 => Some([ROAD_X + 85., -14.]),
-        327..=345 => Some(line(ROAD_X - 47., (frame - 327) as f32 / 18.)),
+        // Wait for the two off-road tanks to brake at the forward line.
+        351..=369 => Some(line(ROAD_X - 47., (frame - 351) as f32 / 18.)),
         _ => None,
     };
     g.cursor = point.map(|p| g.project(p));
     match frame {
         0 => g.paused = false,
         9 => mouse.press(Right),
-        27 | 50 | 345 => mouse.release(Right),
+        27 | 50 | 369 => mouse.release(Right),
         44 => g.perform(Action::Select(drill.ids[1])),
         49 => {
             keys.press(KeyCode::ShiftLeft);
             mouse.press(Right);
         }
         51 => keys.release(KeyCode::ShiftLeft),
-        323 => g.selected = drill.ids.to_vec(),
-        327 => {
+        347 => g.selected = drill.ids.to_vec(),
+        351 => {
             keys.press(KeyCode::KeyR);
             mouse.press(Right);
         }
-        346 => keys.release(KeyCode::KeyR),
+        370 => keys.release(KeyCode::KeyR),
         _ => {}
     }
 }
@@ -161,13 +162,13 @@ fn drill_commits_the_preview_and_queues_a_single_tank_before_reversing() {
             26 => assert_eq!(g.formation_preview().len(), 3),
             27 => assert!(matches!(a.orders.first(), Some(Command::Move(_)))),
             50 => assert_eq!([a, b, c].map(|u| u.orders.len()), [1, 2, 1]),
-            322 => assert!(
+            346 => assert!(
                 a.pos[0] > ROAD_X + 30. && b.pos[0] > a.pos[0],
                 "{:?}, {:?}",
                 a.pos,
                 b.pos
             ),
-            345 => assert!(matches!(a.orders.first(), Some(Command::Reverse(_)))),
+            369 => assert!(matches!(a.orders.first(), Some(Command::Reverse(_)))),
             623 => assert!(a.pos[0] < ROAD_X - 15. && a.heading.cos() > 0.9),
             _ => {}
         }

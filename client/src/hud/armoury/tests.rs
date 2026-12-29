@@ -77,6 +77,22 @@ fn carrier_speed_and_trial_length_match_the_battlefield() {
     let width = format!("{} KM", maps::PLAYABLE_SIZE / 1000);
     assert!(stats.iter().any(|s| s.contains(&width)));
     assert!(stats.iter().any(|s| s.contains("Carrier 122.4 km/h")));
+    let mut panel = Layout::default();
+    draw(&mut panel, &g);
+    for (label, expected) in [
+        ("Carrier 122.4 km/h", "Acceleration 6.3 m/s²"),
+        ("Carrier 122.4 km/h", "Braking 9.45 m/s²"),
+        ("Veteran ×", "Acceleration & braking +5%"),
+    ] {
+        let item = panel
+            .0
+            .iter()
+            .rfind(|i| i.content.starts_with(label))
+            .unwrap();
+        g.cursor = Some(item.rect.center());
+        assert!(contents(&g).iter().any(|s| s.contains(expected)), "{label}");
+    }
+    g.cursor = None;
     g.armoury.change(Edit::Inspect).unwrap();
     g.armoury.change(Edit::Carrier).unwrap();
     let stats = contents(&g);
@@ -84,11 +100,15 @@ fn carrier_speed_and_trial_length_match_the_battlefield() {
     assert!(stats.iter().any(|s| s == "122.4 / 51"));
     g.launch(Room::Practice);
     g.buying = Some(index);
-    assert!(
-        super::super::layout(&g)
-            .iter()
-            .any(|i| i.content.contains("Carrier 122.4 km/h"))
-    );
+    let speed = super::super::layout(&g)
+        .into_iter()
+        .find(|i| i.content.contains("Carrier 122.4 km/h"))
+        .unwrap();
+    g.cursor = Some(speed.rect.center());
+    let items = super::super::layout(&g);
+    assert!(items.iter().any(|i| i.content == "Acceleration 6.3 m/s²"));
+    assert!(items.iter().any(|i| i.content == "Braking 9.45 m/s²"));
+    assert!(!items.iter().any(|i| i.content.contains("Current speed")));
 }
 
 #[test]
@@ -942,6 +962,82 @@ fn every_unit_stat_has_a_symbol_and_full_row_hover_even_when_pinned() {
                     count += 1;
                 }
                 assert_eq!(count, 1 + usize::from(pinned.is_some()));
+            }
+        }
+    }
+}
+
+#[test]
+fn speed_tooltip_uses_the_hovered_vehicle_and_its_own_rank() {
+    let units = &catalog().units;
+    let kind = |id: &str| units.iter().position(|u| u.id == id).unwrap();
+    let mut editor = empty();
+    editor.pinned = Some(kind("vanguard_fortress_tank"));
+    editor.pinned_rank = 1;
+    editor.choice.veterancy = 2;
+    for (id, rates) in [
+        ("sdf_grav_lander", Some(("12.1", "16.5"))),
+        ("sdf_transport_truck", Some(("6.6", "9.9"))),
+        ("sdf_trooper", None),
+        ("sdf_nova_aa", None),
+    ] {
+        editor.carrier = rates.is_some();
+        editor.choice.unit = kind(if editor.carrier { "sdf_trooper" } else { id });
+        editor.choice.transport = editor.carrier.then(|| kind(id));
+        let mut panel = Layout::default();
+        inspect::draw(&mut panel, &editor, &mut inspect::Hover::default());
+        let row = panel
+            .0
+            .iter()
+            .find(|i| i.icon == Some(Icon::Speed))
+            .unwrap();
+        for (x, expected) in [(165., Some(("3.9375", "6.3"))), (236., rates)] {
+            let mut hover = inspect::Hover::new(Some(vec2(x, row.rect.center().y)));
+            inspect::draw(&mut Layout::default(), &editor, &mut hover);
+            let mut tooltip = Layout::default();
+            hover.paint(&mut tooltip);
+            let has = |s: &str| tooltip.0.iter().any(|i| i.content.contains(s));
+            if let Some((acceleration, braking)) = expected {
+                assert!(
+                    has(&format!("Acceleration {acceleration} m/s²")),
+                    "{id} at {x}"
+                );
+                assert!(has(&format!("Braking {braking} m/s²")));
+            } else {
+                assert!(!has("m/s²"), "{id}");
+            }
+            assert!(has("Road speed first") || has("Road and field speeds"));
+        }
+    }
+}
+
+#[test]
+fn wheeled_turn_tooltips_show_the_radius_of_the_hovered_vehicle() {
+    let mut a = empty();
+    let units = &catalog().units;
+    let kind = |id: &str| units.iter().position(|u| u.id == id).unwrap();
+    a.pinned = Some(kind("support_truck_heavy"));
+    for id in ["sdf_wheeled_apc_mk1", "sdf_behemoth"] {
+        a.choice.unit = kind(id);
+        let mut panel = Layout::default();
+        inspect::draw(&mut panel, &a, &mut inspect::Hover::default());
+        let row = panel.0.iter().find(|i| i.content == "Turn °/s").unwrap();
+        for (x, unit) in [
+            (23., a.focus()),
+            (165., a.pinned.unwrap()),
+            (236., a.focus()),
+        ] {
+            let mut hover = inspect::Hover::new(Some(vec2(x, row.rect.center().y)));
+            inspect::draw(&mut Layout::default(), &a, &mut hover);
+            let mut tooltip = Layout::default();
+            hover.paint(&mut tooltip);
+            let u = &units[unit];
+            if u.wheeled() {
+                let title = format!("Turn °/s · Minimum radius {} m", u.min_turn_radius_m());
+                assert!(tooltip.0.iter().any(|i| i.content == title), "{title}");
+                assert!(tooltip.0.iter().any(|i| i.content.contains("arc")));
+            } else {
+                assert!(tooltip.0.iter().any(|i| i.content == "Turn °/s"));
             }
         }
     }

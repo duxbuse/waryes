@@ -146,7 +146,7 @@ impl State {
         let dest = u.close.host.landing;
         let gap = Vec2::from(dest) - Vec2::from(u.pos);
         if gap.length_squared() > 0.01 {
-            u.heading = gap.to_angle();
+            u.turn_to_face(Facing::Towards(dest));
         }
         u.pos = (Vec2::from(u.pos) + gap / u.close.flight_ticks as f32).into();
         u.close.flight_ticks -= 1;
@@ -267,7 +267,7 @@ impl State {
             let u = &mut self.units[i];
             u.path.clear();
             u.clear_aim();
-            u.heading = (Vec2::from(pos) - Vec2::from(u.pos)).to_angle();
+            u.turn_to_face(Facing::Towards(pos));
             return true;
         }
         // Land on the approach side of a vehicle. Its turning hull can

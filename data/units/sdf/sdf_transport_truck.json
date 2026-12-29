@@ -8,7 +8,10 @@
   "speed": {
     "road": 120,
     "offRoad": 50,
-    "rotation": 8
+    "minTurnRadiusM": 8,
+    "accelerationMps2": 6,
+    "brakingMps2": 9,
+    "turnDegPerSec": 45
   },
   "armor": {
     "front": 0,
@@ -26,7 +29,7 @@
   "forwardDeploy": 0,
   "weapons": [],
   "category": "LOG",
-  "tags": [],
+  "tags": ["wheeled"],
   "isCommander": false,
   "commanderAuraRadius": 0,
   "transportCapacity": 3,

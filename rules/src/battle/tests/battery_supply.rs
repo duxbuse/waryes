@@ -334,7 +334,7 @@ fn crowded_resupply_leaves_room_for_the_last_tank() {
             }
         }
         assert_eq!(s.command_count(0, &ids, Resupply(1), queued), ids.len());
-        advance(&mut s, 60 * HZ);
+        advance(&mut s, 90 * HZ);
         assert_eq!(s.units[0].pos, center);
         assert!(s.units[1..].iter().any(|u| distance(u.pos, center) < 20.));
         for (i, u) in s.units.iter().enumerate().skip(1) {
@@ -404,7 +404,8 @@ fn refill_trip_reroutes_when_stock_changes_and_returns_with_a_partial_load() {
     assert!(!order(&mut s, 1, Refilling { fob: 2, home: post }));
     assert!(order(&mut s, 1, Refill));
     advance(&mut s, HZ);
-    assert!(s.units[0].pos[0] < post[0]);
+    assert!(distance(s.units[0].pos, post) > 1.);
+    assert!(s.units[0].heading.abs() > 0.);
     s.units[1].supply_points = 0;
     advance(&mut s, 60 * HZ);
     assert_eq!(s.units[0].pos, post);
@@ -474,7 +475,7 @@ fn group_refill_trip_keeps_individual_posts_and_replaces_a_depleted_fob() {
     s.units[3].supply_points = 900;
     s.units[4].supply_points = 16000;
     assert_eq!(s.command_count(0, &[3, 2, 1, 4], Refill, false), 3);
-    advance(&mut s, 60 * HZ);
+    advance(&mut s, 75 * HZ);
     for (u, post) in s.units.iter().zip(posts) {
         assert_eq!(u.pos, post);
         assert_eq!(u.supply_points, u.data().supply_capacity);
@@ -531,6 +532,7 @@ fn auto_refill_waits_for_orders_and_stock_and_can_be_switched_off() {
         u.supply_points = 0;
     }
     let post = [-2280., 0.];
+    s.units[0].heading = PI;
     assert!(order(&mut s, 1, Move(post)));
     assert!(order(&mut s, 1, AutoRefill(true)));
     assert_eq!(s.units[0].orders, [Move(post)]);
@@ -559,7 +561,9 @@ fn auto_refill_and_direct_fob_orders_reroute_if_another_vehicle_empties_the_base
             "support_fob",
             "support_fob",
         ]);
-        for (u, x) in s.units.iter_mut().zip([-2470., -2200., -2500., -2800.]) {
+        // Start the helicopter just outside the service ring. It must fly
+        // in and start its transfer before the truck empties the base.
+        for (u, x) in s.units.iter_mut().zip([-2470., -2360., -2500., -2800.]) {
             u.hp = u.data().hp;
             u.pos = [x, 0.];
             u.supply_points = 0;

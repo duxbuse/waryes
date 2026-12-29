@@ -409,7 +409,12 @@ impl State {
         let u = &self.units[i];
         // Keep the obstruction visible briefly even when pinned in a
         // building. An impossible attack cannot indefinitely hold a queue.
-        if u.elapsed >= 3 * HZ {
+        let pivot = if u.data().tracked() && !u.path.is_empty() {
+            (std::f32::consts::PI / (u.data().turn_rate(u.veterancy) * STEP)).ceil() as u32
+        } else {
+            0
+        };
+        if u.elapsed >= 3 * HZ + pivot {
             return false;
         }
         let destination = if u.elapsed == 0 {
@@ -781,6 +786,28 @@ impl State {
         };
         let u = &mut self.units[i];
         let battery = u.is_battery();
+        // A parked bike cannot pivot its fixed gun onto a contact. An
+        // explicit attack authorises a loop back to a firing position.
+        if u.data().wheeled()
+            && u.data().weapons.iter().all(|w| !w.turret)
+            && !u.fixed_gun_aligned(pos)
+        {
+            if matches!(
+                action,
+                Some(Action::Attack(_) | Action::AttackGround(_) | Action::AttackBuilding(_))
+            ) {
+                let anchor = u
+                    .wheel_route
+                    .as_deref()
+                    .and_then(|r| r.aim_origin())
+                    .unwrap_or(u.pos);
+                u.path.clear();
+                u.path.push(anchor);
+                u.drive_to_aim(map, traffic, anchor, pos);
+                return true;
+            }
+            return false;
+        }
         if matches!(
             action,
             Some(Action::Attack(_) | Action::AttackGround(_) | Action::AttackBuilding(_))
@@ -1572,6 +1599,41 @@ mod tests {
     }
 
     #[test]
+    fn a_rear_pivot_uses_the_crews_full_turn_rate_until_the_gun_lines_up() {
+        for (name, rank) in [
+            ("sdf_behemoth", 2),
+            ("vanguard_hunter_tank", 0),
+            ("sdf_scout_walker", 0),
+        ] {
+            let mut s = ready_gunner(name);
+            s.units[0].veterancy = rank;
+            s.units[1].kind = soft_target();
+            s.units[1].pos = [-100., 0.];
+            let data = s.units[0].data();
+            let hull = data.turn_rate(rank);
+            let turret = data.turret_rate();
+            let on_target = (PI / ((hull + turret) * STEP)).ceil() as u32;
+            for tick in 1..=12 * HZ {
+                let before = s.units[0].heading;
+                assert!(s.engage(0, Some(Action::Attack(2))));
+                let tank = &s.units[0];
+                let delta = (tank.heading - before).abs();
+                assert!(delta <= hull * STEP + 1e-5, "{name} tick {tick}");
+                if tick < on_target {
+                    assert!((delta - hull * STEP).abs() < 1e-5, "{name} tick {tick}");
+                    assert!(tank.shot.is_none());
+                } else {
+                    assert!(
+                        tank.weapons[0].bearing.unwrap().cos() < -0.99999,
+                        "{name} tick {tick}"
+                    );
+                }
+            }
+            assert!(s.units[0].heading.cos() < -0.99999);
+        }
+    }
+
+    #[test]
     fn a_rear_pivot_helps_a_turret_already_partway_around_on_either_side() {
         for side in [-1., 1.] {
             let mut s = ready_gunner("sdf_bastion_mbt");
@@ -2070,6 +2132,7 @@ mod tests {
         s.units[0].ammo.fill(0);
         s.units[0].pos = [-5900., -300.];
         s.units[1].pos = [-4900., -300.];
+        s.units[1].heading = std::f32::consts::PI;
         for (kind, data) in catalog().units.iter().enumerate() {
             if data.can_fly() {
                 continue;
@@ -2101,6 +2164,7 @@ mod tests {
         let mut s = ready_gunner("vanguard_missile_tank");
         s.units[0].ammo.fill(0);
         s.units[1].pos = [100., 0.];
+        s.units[1].heading = std::f32::consts::PI;
         let mut squad = s.units[1].clone();
         squad.kind = soft_target();
         squad.id = 3;
@@ -2171,6 +2235,7 @@ mod tests {
             let mut s = ready_gunner(gun);
             s.units[0].ammo.fill(0);
             s.units[1].pos = [1000., 0.];
+            s.units[1].heading = std::f32::consts::PI;
             s.units[1].smoke_spent = guided;
             s.fire_direct(0, 0, Mark::Unit(1), false);
             s.tick += HZ / 5;

@@ -137,8 +137,7 @@ impl Unit {
             self.battery.position = Emplacement::Packing(self.pack_ticks());
             return false;
         }
-        let limit = self.data().turn_rate(self.veterancy) * STEP;
-        let aligned = turn_towards(&mut self.heading, gap, limit);
+        let aligned = self.turn_hull(self.heading, gap);
         self.after_move();
         if let Some(tube) = self.weapons.first_mut() {
             tube.turning = !aligned;
@@ -151,6 +150,9 @@ impl Unit {
             Facing::Heading(angle) => (angle - self.heading + PI).rem_euclid(2. * PI) - PI,
             Facing::Towards(pos) => self.turn_needed(pos, self.heading),
         };
+        if self.data().wheeled() {
+            return gap.abs() <= ANGLE_EPSILON;
+        }
         if self.is_battery() {
             if matches!(self.battery.position, Emplacement::Packing(_)) {
                 return false;
@@ -163,10 +165,12 @@ impl Unit {
     }
 
     pub(super) fn face_primary(&mut self, pos: Point, start_heading: f32) {
+        if self.data().wheeled() {
+            return;
+        }
+        // Fixed guns on a strafing unit replace this tick's steering.
         let gap = self.turn_needed(pos, start_heading);
-        let limit = self.data().turn_rate(self.veterancy) * STEP;
-        self.heading = start_heading;
-        turn_towards(&mut self.heading, gap, limit);
+        self.turn_hull(start_heading, gap);
     }
 
     pub(super) fn fixed_gun_aligned(&self, pos: Point) -> bool {
@@ -187,7 +191,7 @@ impl Unit {
             return;
         }
         // Aircraft and guns pushed at walking speed have no vehicle hull.
-        if data.can_fly() || data.road <= 10. || self.building.is_some() {
+        if data.can_fly() || data.wheeled() || data.road <= 10. || self.building.is_some() {
             return;
         }
         // A turret already partway around can approach from the other
@@ -197,23 +201,11 @@ impl Unit {
         if behind && gun_gap.abs() > ANGLE_EPSILON {
             gap = gap.copysign(gun_gap);
         }
-        // Leave enough traverse to keep a lined-up gun on target as the
-        // hull finishes its turn. Use a slower pivot than route steering.
-        let rate = data
-            .turn_rate(self.veterancy)
-            .min(30_f32.to_radians())
-            .min(data.turret_rate());
-        let limit = rate * STEP;
-        let delta = gap.clamp(-limit, limit);
-        self.heading += delta;
-        self.weapons[0].pivoting = gap.abs() > limit + ANGLE_EPSILON;
-        // Bearings are world angles. Carry each mount with the hull once,
-        // before its own independent traverse and alignment check.
-        for mount in &mut self.weapons {
-            if let Some(angle) = &mut mount.bearing {
-                *angle += delta;
-            }
-        }
+        // Use full steering until the gun lines up. Then only turn as far
+        // past the target as the turret can counter-rotate in this tick.
+        let tracking_limit = (gun_gap * gap.signum() + data.turret_rate() * STEP).max(0.);
+        let aligned = self.turn_hull(self.heading, gap.clamp(-tracking_limit, tracking_limit));
+        self.weapons[0].pivoting = !aligned || gap.abs() > tracking_limit + ANGLE_EPSILON;
     }
 
     pub(super) fn track(

@@ -8,7 +8,7 @@
   "speed": {
     "road": 18,
     "offRoad": 15,
-    "rotation": 8
+    "turnDegPerSec": 300
   },
   "armor": {
     "front": 10,

@@ -7,7 +7,9 @@
   "speed": {
     "road": 123.5,
     "offRoad": 70,
-    "rotation": 6,
+    "accelerationMps2": 9,
+    "brakingMps2": 13,
+    "turnDegPerSec": 36,
     "turretDegPerSec": 45
   },
   "armor": {
@@ -40,7 +42,7 @@
     }
   ],
   "category": "TNK",
-  "tags": ["missile_tank", "anti_tank"],
+  "tags": ["tracked", "missile_tank", "anti_tank"],
   "isCommander": false,
   "commanderAuraRadius": 0,
   "transportCapacity": 0,

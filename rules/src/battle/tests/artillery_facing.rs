@@ -14,6 +14,19 @@ fn deployed(kind: &str) -> State {
     s
 }
 
+fn check_turn(s: &mut State, heading: f32) {
+    let gun = &s.units[0];
+    let start = gun.heading;
+    let step = gun.data().turn_rate(gun.veterancy) * STEP;
+    let ticks = ((heading - start) / step).ceil() as u32;
+    for tick in 1..=ticks {
+        s.step();
+        let expected = (start + tick as f32 * step).min(heading);
+        assert!((s.units[0].heading - expected).abs() < 1e-5, "tick {tick}");
+        assert_eq!(s.units[0].aim, 0);
+    }
+}
+
 #[test]
 fn changing_sector_packs_turns_and_sets_up_before_aiming() {
     for kind in ["sdf_light_howitzer", "sdf_tremor_cannon"] {
@@ -25,13 +38,7 @@ fn changing_sector_packs_turns_and_sets_up_before_aiming() {
         assert_eq!(s.units[0].battery.position, Emplacement::Packing(pack));
         advance(&mut s, pack - 1);
         assert_eq!(s.units[0].heading, 0.);
-        s.step();
-        assert!(s.units[0].heading > 0. && s.units[0].heading < PI / 2.);
-        while (s.units[0].heading - PI / 2.).abs() > 1e-5 {
-            assert!(s.tick < pack + HZ);
-            assert_eq!(s.units[0].aim, 0);
-            s.step();
-        }
+        check_turn(&mut s, PI / 2.);
         assert_eq!(s.units[0].battery.position, Emplacement::SettingUp(setup));
         advance(&mut s, setup - 1);
         assert_eq!(s.units[0].aim, 0);
@@ -118,12 +125,7 @@ fn a_gun_that_just_moved_turns_before_setting_up_without_packing_twice() {
     s.units[0].after_move();
     let aim = target(45.);
     assert!(order(&mut s, 1, Action::SmokeShell(aim)));
-    s.step();
-    assert!(s.units[0].heading > 0.);
-    while (s.units[0].heading - PI / 4.).abs() > 1e-5 {
-        assert!(s.tick < HZ);
-        s.step();
-    }
+    check_turn(&mut s, PI / 4.);
     let setup = s.units[0].setup_ticks();
     assert_eq!(s.units[0].battery.position, Emplacement::SettingUp(setup));
     advance(&mut s, setup - 1);
@@ -181,7 +183,9 @@ fn turning_in_place_respects_pack_turn_setup_and_stop() {
     advance(&mut s, HZ);
     assert_eq!(s.units[0].heading, paused);
     assert!(order(&mut s, 1, face));
-    advance(&mut s, setup + HZ);
+    check_turn(&mut s, PI / 2.);
+    assert_eq!(s.units[0].battery.position, Emplacement::SettingUp(setup));
+    advance(&mut s, setup);
     let gun = &s.units[0];
     assert_eq!(gun.pos, [0., 0.]);
     assert!((gun.heading - PI / 2.).abs() < 1e-5);
@@ -230,7 +234,7 @@ fn queued_fast_move_unhitches_and_faces_the_drag_before_setting_up() {
                 assert_eq!(gun.ammo[0], 15);
                 assert!(gun.orders.is_empty());
                 assert!(distance(gun.pos, dest) < 30.);
-                assert!((gun.heading - heading).abs() < 1e-5);
+                assert!(((gun.heading - heading + PI).rem_euclid(2. * PI) - PI).abs() < 1e-5);
                 return;
             }
         }

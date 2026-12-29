@@ -8,7 +8,9 @@
   "speed": {
     "road": 71.5,
     "offRoad": 40,
-    "rotation": 8,
+    "accelerationMps2": 6,
+    "brakingMps2": 9,
+    "turnDegPerSec": 45,
     "turretDegPerSec": 60
   },
   "armor": {
@@ -34,7 +36,7 @@
     }
   ],
   "category": "INF",
-  "tags": [],
+  "tags": ["tracked"],
   "isCommander": false,
   "commanderAuraRadius": 0,
   "transportCapacity": 2,

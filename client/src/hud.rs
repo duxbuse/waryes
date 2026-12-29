@@ -68,6 +68,28 @@ fn compact_number(value: f32) -> String {
         .into()
 }
 
+fn drive_rates(unit: &isle_rules::catalog::UnitType, rank: u32) -> Option<[String; 2]> {
+    (unit.acceleration_mps2 > 0.).then(|| {
+        // A two-decimal base rate can gain two more places from the crew bonus.
+        let rate = |label: &str, value: f32| {
+            let number = format!("{value:.4}");
+            let number = number.trim_end_matches('0').trim_end_matches('.');
+            format!("{label} {number} m/s²")
+        };
+        [
+            rate("Acceleration", unit.acceleration(rank)),
+            rate("Braking", unit.braking(rank)),
+        ]
+    })
+}
+
+fn drive_bonus(unit: &isle_rules::catalog::UnitType, rank: u32) -> Option<String> {
+    (unit.acceleration_mps2 > 0.).then(|| {
+        let bonus = isle_rules::catalog::UnitType::drive_bonus_percent(rank);
+        format!("Acceleration & braking +{bonus}%")
+    })
+}
+
 fn travel_speed(card: isle_rules::catalog::Card) -> String {
     let mover = &catalog().units[card.transport.unwrap_or(card.unit)];
     let label = if card.transport.is_some() {

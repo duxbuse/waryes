@@ -8,7 +8,10 @@
   "speed": {
     "road": 85,
     "offRoad": 40,
-    "rotation": 5
+    "minTurnRadiusM": 12,
+    "accelerationMps2": 4,
+    "brakingMps2": 6,
+    "turnDegPerSec": 36
   },
   "armor": {
     "front": 0,
@@ -27,6 +30,7 @@
   "weapons": [],
   "category": "LOG",
   "tags": [
+    "wheeled",
     "resupply"
   ],
   "isCommander": false,

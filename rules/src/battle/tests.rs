@@ -41,6 +41,10 @@ fn advance(state: &mut State, ticks: u32) {
     }
 }
 
+fn half_turn_ticks(u: &Unit) -> u32 {
+    (PI / (u.data().turn_rate(u.veterancy) * STEP)).ceil() as u32
+}
+
 #[test]
 fn capture_is_rectangular_timed_and_contested_before_payout() {
     let mut s = playing();
@@ -165,6 +169,38 @@ fn squad() -> State {
     s
 }
 
+fn board_within(s: &mut State, passenger: usize, seconds: u32) {
+    for _ in 0..seconds * HZ {
+        if s.units[passenger].mounted.is_some() {
+            break;
+        }
+        s.step();
+    }
+    assert_eq!(s.units[passenger].mounted, Some(1));
+}
+
+#[test]
+fn the_carrier_brakes_before_boarding_a_moving_squad() {
+    let mut s = tactical_fixture(&["sdf_transport_truck", "sdf_trooper"]);
+    s.units[0].pos = [-2200., 0.];
+    s.units[1].pos = [-1600., 0.];
+    assert!(order(&mut s, 2, Action::Mount(1)));
+    for _ in 0..23 * HZ {
+        let speed = s.units[0].drive_speed;
+        s.step();
+        let truck = &s.units[0];
+        assert!(
+            speed - truck.drive_speed <= truck.data().braking_mps2 * STEP + 0.001,
+            "boarding from {speed} m/s"
+        );
+        if s.units[1].mounted.is_some() {
+            break;
+        }
+    }
+    assert_eq!(s.units[1].mounted, Some(1));
+    assert_eq!(s.units[0].drive_speed, 0.);
+}
+
 #[test]
 fn boarding_closes_the_gap_from_both_sides_and_stops_at_contact() {
     let mut s = tactical_fixture(&["sdf_transport_truck", "sdf_trooper"]);
@@ -177,15 +213,56 @@ fn boarding_closes_the_gap_from_both_sides_and_stops_at_contact() {
         s.units[0].pos[0] > -2200.,
         "the truck must come to meet the squad"
     );
-    // 600 m at 120 + 15 km/h takes 16 s. A truck alone needs 18 s.
-    advance(&mut s, 15 * HZ);
-    assert_eq!(s.units[1].mounted, Some(1));
+    // Meeting in the middle saves time even including acceleration and braking.
+    let data = s.units[0].data();
+    let cruise = data.road_mps();
+    let solo =
+        600. / cruise + cruise * 0.5 * (data.acceleration_mps2.recip() + data.braking_mps2.recip());
+    let after_one_second = s.tick;
+    board_within(&mut s, 1, 22);
+    let time = 1. + (s.tick - after_one_second) as f32 * STEP;
+    assert!(time < solo);
     let pickup = s.units[0].pos;
-    assert!((pickup[0] + 1668.).abs() < 3.);
+    assert!((pickup[0] + 1600. + s.units[1].data().road_mps() * time).abs() < 3.1);
+    assert_eq!(s.units[0].drive_speed, 0.);
     advance(&mut s, HZ);
     assert_eq!(s.units[0].pos, pickup);
     assert_eq!(s.units[1].pos, pickup);
     assert!(s.units[0].path.is_empty() && s.units[0].orders.is_empty());
+}
+
+#[test]
+fn wheeled_pickup_waits_for_a_squad_inside_its_turning_circle() {
+    let mut s = tactical_fixture(&["sdf_transport_truck", "sdf_trooper"]);
+    let start = [-4900., 0.];
+    s.units[0].pos = start;
+    s.units[1].pos = [start[0], s.units[0].data().min_turn_radius_m()];
+    assert!(order(&mut s, 2, Action::Mount(1)));
+    for _ in 0..2 * HZ {
+        s.step();
+        assert_eq!(s.units[0].pos, start);
+        assert_eq!(s.units[0].heading, 0.);
+    }
+    assert_eq!(s.units[1].mounted, Some(1));
+    assert!(s.units[0].orders.is_empty());
+}
+
+#[test]
+fn a_truck_backs_up_to_hitch_a_gun_just_behind_it() {
+    let mut s = tactical_fixture(&["sdf_transport_truck", "sdf_light_howitzer"]);
+    let start = [-2200., 0.];
+    assert!(s.map().paved(start));
+    s.units[0].pos = start;
+    s.units[1].pos = [start[0] - movement::DRAWBAR, 0.];
+    assert!(order(&mut s, 2, Action::Mount(1)));
+    s.step();
+    let truck = &s.units[0];
+    let step = truck.data().acceleration_mps2 * STEP * STEP * 0.5;
+    assert!((truck.pos[0] - start[0] + step).abs() < 0.001);
+    assert_eq!(truck.heading, 0.);
+    let hitch = s.units[1].hitch_ticks();
+    advance(&mut s, 3 * HZ + hitch);
+    assert!(s.units[1].hitched());
 }
 
 #[test]
@@ -218,19 +295,23 @@ fn boarding_resumes_interrupted_travel_but_honours_later_orders() {
     let mut stopped = s.clone();
     assert!(order(&mut stopped, 1, Action::Stop));
     advance(&mut stopped, 2 * HZ);
-    assert_eq!(stopped.units[0].pos, pickup_leg);
+    let truck = &s.units[0];
+    let runout = truck.drive_speed.powi(2) / (2. * truck.data().braking_mps2);
+    assert!((distance(stopped.units[0].pos, pickup_leg) - runout).abs() < 0.01);
+    assert_eq!(stopped.units[0].drive_speed, 0.);
     assert!(stopped.units[0].orders.is_empty());
 
     let mut cancelled = s.clone();
     assert!(order(&mut cancelled, 2, Action::Stop));
-    advance(&mut cancelled, HZ);
-    assert!(cancelled.units[0].pos[0] < pickup_leg[0]);
+    // Resuming the westbound trip first requires a U-turn.
+    let turn = half_turn_ticks(&s.units[0]);
+    advance(&mut cancelled, turn + 5 * HZ);
     assert_eq!(cancelled.units[0].orders, [onward]);
+    assert!(cancelled.units[0].pos[0] < pickup_leg[0]);
 
-    advance(&mut s, 8 * HZ);
-    assert_eq!(s.units[1].mounted, Some(1));
+    board_within(&mut s, 1, 15);
     assert_eq!(s.units[0].orders, [onward]);
-    advance(&mut s, 20 * HZ);
+    advance(&mut s, turn + 30 * HZ);
     assert_eq!(s.units[1].pos, [-2200., 0.]);
 }
 
@@ -270,8 +351,7 @@ fn boarding_recovers_when_traffic_deflects_the_squad_off_the_shared_route() {
     assert!(order(&mut s, 2, Action::Mount(1)));
     advance(&mut s, 14 * HZ);
     s.units[1].pos[1] += 6.;
-    advance(&mut s, 3 * HZ);
-    assert_eq!(s.units[1].mounted, Some(1));
+    board_within(&mut s, 1, 10);
 }
 
 #[test]
@@ -287,8 +367,7 @@ fn boarding_a_helicopter_meets_on_ground_and_aborts_when_the_squad_is_lost() {
     advance(&mut lost, HZ);
     assert_eq!(lost.units[0].pos, s.units[0].pos);
     assert!(lost.units[0].orders.is_empty() && lost.units[0].path.is_empty());
-    advance(&mut s, 13 * HZ);
-    assert_eq!(s.units[1].mounted, Some(1));
+    board_within(&mut s, 1, 21);
     assert!(s.map().walkable(s.units[0].pos));
 }
 
@@ -301,11 +380,11 @@ fn boarding_a_group_serves_the_nearest_squad_first_without_extra_movement() {
     assert_eq!(s.command_count(0, &[2, 3], Action::Mount(1), false), 2);
     assert_eq!(s.units[0].orders, [Action::Pickup(3)]);
     advance(&mut s, HZ);
-    assert!((s.units[0].pos[0] + 1866.667).abs() < 0.01);
-    advance(&mut s, 2 * HZ);
-    assert_eq!(s.units[2].mounted, Some(1));
+    assert!((s.units[0].pos[0] + 1900. - s.units[0].data().acceleration_mps2 * 0.5).abs() < 0.01);
+    board_within(&mut s, 2, 8);
     assert_eq!(s.units[0].orders, [Action::Pickup(2)]);
-    advance(&mut s, 12 * HZ);
+    let turn = half_turn_ticks(&s.units[0]);
+    advance(&mut s, turn + 21 * HZ);
     assert_eq!(s.units[1].mounted, Some(1));
     assert!(s.units[0].orders.is_empty());
 }
@@ -319,8 +398,7 @@ fn boarding_helps_the_first_ready_squad_when_two_pickups_are_queued() {
     assert!(order(&mut s, 2, Action::Move([-2100., 0.])));
     assert!(order(&mut s, 3, Action::Move([-1755., 0.])));
     assert!(s.command(0, &[2, 3], Action::Mount(1), true));
-    advance(&mut s, 6 * HZ);
-    assert_eq!(s.units[2].mounted, Some(1));
+    board_within(&mut s, 2, 13);
     assert_eq!(s.units[1].orders.first(), Some(&Action::Move([-2100., 0.])));
 }
 
@@ -335,9 +413,9 @@ fn boarding_now_takes_priority_over_waiting_for_a_queued_squad() {
     advance(&mut s, HZ);
     assert_eq!(s.units[0].pos, [-1900., 0.]);
     assert!(order(&mut s, 3, Action::Mount(1)));
-    advance(&mut s, 3 * HZ);
-    assert_eq!(s.units[2].mounted, Some(1));
-    advance(&mut s, 20 * HZ);
+    board_within(&mut s, 2, 8);
+    let turn = half_turn_ticks(&s.units[0]);
+    advance(&mut s, turn + 20 * HZ);
     assert_eq!(s.units[1].mounted, Some(1));
 }
 
@@ -894,21 +972,21 @@ fn mixed_selection_applies_special_orders_only_to_eligible_friendly_units() {
 
 #[test]
 fn fast_move_fires_without_stopping_or_losing_the_route() {
-    let mut s = aa_match("sdf_bastion_mbt", "vanguard_command_squad", [-4900., 0.]);
+    let mut s = aa_match("sdf_bastion_mbt", "vanguard_command_squad", [-4900., -50.]);
     s.units[0].pos = [-4900., 0.];
+    s.units[0].heading = PI / 2.;
     let action = Action::Fast([-4900., 200.]);
     assert!(order(&mut s, 1, action));
-    for _ in 0..4 * HZ {
+    // Start on course so the gun traverses 180° entirely on the move.
+    let ticks = (PI / (s.units[0].data().turret_rate() * STEP)).ceil() as u32;
+    for tick in 1..=ticks {
         let before = s.units[0].pos;
         s.step();
         let u = &s.units[0];
         assert_ne!(u.pos, before);
         assert_eq!(u.orders, vec![action]);
-        if u.shot.is_some() {
-            return;
-        }
+        assert_eq!(u.shot.is_some(), tick == ticks, "tick {tick}");
     }
-    panic!("fast move never fired");
 }
 
 #[test]
@@ -966,6 +1044,7 @@ fn moving_squads_keep_firing_rifles_but_hold_the_heavy_weapon() {
         s.units[1].ammo.fill(0);
         let u = &mut s.units[0];
         u.pos = [-4900., 0.];
+        u.heading = PI / 2.;
         let (heavy, light) = if name == "sdf_trooper" {
             (1, 0)
         } else {
@@ -974,7 +1053,8 @@ fn moving_squads_keep_firing_rifles_but_hold_the_heavy_weapon() {
         let ammo = u.ammo[heavy];
         s.units[1].hp = 10000.;
         assert!(order(&mut s, 1, Action::Fast([-4900., 200.])));
-        advance(&mut s, 3 * HZ);
+        // The missile tank's 45°/s secondary mount must turn to the rear.
+        advance(&mut s, 4 * HZ);
         let u = &s.units[0];
         assert!(u.shot.is_some(), "{name}");
         assert_eq!(u.ammo[heavy], ammo, "{name}");
@@ -989,10 +1069,22 @@ fn moving_squads_keep_firing_rifles_but_hold_the_heavy_weapon() {
     }
 }
 
+fn assert_wheeled_turn(unit: &Unit, pos: Point, heading: f32) {
+    let turn = unit.heading - heading;
+    let chord = distance(unit.pos, pos);
+    let data = unit.data();
+    assert!(turn.abs() <= data.turn_rate(unit.veterancy) * STEP + 1e-5);
+    assert!(2. * data.min_turn_radius_m() * (turn * 0.5).sin().abs() <= chord + 0.001);
+    if chord == 0. {
+        assert_eq!(turn, 0.);
+    }
+}
+
 #[test]
-fn a_fixed_gun_on_a_bike_waits_for_the_hull_to_turn_after_stopping() {
+fn a_fixed_gun_on_a_bike_cannot_pivot_to_fire_behind_it_after_stopping() {
     let mut s = aa_match("vanguard_recon_bike", "sdf_command_squad", [-4900., -20.]);
     s.units[0].pos = [-4900., 0.];
+    s.units[0].heading = PI / 2.;
     s.units[1].ammo.fill(0);
     let route = Action::Fast([-4900., 200.]);
     assert!(order(&mut s, 1, route));
@@ -1002,8 +1094,20 @@ fn a_fixed_gun_on_a_bike_waits_for_the_hull_to_turn_after_stopping() {
     assert!(s.units[0].shot.is_none());
     assert!(order(&mut s, 1, Action::Stop));
     advance(&mut s, HZ * 2);
-    assert!(s.units[0].heading.sin() < -0.999);
+    assert_eq!(s.units[0].drive_speed, 0.);
+    assert_eq!(s.units[0].heading, PI / 2.);
+    let stopped = (s.units[0].pos, s.units[0].heading);
+    advance(&mut s, HZ * 2);
+    assert_eq!((s.units[0].pos, s.units[0].heading), stopped);
+    assert!(s.units[0].shot.is_none());
+    assert!(order(&mut s, 1, Action::Attack(2)));
+    for _ in 0..9 * HZ {
+        let (pos, heading) = (s.units[0].pos, s.units[0].heading);
+        s.step();
+        assert_wheeled_turn(&s.units[0], pos, heading);
+    }
     assert!(s.units[0].shot.is_some());
+    assert!(s.units[0].heading.sin() < -0.99);
 }
 
 #[test]
@@ -1034,6 +1138,558 @@ fn return_fire_can_defend_without_canceling_a_move() {
 }
 
 #[test]
+fn behemoth_keeps_its_hull_rate_when_switching_from_rear_fire_to_fast_move() {
+    let mut s = tactical_fixture(&["sdf_behemoth"]);
+    s.units[0].pos = [-4900., 0.];
+    assert!(order(&mut s, 1, Action::AttackGround([-5000., 0.])));
+    advance(&mut s, HZ);
+    let tank = &s.units[0];
+    let pivot = tank.heading;
+    let offset = tank.weapons[0].bearing.unwrap() - pivot;
+    assert!((pivot.to_degrees().abs() - 15.).abs() < 0.01);
+    assert!((offset - pivot).abs() < 1e-5);
+
+    // Each order turns back towards the original heading. With no target,
+    // the turret keeps its angle relative to the hull.
+    for action in [
+        Action::Fast([-4800., 0.]),
+        Action::Move([-4800., 0.]),
+        Action::Reverse([-4950., 0.]),
+        Action::Face(Facing::Heading(0.)),
+    ] {
+        let mut run = s.clone();
+        assert!(order(&mut run, 1, action), "{action:?}");
+        for tick in 1..=HZ {
+            let before = run.units[0].heading;
+            run.step();
+            let u = &run.units[0];
+            let expected = pivot * (1. - tick as f32 * STEP);
+            assert!(
+                (u.heading - before).abs() <= pivot.abs() * STEP + 1e-5
+                    && (u.heading - expected).abs() <= pivot.abs() * STEP + 1e-5,
+                "{action:?} tick {tick}"
+            );
+            let relative = u.weapons[0].bearing.unwrap() - u.heading;
+            assert!((relative - offset).abs() < 1e-5, "{action:?} tick {tick}");
+        }
+    }
+}
+
+#[test]
+fn stop_brakes_a_moving_tank_over_its_remaining_stopping_distance() {
+    for (veterancy, b) in [(0, 5.), (1, 5.25), (2, 5.5)] {
+        let mut s = tactical_fixture(&["sdf_behemoth"]);
+        s.units[0].veterancy = veterancy;
+        s.units[0].pos = [-9000., 0.];
+        assert!(order(&mut s, 1, Action::Fast([-8500., 0.])));
+        advance(&mut s, 4 * HZ);
+        let u = &s.units[0];
+        let start = u.pos;
+        let mut v = u.drive_speed;
+
+        let stop = v * v / (2. * b);
+        assert!(stop > 10.);
+        assert!(order(&mut s, 1, Action::Stop));
+        for _ in 0..5 * HZ {
+            s.step();
+            let u = &s.units[0];
+            assert!(u.orders.is_empty());
+            assert!((u.drive_speed - (v - b * STEP).max(0.)).abs() < 0.001);
+            v = u.drive_speed;
+        }
+        assert!((distance(s.units[0].pos, start) - stop).abs() < 0.05);
+    }
+}
+
+#[test]
+fn tracked_drivers_roll_into_a_final_turn_after_a_straight_waypoint() {
+    let mut s = tactical_fixture(&["sdf_behemoth"]);
+    s.units[0].pos = [-9000., 0.];
+    assert!(order(&mut s, 1, Action::Fast([-8900., 0.])));
+    let dest = [-8750., 0.];
+    assert!(s.apply(
+        0,
+        Order::MoveFacing {
+            id: 1,
+            dest,
+            movement: Travel::Fast,
+            heading: PI / 2.,
+            queue: true
+        }
+    ));
+    let mut crossed = false;
+    for _ in 0..30 * HZ {
+        s.step();
+        let u = &s.units[0];
+        if u.pos == [-8900., 0.] {
+            assert!(u.drive_speed > 20.);
+            crossed = true;
+        }
+        if u.pos == dest {
+            assert!(u.heading.sin() > 0.2, "braking turn was skipped");
+            break;
+        }
+    }
+    assert!(crossed);
+    assert_eq!(s.units[0].pos, dest);
+}
+
+#[test]
+fn grav_lander_strafes_ten_metres_without_turning_away_from_its_final_heading() {
+    for movement in [Travel::Normal, Travel::Fast, Travel::Reverse] {
+        for veterancy in 0..=catalog::MAX_VETERANCY {
+            let mut s = tactical_fixture(&["sdf_grav_lander"]);
+            let heading = PI / 2.;
+            let dest = [-8990., 0.];
+            let u = &mut s.units[0];
+            u.pos = [-9000., 0.];
+            u.heading = heading;
+            u.veterancy = veterancy;
+            assert!(s.apply(
+                0,
+                Order::MoveFacing {
+                    id: 1,
+                    dest,
+                    movement,
+                    heading,
+                    queue: false
+                }
+            ));
+            let mut peak = 0_f32;
+            for tick in 1..=2 * HZ {
+                s.step();
+                let u = &s.units[0];
+                assert_eq!(
+                    u.heading, heading,
+                    "{movement:?} rank {veterancy} tick {tick}"
+                );
+                assert_eq!(u.pos[1], 0.);
+                peak = peak.max(u.drive_speed);
+                if u.orders.is_empty() {
+                    break;
+                }
+            }
+            let u = &s.units[0];
+            assert!(peak > 11. && peak < u.data().road_mps() / 3.);
+            assert_eq!(u.pos, dest);
+            assert_eq!(u.drive_speed, 0.);
+            assert!(u.orders.is_empty());
+        }
+    }
+}
+
+#[test]
+fn a_small_facing_adjustment_during_a_short_strafe_takes_the_direct_turn() {
+    let mut s = tactical_fixture(&["sdf_grav_lander"]);
+    let dest = [-8990., 0.];
+    let heading = PI / 2.;
+    s.units[0].pos = [-9000., 0.];
+    s.units[0].heading = heading - 2_f32.to_radians();
+    assert!(s.apply(
+        0,
+        Order::MoveFacing {
+            id: 1,
+            dest,
+            movement: Travel::Fast,
+            heading,
+            queue: false
+        }
+    ));
+    for _ in 0..2 * HZ {
+        let previous = s.units[0].heading;
+        s.step();
+        assert!(s.units[0].heading >= previous - 1e-5);
+        assert!(s.units[0].heading <= heading + 1e-5);
+    }
+    assert_eq!(s.units[0].pos, dest);
+    assert!((s.units[0].heading - heading).abs() < 1e-5);
+}
+
+#[test]
+fn hovercraft_only_turn_out_of_a_strafe_to_save_travel_time() {
+    for (kind, metres) in [
+        ("sdf_grav_lander", 16.),
+        ("sdf_grav_lander", 18.1),
+        ("sdf_grav_lander", 30.),
+        ("vanguard_command_skimmer", 13.),
+    ] {
+        let mut base = tactical_fixture(&[kind]);
+        let heading = PI / 2.;
+        base.units[0].pos = [-9000., 0.];
+        base.units[0].heading = heading;
+        let dest = [-9000. + metres, 0.];
+        let mut strafe = base.clone();
+        // Plain Reverse keeps the nose fixed, with the same lateral limit.
+        assert!(order(&mut strafe, 1, Action::Reverse(dest)));
+        let mut planned = base;
+        assert!(planned.apply(
+            0,
+            Order::MoveFacing {
+                id: 1,
+                dest,
+                movement: Travel::Fast,
+                heading,
+                queue: false
+            }
+        ));
+        let run = |mut state: State| {
+            let mut turned = false;
+            for tick in 1..=4 * HZ {
+                state.step();
+                let u = &state.units[0];
+                let aligned = (u.heading - heading).abs() < 1e-5;
+                turned |= !aligned;
+                if u.pos == dest && u.drive_speed == 0. && aligned {
+                    return (tick, turned);
+                }
+            }
+            panic!("failed to stop facing the requested direction after {metres} m");
+        };
+        let (fixed_ticks, fixed_turned) = run(strafe);
+        assert!(!fixed_turned);
+        let (ticks, turned) = run(planned);
+        assert!(ticks <= fixed_ticks);
+        assert_eq!(turned, ticks < fixed_ticks, "{kind} at {metres} m");
+        if metres == 30. {
+            assert!(turned);
+        }
+    }
+}
+
+#[test]
+fn skimmer_blends_side_thrust_with_acceleration_and_the_braking_turn() {
+    let mut s = tactical_fixture(&["vanguard_command_skimmer"]);
+    let u = &mut s.units[0];
+    u.pos = [-9000., 0.];
+    u.heading = PI / 2.;
+    let data = u.data();
+    let dest = [-8650., 0.];
+    assert!(s.apply(
+        0,
+        Order::MoveFacing {
+            id: 1,
+            dest,
+            movement: Travel::Fast,
+            heading: PI / 2.,
+            queue: false
+        }
+    ));
+    let mut peak = 0_f32;
+    for tick in 1..20 * HZ {
+        let u = &s.units[0];
+        let (x, speed, angle) = (u.pos[0], u.drive_speed, u.heading);
+        s.step();
+        let u = &s.units[0];
+        let lateral = (u.pos[0] - x) * angle.sin().abs() / STEP;
+        assert!(
+            lateral <= data.road_mps() / 3. + 0.06,
+            "tick {tick}, lateral {lateral}"
+        );
+        assert!(
+            speed - u.drive_speed <= data.braking_mps2 * STEP + 0.002,
+            "tick {tick} at {x} speed {speed} to {} at {:?}",
+            u.drive_speed,
+            u.pos
+        );
+        assert!(u.drive_speed - speed <= data.acceleration_mps2 * STEP + 0.002);
+        if tick == 1 {
+            assert!(u.pos[0] > x && u.heading < angle);
+        }
+        peak = peak.max(u.drive_speed);
+        if u.pos == dest {
+            assert!(u.heading.sin() > 0.999);
+            break;
+        }
+    }
+    assert!((data.road_mps() - peak).abs() < 0.01);
+    assert_eq!(s.units[0].pos, dest);
+}
+
+#[test]
+fn facing_is_part_of_the_approach_in_both_gears() {
+    for id in [
+        "sdf_behemoth",
+        "vanguard_command_skimmer",
+        "sdf_trooper",
+        "sdf_grav_lander",
+    ] {
+        for movement in [Travel::Fast, Travel::Reverse] {
+            let mut s = tactical_fixture(&[id]);
+            let start = [-8000., 0.];
+            let dest = [-8000., 120.];
+            let u = &mut s.units[0];
+            u.pos = start;
+            u.heading = if movement == Travel::Reverse {
+                -PI / 2.
+            } else {
+                PI / 2.
+            };
+            let heading = 0.;
+            assert!(s.apply(
+                0,
+                Order::MoveFacing {
+                    id: 1,
+                    dest,
+                    movement,
+                    heading,
+                    queue: false
+                }
+            ));
+            let mut arrival = None;
+            for tick in 0..75 * HZ {
+                let prev = s.units[0].heading;
+                s.step();
+                let u = &s.units[0];
+                assert!(
+                    (u.heading - prev).abs() <= u.data().turn_rate(u.veterancy) * STEP + 1e-5,
+                    "{id}"
+                );
+                if u.pos == dest && arrival.is_none() {
+                    arrival = Some(tick);
+                    assert!(
+                        u.heading.cos() > 0.2,
+                        "{id} arrived without starting its final turn {:?} {tick} {}",
+                        movement,
+                        u.heading.to_degrees()
+                    );
+                    assert_eq!(u.drive_speed, 0.);
+                }
+                if u.orders.is_empty() {
+                    break;
+                }
+            }
+            assert!(
+                arrival.is_some() && s.units[0].orders.is_empty(),
+                "{id} {:?}",
+                s.units[0].pos
+            );
+            assert!(s.units[0].heading.cos() > 0.99999);
+        }
+    }
+}
+
+#[test]
+fn behemoth_rolls_out_of_a_rear_turn_then_completes_its_queued_facing() {
+    let mut s = tactical_fixture(&["sdf_behemoth"]);
+    let start = [-4900., 0.];
+    s.units[0].pos = start;
+    let dest = [-4950., 0.];
+    let heading = PI / 2.;
+    assert!(s.apply(
+        0,
+        Order::MoveFacing {
+            id: 1,
+            movement: Travel::Fast,
+            dest,
+            heading,
+            queue: false,
+        }
+    ));
+    let mut excursion = 0_f32;
+    // Pivoting first, then driving the 50 m leg and finally facing
+    // north would need 12 + 7.30 + 6 seconds.
+    let mut moving_turn = false;
+    for _ in 0..25 * HZ {
+        let (old, heading) = (s.units[0].pos, s.units[0].heading);
+        s.step();
+        let tank = &s.units[0];
+        let turn = (tank.heading - heading).abs();
+        assert!(turn <= tank.data().turn_rate(0) * STEP + 1e-5);
+        let step = glam::Vec2::from(tank.pos) - glam::Vec2::from(old);
+        if step.length() > 0.001 {
+            assert!(step.dot(glam::Vec2::from_angle(tank.heading)) + 0.001 > 0.999 * step.length());
+            moving_turn |= turn > 0.001;
+        }
+        excursion = excursion.max(tank.pos[1].abs());
+        if tank.orders.is_empty() {
+            break;
+        }
+    }
+    assert!(moving_turn && excursion > 1.);
+    assert_eq!(s.units[0].pos, dest);
+    assert!(s.units[0].heading.sin() > 0.99999);
+    assert!(s.units[0].orders.is_empty());
+}
+
+#[test]
+fn narrow_bridge_requires_a_driven_three_point_turn_instead_of_a_pivot() {
+    use glam::Vec2;
+    for (id, offset) in [
+        ("sdf_wheeled_apc_mk1", 0.),
+        ("support_truck_heavy", 0.),
+        ("support_truck_heavy", -5.),
+    ] {
+        let mut s = tactical_fixture(&[id]);
+        s.units[0].pos = [-2200., offset];
+        let goal = [-2260., offset];
+        assert!(order(&mut s, 1, Action::Fast(goal)));
+        let mut gears = Vec::new();
+        for _ in 0..15 * HZ {
+            let (pos, before) = (s.units[0].pos, s.units[0].heading);
+            s.step();
+            let u = &s.units[0];
+            assert_wheeled_turn(u, pos, before);
+            assert!(s.map().segment_open(pos, u.pos));
+            let step = Vec2::from(u.pos) - Vec2::from(pos);
+            let axis = Vec2::from_angle((u.heading + before) * 0.5);
+            assert!(step.perp_dot(axis).abs() < 0.001);
+            let forward = step.dot(axis) > 0.;
+            if !forward && step != Vec2::ZERO && gears.len() >= 2 {
+                assert!(
+                    movement::wheels::plan(
+                        s.map(),
+                        pos,
+                        before,
+                        goal,
+                        None,
+                        u.data().min_turn_radius_m()
+                    )
+                    .is_none(),
+                    "{id} at offset {offset} kept backing up with a clear exit at {pos:?}"
+                );
+            }
+            if step != Vec2::ZERO && gears.last() != Some(&forward) {
+                if gears.len() == 3 {
+                    assert!(
+                        before.sin().abs() > 0.2,
+                        "should finish the turn driving forward"
+                    );
+                }
+                gears.push(forward);
+            }
+            if u.orders.is_empty() {
+                break;
+            }
+        }
+        assert_eq!(s.units[0].pos, goal, "{id}");
+        if offset == 0. {
+            // There is already space to continue the forward arc.
+            assert_eq!(gears, [false, true], "{id}");
+        } else {
+            // Near the edge the truck has to back up a little further.
+            assert_eq!(gears, [false, true, false, true], "{id}");
+        }
+    }
+}
+
+#[test]
+fn a_truck_checks_the_forward_arc_for_traffic_before_leaving_reverse() {
+    use glam::Vec2;
+    let mut s = tactical_fixture(&["support_truck_heavy", "sdf_transport_truck"]);
+    s.units[0].pos = [-2200., 0.];
+    s.units[1].pos = [-2220., -13.9];
+    let goal = [-2260., 0.];
+    assert!(order(&mut s, 1, Action::Fast(goal)));
+    // The parked truck is clear of the straight line to the waypoint, but
+    // occupies the inside of the forward arc after the first two legs.
+    // Each 60° arc starts and ends at rest. Both gears reach the corner
+    // speed, so add half the acceleration and braking time to each arc.
+    let truck = s.units[0].data();
+    let cap = truck.min_turn_radius_m() * truck.turn_rate(0);
+    let seconds = (PI / 3.) / truck.turn_rate(0)
+        + 0.5 * cap * (truck.acceleration_mps2.recip() + truck.braking_mps2.recip());
+    let expected = 2. * seconds * HZ as f32;
+    let mut elapsed = 0;
+    while elapsed < expected.ceil() as u32 + 2 {
+        s.step();
+        elapsed += 1;
+        if s.units[0].heading < -PI / 2. && s.units[0].drive_speed == 0. {
+            break;
+        }
+    }
+    assert!((elapsed as f32 - expected).abs() <= 2.);
+    assert_eq!(s.units[0].drive_speed, 0.);
+    let (pos, heading) = (s.units[0].pos, s.units[0].heading);
+    assert!((heading.to_degrees() + 120.).abs() < 0.01);
+    s.step();
+    let motion = Vec2::from(s.units[0].pos) - Vec2::from(pos);
+    assert!(motion.dot(Vec2::from_angle(heading)) < 0.);
+    for _ in 0..12 * HZ {
+        s.step();
+        assert!(distance(s.units[0].pos, s.units[1].pos) >= 8.);
+        if s.units[0].orders.is_empty() {
+            break;
+        }
+    }
+    assert_eq!(s.units[0].pos, goal);
+}
+
+#[test]
+fn wheeled_facing_orders_follow_steering_arcs_to_the_requested_pose() {
+    use glam::Vec2;
+    for movement in [None, Some(Travel::Fast), Some(Travel::Reverse)] {
+        let mut s = tactical_fixture(&["sdf_wheeled_apc_mk1"]);
+        let start = [-4900., 0.];
+        s.units[0].pos = start;
+        let radius = s.units[0].data().min_turn_radius_m();
+        let sign = if movement == Some(Travel::Reverse) {
+            -1.
+        } else {
+            1.
+        };
+        let (dest, heading) = if let Some(movement) = movement {
+            let dest = [start[0] + sign * 40., 0.];
+            let heading = PI / 2.;
+            assert!(s.apply(
+                0,
+                Order::MoveFacing {
+                    id: 1,
+                    movement,
+                    dest,
+                    heading,
+                    queue: false,
+                }
+            ));
+            (dest, heading)
+        } else {
+            assert!(order(&mut s, 1, Action::Face(Facing::Heading(PI))));
+            (start, PI)
+        };
+        let mut excursion = 0_f32;
+        for _ in 0..15 * HZ {
+            let (pos, before) = (s.units[0].pos, s.units[0].heading);
+            s.step();
+            let apc = &s.units[0];
+            assert_wheeled_turn(apc, pos, before);
+            let delta = Vec2::from(apc.pos) - Vec2::from(pos);
+            let turn = apc.heading - before;
+            // The chord of each turn follows its midpoint tangent. Allow
+            // a millimetre for rounding at the ends of the segment.
+            let tangent = Vec2::from_angle(before + turn * 0.5) * sign;
+            assert!(delta.dot(tangent) + 0.001 >= delta.length() * 0.999);
+            excursion = excursion.max(apc.pos[1].abs());
+            if apc.orders.is_empty() {
+                break;
+            }
+        }
+        let apc = &s.units[0];
+        assert!(apc.orders.is_empty(), "{movement:?} at {:?}", apc.pos);
+        assert!(excursion > radius * 0.5, "{movement:?}");
+        assert_eq!(apc.pos, dest);
+        assert!((apc.heading - heading).cos() > 0.99999);
+    }
+}
+
+#[test]
+fn wheeled_apc_fires_to_the_rear_without_turning_its_parked_hull() {
+    let mut s = tactical_fixture(&["sdf_wheeled_apc_mk1"]);
+    let start = [-4900., 0.];
+    s.units[0].pos = start;
+    s.units[0].timers = vec![0.];
+    assert!(order(&mut s, 1, Action::AttackGround([-5000., 0.])));
+    let step = s.units[0].data().turret_rate() * STEP;
+    let ticks = (PI / step).round() as u32;
+    for tick in 1..=ticks {
+        s.step();
+        let apc = &s.units[0];
+        assert_eq!(apc.pos, start);
+        assert_eq!(apc.heading, 0.);
+        assert!((apc.weapons[0].bearing.unwrap().abs() - step * tick as f32).abs() < 1e-5);
+        assert_eq!(apc.shot.is_some(), tick == ticks);
+    }
+}
+
+#[test]
 fn move_stops_to_engage_but_fast_move_keeps_its_steering() {
     let mut s = aa_match("sdf_bastion_mbt", "vanguard_command_squad", [-5000., 0.]);
     s.units[0].pos = [-4900., 0.];
@@ -1047,20 +1703,26 @@ fn move_stops_to_engage_but_fast_move_keeps_its_steering() {
     assert_eq!(u.pos, start);
     assert_eq!(u.path, path);
     assert!(u.weapons[0].pivoting);
-    assert!(u.heading.abs() > 0.5);
+    let rate = u.data().turn_rate(u.veterancy);
+    assert!((u.heading + rate).abs() < 1e-5);
 
     let route = Action::Fast(goal);
     assert!(order(&mut s, 1, route));
     advance(&mut s, HZ);
     let u = &s.units[0];
     assert_eq!(u.orders, [route]);
-    assert!(u.pos[1] > 0. && u.heading.sin() > 0.99);
+    assert_eq!(u.pos, start);
+    assert!(u.heading.abs() < 1e-5);
     assert!(!u.weapons[0].pivoting);
+    advance(&mut s, 3 * HZ);
+    assert!(s.units[0].heading.sin() > 0.99);
+    s.step();
+    assert!(s.units[0].pos[1] > 0.);
 }
 
 #[test]
 fn reverse_turns_do_not_delay_turret_return_fire() {
-    let mut s = aa_match("sdf_bastion_mbt", "vanguard_command_squad", [-4900., 0.]);
+    let mut s = aa_match("sdf_bastion_mbt", "vanguard_command_squad", [-4900., -50.]);
     s.units[0].pos = [-4900., 0.];
     assert!(order(&mut s, 1, Action::ReturnFire(true)));
     assert!(order(&mut s, 1, Action::Reverse([-4900., 100.])));
@@ -1077,8 +1739,15 @@ fn reverse_turns_do_not_delay_turret_return_fire() {
     assert!(s.units[0].shot.is_none());
     s.step();
     assert!(s.units[0].shot.is_some());
-    assert!(s.units[0].pos[1] > 0.);
-    assert!(s.units[0].heading.sin() < -0.99);
+    let tank = &s.units[0];
+    assert_eq!(tank.pos, [-4900., 0.]);
+    assert!((tank.heading + tank.data().turn_rate(0) * 0.5).abs() < 1e-5);
+    assert!((tank.weapons[0].bearing.unwrap() + PI / 2.).abs() < 1e-5);
+    advance(&mut s, 3 * HZ);
+    let tank = &s.units[0];
+    let route = glam::Vec2::new(-4900., 100.) - glam::Vec2::from(tank.pos);
+    assert!(tank.pos[1] > 0.);
+    assert!(glam::Vec2::from_angle(tank.heading).dot(route.normalize()) < -0.99999);
 }
 
 #[test]
@@ -1518,15 +2187,20 @@ fn fast_order_drives_the_highway_and_beats_the_cross_country_trip() {
 #[test]
 fn transport_truck_drives_at_catalogue_kilometres_per_hour() {
     let map = maps::get(0);
-    let seconds = 30;
+    let seconds = 24;
     for (z, kmh) in [(0., 120.), (80., 50.)] {
+        // Keep the entire requested leg clear, including the small runout
+        // that lets the truck brake after the measured cruise.
+        let start = [-8400., z];
+        let end = [start[0] + kmh * seconds as f32 / 3.6 + 75., z];
+        assert!(map.segment_open(start, end));
         let mut truck = Unit {
             kind: kind("sdf_transport_truck"),
-            pos: [-8400., z],
-            path: vec![[-7000., z]],
+            pos: start,
+            drive_speed: kmh / 3.6,
+            path: vec![end],
             ..Default::default()
         };
-        let start = truck.pos;
         for _ in 0..seconds * HZ {
             assert_eq!(map.paved(truck.pos), z == 0.);
             truck.move_tick(map, false);
@@ -1556,6 +2230,7 @@ fn ground_speed_changes_at_the_pavement_edge_even_within_the_causeway_band() {
             let mut unit = Unit {
                 kind,
                 pos: start,
+                heading: if reverse { PI } else { 0. },
                 path: vec![[-1800., z]],
                 veterancy: 1,
                 ..Default::default()
@@ -1568,6 +2243,7 @@ fn ground_speed_changes_at_the_pavement_edge_even_within_the_causeway_band() {
             };
             let step =
                 pace * STEP * (1. + 0.2 * data.veterancy_bonus) * if reverse { 0.5 } else { 1. };
+            unit.drive_speed = step / STEP;
             unit.move_tick(map, reverse);
             assert!(
                 (distance(start, unit.pos) - step).abs() < 0.001,
@@ -1959,6 +2635,7 @@ fn aircraft_cruise_at_the_listed_kmh_at_every_rank() {
                 kind,
                 veterancy,
                 pos: start,
+                drive_speed: data.road_mps(),
                 path: vec![[9900., 0.]],
                 ..Default::default()
             };
@@ -2341,7 +3018,9 @@ fn obstructed_attack_does_not_stall_the_queued_move() {
     assert!(s.units[0].shot.is_none());
     s.step();
     assert_eq!(s.units[0].orders, [Action::Move(dest)]);
-    advance(&mut s, HZ);
+    // The tank must first bring its nose round to the resumed route.
+    let turn_ticks = half_turn_ticks(&s.units[0]);
+    advance(&mut s, turn_ticks + HZ);
     assert_ne!(s.units[0].pos, start);
 }
 
@@ -2384,7 +3063,8 @@ fn blocked_side_step_finds_a_lane() {
     assert!(s.clear_sight(lane, enemy));
     advance(&mut s, 7 * HZ);
     let tank = &s.units[0];
-    assert_eq!(tank.pos[0], from[0]);
+    // The first few centimetres of travel finish the turn into the lane.
+    assert!((tank.pos[0] - from[0]).abs() < 0.1);
     assert!(distance(tank.pos, from) <= 4.);
     assert!(s.clear_sight(tank.pos, enemy));
     assert!(tank.shot.is_some());
@@ -2724,7 +3404,7 @@ fn helicopters_resume_queued_waypoints_and_respect_redirects_during_a_dodge() {
         assert!(from[1].abs() > 20.);
         s.step();
         assert!(distance(s.units[0].pos, first) < distance(from, first));
-        advance(&mut s, 4 * HZ);
+        advance(&mut s, 14 * HZ);
         assert_eq!(s.units[0].pos, last);
         assert!(s.units[0].orders.is_empty());
     }
@@ -4297,6 +4977,7 @@ fn tactical_fixture(kinds: &[&str]) -> State {
             ..Default::default()
         });
     }
+    s.next_id = s.units.len() as u32 + 1;
     s
 }
 
@@ -4374,6 +5055,9 @@ fn cpu_armour_uses_a_short_clear_step_for_an_allied_spot() {
     let start = s.units[0].pos;
     s.bot(0);
     advance(&mut s, 2 * HZ);
+    assert_eq!(s.units[0].pos, start);
+    assert!(s.units[0].heading.sin() > 0.8);
+    advance(&mut s, 4 * HZ);
     assert!(distance(start, s.units[0].pos) <= 4.);
     assert!(s.clear_sight(s.units[0].pos, s.units[1].pos));
 }
@@ -4886,9 +5570,8 @@ fn queued_drop_from_passenger_drives_fast_after_pickup_and_unloads() {
         s.units[0].orders,
         [Action::Pickup(2), Action::UnloadAt(goal)]
     );
-    advance(&mut s, 3 * HZ);
-    assert_eq!(s.units[1].mounted, Some(1));
-    advance(&mut s, 13 * HZ);
+    board_within(&mut s, 1, 8);
+    advance(&mut s, 17 * HZ);
     assert_eq!(s.units[1].mounted, None);
     assert!(distance(s.units[1].pos, goal) < 30.);
 }
@@ -4901,6 +5584,7 @@ fn mixed_boarding_prefers_the_shorter_drive_around_an_obstacle() {
     let squad = [-735.56, -800.];
     s.units[0].pos = blocked;
     s.units[1].pos = clear;
+    s.units[1].heading = PI / 2.;
     s.units[2].pos = squad;
     assert!(distance(blocked, squad) < distance(clear, squad));
     assert!(!s.map().segment_open(blocked, squad));
@@ -4953,6 +5637,7 @@ fn mixed_boarding_sends_both_trucks_even_when_one_can_collect_both_squads() {
     ]);
     s.units[0].pos = [-2200., 0.];
     s.units[1].pos = [-1900., 0.];
+    s.units[1].heading = PI;
     s.units[2].pos = [-2150., 0.];
     s.units[3].pos = [-2100., 0.];
 
@@ -5072,6 +5757,7 @@ fn mixed_boarding_reserves_the_nearest_seats_without_overbooking() {
     for (i, u) in s.units.iter_mut().enumerate() {
         u.pos = [if i == 1 || i == 2 { -2000. } else { -2200. }, 0.];
     }
+    s.units[1].heading = PI;
     assert_eq!(
         s.command_count(0, &[1, 2, 3, 4, 5, 6, 7, 8], Action::Mount(1), false),
         5
@@ -5466,6 +6152,10 @@ fn artillery_packs_after_a_shot_and_sets_up_after_the_last_move() {
     assert_ne!(s.units[0].pos, start);
     advance(&mut s, HZ);
     assert!(order(&mut s, 1, Action::AttackGround(aim)));
+    let braking_ticks =
+        (s.units[0].drive_speed / (s.units[0].data().braking_mps2 * STEP)).ceil() as u32;
+    advance(&mut s, braking_ticks);
+    assert_eq!(s.units[0].drive_speed, 0.);
     let setup = s.units[0].setup_ticks();
     advance(&mut s, setup - 1);
     assert_eq!(s.units[0].aim, 0);
@@ -5492,6 +6182,11 @@ fn artillery_queued_volleys_reset_and_empty_guns_move_on() {
     assert_eq!(s.units[0].ammo[0], 0);
     assert_eq!(s.units[0].orders, [next]);
     assert!(!order(&mut s, 1, first));
+}
+
+fn battery_response_ticks(gun: &Unit, target: Point) -> u32 {
+    let aim = gun.data().weapons[0].aim_at(gun.veterancy);
+    ((gun.battery_turn_delay(target) + aim) * HZ as f32).ceil() as u32
 }
 
 #[test]
@@ -5538,7 +6233,7 @@ fn a_shell_report_targets_the_exact_hidden_launch_but_the_reply_still_scatters()
     assert_eq!(s.shell_spread(&s.units[0], 0, origin, false), regular);
     assert!(spread > regular);
     // The reply requires a half-turn and a fresh setup.
-    for _ in 0..14 * HZ {
+    for _ in 0..=battery_response_ticks(&s.units[0], origin) {
         s.step();
         if let Some(round) = s
             .pending_shells
@@ -5623,7 +6318,7 @@ fn explicit_tow_uses_one_hitch_and_cancelling_does_not_send_an_empty_truck() {
     assert!(s.units[0].orders.is_empty());
     assert!(s.command(0, &[2], Action::Mount(1), true));
     assert!(s.command(0, &[2], Action::Fast(dest), true));
-    advance(&mut s, 4 * HZ);
+    advance(&mut s, 9 * HZ);
     assert!(s.units[1].hitched());
     assert!(!order(&mut s, 3, Action::Mount(1)));
     advance(&mut s, 40 * HZ);
@@ -5676,7 +6371,12 @@ fn towed_gun_walks_on_queued_move_and_calls_its_truck_on_direct_fast_move() {
     assert!(s.units[0].orders.is_empty());
     assert!(order(&mut s, 2, Action::Fast(goal)));
     assert_eq!(s.units[1].orders, [Action::Mount(1), Action::Fast(goal)]);
-    advance(&mut s, 4 * HZ);
+    // A gun beside the truck can be inside its steering circle. Budget
+    // enough time for the crew to walk the remaining distance to the hitch.
+    let gun = &s.units[1];
+    let walk = distance(start, gun.pos) / gun.data().field_mps();
+    let pickup = (walk / STEP).ceil() as u32 + gun.hitch_ticks();
+    advance(&mut s, pickup);
     assert!(s.units[1].hitched());
     advance(&mut s, 40 * HZ);
     assert!(s.units[1].present());
@@ -5838,7 +6538,8 @@ fn counter_battery_uses_a_spotted_position_and_ignores_other_contacts() {
         u.pos = [2200., 0.];
     }
     // The tracked gun turns 90 degrees before aiming at the saved point.
-    advance(&mut s, 17 * HZ);
+    let reply = battery_response_ticks(&s.units[0], spotted);
+    advance(&mut s, reply);
     assert_eq!(s.units[0].shot.unwrap().1, spotted);
     advance(&mut s, 45 * HZ);
     assert_eq!(s.units[0].ammo[0], initial - 3);
@@ -6067,7 +6768,9 @@ fn short_range_counter_fire_arrives_before_the_shooter_clears_its_position() {
     // No sight of the launch position. The defending gun is pointing
     // down the lane and has to observe the shells to answer.
     for kind in ["sdf_tremor_cannon", "sdf_light_howitzer"] {
-        for range in [2200., 7500.] {
+        // At nine kilometres the towing truck has time to hitch,
+        // accelerate through its turn and clear the launch site.
+        for range in [2200., 9000.] {
             let mut moved = 0;
             let mut arrived = 0;
             for seed in 1..=12 {

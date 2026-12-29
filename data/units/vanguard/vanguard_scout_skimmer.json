@@ -7,7 +7,9 @@
   "speed": {
     "road": 149.5,
     "offRoad": 88,
-    "rotation": 8
+    "accelerationMps2": 14,
+    "brakingMps2": 19,
+    "turnDegPerSec": 120
   },
   "armor": {
     "front": 6,

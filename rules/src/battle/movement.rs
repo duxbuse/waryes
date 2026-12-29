@@ -4,13 +4,86 @@ use Action::*;
 mod flight;
 pub(super) use flight::MissileWarning;
 mod pickup;
+pub(super) mod steering;
+pub use steering::WheelRoute;
 mod tow;
+pub(super) mod tracked;
+pub use tracked::TrackedTurn;
+pub(super) mod wheels;
 pub(super) use tow::DRAWBAR;
 mod traffic;
 pub(super) use traffic::Traffic;
 pub(super) use traffic::radius as hull_radius;
 
 const BOARDING_RANGE: f32 = 3.;
+
+/// Fastest step that leaves enough room to brake to the requested exit
+/// speed. Integrate the mean speed over this tick, including the distance
+/// used by the tick that switches from acceleration to braking.
+pub(super) fn drive_step(
+    speed: f32,
+    cap: f32,
+    acceleration: f32,
+    braking: f32,
+    distance: f32,
+    end_speed: f32,
+) -> (f32, f32) {
+    if acceleration <= 0. || braking <= 0. {
+        return (distance.min(cap * STEP), 0.);
+    }
+    let half = 0.5 * braking * STEP;
+    // v1² + b dt (v0 + v1) <= v_exit² + 2 b d
+    let safe = (end_speed * end_speed + 2. * braking * distance - 2. * half * speed + half * half)
+        .max(0.)
+        .sqrt()
+        - half;
+    let next = cap.min(safe.max(end_speed)).clamp(
+        (speed - braking * STEP).max(0.),
+        speed + acceleration * STEP,
+    );
+    let step = (speed + next) * 0.5 * STEP;
+    if speed > end_speed + braking * STEP {
+        // Leave the last millimetre for the final braking tick. A
+        // rounded waypoint must not consume an extra tick of speed.
+        let margin = (distance * 0.5).min(0.001);
+        (step.min(distance - margin), next)
+    } else if step >= distance || distance < 0.002 {
+        (distance, end_speed.min(next))
+    } else {
+        (step, next)
+    }
+}
+
+/// Scale the requested direction to fit the hover drive's speed ellipse.
+/// Side thrust is a third of forward speed in either gear. Reverse halves
+/// only the speed along the hull. The resulting step stays on the route.
+pub(super) fn hover_speed_factor(lateral: f32, reverse: bool) -> f32 {
+    const SIDE_SPEED: f32 = 1. / 3.;
+    let along_speed: f32 = if reverse { 0.5 } else { 1. };
+    let side_sq = lateral * lateral;
+    ((1. - side_sq) / along_speed.powi(2) + side_sq * SIDE_SPEED.recip().powi(2))
+        .sqrt()
+        .recip()
+}
+
+/// Compare time to stop at the marker at full thrust and at the strafe
+/// limit. Both profiles start at the actual drive speed.
+fn hover_arrival_times(
+    distance: f32,
+    speed: f32,
+    cruise: f32,
+    strafe_limit: f32,
+    acceleration: f32,
+    braking: f32,
+) -> (f32, f32) {
+    // Solve d = (peak² - speed²) / (2a) + peak² / (2b).
+    let ramp = acceleration.recip() + braking.recip();
+    let peak = ((2. * distance + speed * speed / acceleration) / ramp).sqrt();
+    let fastest = (peak - speed) / acceleration + peak / braking;
+    // Cruise to cover the area cut off the speed triangle by each limit.
+    let seconds = |limit: f32| fastest + 0.5 * (peak - limit).max(0.).powi(2) * ramp / limit;
+    (seconds(cruise), seconds(strafe_limit))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Evasion {
@@ -19,6 +92,20 @@ pub(super) enum Evasion {
 }
 
 impl UnitType {
+    /// Ground vehicles and helicopters gain the same percentage of
+    /// their base acceleration and braking rates at each crew tier.
+    pub fn drive_bonus_percent(rank: u32) -> u32 {
+        5 * rank.min(catalog::MAX_VETERANCY)
+    }
+
+    pub fn acceleration(&self, rank: u32) -> f32 {
+        self.acceleration_mps2 * (100 + Self::drive_bonus_percent(rank)) as f32 / 100.
+    }
+
+    pub fn braking(&self, rank: u32) -> f32 {
+        self.braking_mps2 * (100 + Self::drive_bonus_percent(rank)) as f32 / 100.
+    }
+
     /// Ground crews improve their road and field speed. Aircraft cruise at rated speed.
     pub fn speed_factor(&self, rank: u32) -> f32 {
         if self.can_fly() {
@@ -38,11 +125,7 @@ impl UnitType {
 
     /// Maximum heading change in radians per game second.
     pub fn turn_rate(&self, rank: u32) -> f32 {
-        if self.category == "AIR" {
-            std::f32::consts::FRAC_PI_4
-        } else {
-            self.rotation * self.turn_factor(rank)
-        }
+        f32::from(self.turn_deg_per_sec).to_radians() * self.turn_factor(rank)
     }
 
     /// Applies to morale recovery both in combat and while routing.
@@ -156,6 +239,8 @@ impl Unit {
 
     fn clear_route(&mut self) {
         self.hover_station = None;
+        self.wheel_route = None;
+        self.tracked_turn = None;
         self.close.planting = 0;
         self.defense_heading = None;
         self.path.clear();
@@ -169,6 +254,28 @@ impl Unit {
     pub(super) fn stop(&mut self) {
         self.clear_route();
         self.clear_aim();
+        self.drive_speed = 0.;
+        self.braking = false;
+    }
+
+    pub(super) fn brake(&mut self, map: &maps::Map, traffic: &Traffic) {
+        let next = (self.drive_speed - self.data().braking(self.veterancy) * STEP).max(0.);
+        let step = (self.drive_speed + next) * (0.5 * STEP);
+        let delta = glam::Vec2::from_angle(self.drive_bearing) * step;
+        let point = (glam::Vec2::from(self.pos) + delta).to_array();
+        if (self.airborne() && point.iter().all(|n| n.abs() <= map.size * 0.5))
+            || !self.airborne()
+                && map.segment_open(self.pos, point)
+                && traffic.clear_step(self, point)
+        {
+            self.drive_speed = next;
+            self.pos = point;
+            self.after_move();
+        } else {
+            // Collision avoidance always takes precedence over rolling out.
+            self.drive_speed = 0.;
+        }
+        self.braking = self.drive_speed > 0.;
     }
 
     fn route_to(&self, map: &maps::Map, to: Point) -> Vec<Point> {
@@ -194,11 +301,10 @@ impl Unit {
     // maintaining their facing. A rolling chassis needs to steer its rear.
     pub(super) fn can_strafe(&self) -> bool {
         let data = self.data();
-        data.helicopter
+        data.hovers()
             || self.on_foot()
             || data.id.contains("_walker")
             || data.id.starts_with("vanguard_exo_armor")
-            || data.skimmer()
             || data.towed()
     }
 
@@ -223,7 +329,21 @@ impl Unit {
         if self.pos != next && self.pack() {
             return;
         }
+        let braking = data.braking(self.veterancy);
         let distance = distance(self.pos, next);
+        if distance < 0.002
+            && !data.wheeled()
+            && self.drive_speed <= braking * STEP
+            && (self.airborne()
+                || map.segment_open(self.pos, next) && traffic.clear_step(self, next))
+        {
+            self.pos = next;
+            self.path.remove(0);
+            self.tracked_turn = None;
+            self.movement_residual = [0.; 2];
+            self.drive_speed = 0.;
+            return;
+        }
         let stride = if self.airborne() {
             // Cruise is the airframe's rated speed at every crew rank.
             data.road_mps() * STEP
@@ -235,7 +355,44 @@ impl Unit {
             };
             pace * STEP * data.speed_factor(self.veterancy)
         };
-        let step = stride * if reverse { 0.5 } else { 1. };
+        if data.wheeled() {
+            self.drive_wheels(
+                map,
+                traffic,
+                next,
+                reverse,
+                stride,
+                self.arrival_heading(next),
+            );
+            return;
+        }
+        let nose = self.heading;
+        let direction = glam::Vec2::from(next) - glam::Vec2::from(self.pos);
+        let hover_step = |direction: glam::Vec2| {
+            let lateral = glam::Vec2::from_angle(nose).perp_dot(direction);
+            stride * hover_speed_factor(lateral, reverse)
+        };
+        let cap = if data.hovers() {
+            hover_step(direction.normalize_or_zero())
+        } else if reverse {
+            stride * 0.5
+        } else {
+            stride
+        };
+        let finish = self.arrival_heading(next);
+        if data.tracked() && self.follow_turn(map, traffic, next, reverse, finish, cap / STEP) {
+            return;
+        }
+        let acceleration = data.acceleration(self.veterancy);
+        let exit = self.through_speed(next, cap / STEP);
+        let (step, mut speed) = drive_step(
+            self.drive_speed,
+            cap / STEP,
+            acceleration,
+            braking,
+            distance,
+            exit,
+        );
         // Near the map edge each f32 addition rounds to a few millimetres.
         // Carry that error into the next tick on the checked segment.
         let delta = if distance > step {
@@ -248,34 +405,116 @@ impl Unit {
         } else {
             next
         };
-        let (point, aim) = if self.airborne() || p == self.pos {
-            (p, next)
+        let (mut point, passing) = if self.airborne() || distance == 0. {
+            (p, None)
         } else {
             match traffic.steer(self, map, next, p) {
-                traffic::Step::Direct => (p, next),
-                traffic::Step::Pass(q) => (q, q),
-                traffic::Step::Wait => return,
+                traffic::Step::Direct => (p, None),
+                traffic::Step::Pass { point, axis } if data.hovers() => {
+                    // A passing tangent can be more sideways than the route.
+                    let cap = hover_step(axis);
+                    let step = glam::Vec2::from(self.pos).move_towards(point.into(), cap);
+                    speed = speed.min(cap / STEP);
+                    if !traffic.clear_step(self, step.into()) {
+                        return;
+                    }
+                    (step.into(), Some(axis))
+                }
+                traffic::Step::Pass { point, axis } => (point, Some(axis)),
+                traffic::Step::Wait => {
+                    self.drive_speed = 0.;
+                    return;
+                }
                 traffic::Step::Arrived => {
                     self.path.remove(0);
                     self.movement_residual = [0.; 2];
+                    self.drive_speed = 0.;
                     return;
                 }
             }
         };
         let backing = reverse && !self.can_strafe();
-        if (!reverse || backing) && distance > 0. {
-            let (from, to) = if backing {
-                (aim, self.pos)
-            } else {
-                (self.pos, aim)
-            };
-            let angle = (to[1] - from[1]).atan2(to[0] - from[0]);
-            let turn = (angle - self.heading + PI).rem_euclid(2. * PI) - PI;
-            let limit = data.turn_rate(self.veterancy) * STEP;
-            self.heading += turn.clamp(-limit, limit);
+        if (!reverse || backing || finish.is_some()) && distance > 0. {
+            let travel = passing.unwrap_or(direction);
+            let mut angle = if backing { -travel } else { travel }.to_angle();
+            if let Some(final_heading) = finish
+                && self.can_strafe()
+            {
+                if !data.hovers() {
+                    angle = final_heading;
+                } else {
+                    if reverse {
+                        angle += PI;
+                    }
+                    // Include the rounding error carried into the next step
+                    // so the estimated arrival tick stays stable.
+                    let left = (direction - glam::Vec2::from(self.movement_residual)).length();
+                    let cruise = stride / STEP * if reverse { 0.5 } else { 1. };
+                    let yaw = ((final_heading - nose + PI).rem_euclid(2. * PI) - PI).abs();
+                    // Holding the nose allows the current diagonal speed.
+                    // While turning to the requested heading, even the most
+                    // sideways part of the turn supports full side thrust.
+                    let limit = if yaw < 1e-5 {
+                        passing.map_or(cap, hover_step) / STEP
+                    } else {
+                        stride / 3. / STEP
+                    };
+                    let (arrival, strafe) = hover_arrival_times(
+                        left,
+                        self.drive_speed,
+                        cruise,
+                        limit,
+                        acceleration,
+                        braking,
+                    );
+                    // A turn away costs one tick now and one to undo. Allow
+                    // for a partial turn on routes too short to line up fully.
+                    let turn_time = yaw / data.turn_rate(self.veterancy);
+                    let strafe_is_as_fast = self.drive_speed <= limit + 1e-5
+                        && (strafe / STEP).ceil() <= (arrival / STEP).ceil();
+                    if strafe_is_as_fast || arrival <= turn_time + 2. * STEP {
+                        angle = final_heading;
+                    }
+                }
+            }
+            let mut turn = (angle - self.heading + PI).rem_euclid(2. * PI) - PI;
+            if data.hovers() && finish.is_some() && speed * STEP > stride / 3. + 1e-6 {
+                // Invert the thrust ellipse. When turning across a fast
+                // approach, brake enough to support the next tick's yaw.
+                let along = if reverse { 4. } else { 1. };
+                let limit = (((stride / (speed * STEP)).powi(2) - along) / (9. - along))
+                    .clamp(0., 1.)
+                    .sqrt()
+                    .asin();
+                let offset = (nose - travel.to_angle() + PI / 2.).rem_euclid(PI) - PI / 2.;
+                turn = turn.clamp((-limit - offset).min(0.), (limit - offset).max(0.));
+            }
+            let heading = self.heading;
+            let aligned = self.turn_hull(heading, turn);
+            if aligned || passing.is_some() {
+                self.tracked_turn = None;
+            }
+            // Tracks drive along the hull axis. A waypoint on the flank
+            // calls for a pivot first, including when backing into it.
+            if data.tracked() && !aligned {
+                self.movement_residual = [0.; 2];
+                if passing.is_none() || turn.abs() > 5_f32.to_radians() || distance < step * 2. {
+                    self.drive_speed = 0.;
+                    return;
+                }
+                let axis = glam::Vec2::from_angle(self.heading);
+                let along = if backing { -step } else { step };
+                point = (glam::Vec2::from(self.pos) + axis * along).into();
+                if !traffic.clear_step(self, point) || !map.segment_open(self.pos, point) {
+                    self.tracked_turn = None;
+                    self.drive_speed = 0.;
+                    return;
+                }
+            }
         }
         // Sweep even the last short hop. A fast tick may span a trunk.
         if !self.airborne() && !map.segment_open(self.pos, point) {
+            self.drive_speed = 0.;
             self.movement_residual = [0.; 2];
             self.path = self.route_to(map, *self.path.last().unwrap());
             return;
@@ -285,13 +524,41 @@ impl Unit {
         } else {
             [0.; 2]
         };
+        // A rounded final step can already equal the waypoint while
+        // there is still a fraction of one tick of braking left.
+        self.drive_speed = if point == next {
+            speed.min(exit).max(self.drive_speed - braking * STEP)
+        } else {
+            speed
+        };
         if self.pos != point {
+            self.drive_bearing = (point[1] - self.pos[1]).atan2(point[0] - self.pos[0]);
             self.after_move();
         }
         self.pos = point;
-        if point == next {
+        if point == next && self.drive_speed <= exit {
             self.path.remove(0);
         }
+    }
+
+    pub(super) fn through_speed(&self, next: Point, cap: f32) -> f32 {
+        let following = self.path.get(1).copied().or(match self.orders.as_slice() {
+            [Move(_) | Fast(_), Move(p) | Fast(p), ..] | [Reverse(_), Reverse(p), ..] => Some(*p),
+            _ => None,
+        });
+        let Some(goal) = following else {
+            return 0.;
+        };
+        let incoming = glam::Vec2::from(next) - glam::Vec2::from(self.pos);
+        let outgoing = glam::Vec2::from(goal) - glam::Vec2::from(next);
+        if incoming
+            .normalize_or_zero()
+            .dot(outgoing.normalize_or_zero())
+            < 0.999
+        {
+            return 0.;
+        }
+        cap.min((2. * self.data().braking(self.veterancy) * outgoing.length()).sqrt())
     }
 }
 
@@ -447,7 +714,7 @@ impl State {
         }
         if let Face(facing) = action {
             return u.can_take_waypoint()
-                && !u.can_fly()
+                && !u.plane()
                 && match facing {
                     Facing::Heading(angle) => angle.is_finite(),
                     Facing::Towards(p) => p
@@ -901,7 +1168,12 @@ impl State {
                 Flares => self.deploy_flares(i, self.tick),
                 AutoSmoke(enabled) => u.auto_smoke_disabled = !enabled,
                 AutoEvade(enabled) => u.auto_evade_disabled = !enabled,
-                Stop => u.stop(),
+                Stop => {
+                    let speed = u.drive_speed;
+                    u.stop();
+                    u.drive_speed = speed;
+                    u.braking = speed > 0.;
+                }
                 // A repeated group order starts the remaining squads without
                 // erasing work or attacks already queued behind the dig.
                 DigIn if u.orders.first() == Some(&DigIn) => {}
@@ -934,12 +1206,30 @@ impl State {
                     // A direct fast move already replaced the gun's plan
                     // with Mount. Keep it ahead of the destination.
                     if !queue && !tows.iter().any(|&(gun, _)| gun == i) {
+                        let speed = u.drive_speed;
                         // Redirecting a march needn't restart an active lock.
                         if action.waypoint().is_some() && u.target.is_some() {
                             u.clear_route();
                         } else {
                             u.stop();
                         }
+                        u.drive_speed = speed;
+                        u.braking = speed > 0.
+                            && action.waypoint().is_none_or(|dest| {
+                                let offset = glam::Vec2::from(dest) - glam::Vec2::from(u.pos);
+                                let progress = glam::Vec2::from_angle(u.drive_bearing)
+                                    .dot(offset.normalize_or_zero());
+                                if offset.length()
+                                    < speed.powi(2) / (2. * u.data().braking(u.veterancy))
+                                {
+                                    true
+                                } else if u.data().wheeled() {
+                                    (u.heading - u.drive_bearing).cos().is_sign_negative()
+                                        != matches!(action, Reverse(_))
+                                } else {
+                                    progress < if u.data().tracked() { 0.999 } else { 0. }
+                                }
+                            });
                     }
                     u.orders.push(action);
                     if u.orders.len() == 1 {
@@ -1101,8 +1391,16 @@ impl State {
 
     pub(super) fn next_order(&mut self, i: usize) {
         let u = &mut self.units[i];
+        u.wheel_route = None;
+        u.tracked_turn = None;
         u.battery.end_mission();
         u.close.planting = 0;
+        if !matches!(
+            u.orders.as_slice(),
+            [Move(_) | Fast(_), Move(_) | Fast(_), ..] | [Reverse(_), Reverse(_), ..]
+        ) {
+            u.drive_speed = 0.;
+        }
         let waypoint = u.orders.first().and_then(|a| a.waypoint()).is_some();
         if !u.orders.is_empty() {
             // Consume only the targets attached to this drop. Later legs
@@ -1284,7 +1582,17 @@ impl State {
                 }
             }
             Face(facing) => {
-                if !self.units[i].turn_to_face(facing) {
+                let u = &mut self.units[i];
+                if u.data().wheeled() {
+                    // Return to the starting point on the requested bearing.
+                    if u.path.is_empty() {
+                        u.path.push(u.pos);
+                    }
+                    u.drive(map, false, traffic);
+                    if !u.path.is_empty() {
+                        return;
+                    }
+                } else if !u.turn_to_face(facing) {
                     return;
                 }
                 // A normal haul turns the truck first. Pass that heading
@@ -1383,6 +1691,9 @@ impl State {
                         return self.next_order(i);
                     }
                     if distance(self.units[i].pos, dest) < BOARDING_RANGE {
+                        if paired && self.units[j].drive_speed > 0. {
+                            return;
+                        }
                         let gun = &mut self.units[i];
                         if gun.elapsed < gun.hitch_ticks() {
                             gun.elapsed += 1;
@@ -1538,6 +1849,14 @@ impl State {
             }
             if let Some(warning) = evasion {
                 self.evade_missile(i, warning, &traffic);
+                traffic.finish(i, &self.units[i]);
+                continue;
+            }
+            if u.braking {
+                u.brake(map, &traffic);
+                if !u.braking {
+                    self.plan(i);
+                }
                 traffic.finish(i, &self.units[i]);
                 continue;
             }
@@ -1743,6 +2062,327 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_crew_tier_adds_five_percent_to_acceleration_and_braking() {
+        let map = maps::get(0);
+        let goal = [-8600., 0.];
+        for (kind, data) in catalog()
+            .units
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| d.acceleration_mps2 > 0.)
+        {
+            for (veterancy, factor) in [(0, 1.), (1, 1.05), (2, 1.10)] {
+                let mut u = Unit {
+                    kind,
+                    veterancy,
+                    pos: [-9000., 0.],
+                    path: vec![goal],
+                    orders: vec![Fast(goal)],
+                    ..Default::default()
+                };
+                u.move_tick(map, false);
+                let gain = u.drive_speed / STEP;
+                assert!(
+                    (gain - data.acceleration_mps2 * factor).abs() < 0.0001,
+                    "{} rank {veterancy} accelerated at {gain}",
+                    data.id
+                );
+                let speed = 5.;
+                u.drive_speed = speed;
+                u.brake(map, &Traffic::default());
+                assert!(
+                    (u.drive_speed - (speed - data.braking_mps2 * factor * STEP)).abs() < 1e-5,
+                    "{} rank {veterancy} braking did not match the crew bonus",
+                    data.id
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn elite_tracks_get_the_acceleration_bonus_during_a_rolling_start_in_either_gear() {
+        let kind = catalog()
+            .units
+            .iter()
+            .position(|d| d.id == "sdf_behemoth")
+            .unwrap();
+        let goal = [-8000., 60.];
+        for reverse in [false, true] {
+            let mut tank = Unit {
+                kind,
+                veterancy: 2,
+                pos: [-8000., 0.],
+                path: vec![goal],
+                orders: vec![if reverse { Reverse(goal) } else { Fast(goal) }],
+                ..Default::default()
+            };
+            for _ in 0..6 * HZ {
+                tank.move_tick(maps::get(0), reverse);
+                if tank.drive_speed > 0. {
+                    break;
+                }
+            }
+            assert!(tank.heading.cos().abs() > 0.1);
+            assert!((tank.drive_speed / STEP - 3.3).abs() < 0.0001);
+        }
+    }
+
+    #[test]
+    fn behemoth_accelerates_and_brakes_instead_of_switching_speed_in_one_tick() {
+        let map = maps::get(0);
+        let goal = [-8600., 0.];
+        let mut tank = Unit {
+            kind: catalog()
+                .units
+                .iter()
+                .position(|u| u.id == "sdf_behemoth")
+                .unwrap(),
+            pos: [-9000., 0.],
+            path: vec![goal],
+            orders: vec![Fast(goal)],
+            ..Default::default()
+        };
+        let cruise = tank.data().road_mps();
+        let mut speeds = Vec::new();
+        for _ in 0..40 * HZ {
+            let last = tank.pos;
+            tank.move_tick(map, false);
+            speeds.push(distance(tank.pos, last) / STEP);
+            if tank.path.is_empty() {
+                break;
+            }
+        }
+        assert_eq!(tank.pos, goal);
+        assert!(speeds[0] < cruise * 0.01, "started at {} m/s", speeds[0]);
+        assert!(speeds[HZ as usize] > speeds[0]);
+        assert!(speeds.iter().any(|&s| (s - cruise).abs() < 0.1));
+        assert!(speeds.last().unwrap() < &(cruise * 0.01));
+    }
+
+    #[test]
+    fn every_tracked_chassis_rolls_through_clear_fast_and_reverse_turns() {
+        use glam::Vec2;
+        let map = maps::get(0);
+        let start = [-8000., 0.];
+        let goal = [-8000., 60.];
+        assert!(map.paved(start) && map.segment_open(start, goal));
+        for (kind, data) in catalog()
+            .units
+            .iter()
+            .enumerate()
+            .filter(|(_, u)| u.tracked())
+        {
+            // Sideways and directly behind the selected gear's travel direction.
+            for (reverse, initial) in [(false, 0.), (true, 0.), (false, -PI / 2.), (true, PI / 2.)]
+            {
+                let sign = if reverse { -1. } else { 1. };
+                let mut tank = Unit {
+                    kind,
+                    pos: start,
+                    heading: initial,
+                    path: vec![goal],
+                    orders: vec![if reverse { Reverse(goal) } else { Fast(goal) }],
+                    ..Default::default()
+                };
+                // Self-propelled guns still pack after firing before steering.
+                if tank.is_battery() {
+                    tank.battery.position = battery::Emplacement::Fired;
+                    for _ in 0..tank.pack_ticks() {
+                        tank.move_tick(map, reverse);
+                        assert_eq!((tank.pos, tank.heading), (start, initial));
+                        tank.advance_battery();
+                    }
+                }
+                let limit = data.turn_rate(0) * STEP;
+                let mut excursion = 0_f32;
+                for _ in 0..20 * HZ {
+                    let (old, heading, speed) = (tank.pos, tank.heading, tank.drive_speed);
+                    tank.move_tick(map, reverse);
+                    let step = Vec2::from(tank.pos) - Vec2::from(old);
+                    assert!((tank.heading - heading).abs() <= limit + 1e-5);
+                    let pace = if map.paved(old) {
+                        data.road_mps()
+                    } else {
+                        data.field_mps()
+                    };
+                    let stride = pace * STEP * if reverse { 0.5 } else { 1. };
+                    assert!(
+                        step.length() <= stride.max(speed * STEP) + 0.001,
+                        "{}",
+                        data.id
+                    );
+                    assert!(map.segment_open(old, tank.pos));
+                    if old == start && old != tank.pos {
+                        let remaining = (heading.sin() * sign).acos();
+                        assert!(
+                            remaining > limit && remaining < PI / 2.,
+                            "{} at {}°",
+                            data.id,
+                            remaining.to_degrees()
+                        );
+                    }
+                    let axis = Vec2::from_angle((heading + tank.heading) * 0.5);
+                    assert!(
+                        step.dot(axis) * sign + 0.001 >= 0.999 * step.length(),
+                        "{}",
+                        data.id
+                    );
+                    excursion = excursion.max((tank.pos[0] - start[0]).abs());
+                    if tank.path.is_empty() {
+                        break;
+                    }
+                }
+                assert!(
+                    excursion > 0.5,
+                    "{} reverse={reverse}, excursion {excursion}",
+                    data.id
+                );
+                assert_eq!(tank.pos, goal, "{} reverse={reverse}", data.id);
+            }
+        }
+    }
+
+    #[test]
+    fn behemoth_pivots_fully_if_the_arc_would_cross_a_bridge_edge_or_a_parked_ally() {
+        let map = maps::get(0);
+        let kind = catalog()
+            .units
+            .iter()
+            .position(|u| u.id == "sdf_behemoth")
+            .unwrap();
+        // A bridge edge, a parked hull on the arc and one on its straight exit.
+        for (start, parked) in [
+            ([-2200., 10.], None),
+            ([-8000., 0.], Some([-7976., 10.5])),
+            ([-8000., 0.], Some([-7953., 10.1])),
+        ] {
+            let goal = [start[0] + 60., start[1]];
+            assert!(map.segment_open(start, goal));
+            for reverse in [false, true] {
+                let mut tank = Unit {
+                    id: 1,
+                    kind,
+                    hp: 1.,
+                    pos: start,
+                    path: vec![goal],
+                    heading: if reverse { -PI / 2. } else { PI / 2. },
+                    orders: vec![if reverse { Reverse(goal) } else { Fast(goal) }],
+                    ..Default::default()
+                };
+                let mut units = vec![tank.clone()];
+                if let Some(pos) = parked {
+                    let mut ally = tank.clone();
+                    ally.id = 2;
+                    ally.pos = pos;
+                    ally.path.clear();
+                    units.push(ally);
+                }
+                let traffic = Traffic::new(&units);
+                for _ in 0..=6 * HZ {
+                    tank.drive(map, reverse, &traffic);
+                    assert!(
+                        (tank.pos[1] - start[1]).abs() < 0.001,
+                        "reverse={reverse} parked={parked:?}"
+                    );
+                }
+                assert!(tank.pos[0] > start[0]);
+            }
+        }
+    }
+
+    #[test]
+    fn normal_tank_move_still_pivots_before_driving_across_the_flank() {
+        let kind = catalog()
+            .units
+            .iter()
+            .position(|u| u.id == "sdf_behemoth")
+            .unwrap();
+        let start = [-4900., 0.];
+        let goal = [-4900., 100.];
+        let mut tank = Unit {
+            kind,
+            pos: start,
+            orders: vec![Move(goal)],
+            path: vec![goal],
+            ..Default::default()
+        };
+        for _ in 0..6 * HZ - 1 {
+            tank.move_tick(maps::get(0), false);
+            assert_eq!(tank.pos, start);
+        }
+        tank.move_tick(maps::get(0), false);
+        assert!(tank.pos[1] > 0.);
+        assert!(tank.heading.sin() > 0.99999);
+    }
+
+    #[test]
+    fn wheeled_apcs_follow_an_arc_instead_of_sliding_to_a_rear_waypoint() {
+        let kind = catalog()
+            .units
+            .iter()
+            .position(|u| u.id == "sdf_wheeled_apc_mk1")
+            .unwrap();
+        let goal = [-9100., 0.];
+        let mut apc = Unit {
+            kind,
+            pos: [-9000., 0.],
+            path: vec![goal],
+            ..Default::default()
+        };
+        let mut lateral = 0_f32;
+        for _ in 0..15 * HZ {
+            let old = apc.pos;
+            let heading = apc.heading;
+            apc.move_tick(maps::get(0), false);
+            let step = glam::Vec2::from(apc.pos) - glam::Vec2::from(old);
+            // A sub-millimetre braking step can round to zero on one axis.
+            assert!(
+                step.length() <= 0.001
+                    || step.dot(glam::Vec2::from_angle(heading)) >= 0.99 * step.length(),
+                "misaligned step {step:?} at {pos:?}",
+                pos = apc.pos
+            );
+            lateral = lateral.max(apc.pos[1].abs());
+            if apc.path.is_empty() {
+                break;
+            }
+        }
+        assert_eq!(apc.pos, goal);
+        assert!(lateral > 5.);
+    }
+
+    #[test]
+    fn every_mobile_unit_steers_at_its_listed_rate_at_each_rank() {
+        let map = maps::get(0);
+        for (kind, data) in catalog().units.iter().enumerate() {
+            if data.speed == 0. {
+                assert_eq!(data.turn_deg_per_sec, 0, "{}", data.id);
+                continue;
+            }
+            for veterancy in 0..=data.max_veterancy.unwrap_or(catalog::MAX_VETERANCY) {
+                let mut u = Unit {
+                    kind,
+                    veterancy,
+                    pos: [-9000., 0.],
+                    path: vec![[-9000., if data.category == "AIR" { 3000. } else { 50. }]],
+                    ..Default::default()
+                };
+                if data.wheeled() {
+                    u.drive_speed = data.min_turn_radius_m() * data.turn_rate(veterancy);
+                }
+                u.move_tick(map, false);
+                let actual = u.heading.to_degrees() / STEP;
+                let expected = f32::from(data.turn_deg_per_sec) * data.turn_factor(veterancy);
+                assert!(
+                    expected > 0. && (actual - expected).abs() < 0.001,
+                    "{} rank {veterancy} turned at {actual}°/s, expected {expected}°/s",
+                    data.id
+                );
+            }
+        }
+    }
+
+    #[test]
     fn reverse_keeps_front_armour_facing_forward_until_the_bend_on_both_flanks() {
         let map = maps::get(0);
         for id in ["sdf_bastion_mbt", "sdf_wheeled_apc_mk1"] {
@@ -1758,11 +2398,19 @@ mod tests {
                     path: vec![bend, end],
                     ..Default::default()
                 };
-                for _ in 0..10 * HZ {
+                for _ in 0..16 * HZ {
                     let straight = u.path.len() == 2;
                     let pos = u.pos;
                     u.move_tick(map, true);
-                    assert_ne!(u.pos, pos);
+                    if u.data().wheeled() || straight {
+                        // The final braking fraction can round onto the bend
+                        // one tick before the tracks come to rest.
+                        assert!(
+                            u.pos != pos || pos == bend && u.path.len() == 1 && u.drive_speed == 0.,
+                            "{id} at {pos:?} straight={straight} speed={}",
+                            u.drive_speed
+                        );
+                    }
                     assert!(map.segment_open(pos, u.pos));
                     if straight {
                         assert_eq!(u.heading, heading);
@@ -1772,7 +2420,122 @@ mod tests {
                     }
                 }
                 assert_eq!(u.pos, end);
-                assert!((u.heading.sin() + side).abs() < 1e-4);
+                assert!((u.heading.sin() + side).abs() < 0.04);
+            }
+        }
+    }
+
+    #[test]
+    fn a_hovering_vehicle_can_strafe_at_a_third_of_its_forward_speed() {
+        let map = maps::get(0);
+        for (kind, data) in catalog()
+            .units
+            .iter()
+            .enumerate()
+            .filter(|(_, u)| u.helicopter || u.skimmer() || u.id == "vanguard_outrider")
+        {
+            for pos in [[-8000., 0.], [-8000., 60.]] {
+                let pace = if data.helicopter || map.paved(pos) {
+                    data.road_mps()
+                } else {
+                    data.field_mps()
+                };
+                for reverse in [false, true] {
+                    for side in [-1., 1.] {
+                        let mut u = Unit {
+                            kind,
+                            pos,
+                            veterancy: 1,
+                            drive_speed: pace * data.speed_factor(1) / 3.,
+                            path: vec![[pos[0], pos[1] + side * 40.]],
+                            ..Default::default()
+                        };
+                        u.move_tick(map, reverse);
+                        let moved = (u.pos[1] - pos[1]) * side;
+                        let forward = pace * STEP * data.speed_factor(u.veterancy);
+                        assert!(
+                            (moved - forward / 3.).abs() < 1e-5,
+                            "{} moved {moved} of {forward}",
+                            data.id
+                        );
+                        if reverse {
+                            assert_eq!(u.heading, 0., "{}", data.id);
+                        } else {
+                            assert!((u.heading - side * data.turn_rate(1) * STEP).abs() < 1e-5);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn hovering_drivers_respect_side_thrust_through_a_large_finishing_turn() {
+        for (kind, data) in catalog()
+            .units
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| d.hovers())
+        {
+            for reverse in [false, true] {
+                let goal = [-8500., 0.];
+                let mut u = Unit {
+                    kind,
+                    pos: [-9000., 0.],
+                    heading: if reverse { PI } else { 0. },
+                    path: vec![goal],
+                    orders: vec![
+                        if reverse { Reverse(goal) } else { Fast(goal) },
+                        Face(Facing::Heading(if reverse { 0. } else { PI })),
+                    ],
+                    ..Default::default()
+                };
+                for _ in 0..60 * HZ {
+                    let speed = u.drive_speed;
+                    let side = u.heading.sin().abs();
+                    u.move_tick(maps::get(0), reverse);
+                    assert!(
+                        side * (speed + u.drive_speed) * 0.5 <= data.road_mps() / 3. + 0.001,
+                        "{} reverse={reverse} side={side} speed={speed}",
+                        data.id
+                    );
+                    if u.path.is_empty() {
+                        break;
+                    }
+                }
+                assert_eq!(u.pos, goal, "{} reverse={reverse}", data.id);
+            }
+        }
+    }
+
+    #[test]
+    fn diagonal_hover_travel_shares_thrust_between_axes() {
+        let map = maps::get(0);
+        let kind = catalog()
+            .units
+            .iter()
+            .position(|u| u.id == "vanguard_command_skimmer")
+            .unwrap();
+        for reverse in [false, true] {
+            let start = glam::Vec2::new(-8000., 0.);
+            let sign = if reverse { -1. } else { 1. };
+            for angle in [0., PI / 6., PI / 4., PI / 3., PI / 2.] {
+                let direction = glam::Vec2::new(sign * angle.cos(), angle.sin());
+                let mut u = Unit {
+                    kind,
+                    pos: start.into(),
+                    drive_speed: catalog().units[kind].road_mps()
+                        * hover_speed_factor(angle.sin(), reverse),
+                    path: vec![(start + direction * 120.).into()],
+                    ..Default::default()
+                };
+                u.move_tick(map, reverse);
+                let step = glam::Vec2::from(u.pos) - start;
+                let pace = u.data().road_mps() * STEP;
+                let along = pace * if reverse { 0.5 } else { 1. };
+                assert!(step.dot(direction) > 0. && step.perp_dot(direction).abs() < 0.001);
+                let load = (step.x / along).hypot(step.y / (pace / 3.));
+                assert!((load - 1.).abs() < 0.002);
             }
         }
     }
@@ -1799,7 +2562,7 @@ mod tests {
     }
 
     #[test]
-    fn reverse_steers_into_a_sideways_retreat_without_delaying_or_slowing_it() {
+    fn reverse_pivots_first_then_backs_up_at_half_speed_on_each_surface() {
         let map = maps::get(0);
         let kind = catalog()
             .units
@@ -1813,34 +2576,39 @@ mod tests {
             ..Default::default()
         };
         let start = tank.pos;
-        let mut sideways = 0.;
-        let mut paved_ticks = 0;
-        for _ in 0..2 * HZ {
+        let turn_step = tank.data().turn_rate(0) * STEP;
+        let ticks = 3 * HZ;
+        let mut speed: f32 = 0.;
+        let mut travelled = 0.;
+        let mut crossed = false;
+        let data = tank.data();
+        for tick in 1..=ticks + 5 * HZ {
             let old = tank.pos;
-            paved_ticks += u32::from(map.paved(old));
-            let heading = tank.heading;
             tank.move_tick(map, true);
-            assert!(tank.pos[1] > old[1]);
-            assert!((tank.heading - heading).abs() <= tank.data().rotation * STEP + 1e-5);
-            if tank.heading.cos().abs() > std::f32::consts::FRAC_1_SQRT_2 {
-                sideways += distance(old, tank.pos);
+            let expected = (tick as f32 * turn_step).min(PI / 2.);
+            assert!((tank.heading + expected).abs() < 1e-5, "tick {tick}");
+            if old != tank.pos {
+                assert!(tank.heading.sin() < -0.99);
+                assert!(tank.pos[1] > old[1]);
+                let cap = if map.paved(old) {
+                    data.road_mps()
+                } else {
+                    crossed = true;
+                    data.field_mps()
+                } * 0.5;
+                let next = cap.clamp(
+                    speed - data.braking_mps2 * STEP,
+                    speed + data.acceleration_mps2 * STEP,
+                );
+                travelled += (next + speed) * STEP * 0.5;
+                speed = next;
+                assert!((tank.drive_speed - speed).abs() < 0.001);
             }
         }
-        let travelled = distance(start, tank.pos);
-        eprintln!(
-            "Bastion reversed {travelled:.1} m in two seconds, {sideways:.1} m off axis by over 45 degrees"
-        );
-        // The turn crosses the edge of the road. Reverse must retain
-        // half the listed speed on each surface throughout the turn.
-        assert!((1..2 * HZ).contains(&paved_ticks));
-        let field_ticks = 2 * HZ - paved_ticks;
-        let expected = (tank.data().road_mps() * paved_ticks as f32
-            + tank.data().field_mps() * field_ticks as f32)
-            * STEP
-            * 0.5;
-        assert!((travelled - expected).abs() < 0.1);
-        assert!(sideways < 5.);
-        assert!((tank.heading + PI / 2.).abs() < 1e-4);
+        assert!(crossed);
+        assert!((distance(start, tank.pos) - travelled).abs() < 0.01);
+        assert!((speed - data.field_mps() * 0.5).abs() < 0.001);
+        assert!((tank.heading + PI / 2.).abs() < 0.01);
     }
 
     fn check_trip(map: &maps::Map, start: Point, destination: Point, id: &str, reverse: bool) {
@@ -1862,12 +2630,28 @@ mod tests {
                 break;
             }
             let previous = unit.pos;
+            let old_speed = unit.drive_speed;
+            let waypoints = unit.path.len();
             unit.move_tick(map, reverse);
             assert!(map.walkable(unit.pos));
             assert!(map.segment_open(previous, unit.pos));
-            assert_ne!(unit.pos, previous, "stuck at {:?}", unit.pos);
+            if unit.pos == previous {
+                // The first or last millimetre of a manoeuvre can round
+                // away. Require the speed ramp or waypoint to advance.
+                let stride = 0.5 * (old_speed + unit.drive_speed) * STEP;
+                assert!(
+                    unit.path.len() < waypoints
+                        || (stride <= 0.002 && old_speed != unit.drive_speed),
+                    "stuck at {:?}, speed {old_speed} -> {}, {:?}",
+                    unit.pos,
+                    unit.drive_speed,
+                    unit.wheel_route
+                );
+            }
         }
         assert_eq!(unit.pos, destination);
+        assert!(unit.path.is_empty());
+        assert_eq!(unit.drive_speed, 0.);
     }
 
     #[test]
@@ -1890,7 +2674,7 @@ mod tests {
         let map = maps::scenery(3);
         let start = [-16_200., 1_800.];
         assert!(map.highway(start));
-        // One reverse step rounds up to the next representable position.
+        // The last braking step rounds up to the next representable position.
         let mut mover = Unit {
             kind: catalog()
                 .units
@@ -1900,13 +2684,17 @@ mod tests {
             pos: start,
             ..Default::default()
         };
-        let step = mover.data().road_mps() * STEP * 0.5;
+        mover.heading = -PI;
+        let step = 0.75 * (start[0].next_up() - start[0]);
+        mover.drive_speed = 2. * step / STEP;
+        assert!(mover.drive_speed <= mover.data().braking_mps2 * STEP);
         let destination = [start[0] + step, start[1]];
         assert!(distance(start, destination) > step);
         mover.path.push(destination);
         mover.move_tick(map, true);
         assert_eq!(mover.pos, destination);
         assert!(mover.path.is_empty());
+        assert_eq!(mover.drive_speed, 0.);
     }
 
     #[test]

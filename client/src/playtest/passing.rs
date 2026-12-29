@@ -4,8 +4,8 @@ use super::*;
 use bevy::time::TimeUpdateStrategy;
 use std::time::Duration;
 
-// At 1× the 300 m scout trip takes just over seven seconds.
-const FRAMES: i32 = 225;
+// Allow the scout to accelerate, pass the tank and brake over 300 m.
+const FRAMES: i32 = 315;
 const TICKS_PER_FRAME: u32 = HZ / 30;
 
 fn column() -> State {

@@ -129,7 +129,7 @@ const PAGES: &[Page] = &[
                 "Infantry in cover lose {cover_morale}% less morale, even on misses. Units stop firing at {suppressed} or less and retreat at {route}.",
             ),
         ],
-        example: "For a single unit, right-drag from its destination to set facing. Drag from the unit to turn in place.",
+        example: "Right-drag from a ground unit, helicopter or its destination to set facing. Tanks pivot. Wheeled vehicles turn as they drive.",
     },
     Page {
         tab: "Air defence",

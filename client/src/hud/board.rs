@@ -3416,6 +3416,17 @@ impl Layout {
                 (Icon::Category, u.category.clone())
             };
             self.metric([x + 11., 264., 194., 40.], icon, role, MUTED, IVORY);
+            let mover = &catalog().units[c.transport.unwrap_or(c.unit)];
+            let cursor = g
+                .cursor
+                .filter(|_| !g.airwing)
+                .map(|p| p - details_shift(g));
+            if mover.acceleration_mps2 > 0.
+                && self.highlight_stat(cursor, [x + 74., 309., 132., 22.])
+                && let Some(rates) = drive_rates(mover, c.veterancy)
+            {
+                self.stat_tooltip(g, x, 320., &mover.name, &rates.join("\n"));
+            }
             let mut metric = |row: f32, offset: f32, width: f32, icon, value: String| {
                 self.metric(
                     [x + 11. + offset, 309. + row * 23., width, 22.],
@@ -3718,7 +3729,7 @@ impl Layout {
             "Holding fire".into()
         } else if u.building.is_some() {
             "Garrisoned".into()
-        } else if !u.path.is_empty() {
+        } else if !u.path.is_empty() || u.drive_speed > 0. {
             "Moving".into()
         } else if d.category == "AIR" {
             "Circling".into()

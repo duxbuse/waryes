@@ -11,13 +11,11 @@ impl Poses {
         if g.history.cursor.is_some() {
             return Pose::replay(g, u, p);
         }
-        let backing = backing_axis(g, u, p).map(Vec2::to_angle);
-        let mut pose = self.previous.remove(&u.id).unwrap_or_else(|| {
-            let mut pose = Pose::at(u, p);
-            pose.heading = backing.unwrap_or(u.heading);
-            pose
-        });
-        pose.advance_chassis(u, p, dt, backing);
+        let mut pose = self
+            .previous
+            .remove(&u.id)
+            .unwrap_or_else(|| Pose::at(u, p));
+        pose.advance(u, p, dt);
         // Contact damage has no visible shooter event. Animate the observed
         // engagement itself, never a hidden opponent or the rules shot clock.
         pose.engagement = if u.close.engaged {
@@ -291,7 +289,6 @@ pub(super) struct Pose {
     age: f32,
     heading: f32,
     speed: f32,
-    coupling_rate: Option<f32>,
     bank: f32,
     pitch: f32,
     impact: f32,
@@ -314,9 +311,6 @@ impl Pose {
     // turret bearing, impulse, or a pose from a previous sighting.
     pub(super) fn replay(g: &Game, u: &Unit, pos: Vec2) -> Self {
         let mut pose = Self::at(u, pos);
-        if let Some(axis) = backing_axis(g, u, pos) {
-            pose.heading = axis.to_angle();
-        }
         let kind = role(u);
         let seconds = g.history.seconds();
         pose.age = seconds;
@@ -347,10 +341,6 @@ impl Pose {
     }
 
     pub(super) fn advance(&mut self, u: &Unit, p: Vec2, dt: f32) {
-        self.advance_chassis(u, p, dt, None);
-    }
-
-    fn advance_chassis(&mut self, u: &Unit, p: Vec2, dt: f32, backing: Option<f32>) {
         if dt <= 0. {
             return;
         }
@@ -380,21 +370,16 @@ impl Pose {
         } else {
             u.heading
         };
-        let error = gap(self.heading, backing.unwrap_or(facing));
-        let turning = if backing.is_some() || self.coupling_rate.is_some() {
-            // Ease into the turn, including when Pickup is replaced by a
-            // departure order. Limit both yaw rate and angular acceleration.
-            let rate = self.coupling_rate.unwrap_or_default();
-            let target = (3. * error).clamp(-1.4, 1.4);
-            let rate = rate + (target - rate).clamp(-3.5 * dt, 3.5 * dt);
-            self.coupling_rate = (backing.is_some() || error.abs() > 0.01).then_some(rate);
-            (rate * dt).clamp(-error.abs(), error.abs())
-        } else if facing_target {
+        let error = gap(self.heading, facing);
+        let turning = if facing_target {
             error
         } else {
             error * (1. - (-22. * dt).exp())
         };
         self.heading += turning;
+        // A reported bearing replaces this in aim(). Otherwise the visual
+        // traverse starts from the turret's angle on the turning chassis.
+        self.turret += turning;
         let turn = (turning / dt / 4.).clamp(-1., 1.);
         let dynamics = models::flight(unit);
         let (roll_factor, pitch_factor) = match kind {
@@ -1050,7 +1035,7 @@ mod tests {
                         -Vec2::X
                     };
                     if direction != Vec2::ZERO {
-                        let limit = catalog().units[u.kind].rotation * dt;
+                        let limit = catalog().units[u.kind].turn_rate(u.veterancy) * dt;
                         u.heading += gap(u.heading, direction.to_angle()).clamp(-limit, limit);
                     }
                     pose.advance(&u, pose.pos + direction * speed * dt, dt);
@@ -1274,7 +1259,7 @@ mod tests {
     }
 
     #[test]
-    fn truck_backs_onto_the_drawbar_without_spinning_at_the_gun() {
+    fn truck_pickup_keeps_the_simulated_heading_on_approach_and_at_rest() {
         let mut g = match_view();
         let kind = |id: &str| catalog().units.iter().position(|d| d.id == id).unwrap();
         let gun = Unit {
@@ -1285,61 +1270,31 @@ mod tests {
             ..default()
         };
         g.view.state.units = vec![gun];
-        let mut truck = Unit {
-            kind: kind("sdf_transport_truck"),
-            id: 54,
-            hp: 5.,
-            ..default()
-        };
-        let mut poses = Poses::default();
-        let mut sample = |truck: &Unit, x: f32, dt: f32| {
-            poses.begin(&g, dt);
-            poses.update(&g, truck, Vec2::X * x, dt)
-        };
-        sample(&truck, 16., 0.05);
-        truck.orders.push(Command::Pickup(55));
-        truck.heading = PI;
-        for x in [15., 14., 13., 12., 12., 12.] {
-            let pose = sample(&truck, x, 0.05);
-            assert!(
-                pose.heading.abs() < 0.01,
-                "the cab turned towards the gun {}",
-                pose.heading
-            );
-            assert!(pose.speed <= 0.);
-        }
-        truck.orders.clear();
-        let after = sample(&truck, 12., 0.05);
-        assert!(after.heading.abs() < 0.1);
-    }
-
-    #[test]
-    fn truck_turns_gradually_during_alignment_and_departure() {
-        let truck = Unit {
-            kind: catalog()
-                .units
-                .iter()
-                .position(|d| d.id == "sdf_transport_truck")
-                .unwrap(),
-            heading: PI / 2.,
-            ..default()
-        };
-        for hz in [20, 60, 120] {
-            let dt = 1. / hz as f32;
-            let mut pose = Pose::at(&truck, Vec2::X * 12.);
-            for target in [Some(0.), None] {
-                let start = pose.heading;
-                for frame in 0..3 * hz {
-                    let before = pose.heading;
-                    pose.advance_chassis(&truck, pose.pos, dt, target);
-                    assert!(gap(before, pose.heading).abs() <= 1.41 * dt);
-                    if frame == 0 {
-                        assert!(gap(start, pose.heading).abs() <= 3.51 * dt * dt);
-                    }
+        for heading in [0., PI] {
+            let mut truck = Unit {
+                kind: kind("sdf_transport_truck"),
+                id: 54,
+                hp: 5.,
+                heading,
+                orders: vec![Command::Pickup(55)],
+                ..default()
+            };
+            let mut poses = Poses::default();
+            let mut sample = |truck: &Unit, x: f32| {
+                let dt = poses.begin(&g, 0.05);
+                poses.update(&g, truck, Vec2::X * x, dt)
+            };
+            for x in [16., 15., 14., 13., 12., 12., 12.] {
+                let pose = sample(&truck, x);
+                assert!(gap(heading, pose.heading).abs() < 0.001);
+                if x == 14. {
+                    assert!(pose.speed * heading.cos() < 0.);
                 }
-                assert!(gap(pose.heading, target.unwrap_or(truck.heading)).abs() < 0.01);
             }
-            assert!(pose.coupling_rate.is_none());
+            let replay = Pose::replay(&g, &truck, Vec2::X * 12.);
+            assert!(gap(heading, replay.heading).abs() < 0.001);
+            truck.orders.clear();
+            assert!(gap(heading, sample(&truck, 12.).heading).abs() < 0.001);
         }
     }
 
@@ -1431,6 +1386,23 @@ mod tests {
         g.history(0.5);
         let u = &g.state().units[0];
         assert!((Pose::replay(&g, u, u.pos.into()).turret - 0.9).abs() < 0.001);
+    }
+
+    #[test]
+    fn a_turret_without_a_reported_bearing_traverses_relative_to_the_moving_hull() {
+        let mut g = match_view();
+        let mut gun = tank();
+        gun.orders.push(Command::Attack(8));
+        g.displayed.insert(8, -Vec2::Y * 100.);
+        let mut pose = Pose::at(&gun, Vec2::ZERO);
+        let data = &catalog().units[gun.kind];
+        let dt = 1. / HZ as f32;
+        for _ in 0..HZ {
+            gun.heading += data.turn_rate(0) * dt;
+            pose.advance(&gun, Vec2::ZERO, dt);
+            pose.aim(&g, &gun, dt);
+        }
+        assert!((gap(pose.heading, pose.turret) + data.turret_rate()).abs() < 1e-5);
     }
 
     #[test]

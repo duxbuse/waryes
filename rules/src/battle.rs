@@ -15,6 +15,7 @@ mod deploy;
 mod estimate;
 pub(crate) mod feedback;
 mod movement;
+pub use movement::{TrackedTurn, WheelRoute};
 pub(crate) mod rail;
 mod sites;
 pub(crate) mod smoke;
@@ -683,6 +684,10 @@ impl State {
         for u in &mut view.units {
             u.close.filter(u.owner == team);
             u.movement_residual = [0.; 2];
+            u.drive_bearing = 0.;
+            u.braking = false;
+            u.wheel_route = None;
+            u.tracked_turn = None;
             u.last_step = [0.; 2];
             u.hover_station = None;
             u.defense_heading = None;

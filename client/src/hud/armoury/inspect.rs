@@ -217,13 +217,29 @@ pub(super) fn draw(l: &mut Layout, a: &Armoury, hover: &mut Hover) {
     };
     let rank = a.choice.veterancy;
     let pinned_stats = pinned.map(|u| values(u, a.pinned_rank));
+    let (hovered_unit, hovered_rank) = pinned
+        .filter(|_| hover.cursor.is_some_and(|p| (130.0..205.0).contains(&p.x)))
+        .map_or((unit, rank), |other| (other, a.pinned_rank));
     let trained = values(unit, 0);
     for (i, (icon, label, value, hint)) in values(unit, rank).into_iter().enumerate() {
         let y = 365. + 16. * i as f32;
         if i % 2 == 0 {
             l.block([14., y, 266., 16.], NAVY);
         }
-        hover.stat([14., y, 266., 16.], label, hint);
+        let row = [14., y, 266., 16.];
+        if icon == Icon::Speed
+            && let Some([acceleration, braking]) = drive_rates(hovered_unit, hovered_rank)
+        {
+            hover.stat(row, label, format!("{hint}\n{acceleration}  ·  {braking}"));
+        } else if icon == Icon::Turn && hovered_unit.wheeled() {
+            hover.stat(
+                row,
+                format!("{label} · Minimum radius {} m", hovered_unit.min_turn_radius_m()),
+                "Maximum turn rate in degrees per second. The vehicle follows an arc when driving or reversing.",
+            );
+        } else {
+            hover.stat(row, label, hint);
+        }
         symbol(l, icon, 17., y + 8., 15., MUTED);
         let size = if label.len() > 12 { 11. } else { 13. };
         l.label([35., y, 95., 16.], label, size, IVORY);
@@ -423,7 +439,7 @@ fn speed(unit: &UnitType, rank: u32) -> String {
 #[derive(Default)]
 pub(super) struct Hover {
     cursor: Option<Vec2>,
-    active: Option<(Rect, String, &'static str)>,
+    active: Option<(Rect, String, String)>,
 }
 
 impl Hover {
@@ -434,15 +450,21 @@ impl Hover {
         }
     }
 
+    pub(super) fn speed(&mut self, bounds: [f32; 4], mover: &UnitType, rank: u32) {
+        if let Some([acceleration, braking]) = drive_rates(mover, rank) {
+            self.stat(bounds, &mover.name, format!("{acceleration}  ·  {braking}"));
+        }
+    }
+
     pub(super) fn stat(
         &mut self,
         [x, y, w, h]: [f32; 4],
         name: impl Into<String>,
-        text: &'static str,
+        text: impl Into<String>,
     ) {
         let cell = Rect::new(x, y, x + w, y + h);
         if self.cursor.is_some_and(|p| cell.contains(p)) {
-            self.active = Some((cell, name.into(), text));
+            self.active = Some((cell, name.into(), text.into()));
         }
     }
 
@@ -473,6 +495,6 @@ impl Hover {
         l.block([x, y, 434., 66.], 0x0b1822);
         l.block([x, y, 3., 66.], GOLD);
         l.label([x + 14., y + 4., 410., 22.], name.as_str(), 14., GOLD);
-        l.label([x + 14., y + 24., 410., 38.], *text, 13., IVORY);
+        l.label([x + 14., y + 24., 410., 38.], text.as_str(), 13., IVORY);
     }
 }

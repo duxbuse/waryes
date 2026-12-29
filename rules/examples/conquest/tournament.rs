@@ -64,7 +64,18 @@ fn revision(map: usize, decks: &[Deck]) -> String {
 fn revision_for(map: usize, decks: &[Deck], units: &[UnitType]) -> String {
     let speeds: Vec<_> = units
         .iter()
-        .map(|u| (&u.id, u.road_mps(), u.field_mps()))
+        .map(|u| {
+            (
+                &u.id,
+                u.road_mps(),
+                u.field_mps(),
+                [0, 1, 2].map(|rank| (u.acceleration(rank), u.braking(rank))),
+                u.turn_deg_per_sec,
+                u.turret_deg_per_sec,
+                u.tracked(),
+                u.min_turn_radius_m(),
+            )
+        })
         .collect();
     let bytes = serde_json::to_vec(&(
         env!("CARGO_PKG_VERSION"),
@@ -229,6 +240,24 @@ fn round_robin_has_all_pairs_and_an_exact_floor() {
             flag
         );
     }
+}
+
+#[test]
+fn changing_acceleration_or_braking_invalidates_tournament_results() {
+    let mut unit = catalog()
+        .units
+        .iter()
+        .find(|u| u.tracked())
+        .unwrap()
+        .clone();
+    let stamp = |u: &UnitType| revision_for(0, &[], std::slice::from_ref(u));
+    let original = stamp(&unit);
+    let acceleration = unit.acceleration_mps2;
+    unit.acceleration_mps2 += 1.;
+    assert_ne!(stamp(&unit), original);
+    unit.acceleration_mps2 = acceleration;
+    unit.braking_mps2 += 1.;
+    assert_ne!(stamp(&unit), original);
 }
 
 #[test]

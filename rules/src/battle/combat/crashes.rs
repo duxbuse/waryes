@@ -224,6 +224,8 @@ mod tests {
         gun.orders.push(Action::Attack(2));
         gun.ammo[0] = 1;
         let mut raven = unit(2, "vanguard_raven_hunter", [-3460., 812.]);
+        // The helicopter is already cruising when the AA gun acquires it.
+        raven.drive_speed = raven.data().road_mps();
         raven.auto_evade_disabled = true;
         raven.hp = 1.;
         raven.orders.push(Action::Move([-60., 812.]));

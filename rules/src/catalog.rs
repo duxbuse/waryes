@@ -37,7 +37,16 @@ pub struct UnitType {
     pub road: f32,
     /// Catalogue off-road speed in km/h.
     pub speed: f32,
-    pub rotation: f32,
+    /// Base acceleration in m/s² before veterancy. Zero for units without a speed ramp.
+    #[serde(default)]
+    pub acceleration_mps2: f32,
+    /// Base braking deceleration in m/s², expressed as a positive magnitude.
+    #[serde(default)]
+    pub braking_mps2: f32,
+    /// Base heading change per game second, before the crew rank bonus.
+    pub turn_deg_per_sec: u16,
+    #[serde(default)]
+    min_turn_radius_m: u16,
     /// Traverse speed shared by this unit's independently aimed turrets.
     pub turret_deg_per_sec: Option<u16>,
     pub armor: [f32; 4],
@@ -175,6 +184,25 @@ impl UnitType {
 
     pub fn skimmer(&self) -> bool {
         self.id.contains("_skimmer")
+    }
+
+    /// The Outrider shares the skimmers' hover drive but has ground optics.
+    pub fn hovers(&self) -> bool {
+        self.helicopter || self.skimmer() || self.id == "vanguard_outrider"
+    }
+
+    pub fn tracked(&self) -> bool {
+        self.tags.iter().any(|t| t == "tracked")
+    }
+
+    pub fn wheeled(&self) -> bool {
+        self.tags.iter().any(|t| t == "wheeled")
+    }
+
+    /// Minimum radius of the chassis centre's path, in metres. Only
+    /// self-propelled wheeled vehicles have a positive minimum.
+    pub fn min_turn_radius_m(&self) -> f32 {
+        f32::from(self.min_turn_radius_m)
     }
 
     pub fn towed(&self) -> bool {

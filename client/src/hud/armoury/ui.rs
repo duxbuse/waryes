@@ -271,10 +271,12 @@ pub(super) fn draw(l: &mut Layout, g: &Game) {
                 12.,
                 MUTED,
             );
+            let speed_bounds = [839., top + 19., 144., 20.];
+            hover.speed(speed_bounds, carrier, a.choice.veterancy);
             badge(
                 l,
                 Icon::Speed,
-                [839., top + 19., 144., 20.],
+                speed_bounds,
                 movement,
                 12.,
                 if factor > 1. { GREEN } else { MUTED },
@@ -916,10 +918,12 @@ fn candidate(l: &mut Layout, a: &Armoury, remaining: u32, hover: &mut inspect::H
         13.,
         MUTED,
     );
+    let speed_bounds = [835., 400., 159., 23.];
+    hover.speed(speed_bounds, mover, selected.veterancy);
     badge(
         l,
         Icon::Speed,
-        [835., 400., 159., 23.],
+        speed_bounds,
         travel_speed(selected),
         13.,
         if mover.speed_factor(selected.veterancy) > 1. {
@@ -952,15 +956,19 @@ fn candidate(l: &mut Layout, a: &Armoury, remaining: u32, hover: &mut inspect::H
     for (i, rank) in RANKS.iter().enumerate() {
         let qty = a.entry().availability[i];
         let bounds = [770. + 140. * i as f32, 475., 136., 33.];
-        hover.stat(
-            bounds,
-            "Veterancy",
-            if qty > 0 {
-                "Green values show rank bonuses. The number is the available quantity."
+        let hint = if qty == 0 {
+            "This unit cannot start at this rank.".into()
+        } else if let Some(bonus) = drive_bonus(mover, i as u32) {
+            let carrier = if selected.transport.is_some() {
+                "Carrier · "
             } else {
-                "This unit cannot start at this rank."
-            },
-        );
+                ""
+            };
+            format!("Green values show rank bonuses. × shows quantity.\n{carrier}{bonus}")
+        } else {
+            "Green values show rank bonuses. The number is the available quantity.".into()
+        };
+        hover.stat(bounds, "Veterancy", hint);
         if qty > 0 {
             button(
                 l,
