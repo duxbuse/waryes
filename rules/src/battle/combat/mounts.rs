@@ -115,6 +115,22 @@ impl Unit {
         self.battery.ready()
     }
 
+    /// Bearings are world angles. Carry the mounts with the chassis before
+    /// spending each gun's own traverse on tracking its target.
+    pub(in crate::battle) fn turn_hull(&mut self, start_heading: f32, gap: f32) -> bool {
+        let limit = self.data().turn_rate(self.veterancy) * STEP;
+        let previous = self.heading;
+        self.heading = start_heading;
+        let aligned = turn_towards(&mut self.heading, gap, limit);
+        let delta = self.heading - previous;
+        for mount in &mut self.weapons {
+            if let Some(angle) = &mut mount.bearing {
+                *angle += delta;
+            }
+        }
+        aligned
+    }
+
     fn rotate_emplacement(&mut self, gap: f32) -> bool {
         if self.battery.ready() {
             self.clear_aim();
@@ -143,15 +159,7 @@ impl Unit {
                 return self.rotate_emplacement(gap);
             }
         }
-        let limit = self.data().turn_rate(self.veterancy) * STEP;
-        let previous = self.heading;
-        let aligned = turn_towards(&mut self.heading, gap, limit);
-        for mount in &mut self.weapons {
-            if let Some(bearing) = &mut mount.bearing {
-                *bearing += self.heading - previous;
-            }
-        }
-        aligned
+        self.turn_hull(self.heading, gap)
     }
 
     pub(super) fn face_primary(&mut self, pos: Point, start_heading: f32) {

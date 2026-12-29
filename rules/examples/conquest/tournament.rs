@@ -1,5 +1,6 @@
 //! Mirrored games, resumable completed rows and deterministic schedule order.
 use super::*;
+use isle_rules::catalog::UnitType;
 use session::Spec;
 use std::{
     collections::{BTreeMap, HashSet},
@@ -57,8 +58,11 @@ fn schedule(seeds: &[u32], count: usize) -> Vec<Pair> {
 
 // The revision detects stale data, including custom decks with an unchanged ID.
 fn revision(map: usize, decks: &[Deck]) -> String {
-    let speeds: Vec<_> = catalog()
-        .units
+    revision_for(map, decks, &catalog().units)
+}
+
+fn revision_for(map: usize, decks: &[Deck], units: &[UnitType]) -> String {
+    let speeds: Vec<_> = units
         .iter()
         .map(|u| (&u.id, u.road_mps(), u.field_mps()))
         .collect();
