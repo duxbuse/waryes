@@ -110,7 +110,7 @@ impl March {
                 })
             });
         };
-        for i in 0..models::troop_count(data) as usize {
+        for i in 0..data.troop_count() as usize {
             for step in 0..STEPS {
                 infantry::parade_member(data, i, Some(step), 0., &mut register);
             }
@@ -134,7 +134,7 @@ impl March {
         remaining: f32,
         mut place: impl FnMut(usize, Transform),
     ) {
-        for i in 0..models::troop_count(data) as usize {
+        for i in 0..data.troop_count() as usize {
             self.member(faction, data, i, root, remaining, &mut place);
         }
     }
@@ -147,7 +147,7 @@ impl March {
         passage: Passage,
         mut place: impl FnMut(usize, Transform),
     ) {
-        let count = models::troop_count(data) as usize;
+        let count = data.troop_count() as usize;
         for i in 0..count {
             if let Some(step) = passage.soldier(root, i, count) {
                 // The parade rig already includes the soldier's formation offset.
@@ -267,7 +267,7 @@ fn approaching_soldiers_step_independently_then_match_the_parked_squad() {
     }
     assert!(squads.len() > 1);
     for (faction, unit) in squads {
-        let count = models::troop_count(&catalog().units[unit]) as usize;
+        let count = catalog().units[unit].troop_count() as usize;
         let pose = Transform::from_xyz(0., 0., 3.).with_scale(Vec3::splat(4.));
         let draw = |distance| {
             let mut parts = Vec::new();

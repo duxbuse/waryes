@@ -113,6 +113,34 @@ pub fn crew_time(seconds: f32, rank: u32) -> f32 {
 }
 
 impl UnitType {
+    /// Crew members represented in the field, independent of damage thresholds.
+    pub fn troop_count(&self) -> u32 {
+        if self.id.starts_with("vanguard_heavy_support_") {
+            5
+        } else if matches!(
+            self.id.as_str(),
+            "vanguard_plasma_mortar" | "vanguard_recon_sniper"
+        ) {
+            2
+        } else {
+            self.model_count.max(1)
+        }
+    }
+
+    /// Keep specialists in front so they remain represented after casualties.
+    pub fn troop_weapon(&self, i: usize) -> usize {
+        if self.jump_pack() || self.weapons.len() < 2 {
+            0
+        } else if matches!(
+            self.weapons[0].id.as_str(),
+            "sdf_laser_rifle" | "vanguard_kinetic_rifle"
+        ) {
+            usize::from(i < self.weapons[1].count as usize)
+        } else {
+            usize::from(i >= self.weapons[0].count as usize || (i > 0 && self.troop_count() <= 2))
+        }
+    }
+
     /// Road-speed threshold for the deck strength breakdown, in km/h.
     pub const FAST_ROAD_KMH: f32 = 75.;
 

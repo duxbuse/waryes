@@ -579,6 +579,12 @@ pub(super) fn label_gap(g: &Game, u: &Unit) -> f32 {
 // even at street level. A fixed vertical lift would displace them uphill.
 pub(super) const OVERLAY: Vec3 = vec3(0., 0.8, 0.6);
 
+fn ground_tilt(g: &Game, p: Vec2, k: f32) -> Quat {
+    let slope = |v| (terrain::surface(g, p - v * k) - terrain::surface(g, p + v * k)) / (2. * k);
+    let up = vec3(slope(Vec2::X), 1., slope(Vec2::Y)).normalize();
+    Quat::from_rotation_arc(Vec3::Y, up)
+}
+
 // Protect adjacent vehicles from the selected unit's overlay at street
 // scale. Use the filtered view and the same position as the miniature.
 struct Hull {
@@ -658,10 +664,7 @@ impl<'a> Painter<'a> {
     }
 
     fn ground_rotation(&self, p: Vec2, k: f32, heading: f32) -> Quat {
-        let y = |p| self.ground(p).y;
-        let slope = |v| (y(p - v * k) - y(p + v * k)) / (2. * k);
-        let up = vec3(slope(Vec2::X), 1., slope(Vec2::Y)).normalize();
-        Quat::from_rotation_arc(Vec3::Y, up) * Quat::from_rotation_y(-heading)
+        ground_tilt(self.g, p, k) * Quat::from_rotation_y(-heading)
     }
 
     fn order_pulse(&mut self) {

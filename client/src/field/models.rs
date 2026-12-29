@@ -188,7 +188,7 @@ pub(super) fn classify(data: &UnitType) -> Kind {
 pub(crate) fn deployed(unit: &UnitType) -> String {
     match classify(unit) {
         Kind::Squad | Kind::JumpSquad => {
-            let n = troop_count(unit);
+            let n = unit.troop_count();
             format!("{n} troop{}", if n == 1 { "" } else { "s" })
         }
         Kind::Jet | Kind::Lift => "1 aircraft".into(),
@@ -1044,19 +1044,6 @@ impl Outfit {
             }
         }
         body
-    }
-}
-
-pub(super) fn troop_count(u: &UnitType) -> u32 {
-    if u.id.starts_with("vanguard_heavy_support_") {
-        5
-    } else if matches!(
-        u.id.as_str(),
-        "vanguard_plasma_mortar" | "vanguard_recon_sniper"
-    ) {
-        2
-    } else {
-        u.model_count.max(1)
     }
 }
 

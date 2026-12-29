@@ -197,7 +197,7 @@ impl Squad {
     fn advance(&mut self, g: &Game, u: &Unit, anchor: Vec2, dt: f32) {
         let map = g.map();
         let data = &catalog().units[u.kind];
-        let n = models::troop_count(data) as f32;
+        let n = data.troop_count() as f32;
         let count = (u.hp / data.hp * n).ceil().clamp(1., n) as usize;
         let exit = self
             .inside

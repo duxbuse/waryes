@@ -152,7 +152,7 @@ fn arrange(bay: &Formation, mut model: impl FnMut(usize) -> Model) -> (Parked, O
     let mut lo = main.lo;
     let mut hi = main.hi;
     if let Some(ride) = &mut carrier {
-        if models::classify(unit).squad() && models::troop_count(unit) > 3 {
+        if models::classify(unit).squad() && unit.troop_count() > 3 {
             // The complete squad stands in front of its vehicle. Offset
             // their centre lines so the carrier's nose is still visible.
             main.shift(-0.48, -main.lo.y + 0.1);

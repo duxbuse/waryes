@@ -15,23 +15,7 @@ struct Loadout {
 
 fn loadout(data: &UnitType, i: usize) -> Loadout {
     use Kit::*;
-    // Occupy the front rank first. If the group takes casualties the last
-    // remaining soldier keeps the specialist weapon.
-    let slot = if !data.jump_pack() && data.weapons.len() > 1 {
-        let mixed = matches!(
-            data.weapons[0].id.as_str(),
-            "sdf_laser_rifle" | "vanguard_kinetic_rifle"
-        );
-        if mixed {
-            usize::from(i < data.weapons[1].count as usize)
-        } else {
-            usize::from(
-                i >= data.weapons[0].count as usize || (i > 0 && models::troop_count(data) <= 2),
-            )
-        }
-    } else {
-        0
-    };
+    let slot = data.troop_weapon(i);
     let kit = if data.commander && i >= data.weapons[0].count as usize {
         if i.is_multiple_of(2) {
             Kit::Tablet
@@ -143,7 +127,7 @@ impl Infantry {
             .iter()
             .map(|u| {
                 if models::classify(u).squad() {
-                    (0..models::troop_count(u) as usize)
+                    (0..u.troop_count() as usize)
                         .map(|i| loadout(u, i))
                         .collect()
                 } else {
@@ -549,7 +533,7 @@ pub(super) fn parade_member(
     mut place: impl FnMut(ParadePart, Transform),
 ) {
     use ParadePart::*;
-    let count = models::troop_count(data) as usize;
+    let count = data.troop_count() as usize;
     let loadout = loadout(data, i);
     let Loadout {
         kit,
@@ -609,7 +593,7 @@ pub(super) fn parade_member(
 
 pub(super) fn preview(faction: usize, data: &UnitType) -> Mesh {
     let mut result: Option<Mesh> = None;
-    for i in 0..models::troop_count(data) as usize {
+    for i in 0..data.troop_count() as usize {
         parade_member(data, i, None, 1., |part, at| {
             let Some(mut mesh) = part.mesh(faction) else {
                 return;
@@ -1087,7 +1071,7 @@ mod tests {
     #[test]
     fn support_weapons_keep_their_own_operator_and_ammunition_carrier() {
         let support = unit("vanguard_heavy_support_laser");
-        let slots: Vec<_> = (0..models::troop_count(support))
+        let slots: Vec<_> = (0..support.troop_count())
             .map(|i| loadout(support, i as usize).slot)
             .collect();
         assert_eq!(slots, [0, 0, 0, 0, 1]);
@@ -1180,7 +1164,7 @@ mod tests {
             let rig = &rigs[usize::from(data.jump_pack())];
             pose.shooter = shooters(&gear.teams[kind], &pose.fire, |_| true);
             let mut slots = [false; 3];
-            for index in 0..models::troop_count(data) as usize {
+            for index in 0..data.troop_count() as usize {
                 let member = Member {
                     index,
                     settled: 1.,

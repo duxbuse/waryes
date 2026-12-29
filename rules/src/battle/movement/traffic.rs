@@ -9,11 +9,15 @@ pub(in crate::battle) fn radius(u: &Unit) -> f32 {
     if u.on_foot() {
         2.1
     } else {
-        match u.data().category.as_str() {
-            "TNK" | "ART" => 5.,
-            "AA" => 4.5,
-            _ => 4.,
-        }
+        chassis_radius(u.data())
+    }
+}
+
+fn chassis_radius(data: &UnitType) -> f32 {
+    match data.category.as_str() {
+        "TNK" | "ART" => 5.,
+        "AA" => 4.5,
+        _ => 4.,
     }
 }
 

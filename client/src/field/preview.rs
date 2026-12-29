@@ -122,7 +122,7 @@ pub(super) struct Gallery {
 fn key(id: usize, faction: usize) -> (usize, usize, u32) {
     let unit = &catalog().units[id];
     let count = if models::classify(unit).squad() {
-        models::troop_count(unit)
+        unit.troop_count()
     } else {
         1
     };
