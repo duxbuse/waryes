@@ -72,7 +72,9 @@ impl Call {
 struct Crew {
     id: String,
     faction: String,
-    accent: String,
+    speaker: String,
+    #[serde(rename = "accent")]
+    _accent: String,
     #[serde(flatten)]
     lines: HashMap<Event, Vec<String>>,
 }
@@ -116,7 +118,6 @@ pub(super) struct Radio {
     warning_hold: usize,
     kill_hold: usize,
     next: HashMap<Call, usize>,
-    last: Option<&'static str>,
     volume: f32,
 }
 
@@ -137,15 +138,11 @@ impl Radio {
             .find(|c| c.id == *id && c.faction == call.faction)?;
         let clips = crew.lines.get(&call.event)?;
         let next = self.next.entry(call).or_default();
-        let mut clip = clips.get(*next)?.as_str();
-        // Different units can share a take by the same speaker.
-        if clips.len() > 1 && self.last == Some(clip) {
-            *next = (*next + 1) % clips.len();
-            clip = &clips[*next];
+        let clip = clips.get(*next)?;
+        if clip.split_once('/')?.0 != crew.speaker {
+            return None;
         }
-        debug_assert_eq!(clip.split('/').next(), Some(crew.accent.as_str()));
         *next = (*next + 1) % clips.len();
-        self.last = Some(clip);
         Some(clip)
     }
 
@@ -218,9 +215,14 @@ mod tests {
     use super::super::{OfflineMixer, Response};
     use super::*;
     use std::collections::HashSet;
+    use std::hash::{DefaultHasher, Hasher};
 
     fn kind(id: &str) -> usize {
         catalog().units.iter().position(|u| u.id == id).unwrap()
+    }
+
+    fn first_take(call: Call) -> VecDeque<f32> {
+        decode(Radio::default().next_clip(call).unwrap()).unwrap()
     }
 
     #[test]
@@ -228,6 +230,7 @@ mod tests {
         let mut game = Game::default();
         game.launch(Room::Practice);
         let owner = game.team();
+        let mut required = HashSet::new();
         for faction in ["sdf", "vanguard"] {
             game.view.state.decks[owner].division = catalog()
                 .divisions
@@ -244,8 +247,28 @@ mod tests {
                         unit.id.split_once('_').unwrap().0
                     };
                 assert_eq!(call.faction, expected, "{}", unit.id);
+                required.insert((kind, expected));
                 assert!(Radio::default().next_clip(call).is_some(), "{}", unit.id);
             }
+        }
+        assert_eq!(required.len(), CREWS.len());
+    }
+
+    #[test]
+    fn every_crew_has_its_own_speaker() {
+        let mut speakers = HashSet::new();
+        let cast: serde_json::Value =
+            serde_json::from_str(include_str!("../../../tools/voices/actors.json")).unwrap();
+        for crew in CREWS.iter() {
+            assert_eq!(cast[&crew._accent]["faction"], crew.faction);
+            let speaker = &crew.speaker;
+            assert!(speaker.split('_').all(|part| {
+                !part.is_empty()
+                    && part
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+            }));
+            assert!(speakers.insert(speaker), "{} reuses {speaker}", crew.id);
         }
     }
 
@@ -253,30 +276,25 @@ mod tests {
     fn every_unit_has_a_faction_cast_and_rotates_distinct_takes_for_each_event() {
         use Event::*;
         let events = [Copy, Move, Attack, UnderFire, Kill, Veteran, Elite];
-        let cast: serde_json::Value =
-            serde_json::from_str(include_str!("../../../tools/voices/actors.json")).unwrap();
-        let mut profiles = HashSet::new();
         let mut referenced = HashSet::new();
         for crew in CREWS.iter() {
-            assert!(profiles.insert((&crew.id, &crew.faction)));
-            assert_eq!(cast[&crew.accent]["faction"], crew.faction);
             let mut radio = Radio::default();
             for event in events {
                 let lines = &crew.lines[&event];
                 assert!((1..=3).contains(&lines.len()));
-                assert_eq!(lines.iter().collect::<HashSet<_>>().len(), lines.len());
                 let call = Call {
                     kind: kind(&crew.id),
                     faction: &crew.faction,
                     event,
                 };
-                for clip in lines.iter().chain(lines.first()) {
+                for clip in lines {
                     let chosen = radio.next_clip(call).unwrap();
                     assert_eq!(chosen, clip);
-                    assert_eq!(chosen.split_once('/').unwrap().0, crew.accent);
+                    assert_eq!(chosen.split_once('/').unwrap().0, crew.speaker);
                     assert!(INDEX.contains_key(chosen), "{chosen}");
-                    referenced.insert(chosen);
+                    assert!(referenced.insert(chosen), "shared clip {chosen}");
                 }
+                assert_eq!(radio.next_clip(call), Some(lines[0].as_str()));
             }
         }
         assert_eq!(referenced.len(), INDEX.len());
@@ -287,11 +305,20 @@ mod tests {
         let mut entries: Vec<_> = INDEX.iter().collect();
         entries.sort_unstable_by_key(|(_, range)| range[0]);
         let mut position = 0;
+        let mut recordings = HashMap::new();
         for (id, &[offset, length]) in entries {
             assert_eq!(offset, position, "{id}");
             position += length;
             let pcm = decode(id).unwrap_or_else(|| panic!("invalid clip {id}"));
             assert!(pcm.iter().any(|x| x.abs() > 0.001), "silent clip {id}");
+            // Distinct Ogg headers can conceal the same recording.
+            let mut hash = DefaultHasher::new();
+            for sample in pcm {
+                hash.write_u32(sample.to_bits());
+            }
+            if let Some(other) = recordings.insert(hash.finish(), id) {
+                panic!("{id} and {other} play identical audio");
+            }
         }
         assert_eq!(position, PACK.len());
     }
@@ -310,7 +337,7 @@ mod tests {
         radio.start(kill);
         radio.sample();
         assert!(!radio.playing.is_empty());
-        assert_eq!(radio.last, Radio::default().next_clip(kill));
+        assert!(radio.playing == first_take(kill));
         radio.start(kill);
         assert_eq!(radio.pending, None);
 
@@ -325,7 +352,7 @@ mod tests {
         radio.start(kill);
         radio.start(warning);
         radio.sample();
-        assert_eq!(radio.last, Radio::default().next_clip(warning));
+        assert!(radio.playing == first_take(warning));
     }
 
     #[test]
@@ -357,8 +384,7 @@ mod tests {
         for _ in 0..first.len() + RATE / 3 {
             radio.sample();
         }
-        let clip = Radio::default().next_clip(promotion).unwrap();
-        assert_eq!(radio.last, Some(clip));
+        assert!(radio.playing == first_take(promotion));
         assert!(!radio.playing.is_empty() && radio.pending.is_none());
     }
 

@@ -8,7 +8,7 @@ import numpy as np
 from scipy import signal
 import soundfile as sf
 
-from assemble import plan
+from assemble import plan, save_recipes
 
 RATE = 48000
 
@@ -70,10 +70,14 @@ def prepare(samples, speed=1.):
     return x * min(0.85 / abs(x).max(), 10 ** (-19 / 20) / active)
 
 
-def process(source, dest):
+def process(source, dest, *, end_ms=None):
     wave, rate = sf.read(source, dtype="float32")
     if rate != RATE or wave.ndim != 1:
         raise ValueError(f"Expected mono 48 kHz: {source}")
+    if end_ms is not None:
+        if not isinstance(end_ms, int) or end_ms <= 0:
+            raise ValueError(f"Invalid edit point for {source}")
+        wave = wave[:end_ms * RATE // 1000]
     fundamental = pitch(wave)
     speed = min(1., max(0.9, 175 / max(1., fundamental)))
     audio = prepare(wave, speed)
@@ -91,14 +95,21 @@ if __name__ == "__main__":
     args.out.mkdir(parents=True, exist_ok=True)
     report = args.out / "levels.json"
     levels = json.loads(report.read_text()) if report.exists() else {}
+    input_takes = args.raw / "takes.json"
+    output_takes = args.out / "takes.json"
+    recipes = json.loads(input_takes.read_text()) if input_takes.exists() else {}
+    takes = json.loads(output_takes.read_text()) if output_takes.exists() else {}
     for key in plan()[1]:
         source = args.raw / (key + ".wav")
         dest = args.out / (key + ".ogg")
         if not source.exists():
             continue
-        if key in levels and dest.exists() and source.stat().st_mtime <= dest.stat().st_mtime:
+        if (key in levels and dest.exists() and source.stat().st_mtime <= dest.stat().st_mtime
+                and takes.get(key) == recipes[key]):
             continue
-        levels[key] = process(source, dest)
+        levels[key] = process(source, dest, end_ms=recipes[key].get("endMs"))
+        takes[key] = recipes[key]
+    save_recipes(output_takes, takes)
     report.write_text(json.dumps(levels, indent=2) + "\n")
     review = [key for key, info in levels.items() if not (65 <= info["pitch"] <= 320
               and 0.32 <= info["seconds"] <= 3.5)]

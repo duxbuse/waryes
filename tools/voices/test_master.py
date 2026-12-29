@@ -1,9 +1,20 @@
 import unittest
+from pathlib import Path
+import tempfile
 import numpy as np
-from master import pitch, prepare
+import soundfile as sf
+from master import pitch, prepare, process
 
 
 class RecordingTests(unittest.TestCase):
+    def test_selected_end_point_cuts_a_spurious_second_utterance(self):
+        with tempfile.TemporaryDirectory() as folder:
+            raw = Path(folder) / "test.wav"
+            output = raw.with_suffix(".ogg")
+            sf.write(raw, np.sin(np.arange(96000) * 132 * 2 * np.pi / 48000), 48000)
+            process(raw, output, end_ms=750)
+            self.assertAlmostEqual(sf.info(output).duration, .75, delta=.01)
+
     def test_silence_cannot_be_packaged(self):
         with self.assertRaises(ValueError):
             prepare(np.zeros(48000))
